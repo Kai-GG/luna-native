@@ -48,10 +48,11 @@ exercises nested boxes, errors, UTF-8, queued events and subtree replacement.
 On Linux, `moon build cmd/counter_windows cmd/counter_macos --target native`
 and `sh tests/platform-stubs.sh` verify the non-native fallback only.
 
-On 2026-12-06, Linux native tests passed 10/10 and JavaScript core tests passed
-9/9; the Xvfb keyboard and mouse integration runs both passed. On macOS 15.7.1
-ARM64 and Windows 11 build 22631 x64, native core tests passed 9/9, each native
-counter built and its window, resize, button action and close were exercised.
+On 2026-12-06, Linux native tests passed 11/11 and JavaScript core tests passed
+10/10; the Xvfb keyboard, mouse and text input integration runs passed. Before
+the text input change, macOS 15.7.1 ARM64 and Windows 11 build 22631 x64 each
+passed 9/9 native core tests, and each native counter's window, resize, button
+action and close were exercised.
 These checks did not validate a Wayland session, packaged apps, other OS versions,
 macOS x86-64, high-DPI behavior, or the complete framework API.
 
@@ -90,24 +91,31 @@ an edit with SetWindowText, including non-BMP text. Neither has yet been run.
 ## Current contract and limits
 
 `core.Host` is a MoonBit interface: the UI thread serially applies batches,
-waits for a typed `Event` (close, resize, button press, or text change), provides the viewport,
-places computed frames, and closes the host. `run_counter` is a
-shared application loop. `Create` is parent-first, `Remove` recursively removes
-a subtree, and `SetText` changes a label or button. IDs are unique positive
-integers; 0 is the window parent and close event. Trees are not validated by the
+waits for a typed `Event` (`Closed`, `Resized`, `Pressed(id)` or
+`TextChanged(id, text)`), provides the viewport, places computed frames and
+closes the host. `run_counter` is a shared application loop. `Create` is
+parent-first, `Remove` recursively removes a subtree, and `SetText` changes a
+label, button or input. Element IDs are unique positive integers; parent ID 0
+denotes the window. Trees are not validated by the
 core; the GTK host rejects invalid IDs, kinds, parents and embedded NUL text.
 The patch batch is not transactional: after an error, close and discard the host.
 The protocol is in-process MoonBit values, not a stable C ABI or serialization.
-`Host::next_event` now returns `Event`, which is a breaking change for custom hosts.
-Each host’s legacy integer `next_event` discards input event payloads; use the
-host interface or `next_typed_event` for text. Resize notifications may be coalesced.
+`Host::next_event` now returns `Event`, which is a breaking change for custom
+hosts. Update each custom host implementation from `next_event(...) -> Int32`
+to `next_event(...) -> Event`; map its former close and resize sentinels to
+`Closed` and `Resized`, and its button ID to `Pressed(id)`. Custom hosts that
+support editing should return `TextChanged(id, current_text)` snapshots. Each
+platform module's legacy integer `next_event` still discards text payloads; use
+the host interface or `next_typed_event` when handling input. Resize
+notifications may be coalesced.
 
 All three hosts support vertical `column` and horizontal `row` containers,
 labels and buttons. All three hosts also implement single-line `input`;
 `TextChanged(id, text)` events contain snapshots in edit order. Programmatic
 `SetText` does not emit an input event, and removing a subtree discards its
-queued events. The macOS and Windows input implementations still need native
-build and interaction validation. The runner computes equal-sized row/column frames with
+queued events. The macOS and Windows input implementations have not yet had
+native builds or interaction validation. The runner computes equal-sized
+row/column frames with
 eight-pixel gaps in `core.layout` after mounting, updates and resize events.
 This is a basic geometry algorithm, not flexbox or text measurement; native
 controls may enforce their own minimum sizes, especially in tiny windows.

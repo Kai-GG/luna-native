@@ -1,29 +1,46 @@
 # Platform host notes
 
 `core.Host` is the MoonBit backend boundary. Calls are serial and on the UI
-thread: apply creates in order, recursively remove nodes, discard pending events
-for removed nodes, report failed batches, deliver typed close, button, resize and text-change events,
-expose the viewport and apply frames. ID zero is reserved for the window parent. A failed batch is not rolled back; the runner
-closes the host. Each backend currently owns a single process-global window.
+thread: apply creates nodes in parent-first order, recursively removes subtrees,
+discards their pending events, reports failed batches, delivers typed close,
+button, resize and text-change events, exposes the viewport and applies frames.
+Element ID zero is reserved for the window parent. A failed batch is not rolled
+back; the runner closes the host. Each backend currently owns a single
+process-global window.
+
+`Host::next_event` changed from `Int32` to `Event`, which breaks custom host
+implementations. Map the former `0` close sentinel to `Closed`, `-1` resize
+sentinel to `Resized`, and positive button IDs to `Pressed(id)`. An editable
+host should return `TextChanged(id, current_text)` snapshots; the convenience
+integer-returning functions in each platform module remain for compatibility,
+but they discard text payloads. Resize notifications can be coalesced.
 
 The Linux GTK 3 host has been exercised under Xvfb, including real keyboard input,
 an updated label, enlarged and reduced window sizes, and allocated frames. GTK
 uses a layout surface and requires the runtime library.
 
-The experimental Win32 host uses a native window, `STATIC`, `EDIT` and `BUTTON` child
-controls, a message loop and UTF-8 to UTF-16 conversion. Native MoonBit build,
-core tests, window creation, native button messages, resize geometry and close
-passed on Windows 11 build 22631 x64. The new text input path has not yet been built or run natively; further tests are needed for physical
-mouse and keyboard input, Unicode, high DPI and subtree replacement. The
-Windows SDK and MoonBit runtime emitted compiler warnings during the build.
+The experimental Win32 host uses a native window, `STATIC`, `EDIT` and `BUTTON`
+child controls, a message loop and UTF-8 to UTF-16 conversion. Before adding
+text input, a native MoonBit build, core tests, window creation, native button
+messages, resize geometry and close passed on Windows 11 build 22631 x64. In
+this change, the Win32 C host compiled and linked with MinGW x86-64 on Linux;
+the MoonBit fallback target also builds. Neither verifies the new code on
+Windows. Native text input and keyboard/IME behavior still need Windows validation.
+The new smoke script sets the edit text with `SetWindowText`, including a
+non-BMP character; it is not physical typing or an IME test. High DPI and
+subtree replacement also remain untested. Earlier Windows SDK and
+MoonBit builds emitted compiler warnings.
 
 The experimental macOS host dynamically loads AppKit and the Objective-C
 runtime, creates an NSWindow with native NSTextField and NSButton controls and
-routes actions and resize notifications through an Objective-C delegate class.
-Native MoonBit build, core tests, window creation, System Events button actions,
-resize and close passed on macOS 15.7.1 ARM64. The new editable text path has not yet been built or run natively. Further tests are needed for
-x86-64 message ABI, physical input, Unicode, high DPI, application activation
-and longer-running autorelease behavior.
+routes actions, input changes and resize notifications through an
+Objective-C delegate class. Before adding text input, a native MoonBit build,
+core tests, window creation, System Events button actions, resize and close
+passed on macOS 15.7.1 ARM64. In this change, the AppKit C branch passed a
+Linux syntax check with `__APPLE__` defined; it was not checked against an Apple
+SDK. The new code still needs a native macOS build and interaction test,
+including Unicode and IME. The x86-64 message ABI, high DPI, application
+activation and longer-running autorelease behavior also remain unverified.
 
 `core.layout` computes frames for all hosts on mount, updates and resize. No
 host supplies text measurement, DPI-aware shared layout, a stable foreign ABI, rich controls,
