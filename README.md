@@ -23,6 +23,8 @@ or run on macOS or Windows and should not be treated as working releases.
 The GTK backend dynamically loads the runtime and does not require GTK headers.
 It needs an X11 or Wayland display and a C compiler. A missing runtime or display
 produces a message and a nonzero exit. The window contains a label and button.
+Install the [MoonBit CLI](https://www.moonbitlang.com/download/) and make `moon`
+available on `PATH`; the initial validation used MoonBit 0.1.20261126.
 
 ## Test
 
@@ -43,6 +45,10 @@ exercises nested boxes, errors, UTF-8, queued events and subtree replacement.
 On Linux, `moon build cmd/counter_windows cmd/counter_macos --target native`
 and `sh tests/platform-stubs.sh` verify the non-native fallback only.
 
+On 2026-12-06, Linux native tests passed 10/10 and JavaScript core tests passed
+9/9. The Xvfb keyboard and mouse integration runs both passed. This did not
+validate a Wayland session, a packaged app, or either non-Linux GUI.
+
 ## Current contract and limits
 
 `core.Host` is a MoonBit interface: the UI thread serially applies batches,
@@ -60,14 +66,14 @@ labels and buttons. The runner computes equal-sized row/column frames with
 eight-pixel gaps in `core.layout` after mounting, updates and resize events.
 This is a basic geometry algorithm, not flexbox or text measurement; native
 controls may enforce their own minimum sizes, especially in tiny windows.
-Structural changes replace the entire
-root, losing focus and control-local state. Only one window/host can be opened
-per process, all calls must occur on the GTK main thread, and text on containers
+Structural changes replace the entire root, losing focus and control-local state.
+Only one window/host can be opened per process, all calls must occur on the
+platform UI thread, and text on containers
 is unsupported. There is no text input, styling, accessibility API, packaging,
 or production lifecycle handling.
 
 The AppKit and Win32 hosts cover the same small control vocabulary and use the
-shared Host loop. Win32's C layer was compiled with MinGW and linked to a small PE harness
+shared Host loop. Win32's C layer was compiled and linked to a small PE harness
 with MinGW on Linux; that is not a MoonBit Windows build or a runtime test. The
 AppKit C branch was syntax-checked with Linux GCC and `__APPLE__` defined; it
 was not checked against an Apple SDK or run. Native macOS and Windows toolchains
