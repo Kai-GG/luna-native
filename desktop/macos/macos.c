@@ -18,7 +18,11 @@ static Node *nodes;
 static Event *head,*tail;
 static int closed;
 static int class_registered;
+static int viewport_width=360, viewport_height=240, resized;
 static void *send_msg;
+#if defined(__x86_64__)
+static void *send_stret;
+#endif
 static Id (*get_class)(const char *);
 static Sel (*selector)(const char *);
 static Id (*allocate_class)(Id,const char *,size_t);
@@ -40,25 +44,17 @@ static void on_click(Id self,Sel sel,Id sender) {
   e->id=(int)id; e->next=NULL; if(tail) tail->next=e; else head=e; tail=e;
 }
 static void on_close(Id self,Sel sel,Id note) { (void)self;(void)sel;(void)note; closed=1; }
-static void place(Node *n,int x,int y,int w,int h,int total_height) {
-  if(n->view) {
-    Rect r={{x,total_height-y-h},{w,h}};
-    ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r);
-  }
-  int count=0; for(Node *c=nodes;c;c=c->next) if(c->parent==n->id) count++;
-  if(!count || (n->kind!=1 && n->kind!=4)) return;
-  int span=n->kind==4?w:h, gap=count>1?span/(count-1):0; if(gap>8) gap=8;
-  int avail=span-gap*(count-1),size=avail/count,remainder=avail%count,offset=0;
-  for(int i=0;i<count;i++) {
-    Node *c=NULL; for(Node *p=nodes;p;p=p->next) if(p->parent==n->id && p->index==i) { c=p; break; }
-    if(!c) continue;
-    int part=size+(i<remainder);
-    if(n->kind==4) place(c,x+offset,y,part,h,total_height); else place(c,x,y+offset,w,part,total_height);
-    offset+=part+gap;
-  }
+static void on_resize(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;(void)note; if(!content) return;
+  Rect r;
+#if defined(__x86_64__)
+  ((void (*)(Rect *,Id,Sel))send_stret)(&r,content,selector("bounds"));
+#else
+  r=((Rect (*)(Id,Sel))send_msg)(content,selector("bounds"));
+#endif
+  int w=(int)r.size.width, h=(int)r.size.height;
+  if(w!=viewport_width || h!=viewport_height) { viewport_width=w; viewport_height=h; resized=1; }
 }
-/* Fixed content size until the resize callback is implemented. */
-static void relayout(void) { for(Node *n=nodes;n;n=n->next) if(!n->parent) { place(n,0,0,360,240,240); break; } }
 #define LOAD(dst,lib,name) do { *(void **)(&(dst))=dlsym(lib,name); if(!(dst)) goto fail; } while(0)
 int luna_macos_open(void) {
   if(!pthread_main_np() || window || appkit) return -1;
@@ -66,16 +62,19 @@ int luna_macos_open(void) {
   appkit=dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",RTLD_NOW|RTLD_LOCAL);
   if(!objc || !appkit) goto fail;
   LOAD(send_msg,objc,"objc_msgSend"); LOAD(get_class,objc,"objc_getClass"); LOAD(selector,objc,"sel_registerName");
+#if defined(__x86_64__)
+  LOAD(send_stret,objc,"objc_msgSend_stret");
+#endif
   LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod");
   pool=MSG0(MSG0(get_class("NSAutoreleasePool"),"alloc"),"init");
   Id cls=allocate_class(get_class("NSObject"),"LunaNativePrototypeTarget",0); if(!cls) goto fail;
-  if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") || !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@")) goto fail;
+  if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") || !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@") || !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@")) goto fail;
   register_class(cls); class_registered=1; target=MSG0(MSG0(cls,"alloc"),"init"); delegate=target;
   app=MSG0(get_class("NSApplication"),"sharedApplication");
   ((int (*)(Id,Sel,long))send_msg)(app,selector("setActivationPolicy:"),0);
   VOID0(app,"finishLaunching");
   Rect r={{100,100},{360,240}};
-  window=((Id (*)(Id,Sel,Rect,unsigned long,unsigned long,int))send_msg)(MSG0(get_class("NSWindow"),"alloc"),selector("initWithContentRect:styleMask:backing:defer:"),r,7UL,2UL,0);
+  window=((Id (*)(Id,Sel,Rect,unsigned long,unsigned long,int))send_msg)(MSG0(get_class("NSWindow"),"alloc"),selector("initWithContentRect:styleMask:backing:defer:"),r,15UL,2UL,0);
   if(!window) goto fail;
   ((void (*)(Id,Sel,int))send_msg)(window,selector("setReleasedWhenClosed:"),0);
   VOID1(window,"setDelegate:",delegate); content=MSG0(window,"contentView");
@@ -111,7 +110,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   if((kind==2 || kind==3) && !view) { free(n); return -1; }
   n->id=id;n->parent=parent;n->index=index;n->kind=kind;n->view=view;n->next=nodes;nodes=n;
   if(view) VOID1(content,"addSubview:",view);
-  relayout(); return 0;
+  return 0;
 }
 int luna_macos_text(int id,const unsigned char *text,int len) {
   Node *n=find(id); if(!n || !n->view) return -1;
@@ -125,12 +124,12 @@ int luna_macos_remove(int id) {
   Event **e=&head; tail=NULL;
   while(*e) { Event *v=*e; Node *n=find(v->id); if(n && n->kind<0) { *e=v->next; free(v); } else { tail=v; e=&v->next; } }
   Node **p=&nodes; while(*p) { Node *n=*p; if(n->kind<0) { *p=n->next; if(n->view) VOID0(n->view,"removeFromSuperview"); free(n); } else p=&n->next; }
-  relayout(); return 0;
+  return 0;
 }
 int luna_macos_next(void) {
   Id *mode=(Id *)dlsym(appkit,"NSDefaultRunLoopMode");
   if(!mode || !*mode) return 0;
-  while(!closed && !head) {
+  while(!closed && !head && !resized) {
     Id date=MSG0(get_class("NSDate"),"distantFuture");
     Id event=((Id (*)(Id,Sel,unsigned long,Id,Id,int))send_msg)(app,selector("nextEventMatchingMask:untilDate:inMode:dequeue:"),~0UL,date,*mode,1);
     if(event) VOID1(app,"sendEvent:",event);
@@ -138,7 +137,15 @@ int luna_macos_next(void) {
     pool=MSG0(MSG0(get_class("NSAutoreleasePool"),"alloc"),"init");
   }
   if(closed) return 0;
+  if(!head) { resized=0; return -1; }
   Event *e=head; int id=e->id; head=e->next; if(!head) tail=NULL; free(e); return id;
+}
+int luna_macos_width(void) { return viewport_width; }
+int luna_macos_height(void) { return viewport_height; }
+int luna_macos_frame(int id,int x,int y,int w,int h) {
+  Node *n=find(id); if(!n || w<0 || h<0) return -1;
+  if(n->view) { Rect r={{x,viewport_height-y-h},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r); }
+  return 0;
 }
 void luna_macos_close(void) {
   while(nodes) { Node *n=nodes; nodes=n->next; free(n); }
@@ -155,4 +162,7 @@ int luna_macos_text(int id,const unsigned char *text,int len) { (void)id;(void)t
 int luna_macos_remove(int id) { (void)id;return -1; }
 int luna_macos_next(void) { return 0; }
 void luna_macos_close(void) {}
+int luna_macos_width(void) { return 0; }
+int luna_macos_height(void) { return 0; }
+int luna_macos_frame(int id,int x,int y,int w,int h) { (void)id;(void)x;(void)y;(void)w;(void)h;return -1; }
 #endif

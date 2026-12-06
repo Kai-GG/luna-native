@@ -14,6 +14,7 @@ static HWND window;
 static Node *nodes;
 static Event *head, *tail;
 static int closed;
+static int viewport_width=360, viewport_height=240, resized;
 static Node *find(int id) { for (Node *n=nodes;n;n=n->next) if(n->id==id) return n; return NULL; }
 static wchar_t *wide(const unsigned char *s,int len) {
   if (len<0 || memchr(s,0,(size_t)len)) return NULL;
@@ -23,29 +24,9 @@ static wchar_t *wide(const unsigned char *s,int len) {
   if(count && !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)s,len,p,count)) { free(p); return NULL; }
   return p;
 }
-static void place(Node *n,int x,int y,int w,int h) {
-  if(n->widget) MoveWindow(n->widget,x,y,w,h,TRUE);
-  int count=0; for(Node *c=nodes;c;c=c->next) if(c->parent==n->id) count++;
-  if (!count || (n->kind!=1 && n->kind!=4)) return;
-  int span=n->kind==4?w:h, gap=count>1 ? span/(count-1) : 0;
-  if(gap>8) gap=8;
-  int available=span-gap*(count-1), size=available/count, remainder=available%count, offset=0;
-  for(int i=0;i<count;i++) {
-    Node *c=NULL; for(Node *p=nodes;p;p=p->next) if(p->parent==n->id && p->index==i) { c=p; break; }
-    if(!c) continue;
-    int part=size+(i<remainder);
-    if(n->kind==4) place(c,x+offset,y,part,h); else place(c,x,y+offset,w,part);
-    offset+=part+gap;
-  }
-}
-static void relayout(void) {
-  if (!window) return;
-  RECT r; GetClientRect(window,&r);
-  for(Node *n=nodes;n;n=n->next) if(!n->parent) { place(n,0,0,r.right,r.bottom); break; }
-}
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
-    case WM_SIZE: relayout(); return 0;
+    case WM_SIZE: viewport_width=LOWORD(lp); viewport_height=HIWORD(lp); resized=1; return 0;
     case WM_COMMAND:
       if(HIWORD(wp)==BN_CLICKED && lp) {
         Node *n=nodes; while(n && n->widget!=(HWND)lp) n=n->next;
@@ -79,7 +60,7 @@ int luna_windows_create(int id,int parent,int index,int kind,const unsigned char
   if(kind==2 || kind==3) child=CreateWindowExW(0,kind==2?L"STATIC":L"BUTTON",s,WS_CHILD|WS_VISIBLE|(kind==3?WS_TABSTOP|BS_PUSHBUTTON:SS_CENTER),0,0,1,1,window,NULL,GetModuleHandleW(NULL),NULL);
   free(s); if((kind==2 || kind==3) && !child) { free(n); return -1; }
   n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->widget=child; n->next=nodes; nodes=n;
-  relayout(); return 0;
+  return 0;
 }
 int luna_windows_text(int id,const unsigned char *text,int len) {
   Node *n=find(id); if(!n || !n->widget) return -1;
@@ -93,13 +74,20 @@ int luna_windows_remove(int id) {
   Event **e=&head; tail=NULL;
   while(*e) { Event *v=*e; Node *n=find(v->id); if(n && n->kind<0) { *e=v->next; free(v); } else { tail=v; e=&v->next; } }
   Node **p=&nodes; while(*p) { Node *n=*p; if(n->kind<0) { *p=n->next; if(n->widget) DestroyWindow(n->widget); free(n); } else p=&n->next; }
-  relayout(); return 0;
+  return 0;
 }
 int luna_windows_next(void) {
   MSG msg;
-  while(!closed && !head) { int rc=GetMessageW(&msg,NULL,0,0); if(rc<=0) { closed=1; break; } if(!window || !IsDialogMessageW(window,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); } }
+  while(!closed && !head && !resized) { int rc=GetMessageW(&msg,NULL,0,0); if(rc<=0) { closed=1; break; } if(!window || !IsDialogMessageW(window,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); } }
   if(closed) return 0;
+  if(!head) { resized=0; return -1; }
   Event *e=head; int id=e->id; head=e->next; if(!head) tail=NULL; free(e); return id;
+}
+int luna_windows_width(void) { return viewport_width; }
+int luna_windows_height(void) { return viewport_height; }
+int luna_windows_frame(int id,int x,int y,int w,int h) {
+  Node *n=find(id); if(!n || w<0 || h<0) return -1;
+  return !n->widget || MoveWindow(n->widget,x,y,w,h,TRUE) ? 0 : -1;
 }
 void luna_windows_close(void) {
   if(window) DestroyWindow(window);
@@ -113,4 +101,7 @@ int luna_windows_text(int id,const unsigned char *text,int len) { (void)id;(void
 int luna_windows_remove(int id) { (void)id;return -1; }
 int luna_windows_next(void) { return 0; }
 void luna_windows_close(void) {}
+int luna_windows_width(void) { return 0; }
+int luna_windows_height(void) { return 0; }
+int luna_windows_frame(int id,int x,int y,int w,int h) { (void)id;(void)x;(void)y;(void)w;(void)h;return -1; }
 #endif

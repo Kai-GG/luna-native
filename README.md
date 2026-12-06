@@ -32,10 +32,12 @@ moon test core --target js
 NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
 moon build tests/gtk_input --target native
 timeout 15s xvfb-run -a sh tests/gtk-input.sh
+LUNA_TEST_MOUSE=1 timeout 15s xvfb-run -a sh tests/gtk-input.sh
 ```
 
-The last two commands also require Xvfb and xdotool. They send real keyboard
-input through X11 and check that the GTK label reflects the MoonBit state.
+The graphical commands also require Xvfb, xdotool and xprop. They enlarge and
+shrink the X11 window, check the control frames and minimum-size hint, send real
+keyboard and mouse input and check that the label reflects the MoonBit state.
 Core tests need no display. GTK's white-box test opens one window per process,
 exercises nested boxes, errors, UTF-8, queued events and subtree replacement.
 On Linux, `moon build cmd/counter_windows cmd/counter_macos --target native`
@@ -44,7 +46,8 @@ and `sh tests/platform-stubs.sh` verify the non-native fallback only.
 ## Current contract and limits
 
 `core.Host` is a MoonBit interface: the UI thread serially applies batches,
-waits for a button ID (0 means close), and closes the host. `run_counter` is a
+waits for a button ID (0 means close, -1 means resize), provides the viewport,
+places computed frames, and closes the host. `run_counter` is a
 shared application loop. `Create` is parent-first, `Remove` recursively removes
 a subtree, and `SetText` changes a label or button. IDs are unique positive
 integers; 0 is the window parent and close event. Trees are not validated by the
@@ -52,19 +55,19 @@ core; the GTK host rejects invalid IDs, kinds, parents and embedded NUL text.
 The patch batch is not transactional: after an error, close and discard the host.
 The protocol is in-process MoonBit values, not a stable C ABI or serialization.
 
-GTK supports vertical `column` and horizontal `row` containers, labels and
-buttons. GTK boxes determine natural sizes with a fixed 8-pixel spacing; this is
-not yet a shared flexbox/layout engine. `core.layout` independently computes
-equal-sized row/column frames with eight-pixel gaps; it is tested but is not yet
-connected to any host. Windows and macOS currently each implement similar
-layout locally, so geometry parity with GTK is not promised. Structural changes replace the entire
+All three hosts support vertical `column` and horizontal `row` containers,
+labels and buttons. The runner computes equal-sized row/column frames with
+eight-pixel gaps in `core.layout` after mounting, updates and resize events.
+This is a basic geometry algorithm, not flexbox or text measurement; native
+controls may enforce their own minimum sizes, especially in tiny windows.
+Structural changes replace the entire
 root, losing focus and control-local state. Only one window/host can be opened
 per process, all calls must occur on the GTK main thread, and text on containers
 is unsupported. There is no text input, styling, accessibility API, packaging,
 or production lifecycle handling.
 
 The AppKit and Win32 hosts cover the same small control vocabulary and use the
-shared Host loop. Win32's C layer was compiled and linked to a small PE harness
+shared Host loop. Win32's C layer was compiled with MinGW and linked to a small PE harness
 with MinGW on Linux; that is not a MoonBit Windows build or a runtime test. The
 AppKit C branch was syntax-checked with Linux GCC and `__APPLE__` defined; it
 was not checked against an Apple SDK or run. Native macOS and Windows toolchains

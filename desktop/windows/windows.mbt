@@ -32,6 +32,21 @@ extern "C" fn host_next() -> Int32 = "luna_windows_next"
 extern "C" fn host_close() -> Unit = "luna_windows_close"
 
 ///|
+extern "C" fn host_width() -> Int32 = "luna_windows_width"
+
+///|
+extern "C" fn host_height() -> Int32 = "luna_windows_height"
+
+///|
+extern "C" fn host_frame(
+  id : Int32,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+) -> Int32 = "luna_windows_frame"
+
+///|
 /// Apply one batch on the UI thread. Failure is explicit; callers should close the host.
 pub fn apply(patches : Array[@core.Patch]) -> Bool {
   for patch in patches {
@@ -99,4 +114,19 @@ pub impl @core.Host for WindowsHost with fn next_event(_self) {
 ///|
 pub impl @core.Host for WindowsHost with fn close(_self) {
   close()
+}
+
+///|
+pub impl @core.Host for WindowsHost with fn viewport(_self) {
+  (host_width(), host_height())
+}
+
+///|
+pub impl @core.Host for WindowsHost with fn place(_self, frames) {
+  for f in frames {
+    if host_frame(f.id, f.x, f.y, f.width, f.height) != 0 {
+      return false
+    }
+  }
+  true
 }

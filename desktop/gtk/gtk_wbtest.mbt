@@ -33,6 +33,8 @@ test "GTK mounts, receives a native click, and applies MoonBit update" {
   )
   assert_eq(host_remove(1), 0)
   assert_true(apply(@core.initial(after.view())))
+  host_close_window()
+  assert_eq(next_event(), 0)
   close()
 }
 
@@ -45,3 +47,6 @@ extern "C" fn host_click(id : Int32) -> Int32 = "luna_gtk_test_click"
 
 ///|
 extern "C" fn host_pending() -> Int32 = "luna_gtk_test_pending"
+
+///|
+extern "C" fn host_close_window() -> Unit = "luna_gtk_test_close_window"

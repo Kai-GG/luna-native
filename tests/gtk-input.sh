@@ -13,7 +13,16 @@ while [ "$i" -lt 100 ]; do
   sleep 0.1
 done
 [ -n "${win:-}" ] || { echo 'window did not appear' >&2; exit 1; }
+xdotool windowsize "$win" 600 400
+sleep 0.5
+xprop -id "$win" WM_NORMAL_HINTS | grep -q 'minimum size: 0 by 0'
+xdotool windowsize "$win" 300 200
+sleep 0.5
 xdotool windowfocus "$win"
-xdotool key --window "$win" Tab space
+if [ "${LUNA_TEST_MOUSE:-0}" = 1 ]; then
+  xdotool mousemove --window "$win" 150 150 click 1
+else
+  xdotool key --window "$win" Tab space
+fi
 wait "$pid"
 trap - EXIT HUP INT TERM
