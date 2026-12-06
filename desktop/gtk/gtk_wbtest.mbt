@@ -33,6 +33,25 @@ test "GTK mounts, receives a native click, and applies MoonBit update" {
   )
   assert_eq(host_remove(1), 0)
   assert_true(apply(@core.initial(after.view())))
+  assert_eq(host_remove(1), 0)
+  assert_true(
+    apply([Create(1, 0, 0, "column", ""), Create(6, 1, 0, "input", "initial")]),
+  )
+  assert_true(apply([SetText(6, "controlled")]))
+  assert_eq(host_pending(), 0)
+  let first = @utf8.encode("你好")
+  let second = @utf8.encode("🌙")
+  assert_eq(host_edit(6, first, first.length()), 0)
+  assert_eq(host_edit(6, second, second.length()), 0)
+  assert_eq(next_typed_event(), @core.TextChanged(6, "你好"))
+  assert_eq(next_typed_event(), @core.TextChanged(6, "🌙"))
+  assert_eq(host_edit(6, first, first.length()), 0)
+  assert_eq(host_remove(6), 0)
+  assert_eq(host_pending(), 0)
+  assert_true(apply([Create(6, 1, 0, "input", "again")]))
+  let empty = @utf8.encode("")
+  assert_eq(host_edit(6, empty, empty.length()), 0)
+  assert_eq(next_typed_event(), @core.TextChanged(6, ""))
   host_close_window()
   assert_eq(next_event(), 0)
   close()
@@ -50,3 +69,7 @@ extern "C" fn host_pending() -> Int32 = "luna_gtk_test_pending"
 
 ///|
 extern "C" fn host_close_window() -> Unit = "luna_gtk_test_close_window"
+
+///|
+#borrow(text)
+extern "C" fn host_edit(id : Int32, text : Bytes, len : Int32) -> Int32 = "luna_gtk_test_edit"

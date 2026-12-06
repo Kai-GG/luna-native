@@ -19,14 +19,14 @@ impl Host for TestHost with fn apply(self, patches) {
 ///|
 impl Host for TestHost with fn next_event(self) {
   if self.events.length() == 0 {
-    0
+    Closed
   } else {
     let event = self.events.remove(0)
     if event == -1 {
       self.width = 200
       self.height = 120
     }
-    event
+    event_from_id(event)
   }
 }
 
@@ -99,4 +99,11 @@ test "host closes when resize placement fails" {
   assert_false(run_counter(host))
   assert_true(host.closed)
   assert_eq(host.events.length(), 1)
+}
+
+///|
+test "legacy event codes map to typed events" {
+  assert_eq(event_from_id(0), Closed)
+  assert_eq(event_from_id(-1), Resized)
+  assert_eq(event_from_id(42), Pressed(42))
 }

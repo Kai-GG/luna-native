@@ -33,6 +33,8 @@ moon test core --target native
 moon test core --target js
 NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
 moon build tests/gtk_input --target native
+moon build tests/gtk_text --target native
+timeout 15s xvfb-run -a sh tests/gtk-text.sh
 timeout 15s xvfb-run -a sh tests/gtk-input.sh
 LUNA_TEST_MOUSE=1 timeout 15s xvfb-run -a sh tests/gtk-input.sh
 ```
@@ -40,6 +42,7 @@ LUNA_TEST_MOUSE=1 timeout 15s xvfb-run -a sh tests/gtk-input.sh
 The graphical commands also require Xvfb, xdotool and xprop. They enlarge and
 shrink the X11 window, check the control frames and minimum-size hint, send real
 keyboard and mouse input and check that the label reflects the MoonBit state.
+The text test types into a GTK entry and checks its typed change events.
 Core tests need no display. GTK's white-box test opens one window per process,
 exercises nested boxes, errors, UTF-8, queued events and subtree replacement.
 On Linux, `moon build cmd/counter_windows cmd/counter_macos --target native`
@@ -68,12 +71,26 @@ moon build cmd/counter_windows --target native
 ```
 
 The Windows test sends native button messages and checks native control frames;
-it does not simulate physical mouse or keyboard input.
+it does not simulate physical mouse or keyboard input. Text input smoke tests
+are provided separately and require the corresponding native OS and desktop:
+
+```sh
+moon build tests/text_macos --target native
+sh tests/macos-text.sh "$(pwd)/_build/native/debug/build/tests/text_macos/text_macos.exe"
+```
+
+```powershell
+moon build tests/text_windows --target native
+& .\tests\windows-text.ps1 -Executable (Resolve-Path .\_build\native\debug\build\tests\text_windows\text_windows.exe).Path
+```
+
+The macOS script uses Accessibility automation; the Windows script simulates
+an edit with SetWindowText, including non-BMP text. Neither has yet been run.
 
 ## Current contract and limits
 
 `core.Host` is a MoonBit interface: the UI thread serially applies batches,
-waits for a button ID (0 means close, -1 means resize), provides the viewport,
+waits for a typed `Event` (close, resize, button press, or text change), provides the viewport,
 places computed frames, and closes the host. `run_counter` is a
 shared application loop. `Create` is parent-first, `Remove` recursively removes
 a subtree, and `SetText` changes a label or button. IDs are unique positive
@@ -81,16 +98,23 @@ integers; 0 is the window parent and close event. Trees are not validated by the
 core; the GTK host rejects invalid IDs, kinds, parents and embedded NUL text.
 The patch batch is not transactional: after an error, close and discard the host.
 The protocol is in-process MoonBit values, not a stable C ABI or serialization.
+`Host::next_event` now returns `Event`, which is a breaking change for custom hosts.
+Each host’s legacy integer `next_event` discards input event payloads; use the
+host interface or `next_typed_event` for text. Resize notifications may be coalesced.
 
 All three hosts support vertical `column` and horizontal `row` containers,
-labels and buttons. The runner computes equal-sized row/column frames with
+labels and buttons. All three hosts also implement single-line `input`;
+`TextChanged(id, text)` events contain snapshots in edit order. Programmatic
+`SetText` does not emit an input event, and removing a subtree discards its
+queued events. The macOS and Windows input implementations still need native
+build and interaction validation. The runner computes equal-sized row/column frames with
 eight-pixel gaps in `core.layout` after mounting, updates and resize events.
 This is a basic geometry algorithm, not flexbox or text measurement; native
 controls may enforce their own minimum sizes, especially in tiny windows.
 Structural changes replace the entire root, losing focus and control-local state.
 Only one window/host can be opened per process, all calls must occur on the
 platform UI thread, and text on containers
-is unsupported. There is no text input, styling, accessibility API, packaging,
+is unsupported. There is no styling, accessibility API, packaging,
 or production lifecycle handling.
 
 The AppKit and Win32 hosts cover the same small control vocabulary and use the

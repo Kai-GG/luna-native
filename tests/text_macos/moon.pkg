@@ -1,0 +1,10 @@
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/desktop/macos",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+)

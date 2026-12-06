@@ -1,9 +1,31 @@
 ///|
+/// TextChanged carries a snapshot of the edit; resize events may be coalesced.
+#derive(Eq, Debug)
+pub(all) enum Event {
+  Closed
+  Resized
+  Pressed(Int32)
+  TextChanged(Int32, String)
+}
+
+///|
+/// Convert the legacy native button/resize protocol to a typed event.
+pub fn event_from_id(id : Int32) -> Event {
+  if id == 0 {
+    Closed
+  } else if id == -1 {
+    Resized
+  } else {
+    Pressed(id)
+  }
+}
+
+///|
 /// A host is opened by its platform before being passed to the runner.
-/// Methods are called serially on the UI thread. Event 0 closes, -1 resizes.
+/// Methods are called serially on the UI thread.
 pub(open) trait Host {
   fn apply(Self, Array[Patch]) -> Bool
-  fn next_event(Self) -> Int32
+  fn next_event(Self) -> Event
   fn viewport(Self) -> (Int32, Int32)
   fn place(Self, Array[Frame]) -> Bool
   fn close(Self) -> Unit
@@ -25,18 +47,21 @@ pub fn[H : Host] run_counter(host : H) -> Bool {
     return false
   }
   while true {
-    let id = host.next_event()
-    if id == 0 {
+    let event = host.next_event()
+    if event == Closed {
       break
     }
-    if id == -1 {
+    if event == Resized {
       if !relayout(host, state.view()) {
         host.close()
         return false
       }
       continue
     }
-    let next = state.press(id)
+    let next = match event {
+      Pressed(id) => state.press(id)
+      _ => state
+    }
     if !host.apply(update(state.view(), next.view())) ||
       !relayout(host, next.view()) {
       host.close()

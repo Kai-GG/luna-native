@@ -8,16 +8,19 @@
 typedef void Widget;
 typedef struct { int x,y,width,height; } Allocation;
 typedef struct Node { int id, parent, kind; Widget *widget; struct Node *next; } Node;
-typedef struct Event { int id; struct Event *next; } Event;
+typedef struct Event { int id, kind; char *text; struct Event *next; } Event;
 static void *lib;
 static Widget *window, *surface;
 static Node *nodes;
 static Event *head, *tail;
-static int closed;
+static int closed, suppress_change, last_kind;
+static char *last_text;
 static int viewport_width=360, viewport_height=240, resized;
 
 static int (*init_check)(int *, char ***);
-static Widget *(*window_new)(int), *(*layout_new)(void *,void *), *(*label_new)(const char *), *(*button_new)(const char *);
+static Widget *(*window_new)(int), *(*layout_new)(void *,void *), *(*label_new)(const char *), *(*button_new)(const char *), *(*entry_new)(void);
+static void (*entry_set)(Widget *,const char *);
+static const char *(*entry_get)(Widget *);
 static void (*container_add)(Widget *,Widget *), (*fixed_put)(Widget *,Widget *,int,int), (*fixed_move)(Widget *,Widget *,int,int), (*size_request)(Widget *,int,int);
 static void (*layout_size)(Widget *,unsigned,unsigned);
 static void (*show_all)(Widget *), (*destroy)(Widget *), (*label_set)(Widget *,const char *), (*button_set)(Widget *,const char *);
@@ -35,11 +38,18 @@ static char *copy_text(const unsigned char *s, int len) {
   char *p=malloc((size_t)len+1); if (!p) return NULL;
   memcpy(p,s,(size_t)len); p[len]=0; return p;
 }
-static void on_click(Widget *w, void *data) {
-  (void)w; Event *e=malloc(sizeof(*e));
+static void enqueue(int id, int kind, const char *text) {
+  Event *e=calloc(1,sizeof(*e));
   if (!e) { closed=1; return; }
-  e->id=(int)(intptr_t)data; e->next=NULL;
+  if (text) { e->text=strdup(text); if (!e->text) { free(e); closed=1; return; } }
+  e->id=id; e->kind=kind;
   if (tail) tail->next=e; else head=e; tail=e;
+}
+static void on_click(Widget *w, void *data) {
+  (void)w; enqueue((int)(intptr_t)data,1,NULL);
+}
+static void on_changed(Widget *w, void *data) {
+  if (!suppress_change) enqueue((int)(intptr_t)data,2,entry_get(w));
 }
 static void on_destroy(Widget *w, void *data) { (void)w; (void)data; window=NULL; closed=1; }
 static void on_size(Widget *w, Allocation *a, void *data) {
@@ -55,6 +65,7 @@ int luna_gtk_open(void) {
   lib=dlopen("libgtk-3.so.0",RTLD_NOW|RTLD_LOCAL); if (!lib) return -1;
   LOAD(init_check,"gtk_init_check"); LOAD(window_new,"gtk_window_new"); LOAD(layout_new,"gtk_layout_new");
   LOAD(label_new,"gtk_label_new"); LOAD(button_new,"gtk_button_new_with_label");
+  LOAD(entry_new,"gtk_entry_new"); LOAD(entry_set,"gtk_entry_set_text"); LOAD(entry_get,"gtk_entry_get_text");
   LOAD(container_add,"gtk_container_add"); LOAD(fixed_put,"gtk_layout_put"); LOAD(fixed_move,"gtk_layout_move"); LOAD(size_request,"gtk_widget_set_size_request");
   LOAD(layout_size,"gtk_layout_set_size");
   LOAD(show_all,"gtk_widget_show_all"); LOAD(destroy,"gtk_widget_destroy"); LOAD(label_set,"gtk_label_set_text");
@@ -75,22 +86,24 @@ fail:
 }
 
 int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
-  if (!window || id<=0 || index<0 || find(id) || kind<1 || kind>4) return -1;
+  if (!window || id<=0 || index<0 || find(id) || kind<1 || kind>5) return -1;
   Node *p=parent ? find(parent) : NULL;
   if ((parent && (!p || (p->kind!=1 && p->kind!=4))) || (!parent && nodes)) return -1;
   char *s=copy_text(text,len); if (!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if (!n) { free(s); return -1; }
-  Widget *w = (kind==1 || kind==4) ? NULL : kind==2 ? label_new(s) : button_new(s);
+  Widget *w = (kind==1 || kind==4) ? NULL : kind==2 ? label_new(s) : kind==3 ? button_new(s) : entry_new();
+  if (w && kind==5) entry_set(w,s);
   free(s); if (!w && kind!=1 && kind!=4) { free(n); return -1; }
   n->id=id; n->parent=parent; n->kind=kind; n->widget=w; n->next=nodes; nodes=n;
   if (w) fixed_put(surface,w,0,0);
   if (kind==3) signal_connect(w,"clicked",(void (*)(void))on_click,(void *)(intptr_t)id,NULL,0);
+  if (kind==5) signal_connect(w,"changed",(void (*)(void))on_changed,(void *)(intptr_t)id,NULL,0);
   show_all(window); return 0;
 }
 int luna_gtk_text(int id,const unsigned char *text,int len) {
   Node *n=find(id); if (!n || n->kind==1 || n->kind==4) return -1;
   char *s=copy_text(text,len); if (!s) return -1;
-  if (n->kind==2) label_set(n->widget,s); else button_set(n->widget,s);
+  if (n->kind==2) label_set(n->widget,s); else if (n->kind==3) button_set(n->widget,s); else { suppress_change=1; entry_set(n->widget,s); suppress_change=0; }
   free(s); return 0;
 }
 static int descendant(Node *n,int root) {
@@ -104,7 +117,7 @@ int luna_gtk_remove(int id) {
   Event **event=&head; tail=NULL;
   while (*event) {
     Event *e=*event; Node *n=find(e->id);
-    if (n && n->kind<0) { *event=e->next; free(e); }
+    if (n && n->kind<0) { *event=e->next; free(e->text); free(e); }
     else { tail=e; event=&e->next; }
   }
   Node **p=&nodes; while (*p) { Node *n=*p; if (n->kind<0) { *p=n->next; if(n->widget) destroy(n->widget); free(n); } else p=&n->next; }
@@ -112,10 +125,15 @@ int luna_gtk_remove(int id) {
 }
 int luna_gtk_next(void) {
   while (!closed && !head && !resized) iteration(1);
+  free(last_text); last_text=NULL; last_kind=0;
   if (closed) return 0;
   if (!head) { resized=0; return -1; }
-  Event *e=head; int id=e->id; head=e->next; if (!head) tail=NULL; free(e); return id;
+  Event *e=head; int id=e->id; head=e->next; if (!head) tail=NULL;
+  last_kind=e->kind; last_text=e->text; free(e); return id;
 }
+int luna_gtk_event_kind(void) { return last_kind; }
+int luna_gtk_event_text_len(void) { return last_text ? (int)strlen(last_text) : 0; }
+int luna_gtk_event_text_byte(int index) { return (unsigned char)last_text[index]; }
 int luna_gtk_width(void) { return viewport_width; }
 int luna_gtk_height(void) { return viewport_height; }
 int luna_gtk_frame(int id,int x,int y,int width,int height) {
@@ -126,7 +144,8 @@ int luna_gtk_frame(int id,int x,int y,int width,int height) {
 void luna_gtk_close(void) {
   if (window) destroy(window);
   while (nodes) { Node *n=nodes; nodes=n->next; free(n); }
-  while (head) { Event *e=head; head=e->next; free(e); } tail=NULL;
+  while (head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
+  free(last_text); last_text=NULL;
   /* GTK retains global callbacks and types; keep its library loaded for process life. */
 }
 int luna_gtk_test_click(int id) { Node *n=find(id); if (!n || n->kind!=3) return -1; button_clicked(n->widget); return 0; }
@@ -144,6 +163,11 @@ int luna_gtk_test_frame(int id,int x,int y,int width,int height) {
 int luna_gtk_test_text_is(int id,const unsigned char *text,int len) {
   Node *n=find(id); if (!n || n->kind==1 || n->kind==4) return 0;
   char *s=copy_text(text,len); if (!s) return 0;
-  const char *actual=n->kind==2 ? label_get(n->widget) : button_get(n->widget);
+  const char *actual=n->kind==2 ? label_get(n->widget) : n->kind==3 ? button_get(n->widget) : entry_get(n->widget);
   int ok=actual && strcmp(actual,s)==0; free(s); return ok;
+}
+int luna_gtk_test_edit(int id,const unsigned char *text,int len) {
+  Node *n=find(id); if (!n || n->kind!=5) return -1;
+  char *s=copy_text(text,len); if (!s) return -1;
+  entry_set(n->widget,s); free(s); return 0;
 }

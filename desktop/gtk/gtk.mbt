@@ -57,6 +57,7 @@ pub fn apply(patches : Array[@core.Patch]) -> Bool {
           "row" => 4
           "label" => 2
           "button" => 3
+          "input" => 5
           _ => 0
         }
         let b = @utf8.encode(text)
@@ -107,8 +108,32 @@ pub impl @core.Host for GtkHost with fn apply(_self, patches) {
 }
 
 ///|
+extern "C" fn host_event_kind() -> Int32 = "luna_gtk_event_kind"
+
+///|
+extern "C" fn host_event_text_len() -> Int32 = "luna_gtk_event_text_len"
+
+///|
+extern "C" fn host_event_text_byte(index : Int32) -> Int32 = "luna_gtk_event_text_byte"
+
+///|
+pub fn next_typed_event() -> @core.Event {
+  let id = next_event()
+  if id > 0 && host_event_kind() == 2 {
+    let bytes : Array[Byte] = []
+    for i = 0; i < host_event_text_len(); i = i + 1 {
+      bytes.push(host_event_text_byte(i).to_byte())
+    }
+    let text = @utf8.decode_lossy(Bytes::from_array(bytes)[:])
+    @core.TextChanged(id, text)
+  } else {
+    @core.event_from_id(id)
+  }
+}
+
+///|
 pub impl @core.Host for GtkHost with fn next_event(_self) {
-  next_event()
+  next_typed_event()
 }
 
 ///|
