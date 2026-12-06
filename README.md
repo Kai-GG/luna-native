@@ -1,7 +1,7 @@
 # Luna Native
 
-An experimental MoonBit desktop UI core with a Linux GTK 3 counter prototype
-and early, unverified AppKit and Win32 hosts.
+An experimental MoonBit desktop UI core with GTK 3, AppKit and Win32 counter
+prototypes.
 The architecture is inspired by [NSH](https://github.com/longbridge/nsh) and
 [NSGo](https://github.com/nsgo-dev/nsgo/blob/main/ARCHITECTURE.md): application
 state produces a tree, and a native host applies batches of mutations and sends
@@ -17,8 +17,8 @@ moon run cmd/counter --target native
 
 On the corresponding native OS, the experimental commands are
 `moon run cmd/counter_macos --target native` and
-`moon run cmd/counter_windows --target native`. They have not yet been built
-or run on macOS or Windows and should not be treated as working releases.
+`moon run cmd/counter_windows --target native`. These are prototypes and are
+not production releases.
 
 The GTK backend dynamically loads the runtime and does not require GTK headers.
 It needs an X11 or Wayland display and a C compiler. A missing runtime or display
@@ -46,8 +46,29 @@ On Linux, `moon build cmd/counter_windows cmd/counter_macos --target native`
 and `sh tests/platform-stubs.sh` verify the non-native fallback only.
 
 On 2026-12-06, Linux native tests passed 10/10 and JavaScript core tests passed
-9/9. The Xvfb keyboard and mouse integration runs both passed. This did not
-validate a Wayland session, a packaged app, or either non-Linux GUI.
+9/9; the Xvfb keyboard and mouse integration runs both passed. On macOS 15.7.1
+ARM64 and Windows 11 build 22631 x64, native core tests passed 9/9, each native
+counter built and its window, resize, button action and close were exercised.
+These checks did not validate a Wayland session, packaged apps, other OS versions,
+macOS x86-64, high-DPI behavior, or the complete framework API.
+
+With an active desktop session, the platform smoke tests can be run as follows:
+
+```sh
+moon build cmd/counter_macos --target native
+sh tests/macos-ui.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
+```
+
+The macOS test uses System Events and requires Accessibility permission for its
+automation process. On Windows, in PowerShell:
+
+```powershell
+moon build cmd/counter_windows --target native
+& .\tests\windows-ui.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
+```
+
+The Windows test sends native button messages and checks native control frames;
+it does not simulate physical mouse or keyboard input.
 
 ## Current contract and limits
 
@@ -73,8 +94,5 @@ is unsupported. There is no text input, styling, accessibility API, packaging,
 or production lifecycle handling.
 
 The AppKit and Win32 hosts cover the same small control vocabulary and use the
-shared Host loop. Win32's C layer was compiled and linked to a small PE harness
-with MinGW on Linux; that is not a MoonBit Windows build or a runtime test. The
-AppKit C branch was syntax-checked with Linux GCC and `__APPLE__` defined; it
-was not checked against an Apple SDK or run. Native macOS and Windows toolchains
-and graphical sessions are still needed. See [platform notes](docs/platform-hosts.md).
+shared Host loop. Their native smoke tests are narrow; see
+[platform notes](docs/platform-hosts.md) for platform-specific limitations.

@@ -26,16 +26,20 @@ static wchar_t *wide(const unsigned char *s,int len) {
 }
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
-    case WM_SIZE: viewport_width=LOWORD(lp); viewport_height=HIWORD(lp); resized=1; return 0;
+    case WM_SIZE:
+      viewport_width=LOWORD(lp); viewport_height=HIWORD(lp); resized=1;
+      /* Sent messages can run inside GetMessage without making it return. */
+      PostMessageW(w,WM_APP,0,0); return 0;
     case WM_COMMAND:
       if(HIWORD(wp)==BN_CLICKED && lp) {
         Node *n=nodes; while(n && n->widget!=(HWND)lp) n=n->next;
         if(n && n->kind==3) {
-          Event *e=malloc(sizeof(*e)); if(!e) { closed=1; return 0; }
+          Event *e=malloc(sizeof(*e)); if(!e) { closed=1; PostThreadMessageW(GetCurrentThreadId(),WM_APP,0,0); return 0; }
           e->id=n->id; e->next=NULL; if(tail) tail->next=e; else head=e; tail=e;
+          PostMessageW(w,WM_APP,0,0);
         }
       } return 0;
-    case WM_DESTROY: window=NULL; closed=1; return 0;
+    case WM_DESTROY: window=NULL; closed=1; PostThreadMessageW(GetCurrentThreadId(),WM_APP,0,0); return 0;
   }
   return DefWindowProcW(w,msg,wp,lp);
 }
