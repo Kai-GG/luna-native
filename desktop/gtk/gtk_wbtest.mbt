@@ -1,0 +1,47 @@
+///|
+test "GTK mounts, receives a native click, and applies MoonBit update" {
+  assert_true(open())
+  let before : @core.Counter = { count: 0, }
+  assert_true(apply(@core.initial(before.view())))
+  assert_false(apply([Create(2, 1, 0, "label", "duplicate")]))
+  assert_false(apply([Create(4, 2, 0, "button", "bad parent")]))
+  assert_eq(host_click(3), 0)
+  let after = before.press(next_event())
+  assert_true(apply(@core.update(before.view(), after.view())))
+  let text = @utf8.encode("Count: 1")
+  assert_eq(host_text_is(2, text, text.length()), 1)
+  assert_eq(host_remove(1), 0)
+  assert_true(apply(@core.initial(after.view())))
+  assert_eq(host_text_is(2, text, text.length()), 1)
+  let unicode = @utf8.encode("你好 🌙")
+  assert_eq(host_text(2, unicode, unicode.length()), 0)
+  assert_eq(host_text_is(2, unicode, unicode.length()), 1)
+  assert_eq(host_click(3), 0)
+  assert_eq(host_pending(), 1)
+  assert_eq(host_remove(1), 0)
+  assert_eq(host_pending(), 0)
+  assert_true(apply(@core.initial(after.view())))
+  assert_eq(host_click(3), 0)
+  assert_eq(next_event(), 3)
+  assert_eq(host_remove(1), 0)
+  assert_true(
+    apply([
+      Create(1, 0, 0, "column", ""),
+      Create(4, 1, 0, "row", ""),
+      Create(5, 4, 0, "label", "nested"),
+    ]),
+  )
+  assert_eq(host_remove(1), 0)
+  assert_true(apply(@core.initial(after.view())))
+  close()
+}
+
+///|
+#borrow(text)
+extern "C" fn host_text_is(id : Int32, text : Bytes, len : Int32) -> Int32 = "luna_gtk_test_text_is"
+
+///|
+extern "C" fn host_click(id : Int32) -> Int32 = "luna_gtk_test_click"
+
+///|
+extern "C" fn host_pending() -> Int32 = "luna_gtk_test_pending"

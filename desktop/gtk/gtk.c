@@ -1,0 +1,117 @@
+/* GTK 3 runtime binding: no GTK headers or development package needed. */
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+typedef void Widget;
+typedef struct Node { int id, parent, kind; Widget *widget; struct Node *next; } Node;
+typedef struct Event { int id; struct Event *next; } Event;
+static void *lib;
+static Widget *window;
+static Node *nodes;
+static Event *head, *tail;
+static int closed;
+
+static int (*init_check)(int *, char ***);
+static Widget *(*window_new)(int), *(*box_new)(int,int), *(*label_new)(const char *), *(*button_new)(const char *);
+static void (*container_add)(Widget *,Widget *), (*box_pack)(Widget *,Widget *,int,int,unsigned), (*box_reorder)(Widget *,Widget *,int);
+static void (*show_all)(Widget *), (*destroy)(Widget *), (*label_set)(Widget *,const char *), (*button_set)(Widget *,const char *);
+static void (*title_set)(Widget *,const char *), (*window_size)(Widget *,int,int);
+static int (*iteration)(int);
+static unsigned long (*signal_connect)(void *,const char *,void (*)(void),void *,void *,int);
+static void (*button_clicked)(Widget *);
+static const char *(*label_get)(Widget *), *(*button_get)(Widget *);
+
+#define LOAD(var, name) do { *(void **)(&var) = dlsym(lib, name); if (!(var)) goto fail; } while (0)
+static Node *find(int id) { for (Node *n=nodes; n; n=n->next) if (n->id==id) return n; return NULL; }
+static char *copy_text(const unsigned char *s, int len) {
+  if (len < 0 || memchr(s, 0, (size_t)len)) return NULL;
+  char *p=malloc((size_t)len+1); if (!p) return NULL;
+  memcpy(p,s,(size_t)len); p[len]=0; return p;
+}
+static void on_click(Widget *w, void *data) {
+  (void)w; Event *e=malloc(sizeof(*e));
+  if (!e) { closed=1; return; }
+  e->id=(int)(intptr_t)data; e->next=NULL;
+  if (tail) tail->next=e; else head=e; tail=e;
+}
+static void on_destroy(Widget *w, void *data) { (void)w; (void)data; window=NULL; closed=1; }
+
+int luna_gtk_open(void) {
+  if (window || lib) return -1;
+  lib=dlopen("libgtk-3.so.0",RTLD_NOW|RTLD_LOCAL); if (!lib) return -1;
+  LOAD(init_check,"gtk_init_check"); LOAD(window_new,"gtk_window_new"); LOAD(box_new,"gtk_box_new");
+  LOAD(label_new,"gtk_label_new"); LOAD(button_new,"gtk_button_new_with_label");
+  LOAD(container_add,"gtk_container_add"); LOAD(box_pack,"gtk_box_pack_start"); LOAD(box_reorder,"gtk_box_reorder_child");
+  LOAD(show_all,"gtk_widget_show_all"); LOAD(destroy,"gtk_widget_destroy"); LOAD(label_set,"gtk_label_set_text");
+  LOAD(button_set,"gtk_button_set_label"); LOAD(title_set,"gtk_window_set_title"); LOAD(window_size,"gtk_window_set_default_size");
+  LOAD(iteration,"gtk_main_iteration_do"); LOAD(signal_connect,"g_signal_connect_data"); LOAD(button_clicked,"gtk_button_clicked");
+  LOAD(label_get,"gtk_label_get_text"); LOAD(button_get,"gtk_button_get_label");
+  if (!init_check(NULL,NULL)) goto fail;
+  window=window_new(0); if (!window) goto fail;
+  closed=0; title_set(window,"Luna Native"); window_size(window,360,240);
+  signal_connect(window,"destroy",(void (*)(void))on_destroy,NULL,NULL,0);
+  return 0;
+fail:
+  dlclose(lib); lib=NULL; return -1;
+}
+
+int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
+  if (!window || id<=0 || index<0 || find(id) || kind<1 || kind>4) return -1;
+  Node *p=parent ? find(parent) : NULL;
+  if ((parent && (!p || (p->kind!=1 && p->kind!=4))) || (!parent && nodes)) return -1;
+  char *s=copy_text(text,len); if (!s) return -1;
+  Node *n=calloc(1,sizeof(*n)); if (!n) { free(s); return -1; }
+  Widget *w = (kind==1 || kind==4) ? box_new(kind==1 ? 1 : 0,8) : kind==2 ? label_new(s) : button_new(s);
+  free(s); if (!w) { free(n); return -1; }
+  n->id=id; n->parent=parent; n->kind=kind; n->widget=w; n->next=nodes; nodes=n;
+  if (parent) { box_pack(p->widget,w,0,0,0); box_reorder(p->widget,w,index); }
+  else container_add(window,w);
+  if (kind==3) signal_connect(w,"clicked",(void (*)(void))on_click,(void *)(intptr_t)id,NULL,0);
+  show_all(window); return 0;
+}
+int luna_gtk_text(int id,const unsigned char *text,int len) {
+  Node *n=find(id); if (!n || n->kind==1 || n->kind==4) return -1;
+  char *s=copy_text(text,len); if (!s) return -1;
+  if (n->kind==2) label_set(n->widget,s); else button_set(n->widget,s);
+  free(s); return 0;
+}
+static int descendant(Node *n,int root) {
+  while (n) { if (n->id==root) return 1; n=find(n->parent); } return 0;
+}
+int luna_gtk_remove(int id) {
+  Node *root=find(id); if (!root) return -1;
+  /* Mark before unlinking, so parent chains remain available. */
+  for (Node *n=nodes; n; n=n->next) if (descendant(n,id)) n->kind=-n->kind;
+  /* Discard queued clicks for destroyed widgets, including later ID reuse. */
+  Event **event=&head; tail=NULL;
+  while (*event) {
+    Event *e=*event; Node *n=find(e->id);
+    if (n && n->kind<0) { *event=e->next; free(e); }
+    else { tail=e; event=&e->next; }
+  }
+  destroy(root->widget);
+  Node **p=&nodes; while (*p) { Node *n=*p; if (n->kind<0) { *p=n->next; free(n); } else p=&n->next; }
+  return 0;
+}
+int luna_gtk_next(void) {
+  while (!closed && !head) iteration(1);
+  if (closed) return 0;
+  Event *e=head; int id=e->id; head=e->next; if (!head) tail=NULL; free(e); return id;
+}
+void luna_gtk_close(void) {
+  if (window) destroy(window);
+  while (nodes) { Node *n=nodes; nodes=n->next; free(n); }
+  while (head) { Event *e=head; head=e->next; free(e); } tail=NULL;
+  /* GTK retains global callbacks and types; keep its library loaded for process life. */
+}
+int luna_gtk_test_click(int id) { Node *n=find(id); if (!n || n->kind!=3) return -1; button_clicked(n->widget); return 0; }
+int luna_gtk_test_pending(void) { int count=0; for (Event *e=head; e; e=e->next) count++; return count; }
+int luna_gtk_test_text_is(int id,const unsigned char *text,int len) {
+  Node *n=find(id); if (!n || n->kind==1 || n->kind==4) return 0;
+  char *s=copy_text(text,len); if (!s) return 0;
+  const char *actual=n->kind==2 ? label_get(n->widget) : button_get(n->widget);
+  int ok=actual && strcmp(actual,s)==0; free(s); return ok;
+}
