@@ -1,0 +1,102 @@
+///|
+/// The host is a single main-thread-owned window. Return false if macOS or a display is unavailable.
+pub fn open() -> Bool {
+  host_open() == 0
+}
+
+///|
+extern "C" fn host_open() -> Int32 = "luna_macos_open"
+
+///|
+#borrow(text)
+extern "C" fn host_create(
+  id : Int32,
+  parent : Int32,
+  index : Int32,
+  kind : Int32,
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_macos_create"
+
+///|
+#borrow(text)
+extern "C" fn host_text(id : Int32, text : Bytes, len : Int32) -> Int32 = "luna_macos_text"
+
+///|
+extern "C" fn host_remove(id : Int32) -> Int32 = "luna_macos_remove"
+
+///|
+extern "C" fn host_next() -> Int32 = "luna_macos_next"
+
+///|
+extern "C" fn host_close() -> Unit = "luna_macos_close"
+
+///|
+/// Apply one batch on the UI thread. Failure is explicit; callers should close the host.
+pub fn apply(patches : Array[@core.Patch]) -> Bool {
+  for patch in patches {
+    let rc = match patch {
+      Create(id, parent, index, kind, text) => {
+        let k = match kind {
+          "column" => 1
+          "row" => 4
+          "label" => 2
+          "button" => 3
+          _ => 0
+        }
+        let b = @utf8.encode(text)
+        host_create(id, parent, index, k, b, b.length())
+      }
+      SetText(id, text) => {
+        let b = @utf8.encode(text)
+        host_text(id, b, b.length())
+      }
+      Remove(id) => host_remove(id)
+    }
+    if rc != 0 {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Returns a button ID, or 0 when the window closes.
+pub fn next_event() -> Int32 {
+  host_next()
+}
+
+///|
+pub fn close() -> Unit {
+  host_close()
+}
+
+///|
+/// Single-window macOS host. Only one instance may be opened in a process.
+pub enum MacOSHost {
+  MacOSHost
+}
+
+///|
+pub fn MacOSHost::open() -> MacOSHost? {
+  if open() {
+    Some(MacOSHost)
+  } else {
+    None
+  }
+}
+
+///|
+pub impl @core.Host for MacOSHost with fn apply(_self, patches) {
+  apply(patches)
+}
+
+///|
+pub impl @core.Host for MacOSHost with fn next_event(_self) {
+  next_event()
+}
+
+///|
+pub impl @core.Host for MacOSHost with fn close(_self) {
+  close()
+}

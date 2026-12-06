@@ -1,0 +1,9 @@
+import {
+  "luna-native/luna/core",
+  "moonbitlang/core/encoding/utf8",
+}
+
+options(
+  "native-stub": [ "windows.c" ],
+  supported_targets: "native",
+)

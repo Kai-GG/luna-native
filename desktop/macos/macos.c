@@ -1,0 +1,158 @@
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <pthread.h>
+extern int pthread_main_np(void);
+typedef void *Id;
+typedef void *Sel;
+typedef struct { double x,y; } Point;
+typedef struct { double width,height; } Size;
+typedef struct { Point origin; Size size; } Rect;
+typedef struct Node { int id,parent,index,kind; Id view; struct Node *next; } Node;
+typedef struct Event { int id; struct Event *next; } Event;
+static void *appkit,*objc;
+static Id app,window,content,target,delegate,pool;
+static Node *nodes;
+static Event *head,*tail;
+static int closed;
+static int class_registered;
+static void *send_msg;
+static Id (*get_class)(const char *);
+static Sel (*selector)(const char *);
+static Id (*allocate_class)(Id,const char *,size_t);
+static void (*register_class)(Id);
+static int (*add_method)(Id,Sel,void *,const char *);
+static Node *find(int id) { for(Node *n=nodes;n;n=n->next) if(n->id==id) return n; return NULL; }
+#define MSG0(obj,name) ((Id (*)(Id,Sel))send_msg)(obj,selector(name))
+#define VOID0(obj,name) ((void (*)(Id,Sel))send_msg)(obj,selector(name))
+#define VOID1(obj,name,arg) ((void (*)(Id,Sel,Id))send_msg)(obj,selector(name),arg)
+static Id str(const unsigned char *s,int len) {
+  if(len<0 || memchr(s,0,(size_t)len)) return NULL;
+  Id cls=get_class("NSString");
+  return ((Id (*)(Id,Sel,const void *,unsigned long,unsigned long))send_msg)(cls,selector("stringWithBytes:length:encoding:"),s,(unsigned long)len,4);
+}
+static void on_click(Id self,Sel sel,Id sender) {
+  (void)self;(void)sel;
+  long id=((long (*)(Id,Sel))send_msg)(sender,selector("tag"));
+  Event *e=malloc(sizeof(*e)); if(!e) { closed=1; return; }
+  e->id=(int)id; e->next=NULL; if(tail) tail->next=e; else head=e; tail=e;
+}
+static void on_close(Id self,Sel sel,Id note) { (void)self;(void)sel;(void)note; closed=1; }
+static void place(Node *n,int x,int y,int w,int h,int total_height) {
+  if(n->view) {
+    Rect r={{x,total_height-y-h},{w,h}};
+    ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r);
+  }
+  int count=0; for(Node *c=nodes;c;c=c->next) if(c->parent==n->id) count++;
+  if(!count || (n->kind!=1 && n->kind!=4)) return;
+  int span=n->kind==4?w:h, gap=count>1?span/(count-1):0; if(gap>8) gap=8;
+  int avail=span-gap*(count-1),size=avail/count,remainder=avail%count,offset=0;
+  for(int i=0;i<count;i++) {
+    Node *c=NULL; for(Node *p=nodes;p;p=p->next) if(p->parent==n->id && p->index==i) { c=p; break; }
+    if(!c) continue;
+    int part=size+(i<remainder);
+    if(n->kind==4) place(c,x+offset,y,part,h,total_height); else place(c,x,y+offset,w,part,total_height);
+    offset+=part+gap;
+  }
+}
+/* Fixed content size until the resize callback is implemented. */
+static void relayout(void) { for(Node *n=nodes;n;n=n->next) if(!n->parent) { place(n,0,0,360,240,240); break; } }
+#define LOAD(dst,lib,name) do { *(void **)(&(dst))=dlsym(lib,name); if(!(dst)) goto fail; } while(0)
+int luna_macos_open(void) {
+  if(!pthread_main_np() || window || appkit) return -1;
+  objc=dlopen("/usr/lib/libobjc.A.dylib",RTLD_NOW|RTLD_LOCAL);
+  appkit=dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",RTLD_NOW|RTLD_LOCAL);
+  if(!objc || !appkit) goto fail;
+  LOAD(send_msg,objc,"objc_msgSend"); LOAD(get_class,objc,"objc_getClass"); LOAD(selector,objc,"sel_registerName");
+  LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod");
+  pool=MSG0(MSG0(get_class("NSAutoreleasePool"),"alloc"),"init");
+  Id cls=allocate_class(get_class("NSObject"),"LunaNativePrototypeTarget",0); if(!cls) goto fail;
+  if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") || !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@")) goto fail;
+  register_class(cls); class_registered=1; target=MSG0(MSG0(cls,"alloc"),"init"); delegate=target;
+  app=MSG0(get_class("NSApplication"),"sharedApplication");
+  ((int (*)(Id,Sel,long))send_msg)(app,selector("setActivationPolicy:"),0);
+  VOID0(app,"finishLaunching");
+  Rect r={{100,100},{360,240}};
+  window=((Id (*)(Id,Sel,Rect,unsigned long,unsigned long,int))send_msg)(MSG0(get_class("NSWindow"),"alloc"),selector("initWithContentRect:styleMask:backing:defer:"),r,7UL,2UL,0);
+  if(!window) goto fail;
+  ((void (*)(Id,Sel,int))send_msg)(window,selector("setReleasedWhenClosed:"),0);
+  VOID1(window,"setDelegate:",delegate); content=MSG0(window,"contentView");
+  Id title=str((const unsigned char *)"Luna Native",11); VOID1(window,"setTitle:",title);
+  VOID1(window,"makeKeyAndOrderFront:",NULL);
+  ((void (*)(Id,Sel,int))send_msg)(app,selector("activateIgnoringOtherApps:"),1);
+  closed=0; return 0;
+fail:
+  if(window) { VOID0(window,"release"); window=NULL; }
+  if(target) { VOID0(target,"release"); target=NULL; delegate=NULL; }
+  if(pool) { VOID0(pool,"drain"); pool=NULL; }
+  if(!class_registered) {
+    if(appkit) dlclose(appkit);
+    if(objc) dlclose(objc);
+    appkit=NULL; objc=NULL;
+  }
+  return -1;
+}
+int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
+  if(!window || id<=0 || index<0 || find(id) || kind<1 || kind>4) return -1;
+  Node *p=parent?find(parent):NULL;
+  if((parent && (!p || (p->kind!=1 && p->kind!=4))) || (!parent && nodes)) return -1;
+  int count=0; for(Node *n=nodes;n;n=n->next) if(n->parent==parent) count++;
+  if(parent && index!=count) return -1;
+  Id s=str(text,len); if(!s) return -1;
+  Node *n=calloc(1,sizeof(*n)); if(!n) return -1;
+  Id view=NULL;
+  if(kind==2) view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("labelWithString:"),s);
+  if(kind==3) {
+    view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,target,selector("lunaClick:"));
+    if(view) ((void (*)(Id,Sel,long))send_msg)(view,selector("setTag:"),(long)id);
+  }
+  if((kind==2 || kind==3) && !view) { free(n); return -1; }
+  n->id=id;n->parent=parent;n->index=index;n->kind=kind;n->view=view;n->next=nodes;nodes=n;
+  if(view) VOID1(content,"addSubview:",view);
+  relayout(); return 0;
+}
+int luna_macos_text(int id,const unsigned char *text,int len) {
+  Node *n=find(id); if(!n || !n->view) return -1;
+  Id s=str(text,len); if(!s) return -1;
+  VOID1(n->view,n->kind==2?"setStringValue:":"setTitle:",s); return 0;
+}
+static int descendant(Node *n,int id) { while(n) { if(n->id==id) return 1; n=find(n->parent); } return 0; }
+int luna_macos_remove(int id) {
+  if(!find(id)) return -1;
+  for(Node *n=nodes;n;n=n->next) if(descendant(n,id)) n->kind=-n->kind;
+  Event **e=&head; tail=NULL;
+  while(*e) { Event *v=*e; Node *n=find(v->id); if(n && n->kind<0) { *e=v->next; free(v); } else { tail=v; e=&v->next; } }
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->kind<0) { *p=n->next; if(n->view) VOID0(n->view,"removeFromSuperview"); free(n); } else p=&n->next; }
+  relayout(); return 0;
+}
+int luna_macos_next(void) {
+  Id *mode=(Id *)dlsym(appkit,"NSDefaultRunLoopMode");
+  if(!mode || !*mode) return 0;
+  while(!closed && !head) {
+    Id date=MSG0(get_class("NSDate"),"distantFuture");
+    Id event=((Id (*)(Id,Sel,unsigned long,Id,Id,int))send_msg)(app,selector("nextEventMatchingMask:untilDate:inMode:dequeue:"),~0UL,date,*mode,1);
+    if(event) VOID1(app,"sendEvent:",event);
+    VOID0(pool,"drain");
+    pool=MSG0(MSG0(get_class("NSAutoreleasePool"),"alloc"),"init");
+  }
+  if(closed) return 0;
+  Event *e=head; int id=e->id; head=e->next; if(!head) tail=NULL; free(e); return id;
+}
+void luna_macos_close(void) {
+  while(nodes) { Node *n=nodes; nodes=n->next; free(n); }
+  while(head) { Event *e=head; head=e->next; free(e); } tail=NULL;
+  if(window) { VOID1(window,"setDelegate:",NULL); VOID0(window,"close"); VOID0(window,"release"); window=NULL; }
+  if(target) { VOID0(target,"release"); target=NULL; delegate=NULL; }
+  if(pool) { VOID0(pool,"drain"); pool=NULL; }
+  /* Objective-C classes are process-global; retain loaded libraries. */
+}
+#else
+int luna_macos_open(void) { return -1; }
+int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *text,int len) { (void)id;(void)parent;(void)index;(void)kind;(void)text;(void)len;return -1; }
+int luna_macos_text(int id,const unsigned char *text,int len) { (void)id;(void)text;(void)len;return -1; }
+int luna_macos_remove(int id) { (void)id;return -1; }
+int luna_macos_next(void) { return 0; }
+void luna_macos_close(void) {}
+#endif
