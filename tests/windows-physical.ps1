@@ -69,6 +69,8 @@ try {
     $window = $proc.MainWindowHandle
   } while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
   if ($window -eq [IntPtr]::Zero) { throw 'No window in this desktop session' }
+  # The window exists before the first batch is applied: wait for the last frame.
+  Wait-Condition { (Log-Text).Contains('luna: frame id=5 ') } 'The first mount did not complete'
   $children = [System.Collections.Generic.List[IntPtr]]::new()
   $cb = [LunaInput+EnumProc]{ param($h,$state) $children.Add($h); return $true }
   [void][LunaInput]::EnumChildWindows($window,$cb,[IntPtr]::Zero)
