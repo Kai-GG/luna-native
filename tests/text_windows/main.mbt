@@ -10,15 +10,7 @@ fn main {
       return
     }
   }
-  let root : @core.Element = {
-    id: 1,
-    kind: "column",
-    text: "",
-    children: [
-      { id: 2, kind: "input", text: "", children: [], },
-      { id: 3, kind: "label", text: "waiting", children: [], },
-    ],
-  }
+  let root = @core.column(1, [@core.input(2, ""), @core.label(3, "waiting")])
   if !@windows.apply(@core.initial(root)) || !@core.relayout(host, root) {
     fail(2)
     return

@@ -1,5 +1,5 @@
 import {
-  "luna-native/luna/core",
+  "luna-native/luna/examples/counter" @sample,
   "luna-native/luna/desktop/gtk",
 }
 

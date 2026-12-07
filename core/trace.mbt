@@ -1,0 +1,105 @@
+///|
+fn quote(text : String) -> String {
+  let out = StringBuilder()
+  out.write_char('"')
+  for c in text {
+    match c {
+      '"' => out.write_string("\\\"")
+      '\\' => out.write_string("\\\\")
+      '\n' => out.write_string("\\n")
+      '\r' => out.write_string("\\r")
+      '\t' => out.write_string("\\t")
+      _ => out.write_char(c)
+    }
+  }
+  out.write_char('"')
+  out.to_string()
+}
+
+///|
+/// A stable one-line rendering of a patch, used by `TracingHost`:
+/// `create id=2 parent=1 index=0 kind=label text="Count: 0"`,
+/// `set-text id=2 text="Count: 1"`, `remove id=2`.
+pub fn format_patch(patch : Patch) -> String {
+  match patch {
+    Create(id, parent, index, kind, text) =>
+      "create id=\{id} parent=\{parent} index=\{index} kind=\{kind} text=\{quote(text)}"
+    SetText(id, text) => "set-text id=\{id} text=\{quote(text)}"
+    Remove(id) => "remove id=\{id}"
+  }
+}
+
+///|
+/// A stable one-line rendering of an event: `closed`, `resized`,
+/// `pressed id=3`, `text-changed id=4 text="Luna"`.
+pub fn format_event(event : Event) -> String {
+  match event {
+    Closed => "closed"
+    Resized => "resized"
+    Pressed(id) => "pressed id=\{id}"
+    TextChanged(id, text) => "text-changed id=\{id} text=\{quote(text)}"
+  }
+}
+
+///|
+/// A host wrapper that reports every batch, frame list and event through
+/// `log` as one `luna: ...` line and otherwise forwards to the host it wraps.
+/// The lines are a stable, platform-independent record of what the shared
+/// core and the native backend exchanged, which the end-to-end tests use to
+/// check the real applications on each desktop.
+pub struct TracingHost[H] {
+  inner : H
+  log : (String) -> Unit
+}
+
+///|
+pub fn[H] TracingHost::new(inner : H, log : (String) -> Unit) -> TracingHost[H] {
+  { inner, log, }
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn apply(self, patches) {
+  for p in patches {
+    (self.log)("luna: patch \{format_patch(p)}")
+  }
+  let ok = self.inner.apply(patches)
+  if !ok {
+    (self.log)("luna: batch rejected")
+  }
+  ok
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn next_event(self) {
+  let event = self.inner.next_event()
+  (self.log)("luna: event \{format_event(event)}")
+  event
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn viewport(self) {
+  let (w, h) = self.inner.viewport()
+  (self.log)("luna: viewport \{w}x\{h}")
+  (w, h)
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn place(self, frames) {
+  for f in frames {
+    (self.log)(
+      "luna: frame id=\{f.id} x=\{f.x} y=\{f.y} w=\{f.width} h=\{f.height}",
+    )
+  }
+  self.inner.place(frames)
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn close(self) {
+  (self.log)("luna: close")
+  self.inner.close()
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn protocol_version(self) {
+  self.inner.protocol_version()
+}

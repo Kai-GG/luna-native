@@ -1,0 +1,36 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/counter"
+
+import {
+  "luna-native/luna/core",
+}
+
+// Values
+pub fn greeting_for(String) -> String
+
+pub let id_count : Int32
+
+pub let id_greeting : Int32
+
+pub let id_increment : Int32
+
+pub let id_name : Int32
+
+pub let id_reset : Int32
+
+pub fn view_of(Int32, String) -> @core.Element
+
+// Errors
+
+// Types and methods
+pub struct CounterApp {
+  runtime : @core.Runtime
+  count : @core.Signal[Int32]
+  name : @core.Signal[String]
+}
+pub fn CounterApp::new() -> Self
+pub impl @core.App for CounterApp
+
+// Type aliases
+
+// Traits
