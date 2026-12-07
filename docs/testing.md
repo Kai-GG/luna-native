@@ -17,7 +17,7 @@
    | 平台 | 脚本 | 驱动方式 | 检查 |
    | --- | --- | --- | --- |
    | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`windowclose` | 点击两个按钮、键入、视口变化、关闭；轨迹中无回显 |
-   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（Unicode 键入） | 按钮、ASCII 键入、CJK 与非 BMP 键入、缩放、关闭；轨迹 |
+   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击与 Unicode 键入） | 按钮、一次 CGEvent 鼠标点击、ASCII 键入、CJK 与非 BMP 键入、缩放、关闭；轨迹 |
    | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与共享布局逐像素一致**（缩放前后）、轨迹 |
    | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 点击按钮、向输入框键入 CJK 字符，核对原生控件与核心；CI 门禁 |
 
@@ -31,9 +31,7 @@ Windows/macOS 后端干净地失败而不是崩溃）。
 
 `.github/workflows/ci.yml`：ubuntu-latest、macos-latest（arm64）、windows-latest 各一个作业。
 MoonBit 通过官方安装脚本安装（取当前最新版；每个作业打印 `moon version`）。
-**macOS x86-64 不受支持**：MoonBit 官方不提供该平台的工具链（安装脚本只面向 Darwin arm64、
-Linux x86_64/aarch64，Windows x64 另有 zip）。一个未经验证的想法：在 ARM Mac 上用
-`clang -arch x86_64` 交叉编译生成的 C——**未测试**。
+**macOS x86-64 不支持**：MoonBit 官方不提供该平台的工具链（安装脚本只面向 Darwin arm64、Linux x86_64/aarch64，Windows x64 另有 zip）。
 
 ## 本地运行
 
