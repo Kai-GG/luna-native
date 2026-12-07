@@ -44,14 +44,21 @@ core tests, window creation, System Events button actions, resize and close
 passed on macOS 15.7.1 ARM64. In this change, the AppKit C branch passed a
 Linux syntax check with `__APPLE__` defined; the text-enabled app and core
 tests also built natively on macOS 15.7.1 ARM64 with MoonBit 0.1.20261126
-(core tests 10/10; `text_macos` built). The System Events text script
-(`tests/macos-text.sh`) was run once, when the console was idle, and failed at
-its first step: typing ASCII text did not update the label. The cause is
-undiagnosed (the host, or System Events not focusing the field when the app is
-launched over SSH); a rerun was blocked because the owner kept the console
-active. macOS text input is therefore unvalidated, including Unicode and
-non-BMP text. The syntax check does not replace an Apple SDK build.
-Physical typing and IME, the x86-64 message ABI, high DPI, application
+(core tests 10/10). The first System Events text run failed at the ASCII step.
+Diagnosis showed the host was not at fault: AXPress `click` does not focus an
+NSTextField (AXFocused stayed false), the owner's active pinyin input method
+swallowed spaces and shortcuts, System Events `keystroke` sends the "a" key for
+non-ASCII text, and the host has no Edit menu so Command-A does nothing. Setting
+AXFocused, switching the keyboard to ABC for the run (restored afterwards) and
+posting Unicode as CGEvent strings (`tests/macos-input.swift`) made
+`tests/macos-text.sh` pass twice on an interactive session: "Hello world", then
+CJK plus U+1F319 (non-BMP) updated the field and label correctly. Setting the
+field value through accessibility does not emit `controlTextDidChange`, so it
+is not a valid input test. This is synthetic input, not physical typing or
+IME composition; a pinyin IME was observed mangling simulated keys, and
+IME composition through the host (marked text) remains untested. The syntax
+check does not replace an Apple SDK build.
+Physical typing, IME composition, the x86-64 message ABI, high DPI, application
 activation behavior and longer-running autorelease behavior remain unverified.
 
 `core.layout` computes frames for all hosts on mount, updates and resize. No

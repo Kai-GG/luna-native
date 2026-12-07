@@ -85,13 +85,13 @@ moon build tests/text_windows --target native
 & .\tests\windows-text.ps1 -Executable (Resolve-Path .\_build\native\debug\build\tests\text_windows\text_windows.exe).Path
 ```
 
-The macOS script uses Accessibility automation and brings its window to the
-front before typing, so it needs an available user session. A native MoonBit
-build and core tests (10/10) passed on macOS 15.7.1 ARM64, but the text UI
-script failed once at its first ASCII typing step (label not updated; cause
-undiagnosed) and was not rerun because the console stayed active. macOS text
-input, Unicode included, is unvalidated, as are physical typing and input
-methods.
+The macOS script uses Accessibility automation, brings its window to the
+front, switches the keyboard to ABC for the run (restoring it afterwards) and
+needs `swiftc`, so it needs an available user session. It types ASCII through
+System Events and Unicode, including a non-BMP character, as CGEvent Unicode
+strings. A native MoonBit build, core tests (10/10) and this script passed on
+macOS 15.7.1 ARM64. This is synthetic input, not physical typing or IME
+composition.
 
 The Windows script does not focus the edit control; it sends `WM_SETTEXT` with
 Unicode text, including a non-BMP character, and checks the label update and
