@@ -21,7 +21,13 @@ test "validation rejects each broken invariant" {
     Err(DuplicateId(2)),
   )
   assert_eq(
-    validate({ id: 1, kind: "slider", text: "", children: [], size: 0, }),
+    validate({
+      id: 1,
+      kind: "slider",
+      text: "",
+      children: [],
+      style: Style::new(),
+    }),
     Err(UnknownKind(1, "slider")),
   )
   assert_eq(
@@ -30,12 +36,15 @@ test "validation rejects each broken invariant" {
       kind: "label",
       text: "",
       children: [label(2, "x")],
-      size: 0,
+      style: Style::new(),
     }),
     Err(LeafHasChildren(1)),
   )
   assert_eq(validate(label(1, "a\u{0}b")), Err(TextHasNul(1)))
-  assert_eq(validate(label(1, "a", size=-1)), Err(NegativeSize(1)))
+  assert_eq(
+    validate(label(1, "a", style=Style::tall(-1))),
+    Err(NegativeStyle(1)),
+  )
 }
 
 ///|

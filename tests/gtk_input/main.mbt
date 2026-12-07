@@ -55,8 +55,13 @@ fn main {
 
 ///|
 fn counter_tree(count : Int32) -> @core.Element {
-  @core.column(1, [
-    @core.label(2, "Count: \{count}"),
-    @core.button(3, "Increment"),
-  ])
+  // Two 96-tall rows and an 8 gap fill a 300x200 window exactly.
+  @core.column(
+    1,
+    [
+      @core.label(2, "Count: \{count}", style=@core.Style::tall(96)),
+      @core.button(3, "Increment", style=@core.Style::tall(96)),
+    ],
+    style={ ..@core.Style::new(), gap: 8, },
+  )
 }

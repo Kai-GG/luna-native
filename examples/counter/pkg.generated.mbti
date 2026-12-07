@@ -18,6 +18,8 @@ pub let id_name : Int32
 
 pub let id_reset : Int32
 
+pub fn[H : @core.Host] launch(H, flush? : () -> Unit) -> Int32
+
 pub fn view_of(Int32, String) -> @core.Element
 
 // Errors

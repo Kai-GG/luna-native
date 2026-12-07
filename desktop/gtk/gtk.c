@@ -30,6 +30,12 @@ static unsigned long (*signal_connect)(void *,const char *,void (*)(void),void *
 static void (*button_clicked)(Widget *);
 static void (*get_allocation)(Widget *,Allocation *);
 static const char *(*label_get)(Widget *), *(*button_get)(Widget *);
+static int (*scale_factor)(Widget *);
+static void (*widget_show)(Widget *);
+static void (*pref_width)(Widget *,int *,int *), (*pref_height_for_width)(Widget *,int,int *,int *);
+static void (*label_wrap)(Widget *,int), (*label_wrap_mode)(Widget *,int), (*label_xalign)(Widget *,float);
+static Widget *probe_label, *probe_button, *probe_entry;
+static int measured_height, scale_changed;
 
 #define LOAD(var, name) do { *(void **)(&var) = dlsym(lib, name); if (!(var)) goto fail; } while (0)
 static Node *find(int id) { for (Node *n=nodes; n; n=n->next) if (n->id==id) return n; return NULL; }
@@ -52,6 +58,7 @@ static void on_changed(Widget *w, void *data) {
   if (!suppress_change) enqueue((int)(intptr_t)data,2,entry_get(w));
 }
 static void on_destroy(Widget *w, void *data) { (void)w; (void)data; window=NULL; closed=1; }
+static void on_scale(Widget *w, void *param, void *data) { (void)w; (void)param; (void)data; scale_changed=1; resized=1; }
 static void on_size(Widget *w, Allocation *a, void *data) {
   (void)w; (void)data;
   if (a->width!=viewport_width || a->height!=viewport_height) {
@@ -73,6 +80,10 @@ int luna_gtk_open(void) {
   LOAD(iteration,"gtk_main_iteration_do"); LOAD(signal_connect,"g_signal_connect_data"); LOAD(button_clicked,"gtk_button_clicked");
   LOAD(label_get,"gtk_label_get_text"); LOAD(button_get,"gtk_button_get_label");
   LOAD(get_allocation,"gtk_widget_get_allocation");
+  LOAD(scale_factor,"gtk_widget_get_scale_factor"); LOAD(widget_show,"gtk_widget_show"); LOAD(pref_width,"gtk_widget_get_preferred_width");
+  LOAD(pref_height_for_width,"gtk_widget_get_preferred_height_for_width");
+  LOAD(label_wrap,"gtk_label_set_line_wrap"); LOAD(label_wrap_mode,"gtk_label_set_line_wrap_mode");
+  *(void **)(&label_xalign) = dlsym(lib,"gtk_label_set_xalign"); /* GTK 3.16; optional */
   if (!init_check(NULL,NULL)) goto fail;
   window=window_new(0); if (!window) goto fail;
   closed=0; title_set(window,"Luna Native"); window_size(window,360,240);
@@ -80,9 +91,16 @@ int luna_gtk_open(void) {
   container_add(window,surface);
   signal_connect(surface,"size-allocate",(void (*)(void))on_size,NULL,NULL,0);
   signal_connect(window,"destroy",(void (*)(void))on_destroy,NULL,NULL,0);
+  signal_connect(window,"notify::scale-factor",(void (*)(void))on_scale,NULL,NULL,0);
   return 0;
 fail:
   dlclose(lib); lib=NULL; return -1;
+}
+
+/* Labels wrap at word boundaries (or anywhere for a long word) and align left. */
+static void prepare_label(Widget *w) {
+  label_wrap(w,1); label_wrap_mode(w,2);
+  if (label_xalign) label_xalign(w,0.0f);
 }
 
 int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
@@ -93,6 +111,7 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
   Node *n=calloc(1,sizeof(*n)); if (!n) { free(s); return -1; }
   Widget *w = (kind==1 || kind==4) ? NULL : kind==2 ? label_new(s) : kind==3 ? button_new(s) : entry_new();
   if (w && kind==5) entry_set(w,s);
+  if (w && kind==2) prepare_label(w);
   free(s); if (!w && kind!=1 && kind!=4) { free(n); return -1; }
   n->id=id; n->parent=parent; n->kind=kind; n->widget=w; n->next=nodes; nodes=n;
   if (w) fixed_put(surface,w,0,0);
@@ -134,6 +153,25 @@ int luna_gtk_next(void) {
 int luna_gtk_event_kind(void) { return last_kind; }
 int luna_gtk_event_text_len(void) { return last_text ? (int)strlen(last_text) : 0; }
 int luna_gtk_event_text_byte(int index) { return (unsigned char)last_text[index]; }
+int luna_gtk_scale(void) { int f=window ? scale_factor(window) : 1; return (f>0 ? f : 1)*100; }
+/* Preferred size of a control, from GTK itself (Pango underneath): label 2,
+   button 3, input 5. Returns the width; luna_gtk_measure_height() the height. */
+int luna_gtk_measure(int kind,const unsigned char *text,int len,int max_width) {
+  if (!window || kind<2 || kind>5 || kind==4) return -1;
+  char *s=copy_text(text,len); if (!s) return -1;
+  Widget *w=NULL; int minw=0,natw=0,minh=0,nath=0;
+  /* GTK reports size 0 for hidden widgets, so the probes are shown (never parented or mapped). */
+  if (kind==2) { if (!probe_label) { probe_label=label_new(""); if (probe_label) { prepare_label(probe_label); widget_show(probe_label); } } w=probe_label; if (w) label_set(w,s); }
+  else if (kind==3) { if (!probe_button) { probe_button=button_new(""); if (probe_button) widget_show(probe_button); } w=probe_button; if (w) button_set(w,s); }
+  else { if (!probe_entry) { probe_entry=entry_new(); if (probe_entry) widget_show(probe_entry); } w=probe_entry; if (w) entry_set(w,s); }
+  free(s); if (!w) return -1;
+  pref_width(w,&minw,&natw);
+  int width=natw;
+  if (kind==2 && max_width>0 && natw>max_width) width = max_width<minw ? minw : max_width;
+  pref_height_for_width(w,width,&minh,&nath);
+  measured_height=nath; return width;
+}
+int luna_gtk_measure_height(void) { return measured_height; }
 int luna_gtk_width(void) { return viewport_width; }
 int luna_gtk_height(void) { return viewport_height; }
 int luna_gtk_frame(int id,int x,int y,int width,int height) {

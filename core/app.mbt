@@ -25,6 +25,88 @@ pub(all) enum RunError {
 }
 
 ///|
+/// Lays the mounted tree out for the host and sends only the frames that
+/// changed. Text measurements are cached by kind, text and width (dropped
+/// when the display scale changes), because asking the host crosses the FFI
+/// and a native text engine is the slowest part of a layout.
+priv struct Placer {
+  frames : @hashmap.HashMap[Int32, Frame]
+  cache : @hashmap.HashMap[String, (Int32, Int32)]
+  mut scale : Int32
+  mut measure_calls : Int32
+}
+
+///|
+fn Placer::new() -> Placer {
+  {
+    frames: @hashmap.HashMap([]),
+    cache: @hashmap.HashMap([]),
+    scale: 0,
+    measure_calls: 0,
+  }
+}
+
+///|
+fn[H : Host] Placer::measure_cached(
+  self : Placer,
+  host : H,
+  kind : String,
+  text : String,
+  max_width : Int32,
+) -> (Int32, Int32) {
+  let key = "\{kind}|\{max_width}|\{text}"
+  match self.cache.get(key) {
+    Some(size) => size
+    None => {
+      self.measure_calls = self.measure_calls + 1
+      let size = host.measure(kind, text, max_width)
+      self.cache[key] = size
+      size
+    }
+  }
+}
+
+///|
+fn[H : Host] Placer::relayout(self : Placer, host : H, root : Element) -> Bool {
+  let scale = host.scale_percent()
+  if scale != self.scale {
+    // A new scale invalidates metrics and every native frame.
+    self.scale = scale
+    self.cache.clear()
+    self.frames.clear()
+  }
+  if self.cache.length() > 4096 {
+    self.cache.clear()
+  }
+  let (width, height) = host.viewport()
+  let frames = layout_with(root, width, height, fn(kind, text, max_width) {
+    // Text that fits on one line measures the same at any width that holds
+    // it, so a resize reuses the unconstrained measurement.
+    let (nw, nh) = self.measure_cached(host, kind, text, 0)
+    // Only labels wrap; other controls have one size at any width.
+    if max_width <= 0 || nw <= max_width || kind != kind_label {
+      (nw, nh)
+    } else {
+      self.measure_cached(host, kind, text, max_width)
+    }
+  })
+  let changed : Array[Frame] = []
+  let next : @hashmap.HashMap[Int32, Frame] = @hashmap.HashMap([])
+  for f in frames {
+    next[f.id] = f
+    match self.frames.get(f.id) {
+      Some(old) if old == f => ()
+      _ => changed.push(f)
+    }
+  }
+  self.frames.clear()
+  for id, f in next {
+    self.frames[id] = f
+  }
+  changed.length() == 0 || host.place(changed)
+}
+
+///|
 fn[H : Host] abort_run(host : H, error : RunError) -> Result[Unit, RunError] {
   host.close()
   Err(error)
@@ -34,9 +116,10 @@ fn[H : Host] abort_run(host : H, error : RunError) -> Result[Unit, RunError] {
 /// Run `app` on `host` until the host reports `Closed`.
 ///
 /// The runner checks the protocol version, mounts the first view, places it
-/// and then loops: a resize re-places the tree; any other event goes to the
-/// app, and if that made its runtime dirty, one new view is validated,
-/// diffed against the mounted tree and applied as a single batch. The host is
+/// and then loops: a resize (or scale change) re-places the tree; any other
+/// event goes to the app, and if that made its runtime dirty, one new view is
+/// validated, diffed against the mounted tree, applied as a single batch and
+/// the tree is laid out again; only changed frames are sent to the host. The host is
 /// always closed before returning. A rejected batch or placement ends the
 /// run, because the host's state is then unknown.
 pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
@@ -52,7 +135,8 @@ pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
   if !host.apply(initial(tree)) {
     return abort_run(host, BatchRejected)
   }
-  if !relayout(host, tree) {
+  let placer = Placer::new()
+  if !placer.relayout(host, tree) {
     return abort_run(host, PlacementRejected)
   }
   runtime.finish_commit()
@@ -61,7 +145,7 @@ pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
     match event {
       Closed => break
       Resized =>
-        if !relayout(host, tree) {
+        if !placer.relayout(host, tree) {
           return abort_run(host, PlacementRejected)
         }
       _ => {
@@ -81,7 +165,8 @@ pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
           if patches.length() > 0 && !host.apply(patches) {
             return abort_run(host, BatchRejected)
           }
-          if changes_structure(patches) && !relayout(host, next) {
+          // Text changes can change a measured size, so any batch re-places.
+          if patches.length() > 0 && !placer.relayout(host, next) {
             return abort_run(host, PlacementRejected)
           }
           tree = next

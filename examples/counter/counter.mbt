@@ -52,16 +52,23 @@ pub fn greeting_for(name : String) -> String {
 /// The tree for a given state; `CounterApp::view` is this function applied to
 /// the current signal values.
 pub fn view_of(count : Int32, name : String) -> @core.Element {
-  @core.column(1, [
-    @core.label(id_count, "Count: \{count}", size=32),
-    @core.row(
-      6,
-      [@core.button(id_increment, "Increment"), @core.button(id_reset, "Reset")],
-      size=36,
-    ),
-    @core.input(id_name, name, size=32),
-    @core.label(id_greeting, greeting_for(name), size=32),
-  ])
+  @core.column(
+    1,
+    [
+      @core.label(id_count, "Count: \{count}"),
+      @core.row(
+        6,
+        [
+          @core.button(id_increment, "Increment", style=@core.Style::flex(1)),
+          @core.button(id_reset, "Reset", style=@core.Style::flex(1)),
+        ],
+        style={ ..@core.Style::new(), gap: 8, },
+      ),
+      @core.input(id_name, name),
+      @core.label(id_greeting, greeting_for(name)),
+    ],
+    style={ ..@core.Style::new(), padding: @core.Insets::all(12), gap: 8, },
+  )
 }
 
 ///|

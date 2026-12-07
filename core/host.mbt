@@ -2,7 +2,7 @@
 /// Version of the host protocol (patches, events, frames, threading rules)
 /// described in `docs/host-protocol.md`. It changes only with a breaking
 /// change of that document.
-pub let protocol_version : Int32 = 1
+pub let protocol_version : Int32 = 2
 
 ///|
 /// A native backend. A host is opened by its platform module and then handed
@@ -12,7 +12,17 @@ pub let protocol_version : Int32 = 1
 ///   failure. A failed batch is not rolled back: the runner closes the host.
 /// - `next_event` blocks until an event is available.
 /// - `viewport` is the content size in logical pixels.
-/// - `place` positions mounted nodes by absolute frame.
+/// - `scale_percent` is the display scale factor of the window in percent
+///   (100 = 1x, 150, 200 ...). Layout is always in logical pixels; a host
+///   whose toolkit does not scale for it (Win32) multiplies by this itself.
+///   Defaults to 100.
+/// - `measure` reports the logical size a control of `kind` prefers for
+///   `text` when at most `max_width` pixels are available (0 =
+///   unconstrained), using the platform's text engine. Defaults to the
+///   deterministic `estimate_metrics`.
+/// - `place` positions the frames it is given (only the ones that changed
+///   since the last call, or all of them after a scale change); see `Frame`
+///   for the coordinate spaces.
 /// - `close` releases native resources; it may be called more than once.
 /// - `protocol_version` is the protocol the host implements; the default is
 ///   the current one, so only a host built for another version overrides it.
@@ -23,6 +33,8 @@ pub(open) trait Host {
   fn place(Self, Array[Frame]) -> Bool
   fn close(Self) -> Unit
   fn protocol_version(Self) -> Int32 = _
+  fn scale_percent(Self) -> Int32 = _
+  fn measure(Self, String, String, Int32) -> (Int32, Int32) = _
 }
 
 ///|
@@ -31,8 +43,22 @@ impl Host with fn protocol_version(_) {
 }
 
 ///|
+impl Host with fn scale_percent(_) {
+  100
+}
+
+///|
+impl Host with fn measure(_, kind, text, max_width) {
+  estimate_metrics(kind, text, max_width)
+}
+
+///|
 /// Recompute and place all frames for the current tree and viewport.
 pub fn[H : Host] relayout(host : H, root : Element) -> Bool {
   let (width, height) = host.viewport()
-  host.place(layout(root, width, height))
+  host.place(
+    layout_with(root, width, height, fn(kind, text, max_width) {
+      host.measure(kind, text, max_width)
+    }),
+  )
 }

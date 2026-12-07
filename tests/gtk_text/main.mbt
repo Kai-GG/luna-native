@@ -13,7 +13,7 @@ fn main {
       return
     }
   }
-  let root = @core.column(1, [@core.input(2, "")])
+  let root = @core.column(1, [@core.input(2, "", style=@core.Style::flex(1))])
   if !@gtk.apply(@core.initial(root)) || !@core.relayout(host, root) {
     fail(2)
     return

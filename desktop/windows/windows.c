@@ -15,7 +15,11 @@ static Node *nodes;
 static Event *head, *tail;
 static int closed, suppress_change, last_kind;
 static char *last_text;
-static int viewport_width=360, viewport_height=240, resized;
+static int viewport_width=360, viewport_height=240, resized; /* viewport in physical pixels */
+static int scale=100, forced_scale, measured_height;           /* display scale in percent */
+static HFONT font;
+#define PX(v) MulDiv((v),scale,100)
+static int logical_ceil(int px) { return (int)(((long long)px*100+scale-1)/scale); }
 static Node *find(int id) { for (Node *n=nodes;n;n=n->next) if(n->id==id) return n; return NULL; }
 static wchar_t *wide(const unsigned char *s,int len) {
   if (len<0 || memchr(s,0,(size_t)len)) return NULL;
@@ -43,12 +47,56 @@ static char *edit_text(HWND widget) {
   if(size && !WideCharToMultiByte(CP_UTF8,0,text,len,out,size,NULL,NULL)) { free(text); free(out); return NULL; }
   out[size]=0; free(text); return out;
 }
+
+typedef BOOL (WINAPI *SetDpiContextFn)(HANDLE);
+typedef UINT (WINAPI *GetDpiFn)(HWND);
+typedef UINT (WINAPI *GetSysDpiFn)(void);
+typedef BOOL (WINAPI *AdjustForDpiFn)(LPRECT,DWORD,BOOL,DWORD,UINT);
+static void make_font(void) {
+  NONCLIENTMETRICSW ncm; memset(&ncm,0,sizeof(ncm)); ncm.cbSize=sizeof(ncm);
+  LOGFONTW lf; memset(&lf,0,sizeof(lf));
+  if(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(ncm),&ncm,0)) lf=ncm.lfMessageFont;
+  else wcscpy(lf.lfFaceName,L"Segoe UI");
+  lf.lfHeight=-MulDiv(12,scale,100); /* 9 pt at 96 dpi, in the current scale */
+  lf.lfWidth=0;
+  HFONT next=CreateFontIndirectW(&lf);
+  if(!next) return;
+  HFONT old=font; font=next;
+  for(Node *n=nodes;n;n=n->next) if(n->widget) SendMessageW(n->widget,WM_SETFONT,(WPARAM)font,TRUE);
+  if(old) DeleteObject(old);
+}
+static void init_scale(void) {
+  const char *force=getenv("LUNA_FORCE_SCALE"); /* test hook: pretend the display has this scale */
+  if(force && atoi(force)>=50 && atoi(force)<=500) { forced_scale=atoi(force); scale=forced_scale; }
+  HMODULE user=GetModuleHandleW(L"user32.dll");
+  SetDpiContextFn set_ctx=user ? (SetDpiContextFn)GetProcAddress(user,"SetProcessDpiAwarenessContext") : NULL;
+  /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is -4; fall back to system awareness. */
+  if(set_ctx) set_ctx((HANDLE)(INT_PTR)-4); else SetProcessDPIAware();
+  if(!forced_scale) {
+    GetSysDpiFn sys=user ? (GetSysDpiFn)GetProcAddress(user,"GetDpiForSystem") : NULL;
+    UINT dpi=sys ? sys() : 96;
+    scale=(int)(dpi*100/96);
+  }
+}
+static void adjust_for_scale(RECT *r,DWORD style) {
+  HMODULE user=GetModuleHandleW(L"user32.dll");
+  AdjustForDpiFn adj=user ? (AdjustForDpiFn)GetProcAddress(user,"AdjustWindowRectExForDpi") : NULL;
+  if(adj) adj(r,style,FALSE,0,(UINT)(scale*96/100)); else AdjustWindowRectEx(r,style,FALSE,0);
+}
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
     case WM_SIZE:
       viewport_width=LOWORD(lp); viewport_height=HIWORD(lp); resized=1;
       /* Sent messages can run inside GetMessage without making it return. */
       PostMessageW(w,WM_APP,0,0); return 0;
+    case WM_DPICHANGED:
+      if(!forced_scale) {
+        RECT *r=(RECT *)lp; scale=(int)(HIWORD(wp)*100/96);
+        make_font();
+        SetWindowPos(w,NULL,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
+        resized=1; PostMessageW(w,WM_APP,0,0);
+      }
+      return 0;
     case WM_COMMAND:
       if(lp) {
         Node *n=nodes; while(n && n->widget!=(HWND)lp) n=n->next;
@@ -68,8 +116,17 @@ int luna_windows_open(void) {
   HINSTANCE instance=GetModuleHandleW(NULL);
   WNDCLASSW wc={0}; wc.lpfnWndProc=proc; wc.hInstance=instance; wc.lpszClassName=L"LunaNativePrototype"; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
   if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
-  closed=0; window=CreateWindowExW(0,wc.lpszClassName,L"Luna Native",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,360,240,NULL,NULL,instance,NULL);
+  init_scale();
+  RECT frame={0,0,PX(360),PX(240)}; adjust_for_scale(&frame,WS_OVERLAPPEDWINDOW);
+  closed=0; window=CreateWindowExW(0,wc.lpszClassName,L"Luna Native",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);
   if(!window) return -1;
+  if(!forced_scale) {
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    GetDpiFn get=user ? (GetDpiFn)GetProcAddress(user,"GetDpiForWindow") : NULL;
+    if(get) { UINT dpi=get(window); if(dpi) scale=(int)(dpi*100/96); }
+  }
+  make_font();
+  { RECT c; GetClientRect(window,&c); viewport_width=c.right; viewport_height=c.bottom; }
   ShowWindow(window,SW_SHOW); UpdateWindow(window); return 0;
 }
 int luna_windows_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
@@ -83,10 +140,11 @@ int luna_windows_create(int id,int parent,int index,int kind,const unsigned char
   HWND child=NULL;
   if(kind==2 || kind==3 || kind==5) {
     const wchar_t *cls=kind==2?L"STATIC":kind==3?L"BUTTON":L"EDIT";
-    DWORD style=WS_CHILD|WS_VISIBLE|(kind==2?SS_CENTER:kind==3?(WS_TABSTOP|BS_PUSHBUTTON):(WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL));
+    DWORD style=WS_CHILD|WS_VISIBLE|(kind==2?(SS_LEFT|SS_NOPREFIX):kind==3?(WS_TABSTOP|BS_PUSHBUTTON):(WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL));
     child=CreateWindowExW(0,cls,s,style,0,0,1,1,window,NULL,GetModuleHandleW(NULL),NULL);
   }
   free(s); if((kind==2 || kind==3 || kind==5) && !child) { free(n); return -1; }
+  if(child && font) SendMessageW(child,WM_SETFONT,(WPARAM)font,TRUE);
   n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->widget=child; n->next=nodes; nodes=n;
   return 0;
 }
@@ -116,17 +174,42 @@ int luna_windows_next(void) {
 int luna_windows_event_kind(void) { return last_kind; }
 int luna_windows_event_text_len(void) { return last_text ? (int)strlen(last_text) : 0; }
 int luna_windows_event_text_byte(int index) { return (unsigned char)last_text[index]; }
-int luna_windows_width(void) { return viewport_width; }
-int luna_windows_height(void) { return viewport_height; }
+/* The core works in logical pixels; Win32 works in physical ones. */
+int luna_windows_width(void) { return MulDiv(viewport_width,100,scale); }
+int luna_windows_height(void) { return MulDiv(viewport_height,100,scale); }
+int luna_windows_scale(void) { return scale; }
 int luna_windows_frame(int id,int x,int y,int w,int h) {
   Node *n=find(id); if(!n || w<0 || h<0) return -1;
-  return !n->widget || MoveWindow(n->widget,x,y,w,h,TRUE) ? 0 : -1;
+  /* Convert both edges, so neighbouring frames stay adjacent at fractional scales. */
+  int x0=PX(x), y0=PX(y), x1=PX(x+w), y1=PX(y+h);
+  return !n->widget || MoveWindow(n->widget,x0,y0,x1-x0,y1-y0,TRUE) ? 0 : -1;
 }
+/* Preferred size from GDI text metrics: label 2, button 3, input 5. Returns the
+   width in logical pixels; luna_windows_measure_height() the height. */
+int luna_windows_measure(int kind,const unsigned char *text,int len,int max_width) {
+  if(!window || (kind!=2 && kind!=3 && kind!=5)) return -1;
+  wchar_t *s=wide(text,len); if(!s) return -1;
+  HDC dc=GetDC(window); if(!dc) { free(s); return -1; }
+  HGDIOBJ old=font ? SelectObject(dc,font) : NULL;
+  TEXTMETRICW tm; GetTextMetricsW(dc,&tm);
+  RECT r={0,0,0,0}; UINT flags=DT_CALCRECT|DT_NOPREFIX|DT_EXPANDTABS;
+  if(kind==2 && max_width>0) { r.right=PX(max_width); flags|=DT_WORDBREAK; }
+  if(len>0) DrawTextW(dc,s,-1,&r,flags);
+  if(old) SelectObject(dc,old);
+  ReleaseDC(window,dc); free(s);
+  int text_w=logical_ceil(r.right-r.left);
+  int text_h=logical_ceil(r.bottom-r.top > tm.tmHeight ? r.bottom-r.top : tm.tmHeight);
+  if(kind==2) { measured_height=text_h; return text_w; }
+  if(kind==3) { measured_height=text_h+8 > 23 ? text_h+8 : 23; return text_w+24; }
+  measured_height=text_h+8; return 160;
+}
+int luna_windows_measure_height(void) { return measured_height; }
 void luna_windows_close(void) {
   if(window) DestroyWindow(window);
   while(nodes) { Node *n=nodes; nodes=n->next; free(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(last_text); last_text=NULL;
+  if(font) { DeleteObject(font); font=NULL; }
 }
 #else
 int luna_windows_event_kind(void) { return 0; }
@@ -138,6 +221,9 @@ int luna_windows_text(int id,const unsigned char *text,int len) { (void)id;(void
 int luna_windows_remove(int id) { (void)id;return -1; }
 int luna_windows_next(void) { return 0; }
 void luna_windows_close(void) {}
+int luna_windows_scale(void) { return 100; }
+int luna_windows_measure(int kind,const unsigned char *text,int len,int max_width) { (void)kind;(void)text;(void)len;(void)max_width;return -1; }
+int luna_windows_measure_height(void) { return 0; }
 int luna_windows_width(void) { return 0; }
 int luna_windows_height(void) { return 0; }
 int luna_windows_frame(int id,int x,int y,int w,int h) { (void)id;(void)x;(void)y;(void)w;(void)h;return -1; }

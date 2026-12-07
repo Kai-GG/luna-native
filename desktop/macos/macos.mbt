@@ -155,3 +155,41 @@ pub impl @core.Host for MacOSHost with fn place(_self, frames) {
   }
   true
 }
+
+///|
+extern "C" fn host_scale() -> Int32 = "luna_macos_scale"
+
+///|
+#borrow(text)
+extern "C" fn host_measure(
+  kind : Int32,
+  text : Bytes,
+  len : Int32,
+  max_width : Int32,
+) -> Int32 = "luna_macos_measure"
+
+///|
+extern "C" fn host_measure_height() -> Int32 = "luna_macos_measure_height"
+
+///|
+pub impl @core.Host for MacOSHost with fn scale_percent(_self) {
+  host_scale()
+}
+
+///|
+/// Ask the platform's text engine how big a control wants to be.
+pub impl @core.Host for MacOSHost with fn measure(_self, kind, text, max_width) {
+  let k = match kind {
+    "label" => 2
+    "button" => 3
+    "input" => 5
+    _ => 0
+  }
+  let b = @utf8.encode(text)
+  let w = host_measure(k, b, b.length(), max_width)
+  if w < 0 {
+    @core.estimate_metrics(kind, text, max_width)
+  } else {
+    (w, host_measure_height())
+  }
+}
