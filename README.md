@@ -91,13 +91,14 @@ build and core tests passed on macOS 15.7.1 ARM64, but the text UI script was
 not run because that session was active. This does not cover physical typing
 or an input method.
 
-The Windows script does not focus the edit control; it sets Unicode text with
-`SetWindowText` and checks the label update and close path. The native app and
-script were run on Windows 11 build 22631 x64, but the smoke test did not pass.
-The remote runner retained only a generic failure, while its desktop session
-was disconnected, so the failing test stage and whether the cause was the
-script, host, or session are unknown. This simulation does not cover physical
-typing or an input method.
+The Windows script does not focus the edit control; it sends `WM_SETTEXT` with
+Unicode text, including a non-BMP character, and checks the label update and
+close path. It passed on Windows 11 build 22631 x64 in a disconnected
+interactive session, with the text-enabled app, core tests and the button
+smoke test. A previous failure was a script defect: cross-process
+`SetWindowText` does not send `WM_SETTEXT` to a control, so no `EN_CHANGE`
+reached the host. This simulation does not cover physical typing or an input
+method.
 
 ## Current contract and limits
 

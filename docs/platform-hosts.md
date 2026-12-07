@@ -25,13 +25,15 @@ text input, a native MoonBit build, core tests, window creation, native button
 messages, resize geometry and close passed on Windows 11 build 22631 x64. In
 this change, the text-enabled app and core tests also built natively there.
 The Win32 C host compiled and linked with MinGW x86-64 on Linux, and the
-MoonBit fallback target builds. The text smoke script was attempted but did
-not pass: the remote runner retained only a generic failure, and the user
-desktop session was disconnected. The failing stage was not captured, so this
-does not establish a Win32 host defect or a script defect. The script changes
-text with `SetWindowText` without focusing the edit; it is automation, not
-physical typing or an IME test. High DPI, subtree replacement and real
-keyboard/IME input remain untested. Earlier Windows SDK and MoonBit builds
+MoonBit fallback target builds. The text smoke script first failed because it
+used cross-process `SetWindowText`, which updates the control's cached caption
+without sending `WM_SETTEXT`; a host trace showed no `EN_CHANGE` for it, while
+`WM_CHAR` and `EM_REPLACESEL` did produce events. The script now sends
+`WM_SETTEXT` with a Unicode string and passed with the unchanged host, with
+core tests (10) and the button smoke test, on Windows 11 build 22631 x64. The
+interactive session was disconnected but its desktop was usable. This is
+automation, not physical typing or an IME test. High DPI, subtree replacement
+and real keyboard/IME input remain untested. Earlier Windows SDK and MoonBit builds
 emitted compiler warnings.
 
 The experimental macOS host dynamically loads AppKit and the Objective-C
