@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdio.h>
 #ifdef __APPLE__
 #include <dlfcn.h>
 #include <pthread.h>

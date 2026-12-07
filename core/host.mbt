@@ -2,7 +2,7 @@
 /// Version of the host protocol (patches, events, frames, threading rules)
 /// described in `docs/host-protocol.md`. It changes only with a breaking
 /// change of that document.
-pub let protocol_version : Int32 = 2
+pub let protocol_version : Int32 = 3
 
 ///|
 /// A native backend. A host is opened by its platform module and then handed

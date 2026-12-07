@@ -1,19 +1,21 @@
-# 宿主协议 v2（Host protocol v2）
+# 宿主协议 v3（Host protocol v3）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 2` (v2 adds layout
+> desktop backend. Version `core.protocol_version = 3` (v2 added layout
 > styles, text measurement, display scale, incremental placement and the
-> `scroll` kind; see CHANGELOG). A backend implements
-> the `core.Host` trait; below it, the three backends share one C shim ABI
-> (`luna_<os>_*`). The reference implementation of the contract is
-> `core.MemoryHost`.
+> `scroll` kind; v3 adds checkbox, toggle and textarea elements, focus,
+> selection, scroll and enabled state, and the key/focus/selection/scroll/
+> composition events; see CHANGELOG). A backend implements the `core.Host`
+> trait; below it, the three backends share one typed C shim ABI
+> (`luna_<os>_*`) and one MoonBit adapter (`desktop/common`). The reference
+> implementation of the contract is `core.MemoryHost`.
 
 本文是共享核心 `core` 与平台后端之间唯一的接口。后端目录 `desktop/gtk`、
 `desktop/macos`、`desktop/windows` 只通过本协议与核心交互，互相不引用。
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **2**；v1→v2 的迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **3**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -24,16 +26,21 @@
 
 ## 元素与 ID
 
-`Element { id, kind, text, children, style }`（构造函数 `column/row/scroll/label/button/input`）。
+`Element { id, kind, text, children, style, checked, enabled }`（构造函数 `column/row/scroll/label/button/input/checkbox/toggle/textarea`）。
 
 | kind | 角色 | 可有子节点 | `text` 含义 |
 | --- | --- | --- | --- |
 | `column` / `row` | 纵向/横向容器 | 是 | 无 |
-| `scroll` | 可纵向滚动的容器（子项保持内容尺寸，由宿主提供滚动；宿主实现见路线图，当前后端尚未实现，会拒绝该 kind） | 是 | 无 |
+| `scroll` | 可纵向滚动的容器（子项保持内容尺寸，由宿主提供滚动条与滚轮） | 是 | 无 |
 | `label` | 静态文本 | 否 | 显示内容 |
 | `button` | 按钮 | 否 | 按钮标题 |
 | `input` | 单行输入 | 否 | 当前内容 |
+| `checkbox` | 复选框（`checked`） | 否 | 标签 |
+| `toggle` | 开关：各平台都是“可按下/弹起的切换按钮”（Win32 没有原生 switch；GTK 为 ToggleButton，AppKit 为 `NSButton` 的 on/off 类型） | 否 | 标签 |
+| `textarea` | 多行输入（换行为 `\n`，含滚动条） | 否 | 当前内容 |
 
+- `checked`（checkbox/toggle）与 `enabled`（除 `scroll` 与容器外的控件，默认 true）是元素字段，
+  由 `Create` 之后的 `SetChecked`/`SetEnabled` 补丁交付；`label` 的 `enabled` 无视觉效果。
 - `id` 由应用选择，为正整数，整棵树内唯一；`0` 保留给窗口（根的父节点）。
 - 文本为 UTF-8/UTF-16 的 Unicode 文本，不得含 NUL（`\u{0}`）。
 - `style`：只给 `core.layout` 用，宿主看不到（宿主只收到帧）。见下节“视口、缩放、文本测量与布局”。
@@ -47,7 +54,12 @@
 | 指令 | 语义 |
 | --- | --- |
 | `Create(id, parent, index, kind, text)` | 挂载节点。父节点必须已存在且是容器（`parent = 0` 表示窗口，窗口只有一个根）；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。 |
-| `SetText(id, text)` | 修改 `label`/`button`/`input` 的文本。对 `input` 调用**不产生**事件。容器不可用。 |
+| `SetText(id, text)` | 修改 `label`/`button`/`input`/`checkbox`/`toggle`/`textarea` 的文本。对输入类控件调用**不产生**事件。容器不可用。 |
+| `SetChecked(id, checked)` | 设置 checkbox/toggle 状态；**不产生** `Toggled`。 |
+| `SetEnabled(id, enabled)` | 启用/禁用控件；被禁用的控件不再产生事件。 |
+| `Focus(id)` | 把键盘焦点移到该控件（label 与容器不可聚焦）；宿主随后照常报告 `FocusChanged`。由 `Runtime::focus` 与 Tab 遍历产生。 |
+| `SetSelection(id, start, end)` | 选中 input/textarea 中 `start..end`（UTF-16 偏移，`start == end` 为光标）。由 `Runtime::select` 产生。 |
+| `ScrollTo(id, x, y)` | 把 `scroll` 容器滚动到逻辑像素偏移。由 `Runtime::scroll_to` 产生，不产生 `Scrolled`。 |
 | `Remove(id)` | 递归卸载子树，并丢弃该子树尚未交付的事件；ID 之后可复用。 |
 
 - 批次**不是事务**：失败后宿主状态未定义，运行器关闭宿主并返回 `BatchRejected`。
@@ -65,7 +77,20 @@
 | `Closed` | 窗口关闭；运行器结束。 |
 | `Resized` | 视口变化，可被合并；运行器重新布局。 |
 | `Pressed(id)` | 按钮被激活。 |
-| `TextChanged(id, text)` | 用户编辑后输入框**全文快照**，按编辑顺序交付。程序性 `SetText` 不会产生它。 |
+| `TextChanged(id, text)` | 用户编辑后输入框/文本区**全文快照**，按编辑顺序交付。程序性 `SetText` 不会产生它。 |
+| `Toggled(id, checked)` | 用户切换了 checkbox/toggle。运行器把它记入影子树，所以应用把同一状态写回不会产生 `SetChecked`。 |
+| `FocusChanged(id, gained)` | 控件获得/失去键盘焦点（包括 `Focus` 补丁之后）。 |
+| `SelectionChanged(id, start, end)` | input/textarea 的光标或选区变化，UTF-16 偏移（GTK 的码点偏移、Win32 多行控件的 CRLF 偏移由后端换算）。`SetSelection` 之后宿主也会报告一次。 |
+| `Scrolled(id, x, y)` | 用户滚动了 `scroll`，逻辑像素偏移；会被夹到合法范围。 |
+| `KeyPressed(key, mods)` | 供快捷键使用：`Tab`、`Escape`、`Enter`、`F1`..`F12`，以及带 Ctrl/Alt/Cmd(Super) 的任意按键（`key` 为小写字符）。`mods` 是 `mod_shift=1`、`mod_ctrl=2`、`mod_alt=4`、`mod_meta=8`、`mod_primary=16`（macOS 的 Cmd、其他系统的 Ctrl）的位集合。 |
+| `Composition(id, preedit)` | 输入法正在组字的文本（结束时为空串）；提交后才有 `TextChanged`。**仅 GTK、AppKit 报告；Win32 不报告。** |
+
+**Tab 与焦点遍历**：`Tab` 在核心里处理——宿主吞掉 Tab 键并只报告 `KeyPressed("Tab", mods)`，运行器按树顺序
+（`next_focus`，跳过禁用、`label` 与容器；Shift+Tab 反向）选出下一个可聚焦控件并发出 `Focus` 补丁，
+因此三个平台的顺序一致，也不依赖各自的原生 Tab 链。应用事件处理器照常能看到该按键。
+
+**一次提交一个批次**：处理一个事件后，视图补丁与 `Runtime` 命令（`focus/select/scroll_to`）与 Tab 产生的 `Focus`
+被合并为同一批交给宿主，然后再布局。
 
 受控输入：运行器在把 `TextChanged` 交给应用之前，先把影子树里该输入的文本记为
 `text`（宿主已显示），所以应用把同一文本写回信号不会向宿主回写 `SetText`
@@ -109,11 +134,12 @@
 | 函数 | 说明 |
 | --- | --- |
 | `open() -> 0 或 -1` | 打开唯一窗口；缺少运行库/显示/不在对应系统上返回 -1。 |
-| `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input。失败 -1。 |
+| `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `next() -> int` | 阻塞取事件：0 关闭，-1 缩放，>0 为元素 ID。 |
-| `event_kind()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件：kind 1 按钮，2 文本（其后读取文本字节）。 |
-| `width()` / `height()` / `frame(id,x,y,w,h)` | 视口（逻辑像素）与摆放（逻辑像素；Win32 在内部换算）。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked（a=0/1）、2 enabled、3 focus、4 selection（a=start，b=end，UTF-16）、5 scroll-to（a=x，b=y，逻辑像素）。失败 -1。 |
+| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放，2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字。 |
+| `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件：id；a/b 依事件而定（Toggled a=checked；焦点 a=gained；选区 a/b=起止；滚动 a/b=x/y；按键 a=mods）；文本事件（文本、按键名、组字）读取其字节。 |
+| `width()` / `height()` / `frame(id,x,y,w,h,cw,ch)` | 视口（逻辑像素）与摆放（逻辑像素；Win32 在内部换算）；`cw/ch` 是 `scroll` 的内容尺寸，其他控件传宽高。 |
 | `scale()` | 显示缩放百分比。 |
 | `measure(kind,utf8,len,max_width)` / `measure_height()` | 偏好宽度（逻辑像素，失败 -1）；随后读取高度。 |
 | `close()` | 释放。 |
@@ -123,14 +149,18 @@ C 垫片负责：UTF-8 ↔ 平台字符串、事件排队、本地控件的创�
 
 ## 参考宿主与测试用宿主
 
-- `core.MemoryHost`：无界面的参考实现，强制与原生宿主相同的规则，记录每个批次和摆放，
-  支持脚本化事件（`push_event`、`push_resize`、`push_scale`、`type_text`）。同一份应用在任何机器、
+- `core.MemoryHost`：无界面的参考实现，强制与原生宿主相同的规则（含新补丁的校验），记录每个批次和摆放，
+  支持脚本化事件（`push_event`、`push_resize`、`push_scale`、`type_text`、`toggle`、`press_key`、`user_select`、
+  `user_focus`、`user_scroll`、`compose`）以及状态查询（`checked_of`、`enabled_of`、`focused_id`、`selection_of`、`scroll_of`）。同一份应用在任何机器、
   包括 JavaScript 目标上都可以用它测试。
 - `core.TracingHost[H]`：包装任意宿主，把批次、帧、事件、视口、关闭按稳定格式打印成
   `luna: ...` 行（`launch` 在带 `--trace` 参数时启用）。端到端脚本用这些行断言核心与后端的交互。
 
 ## 自定义宿主迁移
 
-破坏性变化见 `CHANGELOG.md`。0.3（协议 v2）：`Element.size` 变为 `style`，`Frame` 增加内容尺寸，
+破坏性变化见 `CHANGELOG.md`。0.3（协议 v3）：`Patch` 与 `Event` 各增加变体（宿主的 `match` 需要补全），
+C 垫片 ABI 改为类型化（`next()` 返回事件种类，`frame` 多两个内容尺寸参数，新增 `set`/`event_*`）；
+三个后端现在只实现 `desktop/common` 的 `Shim` trait，`Host` 由 `NativeHost[S]` 提供，入口是 `open_host()`。
+0.3（协议 v2）：`Element.size` 变为 `style`，`Frame` 增加内容尺寸，
 `place` 只收到变化的帧，宿主新增 `scale_percent`/`measure`（均有默认实现）。
 0.2：`Element` 新增 `size`；`run_counter`/`Counter` 被 `App` + `run` 取代；`next_event` 返回 `Event`。
