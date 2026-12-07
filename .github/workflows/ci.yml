@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (core + GTK 3 under Xvfb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils libgtk-3-0
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Toolchain version
+        run: moon version
+      - name: Core tests (native)
+        run: moon test core --target native
+      - name: Core tests (JavaScript)
+        run: moon test core --target js
+      - name: All tests (native, GTK white-box under Xvfb)
+        run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
+      - name: Build every backend and test tool
+        run: |
+          moon build cmd/counter --target native
+          moon build cmd/counter_windows cmd/counter_macos --target native
+          moon build tests/gtk_input tests/gtk_text --target native
+      - name: Non-native backends fail cleanly
+        run: sh tests/platform-stubs.sh
+      - name: GTK keyboard, mouse and text end-to-end (xdotool)
+        run: |
+          timeout 60s xvfb-run -a sh tests/gtk-text.sh
+          timeout 60s xvfb-run -a sh tests/gtk-input.sh
+          LUNA_TEST_MOUSE=1 timeout 60s xvfb-run -a sh tests/gtk-input.sh
+
+  macos:
+    name: macOS ${{ matrix.label }} (core + AppKit build)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, label: arm64 }
+          - { os: macos-15-intel, label: x86-64 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Toolchain version
+        run: moon version
+      - name: Core tests (native)
+        run: moon test core --target native
+      - name: Build AppKit counter and text test app
+        run: |
+          moon build cmd/counter_macos --target native
+          moon build tests/text_macos --target native
+
+  windows:
+    name: Windows (core + Win32 build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install MoonBit
+        shell: pwsh
+        run: |
+          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Toolchain version
+        shell: pwsh
+        run: moon version
+      - name: Core tests (native)
+        shell: pwsh
+        run: moon test core --target native
+      - name: Build Win32 counter and text test app
+        shell: pwsh
+        run: |
+          moon build cmd/counter_windows --target native
+          moon build tests/text_windows --target native

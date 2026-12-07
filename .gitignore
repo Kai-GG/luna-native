@@ -1,2 +1,8 @@
 _build/
 .moon/
+*.exe
+*.o
+*.obj
+.DS_Store
+target/
+/tmp/
