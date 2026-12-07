@@ -107,7 +107,7 @@ ui() {
   cond="role of e is \"$role\""
   [ -z "$title" ] || cond="$cond and title of e is \"$title\""
   osascript -e "$script" -e 'set hit to false' -e 'set res to ""' \
-    -e 'repeat with e in (entire contents of window 1)' -e 'try' \
+    -e 'set els to entire contents of window 1' -e 'repeat with e in els' -e 'try' \
     -e "if $cond then" "$@" -e 'set hit to true' -e 'end if' -e 'on error m' -e 'log "ui error: " & m' -e 'end try' \
     -e 'if hit then exit repeat' -e 'end repeat' \
     -e 'if not hit then error "element not found"' -e 'res' -e 'end tell'
