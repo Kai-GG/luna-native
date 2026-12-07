@@ -43,9 +43,14 @@ Objective-C delegate class. Before adding text input, a native MoonBit build,
 core tests, window creation, System Events button actions, resize and close
 passed on macOS 15.7.1 ARM64. In this change, the AppKit C branch passed a
 Linux syntax check with `__APPLE__` defined; the text-enabled app and core
-tests also built natively on macOS 15.7.1 ARM64. Its text UI script was not
-run because it activates the window and types into it while that desktop
-session was active. The syntax check does not replace an Apple SDK build.
+tests also built natively on macOS 15.7.1 ARM64 with MoonBit 0.1.20261126
+(core tests 10/10; `text_macos` built). The System Events text script
+(`tests/macos-text.sh`) was run once, when the console was idle, and failed at
+its first step: typing ASCII text did not update the label. The cause is
+undiagnosed (the host, or System Events not focusing the field when the app is
+launched over SSH); a rerun was blocked because the owner kept the console
+active. macOS text input is therefore unvalidated, including Unicode and
+non-BMP text. The syntax check does not replace an Apple SDK build.
 Physical typing and IME, the x86-64 message ABI, high DPI, application
 activation behavior and longer-running autorelease behavior remain unverified.
 
