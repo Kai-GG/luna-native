@@ -3,7 +3,11 @@
 # WM_SETTEXT, WM_CLOSE, MoveWindow) and asserts both on the control state and
 # on the `luna: ...` trace the app prints with --trace. This is not physical
 # keyboard or mouse input.
-param([Parameter(Mandatory=$true)][string]$Executable)
+# Native frames are compared with the frames in the trace, converted from
+# logical to physical pixels with the scale the app reports (`luna: scale N`);
+# with -ExpectScale N the app must report exactly that scale (the app takes
+# the LUNA_FORCE_SCALE environment variable as a test override).
+param([Parameter(Mandatory=$true)][string]$Executable, [int]$ExpectScale = 0)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
@@ -80,23 +84,45 @@ try {
   Expect-Log 'luna: patch create id=2 parent=1 index=0 kind=label text="Count: 0"'
   if ([LunaApp]::Text($greeting) -ne 'Type your name') { throw 'Wrong initial greeting' }
 
-  # Resize, then check the native frames equal the shared layout.
-  function Check-Layout([int]$expectedWidth) {
-    $w = [LunaApp]::ClientWidth($window)
-    $usable = $w - 8; $first = [int][math]::Ceiling($usable / 2.0); $second = $usable - $first
-    Wait-Condition {
-      [LunaApp]::Frame($window,$count,0,0,$w,32) -and
-      [LunaApp]::Frame($window,$inc,0,40,$first,36) -and
-      [LunaApp]::Frame($window,$reset,$first + 8,40,$second,36) -and
-      [LunaApp]::Frame($window,$edit,0,84,$w,32) -and
-      [LunaApp]::Frame($window,$greeting,0,124,$w,32)
-    } "Native frames differ from the shared layout at client width $w"
-    Write-Output "ok: native frames match the shared layout at client width $w"
+  # Frames in the trace are logical pixels; native rects are physical.
+  function Last-Match([string]$Pattern) {
+    $m = [regex]::Matches((Log-Text), $Pattern)
+    if ($m.Count -eq 0) { return $null }
+    return $m[$m.Count - 1].Groups
   }
-  Check-Layout 0
+  function Scale-Now { $g = Last-Match 'luna: scale (\d+)'; if ($g) { [int]$g[1].Value } else { 0 } }
+  function Px([int]$v, [int]$s) { [int][math]::Floor(($v * $s + 50) / 100.0) }
+  function Frame-Matches([IntPtr]$control, [int]$id, [int]$s) {
+    $g = Last-Match "luna: frame id=$id x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)"
+    if (-not $g) { return $false }
+    $x = [int]$g[1].Value; $y = [int]$g[2].Value; $w = [int]$g[3].Value; $h = [int]$g[4].Value
+    $x0 = Px $x $s; $y0 = Px $y $s; $x1 = Px ($x + $w) $s; $y1 = Px ($y + $h) $s
+    return [LunaApp]::Frame($window, $control, $x0, $y0, $x1 - $x0, $y1 - $y0)
+  }
+  function Check-Layout {
+    Wait-Condition {
+      $s = Scale-Now
+      if ($s -le 0) { return $false }
+      $vp = Last-Match 'luna: viewport (\d+)x(\d+)'
+      if (-not $vp) { return $false }
+      # the trace has caught up with the window's current size
+      if ([int]$vp[1].Value -ne [int][math]::Floor(([LunaApp]::ClientWidth($window) * 100 + $s / 2) / $s)) { return $false }
+      (Frame-Matches $count 2 $s) -and (Frame-Matches $inc 3 $s) -and (Frame-Matches $reset 7 $s) -and
+      (Frame-Matches $edit 4 $s) -and (Frame-Matches $greeting 5 $s)
+    } 'Native frames differ from the frames in the trace'
+    Write-Output "ok: native frames match the traced layout at scale $(Scale-Now)"
+  }
+  $reported = Scale-Now
+  if ($reported -lt 100) { throw "The app did not report a scale: $reported" }
+  if ($ExpectScale -gt 0 -and $reported -ne $ExpectScale) { throw "Expected scale $ExpectScale, the app reported $reported" }
+  Write-Output "display scale reported by the app: $reported%"
+  $heights = @(2,3,4,5) | ForEach-Object { (Last-Match "luna: frame id=$_ x=-?\d+ y=-?\d+ w=\d+ h=(\d+)")[1].Value }
+  if (($heights | Where-Object { [int]$_ -lt 10 }).Count -gt 0) { throw "Measured heights look empty: $($heights -join ',')" }
+  Write-Output "ok: GDI-measured heights (logical px): $($heights -join ', ')"
+  Check-Layout
   if (-not [LunaApp]::MoveWindow($window,100,100,600,400,$true)) { throw 'Resize failed' }
   Expect-Log 'luna: event resized'
-  Check-Layout 0
+  Check-Layout
 
   # Buttons.
   [void][LunaApp]::SendMessage($inc,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero) # BM_CLICK
@@ -118,7 +144,7 @@ try {
 
   # Shrink again.
   if (-not [LunaApp]::MoveWindow($window,100,100,360,240,$true)) { throw 'Shrink failed' }
-  Check-Layout 0
+  Check-Layout
 
   [void][LunaApp]::SendMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) # WM_CLOSE
   if (-not $proc.WaitForExit(5000)) { throw 'Close did not stop the process' }
@@ -128,4 +154,13 @@ try {
 } finally {
   if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
   Remove-Item -Force -ErrorAction SilentlyContinue $log, $err
+}
+
+# The workflow runs this script once; repeat it with a forced 150% display
+# scale (the app's LUNA_FORCE_SCALE test override) so the scale path is
+# covered too. Set LUNA_SKIP_SCALE_PASS=1 to skip.
+if ($ExpectScale -eq 0 -and $env:LUNA_SKIP_SCALE_PASS -ne '1') {
+  Write-Output '== forced 150% scale pass'
+  $env:LUNA_FORCE_SCALE = '150'
+  try { & $PSCommandPath -Executable $Executable -ExpectScale 150 } finally { Remove-Item Env:LUNA_FORCE_SCALE -ErrorAction SilentlyContinue }
 }

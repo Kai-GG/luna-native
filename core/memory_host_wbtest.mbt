@@ -67,7 +67,7 @@ test "the trace host forwards and reports in a stable format" {
   let host = TracingHost::new(mem, fn(s) { lines.push(s) })
   assert_true(Host::apply(host, [Create(1, 0, 0, "label", "q\"x\n")]))
   assert_eq(Host::next_event(host), Pressed(3))
-  assert_true(Host::place(host, [{ id: 1, x: 0, y: 1, width: 2, height: 3, }]))
+  assert_true(Host::place(host, [Frame::new(1, 0, 1, 2, 3)]))
   Host::close(host)
   assert_eq(lines, [
     "luna: patch create id=1 parent=0 index=0 kind=label text=\"q\\\"x\\n\"", "luna: event pressed id=3",

@@ -69,3 +69,17 @@ activation behavior and longer-running autorelease behavior remain unverified.
 host supplies text measurement, DPI-aware shared layout, a stable foreign ABI, rich controls,
 multiple windows or cross-thread dispatch. Do not infer platform parity from
 the shared trait or the non-native fallback builds.
+
+## 0.3：布局度量与显示缩放（协议 v2）
+
+- **GTK**：`luna_gtk_measure` 对隐藏的探针控件（`GtkLabel`/`GtkButton`/`GtkEntry`，必须 `show`，否则 GTK 返回 0）
+  调用 `gtk_widget_get_preferred_width`/`..._height_for_width`；标签启用换行（`PANGO_WRAP_WORD_CHAR`）并左对齐。
+  缩放取 `gtk_widget_get_scale_factor`，并监听 `notify::scale-factor`。
+- **AppKit**：`luna_macos_measure` 用 `NSCell` 的 `cellSize`/`cellSizeForBounds:`（标签是
+  `wrappingLabelWithString:`，不可选择）。缩放取窗口的 `backingScaleFactor`，`windowDidChangeBackingProperties:`
+  触发 `Resized`。输入框的偏好宽度固定为 160。
+- **Win32**：启动时请求 `PER_MONITOR_AWARE_V2`（回退到 `SetProcessDPIAware`），窗口初始尺寸、字体
+  （`lfMessageFont` 的字体族，9pt 按缩放换算）和所有帧都由逻辑像素换算为物理像素；`WM_DPICHANGED` 重建字体并
+  采用系统建议的窗口矩形；`GetDC`+`DrawText(DT_CALCRECT)` 测量文本。环境变量 `LUNA_FORCE_SCALE`
+  （50–500）是测试覆盖：假装显示器有该缩放，用于在 96 dpi 的 CI 虚拟机上走通换算路径。
+  它不能替代真实高 DPI 显示器。

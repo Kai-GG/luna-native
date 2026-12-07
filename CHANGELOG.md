@@ -3,6 +3,42 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
+## Unreleased (0.3.0) — host protocol v2
+
+Breaking (migration notes for custom hosts and apps):
+
+- `core.protocol_version` is **2**. A host built for v1 is refused with
+  `ProtocolMismatch(1)`.
+- `Element.size` is replaced by `Element.style : Style`. Constructors take
+  `style~` instead of `size~`: `label(2, "x", size=32)` becomes
+  `label(2, "x", style=Style::tall(32))`. Children no longer share space equally
+  by default; the default is now flexbox-like (content size, `grow` 0, `shrink`
+  1, cross axis stretched). Equal sharing is `Style::flex(1)` on each child.
+  The fixed 8-pixel gap is gone: set `gap`/`padding` explicitly.
+- `Frame` has two new fields, `content_width` and `content_height` (use
+  `Frame::new(id, x, y, w, h)` where they equal the size). Descendants of a
+  `scroll` container are placed relative to the container's content origin.
+- `Host::place` now receives only the frames that changed since the last call
+  (all frames on mount and after a display-scale change); a host must not assume
+  it is given the whole tree. The runner lays out again after every non-empty
+  batch (a text change can change a measured size), not only after structural
+  ones.
+- `TreeError.NegativeSize` is now `NegativeStyle`.
+
+Added:
+
+- `Style` (`width`, `height`, `min_*`, `max_*`, `grow`, `shrink`, `padding`
+  as `Insets`, `gap`, `align`, `justify`, `align_self`), `Align`, `Justify`,
+  `layout_with(root, w, h, measure)` and the `scroll` element kind.
+- `Host::measure(kind, text, max_width)` (defaulted to the deterministic
+  `estimate_metrics`) and `Host::scale_percent()` (defaulted to 100). The
+  runner caches measurements and drops the cache when the scale changes.
+- `luna_<os>_scale`, `luna_<os>_measure` and `luna_<os>_measure_height` in the
+  C shim ABI. GTK measures with GTK/Pango, AppKit with cell metrics, Win32 with
+  GDI. Win32 is per-monitor DPI aware (v2) and converts logical to physical
+  pixels; `LUNA_FORCE_SCALE=150` forces a scale for tests.
+- `MemoryHost::push_scale` and `measure_calls`; `luna: scale N` in the trace.
+
 ## 0.2.0 — host protocol v1
 
 Breaking (migration notes for custom hosts and tools):

@@ -11,6 +11,7 @@ struct MemoryNode {
 enum Step {
   Deliver(Event)
   Resize(Int32, Int32)
+  Rescale(Int32)
   Type(Int32, String)
 }
 
@@ -38,6 +39,9 @@ pub struct MemoryHost {
   mut reject_placement : Int32
   mut version : Int32
   mut root : Int32
+  mut scale : Int32
+  /// How many times `measure` was called (to test measurement caching).
+  mut measure_calls : Int32
 }
 
 ///|
@@ -57,6 +61,8 @@ pub fn MemoryHost::new(
     reject_placement: 0,
     version: protocol_version,
     root: 0,
+    scale: 100,
+    measure_calls: 0,
   }
 }
 
@@ -74,6 +80,13 @@ pub fn MemoryHost::push_resize(
   height : Int32,
 ) -> Unit {
   self.script.push(Resize(width, height))
+}
+
+///|
+/// Queue a display-scale change (in percent); it takes effect, and `Resized`
+/// is delivered, when the script reaches this step.
+pub fn MemoryHost::push_scale(self : MemoryHost, percent : Int32) -> Unit {
+  self.script.push(Rescale(percent))
 }
 
 ///|
@@ -114,13 +127,17 @@ pub fn MemoryHost::text_of(self : MemoryHost, id : Int32) -> String? {
 }
 
 ///|
-/// The last frames passed to `place` for one node.
+/// The most recent frame passed to `place` for one node (placements are
+/// incremental, so earlier calls are searched too).
 pub fn MemoryHost::frame_of(self : MemoryHost, id : Int32) -> Frame? {
-  if self.placements.length() == 0 {
-    return None
+  for i = self.placements.length() - 1; i >= 0; i = i - 1 {
+    let batch = self.placements[i]
+    match batch.search_by(fn(f) { f.id == id }) {
+      Some(at) => return Some(batch[at])
+      None => ()
+    }
   }
-  let last = self.placements[self.placements.length() - 1]
-  last.search_by(fn(f) { f.id == id }).map(fn(i) { last[i] })
+  None
 }
 
 ///|
@@ -270,6 +287,10 @@ pub impl Host for MemoryHost with fn next_event(self) {
       self.height = h
       Resized
     }
+    Rescale(percent) => {
+      self.scale = percent
+      Resized
+    }
     Type(id, text) => {
       match self.nodes.get(id) {
         Some(n) => n.text = text
@@ -292,7 +313,11 @@ pub impl Host for MemoryHost with fn place(self, frames) {
     return false
   }
   for f in frames {
-    if !self.nodes.contains(f.id) || f.width < 0 || f.height < 0 {
+    if !self.nodes.contains(f.id) ||
+      f.width < 0 ||
+      f.height < 0 ||
+      f.content_width < f.width ||
+      f.content_height < f.height {
       return false
     }
   }
@@ -307,4 +332,15 @@ pub impl Host for MemoryHost with fn close(self) {
 ///|
 pub impl Host for MemoryHost with fn protocol_version(self) {
   self.version
+}
+
+///|
+pub impl Host for MemoryHost with fn scale_percent(self) {
+  self.scale
+}
+
+///|
+pub impl Host for MemoryHost with fn measure(self, kind, text, max_width) {
+  self.measure_calls = self.measure_calls + 1
+  estimate_metrics(kind, text, max_width)
 }

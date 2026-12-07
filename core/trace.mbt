@@ -86,8 +86,13 @@ pub impl[H : Host] Host for TracingHost[H] with fn viewport(self) {
 ///|
 pub impl[H : Host] Host for TracingHost[H] with fn place(self, frames) {
   for f in frames {
+    let extra = if f.content_width != f.width || f.content_height != f.height {
+      " content=\{f.content_width}x\{f.content_height}"
+    } else {
+      ""
+    }
     (self.log)(
-      "luna: frame id=\{f.id} x=\{f.x} y=\{f.y} w=\{f.width} h=\{f.height}",
+      "luna: frame id=\{f.id} x=\{f.x} y=\{f.y} w=\{f.width} h=\{f.height}\{extra}",
     )
   }
   self.inner.place(frames)
@@ -102,4 +107,21 @@ pub impl[H : Host] Host for TracingHost[H] with fn close(self) {
 ///|
 pub impl[H : Host] Host for TracingHost[H] with fn protocol_version(self) {
   self.inner.protocol_version()
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn scale_percent(self) {
+  let s = self.inner.scale_percent()
+  (self.log)("luna: scale \{s}")
+  s
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn measure(
+  self,
+  kind,
+  text,
+  max_width,
+) {
+  self.inner.measure(kind, text, max_width)
 }

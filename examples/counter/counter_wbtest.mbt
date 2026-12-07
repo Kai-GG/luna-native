@@ -27,13 +27,16 @@ test "the same app handles buttons, typing and resizing" {
   assert_eq(host.batches[1], [SetText(id_count, "Count: 1")])
   assert_eq(host.batches[3], [SetText(id_greeting, "Hello, Luna!")])
   assert_eq(app.count.get(), 0)
+  // 400 wide, 12 padding, 8 gap: the title label is 16 tall, the button row
+  // starts at 12 + 16 + 8; the buttons keep their measured widths (96, 64)
+  // and share the remaining 208 pixels equally.
   assert_eq(
     host.frame_of(id_increment),
-    Some({ id: 3, x: 0, y: 40, width: 196, height: 36, }),
+    Some(@core.Frame::new(3, 12, 36, 200, 28)),
   )
   assert_eq(
     host.frame_of(id_reset),
-    Some({ id: 7, x: 204, y: 40, width: 196, height: 36, }),
+    Some(@core.Frame::new(7, 220, 36, 168, 28)),
   )
 }
 

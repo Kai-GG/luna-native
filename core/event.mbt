@@ -1,6 +1,6 @@
 ///|
 /// What a host reports. `Closed` ends the application; `Resized` means the
-/// viewport changed (notifications may be coalesced); `Pressed(id)` is a
+/// viewport or the display scale changed (notifications may be coalesced); `Pressed(id)` is a
 /// button activation; `TextChanged(id, text)` is a snapshot of an input's
 /// whole text after a user edit, in edit order.
 #derive(Eq, Debug)

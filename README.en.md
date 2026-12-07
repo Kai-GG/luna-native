@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout · events · host protocol v1
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · flexbox layout · events · host protocol v2
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
 ```
 
@@ -26,7 +26,7 @@ cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter
   every host event causes at most one view evaluation, one diff and one patch batch.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v1](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v2](docs/host-protocol.md) ·
   [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -63,10 +63,11 @@ tests below are this repository's own automated evidence.
 | Window, label, button, click updates | **Verified** (Xvfb + xdotool real X11 mouse events, CI + local) | **Verified**: CI clicks through System Events; earlier real-machine prototype record passed | **Verified**: CI through `BM_CLICK`; earlier real-machine prototype record passed |
 | Single-line input (ASCII) | **Verified** (xdotool keyboard) | **Verified**: CI (System Events typing); earlier real-machine record passed | **Verified**: CI through `WM_SETTEXT` (not the keyboard); earlier real-machine record passed |
 | Single-line input (CJK, non-BMP) | Partial: the white-box test injects `GtkEntry` edit events; **no** keyboard typing of these characters | **Verified**: CI (CGEvent Unicode); earlier real-machine record passed (CJK + U+1F319) | **Verified**: CI through `WM_SETTEXT`; earlier real-machine record passed (incl. non-BMP); `SendInput` keystrokes also pass (see the "real keyboard/mouse" row) |
-| Resizing | **Verified** (xdotool `windowsize`, frames match) | Verified: CI resizes the window through System Events and receives `Resized`; native frames are **not** compared pixel by pixel | **Verified**: CI native control rectangles equal the shared layout pixel for pixel before and after resizing |
+| Text measurement (platform text engine feeding the shared layout) | **Verified**: GTK/Pango metrics; CI asserts the label height is not empty and clicks land on the laid-out frames | **Verified**: in CI the native button size equals the traced frame (accessibility frames may differ by up to 2 points); not run on the real machine | **Verified**: GDI `DrawText` metrics; in CI native control rectangles equal the traced frames pixel for pixel |
+| Resizing | **Verified** (xdotool `windowsize`, frames match) | Verified: CI resizes the window through System Events and receives `Resized`; button sizes equal the traced frames, other controls are **not** compared one by one | **Verified**: CI native control rectangles equal the traced frames pixel for pixel before and after resizing |
 | Real keyboard/mouse | Keyboard and mouse are XTEST (OS-level injection) | Buttons use accessibility `AXPress`, plus one CGEvent mouse click; the keyboard is CGEvent; all synthetic, **no** physical keyboard/mouse | Window messages mainly; a `SendInput` test (OS-level injected mouse click and Unicode keystrokes) passes in CI |
 | IME composition | **Not verified** | **Not verified** (a pinyin IME was once seen mangling simulated keys, so the tests switch to ABC) | **Not verified** |
-| High DPI / scale factor | **Not verified**; layout is not DPI-aware | **Not verified** | **Not verified** |
+| High DPI / scale factor | **Verified** (CI, `GDK_SCALE=2` under Xvfb: scale 200 is reported and clicks land on the logical frames); real HiDPI monitors, fractional scaling and Wayland scaling **not verified** | **Build + CI at 100% only**: the host reads `backingScaleFactor` and reacts to scale changes, but CI has no 2x display, so 2x/Retina is **not verified** | **Partly verified**: per-monitor DPI v2; CI exercises conversion, font and measurement through the `LUNA_FORCE_SCALE=150` override; **never run on a real high-DPI monitor**, and `WM_DPICHANGED` (dragging between monitors) is **not verified** |
 | Other environments | Wayland and a real window manager **not verified** | macOS x86-64: **not supported** — MoonBit ships no toolchain for it; other macOS versions **not verified** | Other Windows versions **not verified** |
 | Packaging, signing, installers, accessibility API | **None** | **None** | **None** |
 
@@ -87,8 +88,10 @@ Notes:
 
 ## Current contract and limits
 
-- Element kinds: `column`, `row`, `label`, `button`, `input`; layout is an equal-share/fixed-size box layout with no
-  text measurement, wrapping, alignment or styling.
+- Element kinds: `column`, `row`, `label`, `button`, `input`, plus `scroll` (supported by the core; the backends do
+  not implement it yet). Layout is a single-line flexbox subset (`grow`/`shrink`/`min`/`max`, alignment, `justify`,
+  padding, `gap`); labels wrap using the platform text engine's metrics. No font/colour styling, grid or absolute
+  positioning.
 - Events: `Closed`, `Resized` (may be coalesced), `Pressed(id)`, `TextChanged(id, text)` (whole-text snapshot).
 - Patch batches: `Create`/`SetText`/`Remove`; not transactional — after a failure the host is closed. The protocol is
   in-process MoonBit values, not a stable C ABI or serialization format; see `core.protocol_version`.

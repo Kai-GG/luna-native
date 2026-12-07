@@ -19,6 +19,8 @@ static Event *head,*tail;
 static int closed, suppress_change, last_kind;
 static char *last_text;
 static int class_registered;
+static Id probe_label,probe_button,probe_entry;
+static int measured_height;
 static int viewport_width=360, viewport_height=240, resized;
 static void *send_msg;
 #if defined(__x86_64__)
@@ -71,6 +73,7 @@ static void on_resize(Id self,Sel sel,Id note) {
   int w=(int)r.size.width, h=(int)r.size.height;
   if(w!=viewport_width || h!=viewport_height) { viewport_width=w; viewport_height=h; resized=1; }
 }
+static void on_backing(Id self,Sel sel,Id note) { (void)self;(void)sel;(void)note; resized=1; }
 #define LOAD(dst,lib,name) do { *(void **)(&(dst))=dlsym(lib,name); if(!(dst)) goto fail; } while(0)
 int luna_macos_open(void) {
   if(!pthread_main_np() || window || appkit) return -1;
@@ -84,7 +87,7 @@ int luna_macos_open(void) {
   LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod");
   pool=MSG0(MSG0(get_class("NSAutoreleasePool"),"alloc"),"init");
   Id cls=allocate_class(get_class("NSObject"),"LunaNativePrototypeTarget",0); if(!cls) goto fail;
-  if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") || !add_method(cls,selector("controlTextDidChange:"),(void *)on_change,"v@:@") || !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@") || !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@")) goto fail;
+  if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") || !add_method(cls,selector("controlTextDidChange:"),(void *)on_change,"v@:@") || !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@") || !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@") || !add_method(cls,selector("windowDidChangeBackingProperties:"),(void *)on_backing,"v@:@")) goto fail;
   register_class(cls); class_registered=1; target=MSG0(MSG0(cls,"alloc"),"init"); delegate=target;
   app=MSG0(get_class("NSApplication"),"sharedApplication");
   ((int (*)(Id,Sel,long))send_msg)(app,selector("setActivationPolicy:"),0);
@@ -118,7 +121,10 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   Id s=str(text,len); if(!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if(!n) return -1;
   Id view=NULL;
-  if(kind==2) view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("labelWithString:"),s);
+  if(kind==2) {
+    view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("wrappingLabelWithString:"),s);
+    if(view) ((void (*)(Id,Sel,int))send_msg)(view,selector("setSelectable:"),0);
+  }
   if(kind==3) {
     view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,target,selector("lunaClick:"));
     if(view) ((void (*)(Id,Sel,long))send_msg)(view,selector("setTag:"),(long)id);
@@ -166,6 +172,40 @@ int luna_macos_next(void) {
 int luna_macos_event_kind(void) { return last_kind; }
 int luna_macos_event_text_len(void) { return last_text ? (int)strlen(last_text) : 0; }
 int luna_macos_event_text_byte(int index) { return (unsigned char)last_text[index]; }
+int luna_macos_scale(void) {
+  if(!window) return 100;
+  double f=((double (*)(Id,Sel))send_msg)(window,selector("backingScaleFactor"));
+  int p=(int)(f*100.0+0.5);
+  return p>0?p:100;
+}
+static int ceil_px(double v) { int i=(int)v; return v>(double)i ? i+1 : i; }
+/* Preferred size from AppKit's own cell metrics (CoreText underneath): label 2,
+   button 3, input 5. Returns the width; luna_macos_measure_height() the height. */
+int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width) {
+  if(!window || (kind!=2 && kind!=3 && kind!=5)) return -1;
+  Id s=str(text,len); if(!s) return -1;
+  Id *slot=kind==2?&probe_label:kind==3?&probe_button:&probe_entry;
+  if(!*slot) {
+    Id view=NULL;
+    if(kind==2) view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("wrappingLabelWithString:"),s);
+    else if(kind==3) view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,NULL,NULL);
+    else { Rect f={{0,0},{1,1}}; view=((Id (*)(Id,Sel,Rect))send_msg)(MSG0(get_class("NSTextField"),"alloc"),selector("initWithFrame:"),f); }
+    if(!view) return -1;
+    if(kind!=5) MSG0(view,"retain");
+    *slot=view;
+  }
+  Id view=*slot;
+  VOID1(view,kind==3?"setTitle:":"setStringValue:",s);
+  Id cell=MSG0(view,"cell"); if(!cell) return -1;
+  Size sz=((Size (*)(Id,Sel))send_msg)(cell,selector("cellSize"));
+  if(kind==2 && max_width>0 && sz.width>(double)max_width) {
+    Rect b={{0,0},{(double)max_width,100000.0}};
+    sz=((Size (*)(Id,Sel,Rect))send_msg)(cell,selector("cellSizeForBounds:"),b);
+  }
+  measured_height=ceil_px(sz.height);
+  return kind==5 ? 160 : ceil_px(sz.width);
+}
+int luna_macos_measure_height(void) { return measured_height; }
 int luna_macos_width(void) { return viewport_width; }
 int luna_macos_height(void) { return viewport_height; }
 int luna_macos_frame(int id,int x,int y,int w,int h) {
@@ -177,6 +217,7 @@ void luna_macos_close(void) {
   while(nodes) { Node *n=nodes; nodes=n->next; if(n->kind==5 && n->view) VOID1(n->view,"setDelegate:",NULL); free(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(last_text); last_text=NULL;
+  probe_label=probe_button=probe_entry=NULL;
   if(window) { VOID1(window,"setDelegate:",NULL); VOID0(window,"close"); VOID0(window,"release"); window=NULL; }
   if(target) { VOID0(target,"release"); target=NULL; delegate=NULL; }
   if(pool) { VOID0(pool,"drain"); pool=NULL; }
@@ -192,6 +233,9 @@ int luna_macos_text(int id,const unsigned char *text,int len) { (void)id;(void)t
 int luna_macos_remove(int id) { (void)id;return -1; }
 int luna_macos_next(void) { return 0; }
 void luna_macos_close(void) {}
+int luna_macos_scale(void) { return 100; }
+int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width) { (void)kind;(void)text;(void)len;(void)max_width;return -1; }
+int luna_macos_measure_height(void) { return 0; }
 int luna_macos_width(void) { return 0; }
 int luna_macos_height(void) { return 0; }
 int luna_macos_frame(int id,int x,int y,int w,int h) { (void)id;(void)x;(void)y;(void)w;(void)h;return -1; }
