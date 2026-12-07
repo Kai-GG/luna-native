@@ -83,3 +83,23 @@ the shared trait or the non-native fallback builds.
   采用系统建议的窗口矩形；`GetDC`+`DrawText(DT_CALCRECT)` 测量文本。环境变量 `LUNA_FORCE_SCALE`
   （50–500）是测试覆盖：假装显示器有该缩放，用于在 96 dpi 的 CI 虚拟机上走通换算路径。
   它不能替代真实高 DPI 显示器。
+
+## 0.3：控件、焦点、选择、滚动（协议 v3）
+
+三个后端现在都只导出类型化 C 垫片 ABI，MoonBit 侧的映射在 `desktop/common`（`Shim` trait + `NativeHost[S]`）。
+
+- **GTK**：`GtkCheckButton`/`GtkToggleButton`、`GtkTextView`（放进 `GtkScrolledWindow`）、`scroll` 为带 `GtkLayout` 的
+  `GtkScrolledWindow`；Tab 在 `key-press-event` 中被吞掉（返回 TRUE）。选区用 `notify::cursor-position`/
+  `mark-set`，GTK 的码点偏移在垫片里换算成 UTF-16；组字用 `preedit-changed`。
+- **AppKit**：复选框是 `checkboxWithTitle:`，开关是 `NSButtonTypePushOnPushOff`，多行输入是 `NSScrollView` + `NSTextView`，
+  `scroll` 是带翻转文档视图的 `NSScrollView`（滚动用 `NSViewBoundsDidChangeNotification`）。键盘在 `nextEvent` 循环里先看
+  `NSEventTypeKeyDown`，Tab 不再分发；焦点用 `firstResponder` 轮询，并用 0.1 秒的周期事件唤醒循环（AX 设置焦点不产生
+  输入事件）；组字用 `hasMarkedText`/`markedRange`（**未验证**）。
+- **Win32**：复选框 `BS_AUTOCHECKBOX`，开关 `BS_AUTOCHECKBOX|BS_PUSHLIKE`（没有原生 switch），多行输入是
+  `ES_MULTILINE` 的 `EDIT`（内部 CRLF，垫片与核心的 LF 互转，选区偏移同样换算）；`scroll` 是自定义窗口类
+  `LunaNativeScroll`（`WS_VSCROLL`，子控件按滚动偏移重新定位）。Win32 的 `EDIT` 没有选区通知，垫片在消息循环里轮询
+  `EM_GETSEL`；焦点轮询 `GetFocus`；不报告 `Composition`。多行 `EDIT` 对 `WM_SETTEXT` **不发** `EN_CHANGE`（程序设置
+  文本本来就不应产生事件，测试里用 `EM_REPLACESEL` 模拟用户编辑）。带修饰键的快捷键靠 `GetKeyState`，CI 不能用投递
+  的消息伪造，所以 Ctrl+R 在 Windows 上**只在代码中**。
+- 滚动条会盖住滚动区右侧（Win32 约 17 像素）。
+- **没有验证**：真实输入法、物理键盘/鼠标、Wayland、真实高 DPI 屏上的滚动与控件尺寸。

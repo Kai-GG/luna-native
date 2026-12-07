@@ -11,7 +11,7 @@ set -eu
 S="${GDK_SCALE:-1}"
 exe="${1:-_build/native/debug/build/cmd/counter/counter.exe}"
 log="$(mktemp)"
-NO_AT_BRIDGE=1 "$exe" --trace > "$log" 2>&1 &
+GTK_IM_MODULE=gtk-im-context-simple NO_AT_BRIDGE=1 "$exe" --trace > "$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT HUP INT TERM
 
@@ -124,6 +124,13 @@ xdotool key Return
 expect 'Enter inserts a line break' 'luna: event text-changed id=11 text="ab\n"'
 expect 'derived label follows the textarea' 'luna: patch set-text id=12 text="Notes length: 3"'
 expect 'selection is reported' 'luna: event selection-changed id=11 start=3 end=3'
+# Input-method composition: GTK's built-in compose table turns dead_acute + a
+# into an accented a, reporting the pending dead key as preedit text.
+xdotool key dead_acute
+expect 'composition starts with the dead key' 'luna: event composition id=11 text="´"'
+xdotool key a
+expect 'composition ends' 'luna: event composition id=11 text=""'
+expect 'the composed character is committed' 'luna: event text-changed id=11 text="ab\ná"'
 
 step 'scroll the settings area with the wheel'
 xdotool mousemove --window "$win" $(center 8) click --repeat 3 --delay 100 5

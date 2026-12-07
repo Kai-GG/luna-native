@@ -23,14 +23,14 @@
 ```
 cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 弹性布局 · 事件 · Host 协议 v2
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 弹性布局 · 事件 · Host 协议 v3
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
 ```
 
 - 应用写成 `App { runtime, view, on_event }`：状态放在 `Signal` 里，`view` 是纯函数；
   每个宿主事件至多触发一次视图求值、一次 diff、一个补丁批。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
-- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v2](docs/host-protocol.md) ·
+- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v3](docs/host-protocol.md) ·
   [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 快速开始
@@ -45,7 +45,7 @@ moon run cmd/counter_macos --target native     # 在 macOS 上
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 ```
 
-示例应用：计数器（加一、重置）和一个文本输入框，输入名字后下方显示问候语。加 `--trace`
+示例应用：计数器（加一、重置）、一个文本输入框（输入名字后显示问候语），以及一个可滚动的设置区：“Shout”复选框（问候语大写）、“Lock counter”开关（禁用加一按钮）、多行笔记与 Ctrl/Cmd+R、Esc、Tab 快捷键。加 `--trace`
 参数会把核心与后端之间的每个批次、帧和事件打印成稳定的 `luna: ...` 行。
 
 ```moonbit
@@ -77,8 +77,10 @@ v0.2 的示例应用（计数器 + 重置 + 输入）以及下面的 CI 端到�
 | 单行输入（CJK、非 BMP） | 部分：白盒测试用 `GtkEntry` 编辑事件注入，**没有**用键盘键入 | **已验证**：CI（CGEvent Unicode）；真机早期记录通过（CJK + U+1F319） | **已验证**：CI 经 `WM_SETTEXT`；真机早期记录通过（含非 BMP）；SendInput 键击也通过（见“真实键盘/鼠标”行） |
 | 文本测量（平台文本引擎喂给共享布局） | **已验证**：GTK/Pango 度量，CI 断言标签高度非空；布局帧由点击落点验证 | **已验证**：CI 中按钮原生尺寸等于轨迹帧（辅助功能框架允许 ≤2 点偏差）；真机未跑 | **已验证**：GDI `DrawText` 度量；CI 中原生控件矩形与轨迹帧逐像素一致 |
 | 窗口大小变化 | **已验证**（xdotool `windowsize`，帧一致） | 已验证：CI 通过 System Events 调整窗口并收到 `Resized`；按钮尺寸与轨迹帧一致，其余控件**未**逐一比较 | **已验证**：CI 缩放前后原生控件矩形与轨迹帧逐像素一致 |
+| 复选框、开关（toggle）、多行输入、滚动容器 | **已验证**（CI，Xvfb + xdotool：点击切换、`Toggled` 事件、禁用按钮不再响应点击、多行键入与回车、滚轮滚动并上报偏移，`GDK_SCALE=2` 下同样通过） | **已验证**（CI：System Events 点击 `AXCheckBox`、键入多行文本，CGEvent 滚轮；控件状态与轨迹一致） | **已验证**（CI：`BM_CLICK`/`BM_GETCHECK`、`EM_REPLACESEL`、`WM_VSCROLL`；`IsWindowEnabled` 与轨迹一致；100% 与强制 150% 缩放两遍）。开关在 Win32 上是“按下式”切换按钮（没有原生 switch）；**滚轮**消息路径只在代码中，CI 用 `WM_VSCROLL` 验证 |
+| 焦点与 Tab 遍历、快捷键、选区事件 | **已验证**（CI：Escape/Ctrl+R/Tab 到达核心，核心发出的 `Focus` 补丁移动焦点并回报，跳过被禁用控件，多行选区事件） | **已验证**（CI：`key code` 与 `keystroke ... using command down`；Tab 被宿主吞掉并由核心遍历；程序性焦点变化靠 0.1 秒周期事件发现） | **已验证**（CI：向控件投递 `WM_KEYDOWN` 的 Escape/Tab；**Ctrl 等修饰键的快捷键只在代码中**，因为 `GetKeyState` 无法由投递的消息伪造；选区事件靠轮询 `EM_GETSEL`，CI 未单独断言） |
 | 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 按钮用辅助功能 `AXPress`，另有一次 CGEvent 鼠标点击；键盘是 CGEvent；都是合成输入，**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入的鼠标点击与 Unicode 键击）测试在 CI 中通过 |
-| 输入法（IME）组合 | **未验证** | **未验证**（曾观察到拼音输入法干扰模拟按键，故测试切换到 ABC） | **未验证** |
+| 输入法（IME）组合 | **部分验证**（CI：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，CI 没有触发过（曾观察到拼音输入法干扰模拟按键，故测试切换到 ABC） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
 | 高 DPI / 缩放因子 | **已验证**（CI，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **仅编译 + CI 在 100% 下运行**：宿主读取 `backingScaleFactor` 并响应缩放变化，但 CI 没有 2x 屏幕，2x/Retina **未验证** | **部分验证**：per-monitor DPI v2；CI 用 `LUNA_FORCE_SCALE=150` 覆盖走通了换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
 | 打包、签名、安装器、无障碍 API | **没有** | **没有** | **没有** |
@@ -97,14 +99,15 @@ v0.2 的示例应用（计数器 + 重置 + 输入）以及下面的 CI 端到�
 
 ## 当前契约与限制
 
-- 元素种类：`column`、`row`、`label`、`button`、`input`，以及 `scroll`（核心已支持，后端待实现）；
+- 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`；
   布局是单行 flexbox 子集（`grow`/`shrink`/`min`/`max`、对齐、`justify`、内边距、`gap`），
   标签会按平台文本引擎的度量换行；没有字体/颜色等文本样式、没有 grid 或绝对定位。
-- 事件：`Closed`、`Resized`（可合并）、`Pressed(id)`、`TextChanged(id, text)`（全文快照）。
-- 补丁批：`Create`/`SetText`/`Remove`，不是事务，失败后宿主被关闭。协议是进程内的 MoonBit 值，
-  不是稳定的 C ABI 或序列化格式；版本号见 `core.protocol_version`。
+- 事件：`Closed`、`Resized`（可合并）、`Pressed`、`TextChanged`（全文快照）、`Toggled`、`FocusChanged`、
+  `SelectionChanged`（UTF-16 偏移）、`Scrolled`、`KeyPressed`（快捷键）、`Composition`（输入法组字，Win32 不报告）。
+- 补丁批：`Create`/`SetText`/`SetChecked`/`SetEnabled`/`Focus`/`SetSelection`/`ScrollTo`/`Remove`，不是事务，
+  失败后宿主被关闭。协议是进程内的 MoonBit 值，不是稳定的 C ABI 或序列化格式；版本号见 `core.protocol_version`（现为 3）。
 - 所有宿主调用都在平台 UI 线程上串行发生；应用处理器也在该线程，长处理会卡界面。
-- 没有无障碍 API、多窗口、焦点/选择范围控制、打包。完整的缺口清单见
+- 没有无障碍 API、多窗口、剪贴板、菜单、对话框、光标、深色模式、打包（桌面集成见路线图）。完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 
 ## 许可证
