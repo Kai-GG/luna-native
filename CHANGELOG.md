@@ -3,7 +3,36 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## Unreleased (0.3.0) — host protocol v2
+## Unreleased (0.3.0) — host protocol v3
+
+Protocol v2 only ever existed on `main` before 0.3.0; v3 is what 0.3.0 will ship.
+Migration from the v2 on `main` (custom hosts and apps):
+
+- `core.protocol_version` is **3**. `Patch` gains `SetChecked`, `SetEnabled`,
+  `Focus`, `SetSelection` and `ScrollTo`; `Event` gains `Toggled`,
+  `FocusChanged`, `SelectionChanged`, `Scrolled`, `KeyPressed` and
+  `Composition`. Exhaustive `match`es over either enum need new arms.
+- `Element` has two new fields, `checked` and `enabled`; `label`, `button` and
+  `input` take `enabled~`. New constructors `checkbox`, `toggle`, `textarea`
+  and the new kinds `kind_checkbox`, `kind_toggle`, `kind_textarea`.
+  `scroll` is implemented by all three backends.
+- The C shim ABI is typed: `luna_<os>_next()` returns the event kind (0 closed,
+  1 resized, 2 pressed, 3 text, 4 toggled, 5 focus, 6 selection, 7 scrolled,
+  8 key, 9 composition) and the payload is read with `event_id/a/b/text_*`;
+  `frame` takes the content size; `set(op, ...)` is new; `event_kind` is gone.
+- The three backends implement `desktop/common`'s `Shim` trait and get their
+  `Host` from `NativeHost[S]`. `@gtk.open_host()`, `@macos.open_host()` and
+  `@windows.open_host()` replace the per-backend host types and the free
+  `apply`/`next_typed_event`/`close` functions (use the methods on the host).
+- `App` handlers can now call `Runtime::focus`, `select` and `scroll_to`; the
+  runner moves focus on `Tab` itself (hosts swallow it and report
+  `KeyPressed("Tab", mods)`), skipping disabled controls. A `scroll` child of a
+  column with `grow > 0` starts at zero height (CSS `flex: 1`) instead of
+  squeezing its siblings.
+- The default window of the sample is unchanged (360x240); the sample app grew a
+  scrolling settings area (ids 8-13).
+
+v2 (also in this release):
 
 Breaking (migration notes for custom hosts and apps):
 

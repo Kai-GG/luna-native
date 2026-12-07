@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · flexbox layout · events · host protocol v2
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · flexbox layout · events · host protocol v3
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
 ```
 
@@ -26,7 +26,7 @@ cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter
   every host event causes at most one view evaluation, one diff and one patch batch.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v2](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v3](docs/host-protocol.md) ·
   [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -42,7 +42,7 @@ moon run cmd/counter_macos --target native     # on macOS
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 ```
 
-The sample app has a counter (increment, reset) and a text input; typing a name shows a greeting below it.
+The sample app has a counter (increment, reset), a text input (typing a name shows a greeting) and a scrolling settings area: a "Shout" checkbox (upper-cases the greeting), a "Lock counter" toggle (disables the increment button), multi-line notes and the Ctrl/Cmd+R, Esc and Tab shortcuts.
 The `--trace` argument prints every batch, frame and event exchanged between the core and the backend as stable
 `luna: ...` lines.
 
@@ -65,8 +65,10 @@ tests below are this repository's own automated evidence.
 | Single-line input (CJK, non-BMP) | Partial: the white-box test injects `GtkEntry` edit events; **no** keyboard typing of these characters | **Verified**: CI (CGEvent Unicode); earlier real-machine record passed (CJK + U+1F319) | **Verified**: CI through `WM_SETTEXT`; earlier real-machine record passed (incl. non-BMP); `SendInput` keystrokes also pass (see the "real keyboard/mouse" row) |
 | Text measurement (platform text engine feeding the shared layout) | **Verified**: GTK/Pango metrics; CI asserts the label height is not empty and clicks land on the laid-out frames | **Verified**: in CI the native button size equals the traced frame (accessibility frames may differ by up to 2 points); not run on the real machine | **Verified**: GDI `DrawText` metrics; in CI native control rectangles equal the traced frames pixel for pixel |
 | Resizing | **Verified** (xdotool `windowsize`, frames match) | Verified: CI resizes the window through System Events and receives `Resized`; button sizes equal the traced frames, other controls are **not** compared one by one | **Verified**: CI native control rectangles equal the traced frames pixel for pixel before and after resizing |
+| Checkbox, toggle, multi-line input, scroll container | **Verified** (CI, Xvfb + xdotool: click toggling, `Toggled` events, a disabled button ignores clicks, multi-line typing and Enter, wheel scrolling with offset reports; also passes under `GDK_SCALE=2`) | **Verified** (CI: System Events clicks an `AXCheckBox`, types multi-line text, CGEvent scroll wheel; control state matches the trace) | **Verified** (CI: `BM_CLICK`/`BM_GETCHECK`, `EM_REPLACESEL`, `WM_VSCROLL`; `IsWindowEnabled` matches the trace; at 100% and at forced 150% scale). The toggle is a push-like toggle button on Win32 (there is no native switch); the **mouse-wheel** message path exists in code only — CI verifies `WM_VSCROLL` |
+| Focus and Tab traversal, shortcuts, selection events | **Verified** (CI: Escape/Ctrl+R/Tab reach the core, the core's `Focus` patch moves and reports focus, skipping disabled controls, multi-line selection events) | **Verified** (CI: `key code` and `keystroke ... using command down`; Tab is swallowed by the host and traversed by the core; programmatic focus changes are noticed through a 0.1 s periodic event) | **Verified** (CI: `WM_KEYDOWN` for Escape/Tab posted to a control; **Ctrl-modified shortcuts exist in code only** because `GetKeyState` cannot be faked with posted messages; selection events poll `EM_GETSEL` and CI does not assert them separately) |
 | Real keyboard/mouse | Keyboard and mouse are XTEST (OS-level injection) | Buttons use accessibility `AXPress`, plus one CGEvent mouse click; the keyboard is CGEvent; all synthetic, **no** physical keyboard/mouse | Window messages mainly; a `SendInput` test (OS-level injected mouse click and Unicode keystrokes) passes in CI |
-| IME composition | **Not verified** | **Not verified** (a pinyin IME was once seen mangling simulated keys, so the tests switch to ABC) | **Not verified** |
+| IME composition | **Partly verified** (CI: GTK's built-in compose table; `dead_acute` + `a` reports `Composition("´")` → `Composition("")` → commits `á`); real input methods such as ibus/fcitx **not verified** | **Implemented, not verified**: composition is reported through `hasMarkedText`/`markedRange` but CI never triggers it (a pinyin IME was once seen mangling simulated keys, so the tests switch to ABC) | **Not supported**: the `EDIT` control handles IME composition itself and the host does not report `Composition` (the committed `TextChanged` still arrives); **not verified** |
 | High DPI / scale factor | **Verified** (CI, `GDK_SCALE=2` under Xvfb: scale 200 is reported and clicks land on the logical frames); real HiDPI monitors, fractional scaling and Wayland scaling **not verified** | **Build + CI at 100% only**: the host reads `backingScaleFactor` and reacts to scale changes, but CI has no 2x display, so 2x/Retina is **not verified** | **Partly verified**: per-monitor DPI v2; CI exercises conversion, font and measurement through the `LUNA_FORCE_SCALE=150` override; **never run on a real high-DPI monitor**, and `WM_DPICHANGED` (dragging between monitors) is **not verified** |
 | Other environments | Wayland and a real window manager **not verified** | macOS x86-64: **not supported** — MoonBit ships no toolchain for it; other macOS versions **not verified** | Other Windows versions **not verified** |
 | Packaging, signing, installers, accessibility API | **None** | **None** | **None** |
@@ -88,16 +90,18 @@ Notes:
 
 ## Current contract and limits
 
-- Element kinds: `column`, `row`, `label`, `button`, `input`, plus `scroll` (supported by the core; the backends do
-  not implement it yet). Layout is a single-line flexbox subset (`grow`/`shrink`/`min`/`max`, alignment, `justify`,
-  padding, `gap`); labels wrap using the platform text engine's metrics. No font/colour styling, grid or absolute
-  positioning.
-- Events: `Closed`, `Resized` (may be coalesced), `Pressed(id)`, `TextChanged(id, text)` (whole-text snapshot).
-- Patch batches: `Create`/`SetText`/`Remove`; not transactional — after a failure the host is closed. The protocol is
-  in-process MoonBit values, not a stable C ABI or serialization format; see `core.protocol_version`.
+- Element kinds: `column`, `row`, `scroll`, `label`, `button`, `input`, `checkbox`, `toggle`, `textarea`. Layout is a
+  single-line flexbox subset (`grow`/`shrink`/`min`/`max`, alignment, `justify`, padding, `gap`); labels wrap using
+  the platform text engine's metrics. No font/colour styling, grid or absolute positioning.
+- Events: `Closed`, `Resized` (may be coalesced), `Pressed`, `TextChanged` (whole-text snapshot), `Toggled`,
+  `FocusChanged`, `SelectionChanged` (UTF-16 offsets), `Scrolled`, `KeyPressed` (shortcuts), `Composition` (input-method
+  preedit; not reported on Win32).
+- Patch batches: `Create`/`SetText`/`SetChecked`/`SetEnabled`/`Focus`/`SetSelection`/`ScrollTo`/`Remove`; not
+  transactional — after a failure the host is closed. The protocol is in-process MoonBit values, not a stable C ABI
+  or serialization format; see `core.protocol_version` (now 3).
 - All host calls happen serially on the platform UI thread, and so do application handlers; a long handler freezes
   the UI.
-- No accessibility API, multiple windows, focus/selection control or packaging. The full list of gaps is in
+- No accessibility API, multiple windows, clipboard, menus, dialogs, cursors, dark mode or packaging (desktop integration is on the roadmap). The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 
 ## License

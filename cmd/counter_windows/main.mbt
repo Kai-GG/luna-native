@@ -6,7 +6,7 @@ extern "C" fn c_flush_all(stream : Int64) -> Int32 = "fflush"
 
 ///|
 fn main {
-  match @windows.WindowsHost::open() {
+  match @windows.open_host() {
     Some(host) => {
       let code = @sample.launch(host, flush=fn() { ignore(c_flush_all(0L)) })
       if code != 0 {

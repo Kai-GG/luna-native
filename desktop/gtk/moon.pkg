@@ -1,7 +1,11 @@
 import {
+  "luna-native/luna/desktop/common",
+}
+
+import {
   "luna-native/luna/core",
   "moonbitlang/core/encoding/utf8",
-}
+} for "wbtest"
 
 options(
   "native-stub": [ "gtk.c" ],

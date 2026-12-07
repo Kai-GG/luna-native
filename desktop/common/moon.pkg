@@ -1,0 +1,8 @@
+import {
+  "luna-native/luna/core",
+  "moonbitlang/core/encoding/utf8",
+}
+
+options(
+  supported_targets: "native",
+)

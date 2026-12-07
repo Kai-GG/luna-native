@@ -98,6 +98,64 @@ expect "luna: patch set-text id=5 text=\"Hello, Luna$uni!\""
 if grep -qF 'luna: patch set-text id=4' "$log"; then echo 'FAILED: the edit was echoed back to the input' >&2; exit 1; fi
 echo 'ok: edit not echoed back'
 
+echo '== widgets: checkbox, toggle, textarea, shortcuts, focus traversal, scrolling'
+# ui <role> <title> [applescript lines...]: run the lines for the first element
+# of that role (and title, unless empty) anywhere in window 1, bound to `e`; the
+# value of `res`, if the lines set it, is printed.
+ui() {
+  role=$1; title=$2; shift 2
+  cond="role of e is \"$role\""
+  [ -z "$title" ] || cond="$cond and title of e is \"$title\""
+  osascript -e "$script" -e 'set hit to false' -e 'set res to ""' \
+    -e 'set els to entire contents of window 1' -e 'repeat with e in els' -e 'try' \
+    -e "if $cond then" "$@" -e 'set hit to true' -e 'end if' -e 'on error m' -e 'log "ui error: " & m' -e 'end try' \
+    -e 'if hit then exit repeat' -e 'end repeat' \
+    -e 'if not hit then error "element not found"' -e 'res' -e 'end tell'
+}
+echo '-- accessibility tree (for the log)'
+osascript -e "$script" -e 'set els to entire contents of window 1' -e 'log "count: " & (count of els)' -e 'repeat with e in els' -e 'try' -e 'log (role of e) & " | " & (title of e) & " | " & (description of e)' -e 'on error m' -e 'log "err: " & m' -e 'end try' -e 'end repeat' -e 'end tell' 2>&1 || true
+osascript -e "$script" -e 'log (role of every UI element of window 1)' -e 'log (role of every UI element of scroll area 1 of window 1)' -e 'end tell' 2>&1 || true
+ui AXCheckBox Shout -e 'click e' >/dev/null
+expect 'luna: event toggled id=9 checked=true'
+expect 'luna: patch set-text id=5 text="HELLO, LUNA'
+[ "$(ui AXCheckBox Shout -e 'set res to value of e')" = 1 ] || { echo 'FAILED: the native checkbox is not checked' >&2; exit 1; }
+if grep -qF 'luna: patch set-checked id=9' "$log"; then echo 'FAILED: the checkbox state was echoed back' >&2; exit 1; fi
+echo 'ok: checkbox toggles, state not echoed back'
+ui AXCheckBox 'Lock counter' -e 'click e' >/dev/null
+expect 'luna: event toggled id=10 checked=true'
+expect 'luna: patch set-enabled id=3 enabled=false'
+en=$(osascript -e "$script" -e 'get enabled of button "Increment" of window 1' -e 'end tell')
+[ "$en" = false ] || { echo "FAILED: Increment is still enabled ($en)" >&2; exit 1; }
+echo 'ok: the locked Increment button is disabled'
+ui AXTextArea '' -e 'set focused of e to true' >/dev/null
+expect 'luna: event focus-changed id=11 gained=true'
+osascript -e "$script" -e 'keystroke "ab"' -e 'end tell' >/dev/null
+expect 'luna: event text-changed id=11 text="ab"'
+expect 'luna: patch set-text id=12 text="Notes length: 2"'
+osascript -e "$script" -e 'key code 36' -e 'end tell' >/dev/null
+expect 'luna: event key-pressed key="Enter" mods=0'
+expect 'luna: event text-changed id=11 text="ab\n"'
+expect 'luna: event selection-changed id=11 start=3 end=3'
+echo 'ok: multi-line text, Enter, selection'
+osascript -e "$script" -e 'key code 53' -e 'end tell' >/dev/null
+expect 'luna: event key-pressed key="Escape" mods=0'
+expect 'luna: patch focus id=4'
+expect 'luna: event focus-changed id=4 gained=true'
+osascript -e "$script" -e 'key code 48' -e 'end tell' >/dev/null
+expect 'luna: event key-pressed key="Tab" mods=0'
+expect 'luna: patch focus id=9'
+osascript -e "$script" -e 'keystroke "r" using {command down}' -e 'end tell' >/dev/null
+expect 'luna: event key-pressed key="r" mods=24'
+echo 'ok: shortcuts, Escape and Tab reach the core and move focus'
+osascript -e "$script" -e 'set size of window 1 to {400, 300}' -e 'end tell' >/dev/null
+expect 'luna: viewport 400x'
+sleep 0.5
+set -- $(osascript -e "$script" -e 'get {position, size} of scroll area 1 of window 1' -e 'end tell' | tr ',' ' ')
+"$tmp/input" scroll $(( $1 + 12 )) $(( $2 + 12 )) -40
+expect 'luna: event scrolled id=8'
+if grep -qF 'luna: patch scroll-to' "$log"; then echo 'FAILED: the scroll offset was echoed back' >&2; exit 1; fi
+echo 'ok: a CGEvent scroll wheel scrolled the container'
+
 echo '== close'
 osascript -e "$script" -e 'click (first button of window 1 whose subrole is "AXCloseButton")' -e 'end tell' >/dev/null
 i=0

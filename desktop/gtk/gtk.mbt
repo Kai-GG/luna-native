@@ -1,7 +1,9 @@
 ///|
-/// The host is a single main-thread-owned window. Return false if GTK or a display is unavailable.
-pub fn open() -> Bool {
-  host_open() == 0
+/// The GTK 3 backend: the C shim in `gtk.c` adapted to the shared
+/// `@common.NativeHost`. Only one host can be open per process; it needs
+/// `libgtk-3.so.0` and an X11 or Wayland display.
+pub enum GtkShim {
+  GtkShim
 }
 
 ///|
@@ -23,92 +25,30 @@ extern "C" fn host_create(
 extern "C" fn host_text(id : Int32, text : Bytes, len : Int32) -> Int32 = "luna_gtk_text"
 
 ///|
+#borrow(text)
+extern "C" fn host_set(
+  op : Int32,
+  id : Int32,
+  a : Int32,
+  b : Int32,
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_gtk_set"
+
+///|
 extern "C" fn host_remove(id : Int32) -> Int32 = "luna_gtk_remove"
 
 ///|
 extern "C" fn host_next() -> Int32 = "luna_gtk_next"
 
 ///|
-extern "C" fn host_close() -> Unit = "luna_gtk_close"
+extern "C" fn host_event_id() -> Int32 = "luna_gtk_event_id"
 
 ///|
-extern "C" fn host_width() -> Int32 = "luna_gtk_width"
+extern "C" fn host_event_a() -> Int32 = "luna_gtk_event_a"
 
 ///|
-extern "C" fn host_height() -> Int32 = "luna_gtk_height"
-
-///|
-extern "C" fn host_frame(
-  id : Int32,
-  x : Int32,
-  y : Int32,
-  width : Int32,
-  height : Int32,
-) -> Int32 = "luna_gtk_frame"
-
-///|
-/// Apply one batch on the UI thread. Failure is explicit; callers should close the host.
-pub fn apply(patches : Array[@core.Patch]) -> Bool {
-  for patch in patches {
-    let rc = match patch {
-      Create(id, parent, index, kind, text) => {
-        let k = match kind {
-          "column" => 1
-          "row" => 4
-          "label" => 2
-          "button" => 3
-          "input" => 5
-          _ => 0
-        }
-        let b = @utf8.encode(text)
-        host_create(id, parent, index, k, b, b.length())
-      }
-      SetText(id, text) => {
-        let b = @utf8.encode(text)
-        host_text(id, b, b.length())
-      }
-      Remove(id) => host_remove(id)
-    }
-    if rc != 0 {
-      return false
-    }
-  }
-  true
-}
-
-///|
-/// Returns a button ID, or 0 when the window closes.
-pub fn next_event() -> Int32 {
-  host_next()
-}
-
-///|
-pub fn close() -> Unit {
-  host_close()
-}
-
-///|
-/// Single-window GTK host. Only one instance may be opened in a process.
-pub enum GtkHost {
-  GtkHost
-}
-
-///|
-pub fn GtkHost::open() -> GtkHost? {
-  if open() {
-    Some(GtkHost)
-  } else {
-    None
-  }
-}
-
-///|
-pub impl @core.Host for GtkHost with fn apply(_self, patches) {
-  apply(patches)
-}
-
-///|
-extern "C" fn host_event_kind() -> Int32 = "luna_gtk_event_kind"
+extern "C" fn host_event_b() -> Int32 = "luna_gtk_event_b"
 
 ///|
 extern "C" fn host_event_text_len() -> Int32 = "luna_gtk_event_text_len"
@@ -117,47 +57,24 @@ extern "C" fn host_event_text_len() -> Int32 = "luna_gtk_event_text_len"
 extern "C" fn host_event_text_byte(index : Int32) -> Int32 = "luna_gtk_event_text_byte"
 
 ///|
-pub fn next_typed_event() -> @core.Event {
-  let id = next_event()
-  if id > 0 && host_event_kind() == 2 {
-    let bytes : Array[Byte] = []
-    for i = 0; i < host_event_text_len(); i = i + 1 {
-      bytes.push(host_event_text_byte(i).to_byte())
-    }
-    let text = @utf8.decode_lossy(Bytes::from_array(bytes)[:])
-    @core.TextChanged(id, text)
-  } else {
-    @core.event_from_id(id)
-  }
-}
+extern "C" fn host_width() -> Int32 = "luna_gtk_width"
 
 ///|
-pub impl @core.Host for GtkHost with fn next_event(_self) {
-  next_typed_event()
-}
-
-///|
-pub impl @core.Host for GtkHost with fn close(_self) {
-  close()
-}
-
-///|
-pub impl @core.Host for GtkHost with fn viewport(_self) {
-  (host_width(), host_height())
-}
-
-///|
-pub impl @core.Host for GtkHost with fn place(_self, frames) {
-  for f in frames {
-    if host_frame(f.id, f.x, f.y, f.width, f.height) != 0 {
-      return false
-    }
-  }
-  true
-}
+extern "C" fn host_height() -> Int32 = "luna_gtk_height"
 
 ///|
 extern "C" fn host_scale() -> Int32 = "luna_gtk_scale"
+
+///|
+extern "C" fn host_frame(
+  id : Int32,
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+  content_width : Int32,
+  content_height : Int32,
+) -> Int32 = "luna_gtk_frame"
 
 ///|
 #borrow(text)
@@ -172,24 +89,108 @@ extern "C" fn host_measure(
 extern "C" fn host_measure_height() -> Int32 = "luna_gtk_measure_height"
 
 ///|
-pub impl @core.Host for GtkHost with fn scale_percent(_self) {
+extern "C" fn host_close() -> Unit = "luna_gtk_close"
+
+///|
+pub impl @common.Shim for GtkShim with fn open(_) {
+  host_open() == 0
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn create(
+  _,
+  id,
+  parent,
+  index,
+  kind,
+  text,
+  len,
+) {
+  host_create(id, parent, index, kind, text, len)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn text(_, id, text, len) {
+  host_text(id, text, len)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn set(_, op, id, a, b, text, len) {
+  host_set(op, id, a, b, text, len)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn remove(_, id) {
+  host_remove(id)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn next(_) {
+  host_next()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn event_id(_) {
+  host_event_id()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn event_a(_) {
+  host_event_a()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn event_b(_) {
+  host_event_b()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn event_text_len(_) {
+  host_event_text_len()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn event_text_byte(_, i) {
+  host_event_text_byte(i)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn width(_) {
+  host_width()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn height(_) {
+  host_height()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn scale(_) {
   host_scale()
 }
 
 ///|
-/// Ask the platform's text engine how big a control wants to be.
-pub impl @core.Host for GtkHost with fn measure(_self, kind, text, max_width) {
-  let k = match kind {
-    "label" => 2
-    "button" => 3
-    "input" => 5
-    _ => 0
-  }
-  let b = @utf8.encode(text)
-  let w = host_measure(k, b, b.length(), max_width)
-  if w < 0 {
-    @core.estimate_metrics(kind, text, max_width)
-  } else {
-    (w, host_measure_height())
-  }
+pub impl @common.Shim for GtkShim with fn frame(_, id, x, y, w, h, cw, ch) {
+  host_frame(id, x, y, w, h, cw, ch)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn measure(_, kind, text, len, max_width) {
+  host_measure(kind, text, len, max_width)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn measure_height(_) {
+  host_measure_height()
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn close(_) {
+  host_close()
+}
+
+///|
+/// Open the GTK window, or `None` if GTK or a display is unavailable.
+pub fn open_host() -> @common.NativeHost[GtkShim]? {
+  @common.NativeHost::open(GtkShim)
 }

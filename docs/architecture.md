@@ -64,8 +64,8 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 | 只发送变化 | “Only changes travel”：未变的样式和帧不发送 | `update` 只对变化的文本/结构产生指令；布局仅在结构或视口变化时重算 | 宿主调用昂贵（跨 FFI、改原生控件） |
 | 影子树 + diff | 核心保留 shadow tree，提交时做差异 | `run` 保留已挂载的 `Element` 树，`update` 以 ID+kind 匹配，先删后建 | 应用 ID 稳定，匹配简单且可预测 |
 | 薄后端，主线程一次应用批次 | 平台后端“单次跳转到主线程，按顺序应用条目”，事件排队回传 | `Host::apply` 顺序执行；垫片内有事件队列；`next_event` 阻塞取事件 | 后端只做原生控件的创建、更新与事件转发，没有应用逻辑 |
-| 后端按目标独立成包 | `internal/platform/<target>`，各自对应 `nsh-platform-*` | `desktop/gtk`、`desktop/macos`、`desktop/windows` 各自一个目录，彼此不依赖 | 清晰分层，可单独演进、单独构建与测试 |
-| 强制分层 | NSGo 用 `layering_test.go` 在每个目标上检查包只向下 import | `tests/layering.sh` 读取 `moon.pkg` 检查依赖方向，进 CI | 架构规则写成可执行检查，不靠自觉 |
+| 后端按目标独立成包 | `internal/platform/<target>`，各自对应 `nsh-platform-*` | `desktop/gtk`、`desktop/macos`、`desktop/windows` 各自一个目录，彼此不依赖，只共享 `desktop/common` 的 `Shim` trait 与 `NativeHost[S]`（把补丁/事件映射到类型化 C ABI 的唯一一份代码） | 清晰分层，可单独演进、单独构建与测试；协议映射不会在三个后端间漂移 |
+| 强制分层 | NSGo 用 `layering_test.go` 在每个目标上检查包只向下 import | `tests/layering.sh` 读取 `moon.pkg` 检查依赖方向（`core ← desktop/common ← desktop/<os>`），进 CI | 架构规则写成可执行检查，不靠自觉 |
 | 版本化的原生接口 | `nativeext` 的 `nsgo_nativeext_entry_v1` 与清单校验 | `core.protocol_version`、带默认实现的 `Host::protocol_version`、统一的 C 垫片 ABI v1 | 宿主接口稳定化：允许后端独立演进，并能在运行时拒绝不匹配的宿主 |
 | 测试分层 | 核心/引擎无界面测试；`nsgotest`/`nsh-testing` 在各后端用原生输入跑应用，并有 agent 驱动运行中的应用 | `MemoryHost` 单元测试；`TracingHost` 的稳定 `luna:` 轨迹；各平台端到端脚本用原生输入驱动真实应用并断言轨迹 | 同一份应用既在无界面环境里测逻辑，又在真实后端里测集成 |
 | 文档即设计契约 | NSGo 有 “Subjects / Read before changing” 表，把每份文档对应到要改的代码 | 见本文第 7 节 | 让修改者知道改什么前该读什么 |
@@ -100,6 +100,9 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 7. **每个非空批次后重新布局，但只发送变化的帧。** 文本变化可能改变测量尺寸；运行器对比上一次的帧，
    只把不同的交给宿主（对应 NSH 的“只有变化才传输”）。显示缩放变化时丢弃测量缓存并重发全部帧。
 8. **只做桌面。** 因此可以直接用原生控件而不自绘。
+9. **焦点遍历在核心里。** 宿主吞掉 Tab 并上报 `KeyPressed`，运行器按树顺序发出 `Focus` 补丁（跳过禁用控件），
+   三个平台顺序一致，不依赖各自的原生 Tab 链；Runtime 的 `focus/select/scroll_to` 命令与视图补丁合并成同一批。
+10. **增长的 `scroll` 容器像 CSS `flex: 1` 一样基准为 0。** 否则它的内容高度会把兄弟节点挤小。
 
 ## 6. 已知缺口与未决问题
 
@@ -110,8 +113,10 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 - DPI：布局在逻辑像素；Win32 已是 per-monitor DPI v2，GTK/AppKit 报告系统缩放。
   真实高分屏/分数缩放/跨显示器拖动只在 Linux（`GDK_SCALE=2`）与 Windows（强制缩放覆盖）上用自动化走通，
   真实的高 DPI 显示器**未验证**。
-- 只有单行输入，没有 IME 组合（marked text）的验证；真实键盘输入只在 Linux 上通过 xdotool 测过。
-- 每进程一个窗口；协议没有“移动节点”“焦点”“选择范围”“光标位置”等指令。
+- 输入法组字：GTK 用内置组合表（dead key）在 CI 中验证；AppKit 的 marked text 路径已实现但**未验证**；Win32 不报告组字。
+  真实输入法（ibus/fcitx、拼音、微软拼音）、物理键盘均**未验证**。
+- 每进程一个窗口；协议没有“移动节点”指令；焦点、选择范围、滚动偏移已有指令与事件（协议 v3），
+  剪贴板、菜单、对话框、光标、深色模式等桌面集成尚无。滚动条在 Win32 上会盖住内容右侧约 17 像素（核心不知道滚动条宽度）。
 - 没有无障碍 API，没有打包。
 - 未决：是否引入细粒度响应式（何时、以什么度量为触发）？是否把宿主协议序列化成跨语言格式？
   是否支持多窗口？这些都需要先有真实应用的度量再决定。

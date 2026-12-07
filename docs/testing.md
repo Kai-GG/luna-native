@@ -4,12 +4,13 @@
 
 1. **核心与示例单元测试（无界面，native 与 JS 两个目标）**
    `moon test core examples --target native` 和 `--target js`。覆盖：补丁与 diff
-   （含重排、换父节点、kind 变化）、树校验、布局（固定尺寸与夹逼）、信号与“一事件一提交”、
+   （含重排、换父节点、kind 变化、`SetChecked`/`SetEnabled`）、树校验、布局（固定尺寸与夹逼、`scroll`）、信号与“一事件一提交”、
+   Tab 焦点遍历（跳过禁用控件）、`Runtime` 的 `focus/select/scroll_to` 命令、
    受控输入不回显、被拒绝批次/摆放/协议版本/非法树的错误路径、`MemoryHost` 的协议规则、
    `TracingHost` 的输出格式，以及示例应用在 `MemoryHost` 上的完整交互（含 CJK 与非 BMP 文本）。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
-   Unicode、输入框编辑事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`。
+   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`。
 3. **端到端：同一个示例应用 + 原生输入 + 轨迹断言**
    应用以 `--trace` 启动，向 stdout 输出 `luna: ...` 行（见 `host-protocol.md`），
    脚本驱动真实窗口并同时检查原生控件状态与轨迹：
@@ -21,9 +22,9 @@
 
    | 平台 | 脚本 | 驱动方式 | 检查 |
    | --- | --- | --- | --- |
-   | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`windowclose` | 点击两个按钮、键入、视口变化、关闭；轨迹中无回显；标签高度不为空；`GDK_SCALE=2` 时报告缩放 200 |
-   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击与 Unicode 键入） | 按钮的原生尺寸等于轨迹中的帧（辅助功能框架允许相差 ≤2 点）、一次 CGEvent 鼠标点击、ASCII 键入、CJK 与非 BMP 键入、缩放、关闭；轨迹 |
-   | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与轨迹中的帧（按报告的缩放换算成物理像素）逐像素一致**（缩放前后；100% 与强制 150% 两遍）、GDI 测量高度不为空、轨迹 |
+   | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`tests/x11-close.py`（发送 `WM_DELETE_WINDOW`，因为 `xdotool windowclose` 会在 GTK 脚下销毁 X 窗口，触发 GDK 的致命 X 错误） | 点击两个按钮、键入、复选框与开关（禁用按钮不再响应）、Ctrl+R/Escape/Tab 与焦点移动、多行键入与回车、dead key 输入法组字、滚轮滚动、视口变化、关闭；轨迹中无回显；标签高度不为空；`GDK_SCALE=2` 时报告缩放 200 |
+   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击与 Unicode 键入） | 按钮的原生尺寸等于轨迹中的帧（辅助功能框架允许相差 ≤2 点）、一次 CGEvent 鼠标点击、ASCII 键入、CJK 与非 BMP 键入、`AXCheckBox` 点击（复选框与开关）、禁用状态、多行键入、Escape/Tab/Cmd+R、CGEvent 滚轮、缩放、关闭；轨迹 |
+   | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与轨迹中的帧（按报告的缩放换算成物理像素）逐像素一致**（缩放前后；100% 与强制 150% 两遍）、GDI 测量高度不为空、复选框/开关状态与 `IsWindowEnabled`、`EM_REPLACESEL`（多行 EDIT 对 `WM_SETTEXT` 不发 `EN_CHANGE`）、投递的 Escape/Tab、`WM_VSCROLL` 使内容位移、轨迹 |
    | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 点击按钮、向输入框键入 CJK 字符，核对原生控件与核心；CI 门禁 |
 
    旧的低层脚本（`gtk-input.sh`、`gtk-text.sh`、`windows-text.ps1`、`macos-text.sh`）
@@ -47,6 +48,8 @@ NO_AT_BRIDGE=1 xvfb-run -a moon test --target native           # 含 GTK 白盒�
 moon build cmd/counter --target native && xvfb-run -a sh tests/gtk-app.sh
 sh tests/layering.sh
 ```
+
+Linux 的 dead key 输入法组字：脚本设置 `GTK_IM_MODULE=gtk-im-context-simple`，用 `xdotool key dead_acute` 再按 `a`。
 
 macOS（需要交互式桌面会话，并允许自动化进程使用辅助功能）：
 

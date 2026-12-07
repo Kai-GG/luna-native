@@ -3,7 +3,8 @@
 # imports (the equivalent of NSGo's layering test):
 #   core      imports no Luna package
 #   examples  import core only
-#   desktop/* import core only (never another backend)
+#   desktop/common imports core only
+#   desktop/<os> import core and desktop/common (never another backend)
 #   cmd/*     import examples and exactly one desktop backend
 set -eu
 fail=0
@@ -17,7 +18,9 @@ check() { # check <pkgfile> <allowed-regex>
 }
 [ -f core/moon.pkg ] && check core/moon.pkg '^$'
 for f in examples/*/moon.pkg; do check "$f" '^core$'; done
-for f in desktop/*/moon.pkg; do check "$f" '^core$'; done
+for f in desktop/*/moon.pkg; do
+  case "$f" in desktop/common/*) check "$f" "^core$" ;; *) check "$f" "^(core|desktop/common)$" ;; esac
+done
 for f in cmd/*/moon.pkg; do
   check "$f" '^(examples/[a-z_]+|desktop/[a-z]+)$'
   n=$(grep -c '"luna-native/luna/desktop/' "$f" || true)

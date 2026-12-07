@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn greeting_for(String) -> String
+pub fn greeting_for(String, Bool) -> String
 
 pub let id_count : Int32
 
@@ -14,13 +14,21 @@ pub let id_greeting : Int32
 
 pub let id_increment : Int32
 
+pub let id_lock : Int32
+
 pub let id_name : Int32
+
+pub let id_notes : Int32
+
+pub let id_notes_length : Int32
 
 pub let id_reset : Int32
 
+pub let id_shout : Int32
+
 pub fn[H : @core.Host] launch(H, flush? : () -> Unit) -> Int32
 
-pub fn view_of(Int32, String) -> @core.Element
+pub fn view_of(Int32, String, shout? : Bool, lock? : Bool, notes? : String) -> @core.Element
 
 // Errors
 
@@ -29,6 +37,9 @@ pub struct CounterApp {
   runtime : @core.Runtime
   count : @core.Signal[Int32]
   name : @core.Signal[String]
+  shout : @core.Signal[Bool]
+  lock : @core.Signal[Bool]
+  notes : @core.Signal[String]
 }
 pub fn CounterApp::new() -> Self
 pub impl @core.App for CounterApp

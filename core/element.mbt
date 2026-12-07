@@ -19,10 +19,26 @@ pub let kind_button : String = "button"
 pub let kind_input : String = "input"
 
 ///|
+/// A labelled check box; the host reports `Toggled(id, checked)`.
+pub let kind_checkbox : String = "checkbox"
+
+///|
+/// A push-style toggle button that stays pressed while on (a native toggle
+/// button, not a sliding switch: Win32 has none); reports `Toggled`.
+pub let kind_toggle : String = "toggle"
+
+///|
+/// A multi-line text input; reports `TextChanged(id, text)` with `\n` line
+/// breaks on every platform.
+pub let kind_textarea : String = "textarea"
+
+///|
 /// A node of the application's element tree. The `id` is chosen by the
 /// application, is a positive integer and is unique in the whole tree; it is
 /// how a host names a node in events and patches. `style` only matters to
-/// `core.layout`; hosts never receive it.
+/// `core.layout`; hosts never receive it. `checked` is the state of a
+/// `checkbox` or `toggle`; a disabled (`enabled == false`) control ignores
+/// the user and is skipped by focus traversal.
 #derive(Eq, Debug)
 pub(all) struct Element {
   id : Int32
@@ -30,6 +46,8 @@ pub(all) struct Element {
   text : String
   children : Array[Element]
   style : Style
+  checked : Bool
+  enabled : Bool
 }
 
 ///|
@@ -39,7 +57,15 @@ pub fn column(
   children : Array[Element],
   style~ : Style = Style::new(),
 ) -> Element {
-  { id, kind: kind_column, text: "", children, style, }
+  {
+    id,
+    kind: kind_column,
+    text: "",
+    children,
+    style,
+    checked: false,
+    enabled: true,
+  }
 }
 
 ///|
@@ -49,7 +75,15 @@ pub fn row(
   children : Array[Element],
   style~ : Style = Style::new(),
 ) -> Element {
-  { id, kind: kind_row, text: "", children, style, }
+  {
+    id,
+    kind: kind_row,
+    text: "",
+    children,
+    style,
+    checked: false,
+    enabled: true,
+  }
 }
 
 ///|
@@ -60,7 +94,15 @@ pub fn scroll(
   children : Array[Element],
   style~ : Style = Style::new(),
 ) -> Element {
-  { id, kind: kind_scroll, text: "", children, style, }
+  {
+    id,
+    kind: kind_scroll,
+    text: "",
+    children,
+    style,
+    checked: false,
+    enabled: true,
+  }
 }
 
 ///|
@@ -69,8 +111,9 @@ pub fn label(
   id : Int32,
   text : String,
   style~ : Style = Style::new(),
+  enabled~ : Bool = true,
 ) -> Element {
-  { id, kind: kind_label, text, children: [], style, }
+  { id, kind: kind_label, text, children: [], style, checked: false, enabled, }
 }
 
 ///|
@@ -79,8 +122,9 @@ pub fn button(
   id : Int32,
   text : String,
   style~ : Style = Style::new(),
+  enabled~ : Bool = true,
 ) -> Element {
-  { id, kind: kind_button, text, children: [], style, }
+  { id, kind: kind_button, text, children: [], style, checked: false, enabled, }
 }
 
 ///|
@@ -89,8 +133,52 @@ pub fn input(
   id : Int32,
   text : String,
   style~ : Style = Style::new(),
+  enabled~ : Bool = true,
 ) -> Element {
-  { id, kind: kind_input, text, children: [], style, }
+  { id, kind: kind_input, text, children: [], style, checked: false, enabled, }
+}
+
+///|
+/// A multi-line text input.
+pub fn textarea(
+  id : Int32,
+  text : String,
+  style~ : Style = Style::new(),
+  enabled~ : Bool = true,
+) -> Element {
+  {
+    id,
+    kind: kind_textarea,
+    text,
+    children: [],
+    style,
+    checked: false,
+    enabled,
+  }
+}
+
+///|
+/// A check box with a label.
+pub fn checkbox(
+  id : Int32,
+  text : String,
+  checked~ : Bool = false,
+  style~ : Style = Style::new(),
+  enabled~ : Bool = true,
+) -> Element {
+  { id, kind: kind_checkbox, text, children: [], style, checked, enabled, }
+}
+
+///|
+/// A toggle button (pressed while `checked`).
+pub fn toggle(
+  id : Int32,
+  text : String,
+  checked~ : Bool = false,
+  style~ : Style = Style::new(),
+  enabled~ : Bool = true,
+) -> Element {
+  { id, kind: kind_toggle, text, children: [], style, checked, enabled, }
 }
 
 ///|
@@ -114,7 +202,20 @@ fn is_known_kind(kind : String) -> Bool {
   is_container(kind) ||
   kind == kind_label ||
   kind == kind_button ||
-  kind == kind_input
+  kind == kind_input ||
+  kind == kind_checkbox ||
+  kind == kind_toggle ||
+  kind == kind_textarea
+}
+
+///|
+/// Kinds that can hold keyboard focus (and take part in Tab traversal).
+fn is_focusable(kind : String) -> Bool {
+  kind == kind_button ||
+  kind == kind_input ||
+  kind == kind_checkbox ||
+  kind == kind_toggle ||
+  kind == kind_textarea
 }
 
 ///|
@@ -188,6 +289,54 @@ pub fn with_text(root : Element, id : Int32, text : String) -> Element {
     return root
   }
   { ..root, children: root.children.map(fn(c) { with_text(c, id, text) }), }
+}
+
+///|
+/// A copy of the tree in which element `id` has the given checked state; the
+/// runner records a user toggle this way, like `with_text` for edits.
+pub fn with_checked(root : Element, id : Int32, checked : Bool) -> Element {
+  if root.id == id {
+    return { ..root, checked, }
+  }
+  if root.children.length() == 0 {
+    return root
+  }
+  {
+    ..root,
+    children: root.children.map(fn(c) { with_checked(c, id, checked) }),
+  }
+}
+
+///|
+/// The focusable element after (or, `backwards`, before) `current` in tree
+/// order, wrapping around; 0 if nothing can take focus. A `current` that is
+/// not focusable or not in the tree starts at the first (last) element.
+pub fn next_focus(root : Element, current : Int32, backwards : Bool) -> Int32 {
+  let order : Array[Int32] = []
+  collect_focusable(root, order)
+  let n = order.length()
+  if n == 0 {
+    return 0
+  }
+  match order.search(current) {
+    Some(i) =>
+      if backwards {
+        order[(i + n - 1) % n]
+      } else {
+        order[(i + 1) % n]
+      }
+    None => if backwards { order[n - 1] } else { order[0] }
+  }
+}
+
+///|
+fn collect_focusable(node : Element, out : Array[Int32]) -> Unit {
+  if is_focusable(node.kind) && node.enabled {
+    out.push(node.id)
+  }
+  for c in node.children {
+    collect_focusable(c, out)
+  }
 }
 
 ///|

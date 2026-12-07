@@ -71,6 +71,15 @@ pub fn estimate_metrics(
     (w + 24, if h + 12 > 28 { h + 12 } else { 28 })
   } else if kind == kind_input {
     (160, 28)
+  } else if kind == kind_checkbox || kind == kind_toggle {
+    let (w, h) = estimate_text(text, 0)
+    if kind == kind_checkbox {
+      (w + 24, if h > 20 { h } else { 20 })
+    } else {
+      (w + 24, if h + 12 > 28 { h + 12 } else { 28 })
+    }
+  } else if kind == kind_textarea {
+    (240, 4 * estimate_line_height + 12)
   } else {
     estimate_text(text, max_width)
   }
