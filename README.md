@@ -1,5 +1,7 @@
 # Luna Native
 
+简体中文 | [English](README.en.md)
+
 **MoonBit 共享核心 + 三个独立的桌面原生后端（Linux GTK 3、macOS AppKit、Windows Win32）。**
 同一份 MoonBit 应用代码在三个桌面上运行，窗口、布局、文本、按钮、单行输入、缩放、键盘/鼠标事件走原生控件。
 只做桌面，不以移动端、Web 或终端为目标。**实验性项目，不是生产版本。**
@@ -74,7 +76,7 @@ v0.2 的示例应用（计数器 + 重置 + 输入）以及下面的 CI 端到�
 | 单行输入（ASCII） | **已验证**（xdotool 键盘） | **已验证**：CI（System Events 键入）；真机早期记录通过 | **已验证**：CI 经 `WM_SETTEXT`（不是键盘）；真机早期记录通过 |
 | 单行输入（CJK、非 BMP） | 部分：白盒测试用 `GtkEntry` 编辑事件注入，**没有**用键盘键入 | **已验证**：CI（CGEvent Unicode）；真机早期记录通过（CJK + U+1F319） | **已验证**：CI 经 `WM_SETTEXT`；真机早期记录通过（含非 BMP）；SendInput 键击也通过（见“真实键盘/鼠标”行） |
 | 缩放（窗口大小变化） | **已验证**（xdotool `windowsize`，帧一致） | 已验证：CI 通过 System Events 调整窗口并收到 `Resized`；**未**逐像素比较原生帧 | **已验证**：CI 缩放前后原生控件矩形与共享布局逐像素一致 |
-| 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 鼠标是辅助功能 `AXPress`，键盘是 CGEvent；**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入的鼠标点击与 Unicode 键击）测试在 CI 中通过 |
+| 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 按钮用辅助功能 `AXPress`，另有一次 CGEvent 鼠标点击；键盘是 CGEvent；都是合成输入，**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入的鼠标点击与 Unicode 键击）测试在 CI 中通过 |
 | 输入法（IME）组合 | **未验证** | **未验证**（曾观察到拼音输入法干扰模拟按键，故测试切换到 ABC） | **未验证** |
 | 高 DPI / 缩放因子 | **未验证**，布局不感知 DPI | **未验证** | **未验证** |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
