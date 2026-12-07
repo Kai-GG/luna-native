@@ -6,6 +6,7 @@
 #include <windows.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 #endif
 
 typedef struct Node { int id, parent, index, kind; HWND widget; struct Node *next; } Node;

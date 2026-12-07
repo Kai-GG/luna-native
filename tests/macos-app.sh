@@ -50,13 +50,16 @@ echo '== native frames follow the traced layout (AppKit measured the text)'
 expect 'luna: scale '
 tf() { grep -F "luna: frame id=$1 " "$log" | tail -n 1 | sed -E 's/.* x=(-?[0-9]+) y=(-?[0-9]+) w=([0-9]+) h=([0-9]+).*/\1 \2 \3 \4/'; }
 ax() { osascript -e "$script" -e "get {position, size} of button \"$1\" of window 1" -e 'end tell' | tr ',' ' '; }
+near() { d=$(( $1 - $2 )); [ "$d" -ge -2 ] && [ "$d" -le 2 ]; }
 i=0
 while :; do
   set -- $(ax Increment); ipx=$1; ipy=$2; iw=$3; ih=$4
   set -- $(ax Reset); rpx=$1; rpy=$2; rw=$3; rh=$4
   set -- $(tf 3); ix=$1; iy=$2; tw=$3; th=$4
   set -- $(tf 7); rx=$1; ry=$2; rtw=$3; rth=$4
-  if [ "$iw" = "$tw" ] && [ "$ih" = "$th" ] && [ "$rw" = "$rtw" ] && [ "$rh" = "$rth" ] &&
+  # AppKit reports a bezeled button's accessibility frame 1 point larger on
+  # each side than the frame the host set, so sizes may differ by up to 2.
+  if near "$iw" "$tw" && near "$ih" "$th" && near "$rw" "$rtw" && near "$rh" "$rth" &&
      [ $((rpx - ipx)) -eq $((rx - ix)) ] && [ $((rpy - ipy)) -eq $((ry - iy)) ]; then break; fi
   i=$((i+1)); [ "$i" -lt 50 ] || { echo "FAILED: native buttons ($iw x $ih at $ipx,$ipy; $rw x $rh at $rpx,$rpy) differ from the trace ($tw x $th at $ix,$iy; $rtw x $rth at $rx,$ry)" >&2; cat "$log" >&2; exit 1; }
   sleep 0.1
