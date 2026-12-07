@@ -1,0 +1,27 @@
+#!/bin/sh
+# Enforce the package layering of docs/architecture.md by reading moon.pkg
+# imports (the equivalent of NSGo's layering test):
+#   core      imports no Luna package
+#   examples  import core only
+#   desktop/* import core only (never another backend)
+#   cmd/*     import examples and exactly one desktop backend
+set -eu
+fail=0
+check() { # check <pkgfile> <allowed-regex>
+  for dep in $(grep -o '"luna-native/luna/[^"]*"' "$1" | tr -d '"' | sed 's#luna-native/luna/##' || true); do
+    if ! echo "$dep" | grep -Eq "$2"; then
+      echo "layering violation: $1 imports $dep" >&2
+      fail=1
+    fi
+  done
+}
+[ -f core/moon.pkg ] && check core/moon.pkg '^$'
+for f in examples/*/moon.pkg; do check "$f" '^core$'; done
+for f in desktop/*/moon.pkg; do check "$f" '^core$'; done
+for f in cmd/*/moon.pkg; do
+  check "$f" '^(examples/[a-z_]+|desktop/[a-z]+)$'
+  n=$(grep -c '"luna-native/luna/desktop/' "$f" || true)
+  if [ "$n" -ne 1 ]; then echo "layering violation: $f must import exactly one backend (has $n)" >&2; fail=1; fi
+done
+[ "$fail" -eq 0 ] && echo 'package layering ok'
+exit "$fail"
