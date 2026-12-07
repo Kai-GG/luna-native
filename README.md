@@ -1,145 +1,108 @@
 # Luna Native
 
-An experimental MoonBit desktop UI core with GTK 3, AppKit and Win32 counter
-prototypes.
-The architecture is inspired by [NSH](https://github.com/longbridge/nsh) and
-[NSGo](https://github.com/nsgo-dev/nsgo/blob/main/ARCHITECTURE.md): application
-state produces a tree, and a native host applies batches of mutations and sends
-events back. This is an independent, deliberately small implementation.
+**MoonBit 共享核心 + 三个独立的桌面原生后端（Linux GTK 3、macOS AppKit、Windows Win32）。**
+同一份 MoonBit 应用代码在三个桌面上运行，窗口、布局、文本、按钮、单行输入、缩放、键盘/鼠标事件走原生控件。
+只做桌面，不以移动端、Web 或终端为目标。**实验性项目，不是生产版本。**
 
-## Run on Linux
+> **English summary.** Luna Native is an experimental MoonBit UI framework for
+> desktops. A platform-independent core (element tree, signals with
+> one-commit-per-event batching, id-keyed diff, box layout, a versioned host
+> protocol) is applied by three independent native backends — GTK 3, AppKit and
+> Win32 — that talk to the core only through the `core.Host` trait. The same
+> sample app (`examples/counter`: counter + text input) runs on all three. The
+> design follows [NSH](https://nsh.dev/docs/architecture/) and
+> [NSGo](https://github.com/nsgo-dev/nsgo/blob/main/ARCHITECTURE.md); see
+> [`docs/architecture.md`](docs/architecture.md) for what was and was not
+> borrowed. The status table below separates what is verified, only built, and
+> not verified. License: Apache-2.0.
 
-Install the MoonBit toolchain and GTK 3 runtime (`libgtk-3.so.0`), then run:
+## 架构一览
+
+```
+cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
+      │                         │
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局 · 事件 · Host 协议 v1
+            （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
+```
+
+- 应用写成 `App { runtime, view, on_event }`：状态放在 `Signal` 里，`view` 是纯函数；
+  每个宿主事件至多触发一次视图求值、一次 diff、一个补丁批。
+- 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
+- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v1](docs/host-protocol.md) ·
+  [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
+
+## 快速开始
+
+安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
 
 ```sh
-moon run cmd/counter --target native
+moon test core examples --target native        # 核心与示例测试（无界面）
+moon test core examples --target js            # 同一批测试在 JS 目标上
+moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
+moon run cmd/counter_macos --target native     # 在 macOS 上
+moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 ```
 
-On the corresponding native OS, the experimental commands are
-`moon run cmd/counter_macos --target native` and
-`moon run cmd/counter_windows --target native`. These are prototypes and are
-not production releases.
+示例应用：计数器（加一、重置）和一个文本输入框，输入名字后下方显示问候语。加 `--trace`
+参数会把核心与后端之间的每个批次、帧和事件打印成稳定的 `luna: ...` 行。
 
-The GTK backend dynamically loads the runtime and does not require GTK headers.
-It needs an X11 or Wayland display and a C compiler. A missing runtime or display
-produces a message and a nonzero exit. The window contains a label and button.
-Install the [MoonBit CLI](https://www.moonbitlang.com/download/) and make `moon`
-available on `PATH`; the initial validation used MoonBit 0.1.20261126.
-
-## Test
-
-```sh
-moon test core --target native
-moon test core --target js
-NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
-moon build tests/gtk_input --target native
-moon build tests/gtk_text --target native
-timeout 15s xvfb-run -a sh tests/gtk-text.sh
-timeout 15s xvfb-run -a sh tests/gtk-input.sh
-LUNA_TEST_MOUSE=1 timeout 15s xvfb-run -a sh tests/gtk-input.sh
+```moonbit
+pub impl @core.App for CounterApp with on_event(self, event) {
+  match event {
+    Pressed(id) => if id == id_increment { self.count.update(fn(n) { n + 1 }) } ...
+    TextChanged(id, text) => if id == id_name { self.name.set(text) }
+    _ => ()
+  }
+}
+// 每个平台的启动器只有：打开宿主 → @sample.launch(host)
 ```
 
-The graphical commands also require Xvfb, xdotool and xprop. They enlarge and
-shrink the X11 window, check the control frames and minimum-size hint, send real
-keyboard and mouse input and check that the label reflects the MoonBit state.
-The text test types into a GTK entry and checks its typed change events.
-Core tests need no display. GTK's white-box test opens one window per process,
-exercises nested boxes, errors, UTF-8, queued events and subtree replacement.
-On Linux, `moon build cmd/counter_windows cmd/counter_macos --target native`
-and `sh tests/platform-stubs.sh` verify the non-native fallback only.
+## 平台支持状态（如实记录）
 
-On 2026-12-06, Linux native tests passed 11/11 and JavaScript core tests passed
-10/10; the Xvfb keyboard, mouse and text input integration runs passed. Before
-the text input change, macOS 15.7.1 ARM64 and Windows 11 build 22631 x64 each
-passed 9/9 native core tests, and each native counter's window, resize, button
-action and close were exercised.
-These checks did not validate a Wayland session, packaged apps, other OS versions,
-macOS x86-64, high-DPI behavior, or the complete framework API.
+“**已验证**”是我们实际观察到、并能在 CI 日志或下列记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
+“**未验证**”就是没有验证。
 
-With an active desktop session, the platform smoke tests can be run as follows:
+阶段一目标是“同一套应用逻辑在三个桌面上完成基本交互”。**阶段一由项目所有者在真机上验证**
+（下表“真机”列是所有者此前提交的验证记录，本仓库作者没有亲自在这些真机上观察）。
+v0.2 的示例应用（计数器 + 重置 + 输入）以及下面的 CI 端到端测试，则是本仓库自己的自动化证据。
 
-```sh
-moon build cmd/counter_macos --target native
-sh tests/macos-ui.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
-```
+| | Linux（GTK 3） | macOS（AppKit，arm64） | Windows（Win32，x64） |
+| --- | --- | --- | --- |
+| 核心测试（native / JS） | **已验证**：CI + 本地，native 与 JS 全部通过 | **已验证**：CI（macOS 26 arm64 runner）native 通过；真机 15.7.1 arm64 上早期记录 10/10 | **已验证**：CI（Windows Server 2025 runner）native 通过；真机 Windows 11 build 22631 上早期记录通过 |
+| 后端构建 | **已验证**（CI） | **已验证**（CI） | **已验证**（CI，MSVC） |
+| 窗口、标签、按钮、点击更新 | **已验证**（Xvfb + xdotool 真实 X11 鼠标事件，CI + 本地） | **已验证**：CI 经 System Events 点击；真机早期原型记录通过 | **已验证**：CI 经 `BM_CLICK`；真机早期原型记录通过 |
+| 单行输入（ASCII） | **已验证**（xdotool 键盘） | **已验证**：CI（System Events 键入）；真机早期记录通过 | **已验证**：CI 经 `WM_SETTEXT`（不是键盘）；真机早期记录通过 |
+| 单行输入（CJK、非 BMP） | 部分：白盒测试用 `GtkEntry` 编辑事件注入，**没有**用键盘键入 | **已验证**：CI（CGEvent Unicode）；真机早期记录通过（CJK + U+1F319） | **已验证**：CI 经 `WM_SETTEXT`；真机早期记录通过（含非 BMP）；SendInput 键击见下 |
+| 缩放（窗口大小变化） | **已验证**（xdotool `windowsize`，帧一致） | 已验证：CI 通过 System Events 调整窗口并收到 `Resized`；**未**逐像素比较原生帧 | **已验证**：CI 缩放前后原生控件矩形与共享布局逐像素一致 |
+| 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 鼠标是辅助功能 `AXPress`，键盘是 CGEvent；**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入）测试已加入 CI，**非门禁**，结果见 CI 日志 |
+| 输入法（IME）组合 | **未验证** | **未验证**（曾观察到拼音输入法干扰模拟按键，故测试切换到 ABC） | **未验证** |
+| 高 DPI / 缩放因子 | **未验证**，布局不感知 DPI | **未验证** | **未验证** |
+| 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
+| 打包、签名、安装器、无障碍 API | **没有** | **没有** | **没有** |
 
-The macOS test uses System Events and requires Accessibility permission for its
-automation process. On Windows, in PowerShell:
+补充说明：
 
-```powershell
-moon build cmd/counter_windows --target native
-& .\tests\windows-ui.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
-```
+- **真机验证记录（所有者提交，日期 2026-12-06 前后）**：macOS 15.7.1 ARM64 与 Windows 11 build 22631 x64 上
+  各通过 9 项早期核心测试（后续文本输入后为 10 项）；原生计数器的窗口、缩放、按钮动作与关闭各自被驱动过；
+  文本输入：Windows 用 `WM_SETTEXT` 注入（含非 BMP），macOS 用 System Events 键入 ASCII、CGEvent 键入 CJK 与
+  U+1F319，均为合成输入，不是物理键盘或 IME。这些真机记录针对的是 0.1 原型（单标签 + 单按钮应用与独立的文本测试应用）。
+- **v0.2 示例应用只在 CI runner 上自动验证**（Ubuntu、Windows Server 2025、macOS 26 arm64 虚拟机），
+  没有在真机上重新跑过；runner 是否等价于用户桌面（多显示器、IME、辅助功能设置）没有保证。
+- **Windows 真机曾发现**：同步 `WM_SIZE`/`WM_COMMAND` 可能不唤醒 `GetMessage` 循环，已改为投递 `WM_APP`
+  消息（`b17cc8d`），当前代码包含该修复。
+- 三个后端各自使用进程级全局状态：每进程只能打开一个窗口。
 
-The Windows test sends native button messages and checks native control frames;
-it does not simulate physical mouse or keyboard input. Text input smoke tests
-are provided separately and require the corresponding native OS and desktop:
+## 当前契约与限制
 
-```sh
-moon build tests/text_macos --target native
-sh tests/macos-text.sh "$(pwd)/_build/native/debug/build/tests/text_macos/text_macos.exe"
-```
+- 元素种类：`column`、`row`、`label`、`button`、`input`；布局是等分/固定尺寸的盒子布局，
+  没有文本测量、换行、对齐、样式。
+- 事件：`Closed`、`Resized`（可合并）、`Pressed(id)`、`TextChanged(id, text)`（全文快照）。
+- 补丁批：`Create`/`SetText`/`Remove`，不是事务，失败后宿主被关闭。协议是进程内的 MoonBit 值，
+  不是稳定的 C ABI 或序列化格式；版本号见 `core.protocol_version`。
+- 所有宿主调用都在平台 UI 线程上串行发生；应用处理器也在该线程，长处理会卡界面。
+- 没有无障碍 API、多窗口、焦点/选择范围控制、打包。完整的缺口清单见
+  [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 
-```powershell
-moon build tests/text_windows --target native
-& .\tests\windows-text.ps1 -Executable (Resolve-Path .\_build\native\debug\build\tests\text_windows\text_windows.exe).Path
-```
+## 许可证
 
-The macOS script uses Accessibility automation, brings its window to the
-front, switches the keyboard to ABC for the run (restoring it afterwards) and
-needs `swiftc`, so it needs an available user session. It types ASCII through
-System Events and Unicode, including a non-BMP character, as CGEvent Unicode
-strings. A native MoonBit build, core tests (10/10) and this script passed on
-macOS 15.7.1 ARM64. This is synthetic input, not physical typing or IME
-composition.
-
-The Windows script does not focus the edit control; it sends `WM_SETTEXT` with
-Unicode text, including a non-BMP character, and checks the label update and
-close path. It passed on Windows 11 build 22631 x64 in a disconnected
-interactive session, with the text-enabled app, core tests and the button
-smoke test. A previous failure was a script defect: cross-process
-`SetWindowText` does not send `WM_SETTEXT` to a control, so no `EN_CHANGE`
-reached the host. This simulation does not cover physical typing or an input
-method.
-
-## Current contract and limits
-
-`core.Host` is a MoonBit interface: the UI thread serially applies batches,
-waits for a typed `Event` (`Closed`, `Resized`, `Pressed(id)` or
-`TextChanged(id, text)`), provides the viewport, places computed frames and
-closes the host. `run_counter` is a shared application loop. `Create` is
-parent-first, `Remove` recursively removes a subtree, and `SetText` changes a
-label, button or input. Element IDs are unique positive integers; parent ID 0
-denotes the window. Trees are not validated by the
-core; the GTK host rejects invalid IDs, kinds, parents and embedded NUL text.
-The patch batch is not transactional: after an error, close and discard the host.
-The protocol is in-process MoonBit values, not a stable C ABI or serialization.
-`Host::next_event` now returns `Event`, which is a breaking change for custom
-hosts. Update each custom host implementation from `next_event(...) -> Int32`
-to `next_event(...) -> Event`; map its former close and resize sentinels to
-`Closed` and `Resized`, and its button ID to `Pressed(id)`. Custom hosts that
-support editing should return `TextChanged(id, current_text)` snapshots. Each
-platform module's legacy integer `next_event` still discards text payloads; use
-the host interface or `next_typed_event` when handling input. Resize
-notifications may be coalesced.
-
-All three hosts support vertical `column` and horizontal `row` containers,
-labels and buttons. All three hosts also implement single-line `input`;
-`TextChanged(id, text)` events contain snapshots in edit order. Programmatic
-`SetText` does not emit an input event, and removing a subtree discards its
-queued events. The macOS and Windows text-enabled apps and core tests have
-native builds; see [platform notes](docs/platform-hosts.md) for the incomplete
-interaction validation. The runner computes equal-sized
-row/column frames with
-eight-pixel gaps in `core.layout` after mounting, updates and resize events.
-This is a basic geometry algorithm, not flexbox or text measurement; native
-controls may enforce their own minimum sizes, especially in tiny windows.
-Structural changes replace the entire root, losing focus and control-local state.
-Only one window/host can be opened per process, all calls must occur on the
-platform UI thread, and text on containers
-is unsupported. There is no styling, accessibility API, packaging,
-or production lifecycle handling.
-
-The AppKit and Win32 hosts cover the same small control vocabulary and use the
-shared Host loop. Their native smoke tests are narrow; see
-[platform notes](docs/platform-hosts.md) for platform-specific limitations.
+Apache License 2.0，见 [LICENSE](LICENSE)。

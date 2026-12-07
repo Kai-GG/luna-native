@@ -1,5 +1,9 @@
 # Platform host notes
 
+> 协议本身见 [`host-protocol.md`](host-protocol.md)；本文记录各平台后端的实现与验证细节，
+> 内容主要是 0.1 原型阶段的真机记录（由项目所有者提供）。v0.2 的自动化证据在
+> [`testing.md`](testing.md) 与 CI 日志中。下面的记录**不要**被读成对 v0.2 示例应用的真机验证。
+
 `core.Host` is the MoonBit backend boundary. Calls are serial and on the UI
 thread: apply creates nodes in parent-first order, recursively removes subtrees,
 discards their pending events, reports failed batches, delivers typed close,

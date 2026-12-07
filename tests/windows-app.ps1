@@ -63,6 +63,8 @@ try {
   } while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
   if ($window -eq [IntPtr]::Zero) { throw 'No window in this desktop session' }
   if ([LunaApp]::Text($window) -ne 'Luna Native') { throw 'Unexpected window title' }
+  # The window exists before the first batch is applied: wait for the last frame.
+  Wait-Condition { (Log-Text).Contains('luna: frame id=5 ') } 'The first mount did not complete'
   $children = [System.Collections.Generic.List[IntPtr]]::new()
   $cb = [LunaApp+EnumProc]{ param($h,$state) $children.Add($h); return $true }
   [void][LunaApp]::EnumChildWindows($window,$cb,[IntPtr]::Zero)
