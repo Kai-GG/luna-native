@@ -98,7 +98,6 @@ jobs:
         run: ./tests/windows-app.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
       - name: Sample app with OS-level input (SendInput mouse and Unicode keys)
         shell: pwsh
-        continue-on-error: true
         run: ./tests/windows-physical.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
       - name: Text host smoke test (WM_SETTEXT, non-BMP)
         shell: pwsh

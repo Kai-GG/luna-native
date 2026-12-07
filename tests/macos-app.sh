@@ -20,10 +20,11 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT HUP INT TERM
-expect() { # expect <fixed string>
+expect() { # expect <fixed string> [minimum number of matching lines]
+  want=${2:-1}
   i=0
   while [ "$i" -lt 100 ]; do
-    if grep -qF -- "$1" "$log" 2>/dev/null; then echo "ok: $1"; return 0; fi
+    if [ "$(grep -cF -- "$1" "$log" 2>/dev/null || true)" -ge "$want" ]; then echo "ok: $1"; return 0; fi
     i=$((i+1)); sleep 0.1
   done
   echo "FAILED: trace line missing: $1" >&2; cat "$log" >&2; exit 1
@@ -54,6 +55,16 @@ expect 'luna: event pressed id=7'
 expect 'luna: patch set-text id=2 text="Count: 0"'
 texts=$(osascript -e "$script" -e 'get value of static texts of window 1' -e 'end tell')
 case "$texts" in *'Count: 0'*) echo 'ok: native label shows Count: 0';; *) echo "native labels: $texts" >&2; exit 1;; esac
+
+echo '== OS-level mouse click (CGEvent) on the Increment button'
+set -- $(osascript -e "$script" -e 'get {position, size} of button "Increment" of window 1' -e 'end tell' | tr ',' ' ')
+cx=$(( $1 + $3 / 2 )); cy=$(( $2 + $4 / 2 ))
+osascript -e "$script" -e 'set frontmost to true' -e 'end tell' >/dev/null
+sleep 0.5
+"$tmp/input" click "$cx" "$cy"
+expect 'luna: patch set-text id=2 text="Count: 1"' 2
+echo 'ok: a CGEvent mouse click reached the button'
+osascript -e "$script" -e 'click button "Reset" of window 1' -e 'end tell' >/dev/null
 
 echo '== text input (AXPress does not focus a field: set AXFocused)'
 osascript -e "$script" -e 'set frontmost to true' -e 'set focused of text field 1 of window 1 to true' -e 'end tell' >/dev/null

@@ -19,7 +19,7 @@
    | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`windowclose` | 点击两个按钮、键入、视口变化、关闭；轨迹中无回显 |
    | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（Unicode 键入） | 按钮、ASCII 键入、CJK 与非 BMP 键入、缩放、关闭；轨迹 |
    | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与共享布局逐像素一致**（缩放前后）、轨迹 |
-   | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 同上；CI 中为非门禁（见 README 状态表） |
+   | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 点击按钮、向输入框键入 CJK 字符，核对原生控件与核心；CI 门禁 |
 
    旧的低层脚本（`gtk-input.sh`、`gtk-text.sh`、`windows-text.ps1`、`macos-text.sh`）
    仍然保留，直接验证后端而不经过示例应用。

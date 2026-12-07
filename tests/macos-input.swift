@@ -2,6 +2,7 @@
 //   macos-input                 print the current keyboard input source id
 //   macos-input source <id>     select an input source, so an active input
 //                               method (for example pinyin) cannot swallow keys
+//   macos-input click <x> <y>   post a left mouse click at screen point x,y
 //   macos-input type <text>     post one key down/up pair carrying the UTF-16
 //                               text as a Unicode string (System Events
 //                               `keystroke` turns non-ASCII text into the "a" key)
@@ -24,6 +25,17 @@ if args.count == 1 {
     exit(1)
   }
   exit(TISSelectInputSource(source) == 0 ? 0 : 1)
+} else if args.count == 4 && args[1] == "click" {
+  guard let x = Double(args[2]), let y = Double(args[3]) else { exit(2) }
+  let p = CGPoint(x: x, y: y)
+  let source = CGEventSource(stateID: .combinedSessionState)
+  CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cgSessionEventTap)
+  usleep(100_000)
+  for (type, _) in [(CGEventType.leftMouseDown, 0), (CGEventType.leftMouseUp, 1)] {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { exit(1) }
+    e.post(tap: .cgSessionEventTap)
+    usleep(50_000)
+  }
 } else if args.count == 3 && args[1] == "type" {
   let units = Array(args[2].utf16)
   let source = CGEventSource(stateID: .combinedSessionState)
@@ -35,6 +47,6 @@ if args.count == 1 {
     usleep(20_000)
   }
 } else {
-  FileHandle.standardError.write("usage: macos-input [source <id> | type <text>]\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: macos-input [source <id> | type <text> | click <x> <y>]\n".data(using: .utf8)!)
   exit(2)
 }
