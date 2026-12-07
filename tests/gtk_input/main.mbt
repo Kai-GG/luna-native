@@ -29,9 +29,15 @@ fn main {
     return
   }
   let mut ev = host.next_typed_event()
-  while ev == @core.Resized {
-    if !@core.relayout(host, before) {
+  // Focus, key and resize notifications may come before the press.
+  while ev != @core.Pressed(3) && ev != @core.Closed {
+    if ev == @core.Resized && !@core.relayout(host, before) {
       fail(5)
+      return
+    }
+    // The host swallows Tab; moving focus is the runner's job, done here by hand.
+    if ev == @core.KeyPressed("Tab", 0) && !host.apply([@core.Focus(3)]) {
+      fail(6)
       return
     }
     ev = host.next_typed_event()
