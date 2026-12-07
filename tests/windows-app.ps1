@@ -22,6 +22,9 @@ public static class LunaApp {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder b, int max);
   [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr SendText(IntPtr h, uint msg, IntPtr w, string text);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
@@ -34,6 +37,11 @@ public static class LunaApp {
     var p = new Point { X = r.Left, Y = r.Top };
     if (!ScreenToClient(parent, ref p)) return false;
     return p.X == x && p.Y == y && r.Right - r.Left == w && r.Bottom - r.Top == h;
+  }
+  // The y of the child in the parent's client area.
+  public static int ClientY(IntPtr parent, IntPtr child) {
+    Rect r; GetWindowRect(child, out r);
+    var p = new Point { X = r.Left, Y = r.Top }; ScreenToClient(parent, ref p); return p.Y;
   }
   public static int ClientWidth(IntPtr parent) { Rect c; GetClientRect(parent, out c); return c.Right - c.Left; }
 }
@@ -74,13 +82,20 @@ try {
   [void][LunaApp]::EnumChildWindows($window,$cb,[IntPtr]::Zero)
   $statics = @($children | Where-Object { [LunaApp]::ClassName($_) -eq 'Static' })
   $buttons = @($children | Where-Object { [LunaApp]::ClassName($_) -eq 'Button' })
-  $edit = $children | Where-Object { [LunaApp]::ClassName($_) -eq 'Edit' } | Select-Object -First 1
-  if ($statics.Count -ne 2 -or $buttons.Count -ne 2 -or !$edit) { throw "Unexpected controls: $($statics.Count) static, $($buttons.Count) button" }
+  $edits = @($children | Where-Object { [LunaApp]::ClassName($_) -eq 'Edit' })
+  $panel = $children | Where-Object { [LunaApp]::ClassName($_) -eq 'LunaNativeScroll' } | Select-Object -First 1
+  # 4 static (count, greeting, notes length, hint), 4 button (increment, reset, shout, lock), 2 edit
+  if ($statics.Count -ne 4 -or $buttons.Count -ne 4 -or $edits.Count -ne 2 -or !$panel) { throw "Unexpected controls: $($statics.Count) static, $($buttons.Count) button, $($edits.Count) edit" }
+  $edit = $edits | Where-Object { ([LunaApp]::GetWindowLong($_, -16) -band 0x4) -eq 0 } | Select-Object -First 1   # not ES_MULTILINE
+  $notes = $edits | Where-Object { ([LunaApp]::GetWindowLong($_, -16) -band 0x4) -ne 0 } | Select-Object -First 1
   $count = $statics | Where-Object { [LunaApp]::Text($_).StartsWith('Count:') } | Select-Object -First 1
-  $greeting = $statics | Where-Object { -not [LunaApp]::Text($_).StartsWith('Count:') } | Select-Object -First 1
+  $greeting = $statics | Where-Object { $t = [LunaApp]::Text($_); $t -eq 'Type your name' -or $t.StartsWith('Hello') } | Select-Object -First 1
+  $notesLength = $statics | Where-Object { [LunaApp]::Text($_).StartsWith('Notes length:') } | Select-Object -First 1
   $inc = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Increment' } | Select-Object -First 1
   $reset = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Reset' } | Select-Object -First 1
-  if (!$count -or !$greeting -or !$inc -or !$reset) { throw 'Controls not identified by text' }
+  $shout = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Shout' } | Select-Object -First 1
+  $lock = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Lock counter' } | Select-Object -First 1
+  if (!$count -or !$greeting -or !$inc -or !$reset -or !$shout -or !$lock -or !$notesLength -or !$edit -or !$notes) { throw 'Controls not identified by text' }
   Expect-Log 'luna: patch create id=2 parent=1 index=0 kind=label text="Count: 0"'
   if ([LunaApp]::Text($greeting) -ne 'Type your name') { throw 'Wrong initial greeting' }
 
@@ -108,7 +123,7 @@ try {
       # the trace has caught up with the window's current size
       if ([int]$vp[1].Value -ne [int][math]::Floor(([LunaApp]::ClientWidth($window) * 100 + $s / 2) / $s)) { return $false }
       (Frame-Matches $count 2 $s) -and (Frame-Matches $inc 3 $s) -and (Frame-Matches $reset 7 $s) -and
-      (Frame-Matches $edit 4 $s) -and (Frame-Matches $greeting 5 $s)
+      (Frame-Matches $edit 4 $s) -and (Frame-Matches $greeting 5 $s) -and (Frame-Matches $panel 8 $s)
     } 'Native frames differ from the frames in the trace'
     Write-Output "ok: native frames match the traced layout at scale $(Scale-Now)"
   }
@@ -145,6 +160,38 @@ try {
   # Shrink again.
   if (-not [LunaApp]::MoveWindow($window,100,100,360,240,$true)) { throw 'Shrink failed' }
   Check-Layout
+
+  # Checkbox, toggle, textarea (native messages: BM_CLICK, BM_GETCHECK, WM_SETTEXT).
+  [void][LunaApp]::SendMessage($shout,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+  Expect-Log 'luna: event toggled id=9 checked=true'
+  Wait-Condition { [LunaApp]::Text($greeting) -eq "Hello, $name!".ToUpperInvariant() } 'Shout did not upper-case the greeting'
+  if ([LunaApp]::SendMessage($shout,0x00F2,[IntPtr]::Zero,[IntPtr]::Zero) -ne [IntPtr]1) { throw 'The checkbox is not checked' }  # BM_GETCHECK
+  if ((Log-Text).Contains('luna: patch set-checked id=9')) { throw 'The checkbox state was echoed back' }
+  [void][LunaApp]::SendMessage($lock,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+  Expect-Log 'luna: event toggled id=10 checked=true'
+  Expect-Log 'luna: patch set-enabled id=3 enabled=false'
+  Wait-Condition { -not [LunaApp]::IsWindowEnabled($inc) } 'Lock did not disable the Increment button'
+  Write-Output 'ok: the locked Increment button is disabled'
+  if ([LunaApp]::SendText($notes,0x000C,[IntPtr]::Zero,"a`r`nb") -ne [IntPtr]1) { throw 'WM_SETTEXT on the textarea failed' }
+  Expect-Log 'luna: event text-changed id=11 text="a\nb"'
+  Wait-Condition { [LunaApp]::Text($notesLength) -eq 'Notes length: 3' } 'The notes label did not follow the textarea'
+
+  # Keys reach the core as KeyPressed; Escape focuses the name input, Tab moves on.
+  [void][LunaApp]::PostMessage($edit,0x0100,[IntPtr]0x1B,[IntPtr]1)  # WM_KEYDOWN VK_ESCAPE
+  Expect-Log 'luna: event key-pressed key="Escape" mods=0'
+  Expect-Log 'luna: patch focus id=4'
+  [void][LunaApp]::PostMessage($edit,0x0100,[IntPtr]0x09,[IntPtr]1)  # WM_KEYDOWN VK_TAB
+  Expect-Log 'luna: event key-pressed key="Tab" mods=0'
+  Expect-Log 'luna: patch focus id=9'
+
+  # Scrolling: the content is taller than the scroll area at this window size.
+  Expect-Log ' content='
+  $before = [LunaApp]::ClientY($panel, $lock)
+  [void][LunaApp]::SendMessage($panel,0x0115,[IntPtr]1,[IntPtr]::Zero)  # WM_VSCROLL SB_LINEDOWN
+  Expect-Log 'luna: event scrolled id=8'
+  Wait-Condition { [LunaApp]::ClientY($panel, $lock) -lt $before } 'Scrolling did not move the content'
+  Write-Output 'ok: the scroll container moved its content'
+  if ((Log-Text).Contains('luna: patch scroll-to')) { throw 'The scroll offset was echoed back' }
 
   [void][LunaApp]::SendMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) # WM_CLOSE
   if (-not $proc.WaitForExit(5000)) { throw 'Close did not stop the process' }
