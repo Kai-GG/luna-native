@@ -165,7 +165,7 @@ try {
   [void][LunaApp]::SendMessage($shout,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
   Expect-Log 'luna: event toggled id=9 checked=true'
   Wait-Condition { [LunaApp]::Text($greeting) -eq "Hello, $name!".ToUpperInvariant() } 'Shout did not upper-case the greeting'
-  if ([LunaApp]::SendMessage($shout,0x00F2,[IntPtr]::Zero,[IntPtr]::Zero) -ne [IntPtr]1) { throw 'The checkbox is not checked' }  # BM_GETCHECK
+  if ([LunaApp]::SendMessage($shout,0x00F0,[IntPtr]::Zero,[IntPtr]::Zero) -ne [IntPtr]1) { throw 'The checkbox is not checked' }  # BM_GETCHECK
   if ((Log-Text).Contains('luna: patch set-checked id=9')) { throw 'The checkbox state was echoed back' }
   [void][LunaApp]::SendMessage($lock,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
   Expect-Log 'luna: event toggled id=10 checked=true'
