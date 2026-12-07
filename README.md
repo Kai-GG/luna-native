@@ -85,8 +85,19 @@ moon build tests/text_windows --target native
 & .\tests\windows-text.ps1 -Executable (Resolve-Path .\_build\native\debug\build\tests\text_windows\text_windows.exe).Path
 ```
 
-The macOS script uses Accessibility automation; the Windows script simulates
-an edit with SetWindowText, including non-BMP text. Neither has yet been run.
+The macOS script uses Accessibility automation and brings its window to the
+front before typing, so it needs an available user session. A native MoonBit
+build and core tests passed on macOS 15.7.1 ARM64, but the text UI script was
+not run because that session was active. This does not cover physical typing
+or an input method.
+
+The Windows script does not focus the edit control; it sets Unicode text with
+`SetWindowText` and checks the label update and close path. The native app and
+script were run on Windows 11 build 22631 x64, but the smoke test did not pass.
+The remote runner retained only a generic failure, while its desktop session
+was disconnected, so the failing test stage and whether the cause was the
+script, host, or session are unknown. This simulation does not cover physical
+typing or an input method.
 
 ## Current contract and limits
 
@@ -113,8 +124,9 @@ All three hosts support vertical `column` and horizontal `row` containers,
 labels and buttons. All three hosts also implement single-line `input`;
 `TextChanged(id, text)` events contain snapshots in edit order. Programmatic
 `SetText` does not emit an input event, and removing a subtree discards its
-queued events. The macOS and Windows input implementations have not yet had
-native builds or interaction validation. The runner computes equal-sized
+queued events. The macOS and Windows text-enabled apps and core tests have
+native builds; see [platform notes](docs/platform-hosts.md) for the incomplete
+interaction validation. The runner computes equal-sized
 row/column frames with
 eight-pixel gaps in `core.layout` after mounting, updates and resize events.
 This is a basic geometry algorithm, not flexbox or text measurement; native

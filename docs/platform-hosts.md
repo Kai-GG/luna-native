@@ -23,13 +23,16 @@ The experimental Win32 host uses a native window, `STATIC`, `EDIT` and `BUTTON`
 child controls, a message loop and UTF-8 to UTF-16 conversion. Before adding
 text input, a native MoonBit build, core tests, window creation, native button
 messages, resize geometry and close passed on Windows 11 build 22631 x64. In
-this change, the Win32 C host compiled and linked with MinGW x86-64 on Linux;
-the MoonBit fallback target also builds. Neither verifies the new code on
-Windows. Native text input and keyboard/IME behavior still need Windows validation.
-The new smoke script sets the edit text with `SetWindowText`, including a
-non-BMP character; it is not physical typing or an IME test. High DPI and
-subtree replacement also remain untested. Earlier Windows SDK and
-MoonBit builds emitted compiler warnings.
+this change, the text-enabled app and core tests also built natively there.
+The Win32 C host compiled and linked with MinGW x86-64 on Linux, and the
+MoonBit fallback target builds. The text smoke script was attempted but did
+not pass: the remote runner retained only a generic failure, and the user
+desktop session was disconnected. The failing stage was not captured, so this
+does not establish a Win32 host defect or a script defect. The script changes
+text with `SetWindowText` without focusing the edit; it is automation, not
+physical typing or an IME test. High DPI, subtree replacement and real
+keyboard/IME input remain untested. Earlier Windows SDK and MoonBit builds
+emitted compiler warnings.
 
 The experimental macOS host dynamically loads AppKit and the Objective-C
 runtime, creates an NSWindow with native NSTextField and NSButton controls and
@@ -37,10 +40,12 @@ routes actions, input changes and resize notifications through an
 Objective-C delegate class. Before adding text input, a native MoonBit build,
 core tests, window creation, System Events button actions, resize and close
 passed on macOS 15.7.1 ARM64. In this change, the AppKit C branch passed a
-Linux syntax check with `__APPLE__` defined; it was not checked against an Apple
-SDK. The new code still needs a native macOS build and interaction test,
-including Unicode and IME. The x86-64 message ABI, high DPI, application
-activation and longer-running autorelease behavior also remain unverified.
+Linux syntax check with `__APPLE__` defined; the text-enabled app and core
+tests also built natively on macOS 15.7.1 ARM64. Its text UI script was not
+run because it activates the window and types into it while that desktop
+session was active. The syntax check does not replace an Apple SDK build.
+Physical typing and IME, the x86-64 message ABI, high DPI, application
+activation behavior and longer-running autorelease behavior remain unverified.
 
 `core.layout` computes frames for all hosts on mount, updates and resize. No
 host supplies text measurement, DPI-aware shared layout, a stable foreign ABI, rich controls,
