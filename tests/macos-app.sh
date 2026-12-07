@@ -30,7 +30,8 @@ expect() { # expect <fixed string>
 }
 swiftc -O "$here/macos-input.swift" -o "$tmp/input"
 prev=$("$tmp/input")
-"$tmp/input" source com.apple.keylayout.ABC
+# Best effort: an active input method can swallow keys; CI images may lack ABC.
+"$tmp/input" source com.apple.keylayout.ABC || echo "warning: could not select the ABC layout" >&2
 "$exe" --trace > "$log" 2>&1 &
 pid=$!
 i=0

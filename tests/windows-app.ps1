@@ -36,7 +36,13 @@ public static class LunaApp {
 '@
 $log = Join-Path ([IO.Path]::GetTempPath()) ("luna-app-" + [guid]::NewGuid().ToString('N') + '.log')
 $err = "$log.err"
-function Log-Text { if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' } }
+# The app holds the log open for writing, so open it with shared access.
+function Log-Text {
+  try {
+    $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+    try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+  } catch { '' }
+}
 function Wait-Condition([scriptblock]$Condition, [string]$Failure) {
   $until = [DateTime]::UtcNow.AddSeconds(10)
   do { if (& $Condition) { return }; Start-Sleep -Milliseconds 50 } while ([DateTime]::UtcNow -lt $until)
