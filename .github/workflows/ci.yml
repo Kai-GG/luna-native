@@ -38,6 +38,8 @@ jobs:
         run: |
           moon build cmd/counter cmd/counter_windows cmd/counter_macos --target native
           moon build tests/gtk_input tests/gtk_text --target native
+      - name: Package layering
+        run: sh tests/layering.sh
       - name: Non-native backends fail cleanly
         run: sh tests/platform-stubs.sh
       - name: Sample app end-to-end (xdotool mouse, keyboard, resize, close)
@@ -66,8 +68,6 @@ jobs:
           moon build cmd/counter_macos --target native
           moon build tests/text_macos --target native
       - name: Sample app UI test (System Events + CGEvent)
-        id: ui
-        continue-on-error: true
         run: |
           LUNA_KEEP_LOG="$RUNNER_TEMP/macos-trace.log" sh tests/macos-app.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
 
@@ -96,6 +96,10 @@ jobs:
       - name: Sample app end-to-end (window messages, native frames, trace)
         shell: pwsh
         run: ./tests/windows-app.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
+      - name: Sample app with OS-level input (SendInput mouse and Unicode keys)
+        shell: pwsh
+        continue-on-error: true
+        run: ./tests/windows-physical.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
       - name: Text host smoke test (WM_SETTEXT, non-BMP)
         shell: pwsh
         run: ./tests/windows-text.ps1 -Executable (Resolve-Path .\_build\native\debug\build\tests\text_windows\text_windows.exe).Path
