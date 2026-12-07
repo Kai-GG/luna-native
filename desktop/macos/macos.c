@@ -203,6 +203,9 @@ int luna_macos_open(void) {
   app=M0(get_class("NSApplication"),"sharedApplication");
   ((int (*)(Id,Sel,long))send_msg)(app,selector("setActivationPolicy:"),0);
   MV0(app,"finishLaunching");
+  /* Focus can move without an input event (Accessibility, programmatic): a
+     periodic event wakes the loop so the host notices and reports it. */
+  ((void (*)(Id,Sel,double,double))send_msg)(get_class("NSEvent"),selector("startPeriodicEventsAfterDelay:withPeriod:"),0.1,0.1);
   Rect r={{100,100},{360,240}};
   window=((Id (*)(Id,Sel,Rect,unsigned long,unsigned long,int))send_msg)(M0(get_class("NSWindow"),"alloc"),selector("initWithContentRect:styleMask:backing:defer:"),r,15UL,2UL,0);
   if(!window) goto fail;
@@ -475,6 +478,7 @@ void luna_macos_close(void) {
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
   probe_label=probe_button=probe_entry=probe_check=probe_toggle=NULL;
+  if(appkit) MV0(get_class("NSEvent"),"stopPeriodicEvents");
   if(target) { Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter"); MV1(nc,"removeObserver:",target); }
   if(window) { MV1(window,"setDelegate:",NULL); MV0(window,"close"); MV0(window,"release"); window=NULL; }
   if(target) { MV0(target,"release"); target=NULL; }
