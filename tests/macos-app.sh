@@ -112,7 +112,8 @@ ui() {
     "$@" -e 'end tell'
 }
 echo '-- accessibility tree (for the log)'
-osascript -e "$script" -e 'repeat with e in (entire contents of window 1)' -e 'try' -e 'log (role of e) & " | " & (title of e)' -e 'on error' -e 'try' -e 'log (role of e) & " | -"' -e 'end try' -e 'end try' -e 'end repeat' -e 'end tell' 2>&1 || true
+osascript -e "$script" -e 'set els to entire contents of window 1' -e 'log "count: " & (count of els)' -e 'repeat with e in els' -e 'try' -e 'log (role of e) & " | " & (title of e) & " | " & (description of e)' -e 'on error m' -e 'log "err: " & m' -e 'end try' -e 'end repeat' -e 'end tell' 2>&1 || true
+osascript -e "$script" -e 'log (role of every UI element of window 1)' -e 'log (role of every UI element of scroll area 1 of window 1)' -e 'end tell' 2>&1 || true
 ui AXCheckBox Shout -e 'click found' >/dev/null
 expect 'luna: event toggled id=9 checked=true'
 expect 'luna: patch set-text id=5 text="HELLO, LUNA'

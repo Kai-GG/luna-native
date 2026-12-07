@@ -172,7 +172,8 @@ try {
   Expect-Log 'luna: patch set-enabled id=3 enabled=false'
   Wait-Condition { -not [LunaApp]::IsWindowEnabled($inc) } 'Lock did not disable the Increment button'
   Write-Output 'ok: the locked Increment button is disabled'
-  if ([LunaApp]::SendText($notes,0x000C,[IntPtr]::Zero,"a`r`nb") -ne [IntPtr]1) { throw 'WM_SETTEXT on the textarea failed' }
+  # EN_CHANGE is not sent for WM_SETTEXT on a multi-line EDIT, so insert with EM_REPLACESEL.
+  [void][LunaApp]::SendText($notes,0x00C2,[IntPtr]1,"a`r`nb")
   Expect-Log 'luna: event text-changed id=11 text="a\nb"'
   Wait-Condition { [LunaApp]::Text($notesLength) -eq 'Notes length: 3' } 'The notes label did not follow the textarea'
 
