@@ -23,22 +23,21 @@ fn main {
       return
     }
   }
-  let before : @core.Counter = { count: 0, }
-  if !@gtk.apply(@core.initial(before.view())) ||
-    !@core.relayout(host, before.view()) {
+  let before = counter_tree(0)
+  if !@gtk.apply(@core.initial(before)) || !@core.relayout(host, before) {
     fail(2)
     return
   }
   let mut id = @gtk.next_event()
   while id == -1 {
-    if !@core.relayout(host, before.view()) {
+    if !@core.relayout(host, before) {
       fail(5)
       return
     }
     id = @gtk.next_event()
   }
-  let after = before.press(id)
-  if !@gtk.apply(@core.update(before.view(), after.view())) {
+  let after = counter_tree(1)
+  if !@gtk.apply(@core.update(before, after)) {
     fail(3)
     return
   }
@@ -52,4 +51,12 @@ fn main {
     fail(4)
   }
   println("GTK input and update passed")
+}
+
+///|
+fn counter_tree(count : Int32) -> @core.Element {
+  @core.column(1, [
+    @core.label(2, "Count: \{count}"),
+    @core.button(3, "Increment"),
+  ])
 }

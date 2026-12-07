@@ -1,0 +1,180 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/core"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/hashmap",
+}
+
+// Values
+pub fn button(Int32, String, size? : Int32) -> Element
+
+pub fn changes_structure(Array[Patch]) -> Bool
+
+pub fn column(Int32, Array[Element], size? : Int32) -> Element
+
+pub fn event_from_id(Int32) -> Event
+
+pub fn format_event(Event) -> String
+
+pub fn format_patch(Patch) -> String
+
+pub fn initial(Element) -> Array[Patch]
+
+pub fn input(Int32, String, size? : Int32) -> Element
+
+pub let kind_button : String
+
+pub let kind_column : String
+
+pub let kind_input : String
+
+pub let kind_label : String
+
+pub let kind_row : String
+
+pub fn label(Int32, String, size? : Int32) -> Element
+
+pub fn layout(Element, Int32, Int32) -> Array[Frame]
+
+pub let protocol_version : Int32
+
+pub fn[H : Host] relayout(H, Element) -> Bool
+
+pub fn row(Int32, Array[Element], size? : Int32) -> Element
+
+pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
+
+pub fn update(Element, Element) -> Array[Patch]
+
+pub fn validate(Element) -> Result[Unit, TreeError]
+
+pub fn with_text(Element, Int32, String) -> Element
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Element {
+  id : Int32
+  kind : String
+  text : String
+  children : Array[Element]
+  size : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Event {
+  Closed
+  Resized
+  Pressed(Int32)
+  TextChanged(Int32, String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Frame {
+  id : Int32
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+pub struct MemoryHost {
+  nodes : @hashmap.HashMap[Int32, MemoryNode]
+  script : Array[Step]
+  batches : Array[Array[Patch]]
+  placements : Array[Array[Frame]]
+  mut width : Int32
+  mut height : Int32
+  mut closed : Bool
+  mut reject_batch : Int32
+  mut reject_placement : Int32
+  mut version : Int32
+  mut root : Int32
+}
+pub fn MemoryHost::dump(Self) -> String
+pub fn MemoryHost::frame_of(Self, Int32) -> Frame?
+pub fn MemoryHost::is_closed(Self) -> Bool
+pub fn MemoryHost::new(width? : Int32, height? : Int32) -> Self
+pub fn MemoryHost::node_count(Self) -> Int32
+pub fn MemoryHost::push_event(Self, Event) -> Unit
+pub fn MemoryHost::push_resize(Self, Int32, Int32) -> Unit
+pub fn MemoryHost::reject_batch_at(Self, Int32) -> Unit
+pub fn MemoryHost::reject_placement_at(Self, Int32) -> Unit
+pub fn MemoryHost::set_protocol_version(Self, Int32) -> Unit
+pub fn MemoryHost::text_of(Self, Int32) -> String?
+pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
+pub impl Host for MemoryHost
+
+type MemoryNode
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Patch {
+  Create(Int32, Int32, Int32, String, String)
+  SetText(Int32, String)
+  Remove(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RunError {
+  ProtocolMismatch(Int32)
+  InvalidTree(TreeError)
+  BatchRejected
+  PlacementRejected
+}
+
+pub struct Runtime {
+  mut dirty : Bool
+  mut commits : Int32
+}
+pub fn Runtime::commit_count(Self) -> Int32
+pub fn Runtime::finish_commit(Self) -> Unit
+pub fn Runtime::is_dirty(Self) -> Bool
+pub fn Runtime::new() -> Self
+
+pub struct Signal[T] {
+  runtime : Runtime
+  mut value : T
+}
+pub fn[T] Signal::get(Self[T]) -> T
+pub fn[T] Signal::new(Runtime, T) -> Self[T]
+pub fn[T : Eq] Signal::set(Self[T], T) -> Unit
+pub fn[T : Eq] Signal::update(Self[T], (T) -> T) -> Unit
+
+type Step
+
+pub struct TracingHost[H] {
+  inner : H
+  log : (String) -> Unit
+}
+pub fn[H] TracingHost::new(H, (String) -> Unit) -> Self[H]
+pub impl[H : Host] Host for TracingHost[H]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeError {
+  InvalidId(Int32)
+  DuplicateId(Int32)
+  UnknownKind(Int32, String)
+  LeafHasChildren(Int32)
+  TextHasNul(Int32)
+  NegativeSize(Int32)
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait App {
+  fn runtime(Self) -> Runtime
+  fn view(Self) -> Element
+  fn on_event(Self, Event) -> Unit = _
+}
+
+pub(open) trait Host {
+  fn apply(Self, Array[Patch]) -> Bool
+  fn next_event(Self) -> Event
+  fn viewport(Self) -> (Int32, Int32)
+  fn place(Self, Array[Frame]) -> Bool
+  fn close(Self) -> Unit
+  fn protocol_version(Self) -> Int32 = _
+}

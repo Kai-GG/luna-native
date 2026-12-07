@@ -1,74 +1,38 @@
 ///|
-/// TextChanged carries a snapshot of the edit; resize events may be coalesced.
-#derive(Eq, Debug)
-pub(all) enum Event {
-  Closed
-  Resized
-  Pressed(Int32)
-  TextChanged(Int32, String)
-}
+/// Version of the host protocol (patches, events, frames, threading rules)
+/// described in `docs/host-protocol.md`. It changes only with a breaking
+/// change of that document.
+pub let protocol_version : Int32 = 1
 
 ///|
-/// Convert the legacy native button/resize protocol to a typed event.
-pub fn event_from_id(id : Int32) -> Event {
-  if id == 0 {
-    Closed
-  } else if id == -1 {
-    Resized
-  } else {
-    Pressed(id)
-  }
-}
-
-///|
-/// A host is opened by its platform before being passed to the runner.
-/// Methods are called serially on the UI thread.
+/// A native backend. A host is opened by its platform module and then handed
+/// to `run`; it is only ever called serially from the UI thread.
+///
+/// - `apply` executes one batch in order and returns false on the first
+///   failure. A failed batch is not rolled back: the runner closes the host.
+/// - `next_event` blocks until an event is available.
+/// - `viewport` is the content size in logical pixels.
+/// - `place` positions mounted nodes by absolute frame.
+/// - `close` releases native resources; it may be called more than once.
+/// - `protocol_version` is the protocol the host implements; the default is
+///   the current one, so only a host built for another version overrides it.
 pub(open) trait Host {
   fn apply(Self, Array[Patch]) -> Bool
   fn next_event(Self) -> Event
   fn viewport(Self) -> (Int32, Int32)
   fn place(Self, Array[Frame]) -> Bool
   fn close(Self) -> Unit
+  fn protocol_version(Self) -> Int32 = _
 }
 
 ///|
-/// Recompute all frames after mounting, resizing, or changing tree structure.
+impl Host with fn protocol_version(_) {
+  protocol_version
+}
+
+///|
+/// Recompute and place all frames for the current tree and viewport.
 pub fn[H : Host] relayout(host : H, root : Element) -> Bool {
   let (width, height) = host.viewport()
   host.place(layout(root, width, height))
-}
-
-///|
-/// Minimal shared application loop; false means a batch was rejected.
-pub fn[H : Host] run_counter(host : H) -> Bool {
-  let mut state : Counter = { count: 0, }
-  if !host.apply(initial(state.view())) || !relayout(host, state.view()) {
-    host.close()
-    return false
-  }
-  while true {
-    let event = host.next_event()
-    if event == Closed {
-      break
-    }
-    if event == Resized {
-      if !relayout(host, state.view()) {
-        host.close()
-        return false
-      }
-      continue
-    }
-    let next = match event {
-      Pressed(id) => state.press(id)
-      _ => state
-    }
-    if !host.apply(update(state.view(), next.view())) ||
-      !relayout(host, next.view()) {
-      host.close()
-      return false
-    }
-    state = next
-  }
-  host.close()
-  true
 }

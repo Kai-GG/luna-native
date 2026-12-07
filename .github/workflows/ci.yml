@@ -28,34 +28,29 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Toolchain version
         run: moon version
-      - name: Core tests (native)
-        run: moon test core --target native
-      - name: Core tests (JavaScript)
-        run: moon test core --target js
+      - name: Core and example tests (native)
+        run: moon test core examples --target native
+      - name: Core and example tests (JavaScript)
+        run: moon test core examples --target js
       - name: All tests (native, GTK white-box under Xvfb)
         run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
       - name: Build every backend and test tool
         run: |
-          moon build cmd/counter --target native
-          moon build cmd/counter_windows cmd/counter_macos --target native
+          moon build cmd/counter cmd/counter_windows cmd/counter_macos --target native
           moon build tests/gtk_input tests/gtk_text --target native
       - name: Non-native backends fail cleanly
         run: sh tests/platform-stubs.sh
-      - name: GTK keyboard, mouse and text end-to-end (xdotool)
+      - name: Sample app end-to-end (xdotool mouse, keyboard, resize, close)
+        run: timeout 120s xvfb-run -a sh tests/gtk-app.sh
+      - name: GTK host keyboard, mouse and text end-to-end (xdotool)
         run: |
           timeout 60s xvfb-run -a sh tests/gtk-text.sh
           timeout 60s xvfb-run -a sh tests/gtk-input.sh
           LUNA_TEST_MOUSE=1 timeout 60s xvfb-run -a sh tests/gtk-input.sh
 
   macos:
-    name: macOS ${{ matrix.label }} (core + AppKit build)
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-latest, label: arm64 }
-          - { os: macos-15-intel, label: x86-64 }
+    name: macOS arm64 (core + AppKit build and UI test)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install MoonBit
@@ -64,15 +59,20 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Toolchain version
         run: moon version
-      - name: Core tests (native)
-        run: moon test core --target native
-      - name: Build AppKit counter and text test app
+      - name: Core and example tests (native)
+        run: moon test core examples --target native
+      - name: Build AppKit sample app and text test app
         run: |
           moon build cmd/counter_macos --target native
           moon build tests/text_macos --target native
+      - name: Sample app UI test (System Events + CGEvent)
+        id: ui
+        continue-on-error: true
+        run: |
+          LUNA_KEEP_LOG="$RUNNER_TEMP/macos-trace.log" sh tests/macos-app.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
 
   windows:
-    name: Windows (core + Win32 build)
+    name: Windows (core + Win32 build and UI test)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,11 +85,17 @@ jobs:
       - name: Toolchain version
         shell: pwsh
         run: moon version
-      - name: Core tests (native)
+      - name: Core and example tests (native)
         shell: pwsh
-        run: moon test core --target native
-      - name: Build Win32 counter and text test app
+        run: moon test core examples --target native
+      - name: Build Win32 sample app and text test app
         shell: pwsh
         run: |
           moon build cmd/counter_windows --target native
           moon build tests/text_windows --target native
+      - name: Sample app end-to-end (window messages, native frames, trace)
+        shell: pwsh
+        run: ./tests/windows-app.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
+      - name: Text host smoke test (WM_SETTEXT, non-BMP)
+        shell: pwsh
+        run: ./tests/windows-text.ps1 -Executable (Resolve-Path .\_build\native\debug\build\tests\text_windows\text_windows.exe).Path

@@ -1,0 +1,310 @@
+///|
+struct MemoryNode {
+  id : Int32
+  parent : Int32
+  kind : String
+  mut text : String
+  children : Array[Int32]
+}
+
+///|
+enum Step {
+  Deliver(Event)
+  Resize(Int32, Int32)
+  Type(Int32, String)
+}
+
+///|
+/// A headless in-memory host. It is the reference implementation of the
+/// protocol v1 contract: it enforces the same rules as the native hosts
+/// (positive unique IDs, known kinds, parent-first creation, container-only
+/// parents, no NUL text, recursive removal) and records everything it is
+/// given, so the same application can be tested on any machine and target,
+/// including JavaScript.
+///
+/// Events are scripted with `push_event` and `push_resize`; when the script
+/// runs out, `next_event` reports `Closed`.
+pub struct MemoryHost {
+  nodes : @hashmap.HashMap[Int32, MemoryNode]
+  script : Array[Step]
+  /// Every batch passed to `apply`, including a rejected one.
+  batches : Array[Array[Patch]]
+  /// Every frame list passed to `place`.
+  placements : Array[Array[Frame]]
+  mut width : Int32
+  mut height : Int32
+  mut closed : Bool
+  mut reject_batch : Int32
+  mut reject_placement : Int32
+  mut version : Int32
+  mut root : Int32
+}
+
+///|
+pub fn MemoryHost::new(
+  width~ : Int32 = 360,
+  height~ : Int32 = 240,
+) -> MemoryHost {
+  {
+    nodes: @hashmap.HashMap([]),
+    script: [],
+    batches: [],
+    placements: [],
+    width,
+    height,
+    closed: false,
+    reject_batch: 0,
+    reject_placement: 0,
+    version: protocol_version,
+    root: 0,
+  }
+}
+
+///|
+/// Queue an event for `next_event`.
+pub fn MemoryHost::push_event(self : MemoryHost, event : Event) -> Unit {
+  self.script.push(Deliver(event))
+}
+
+///|
+/// Queue a `Resized` event; the viewport changes when it is delivered.
+pub fn MemoryHost::push_resize(
+  self : MemoryHost,
+  width : Int32,
+  height : Int32,
+) -> Unit {
+  self.script.push(Resize(width, height))
+}
+
+///|
+/// Make the n-th (1-based) `apply` call fail; 0 disables.
+pub fn MemoryHost::reject_batch_at(self : MemoryHost, n : Int32) -> Unit {
+  self.reject_batch = n
+}
+
+///|
+/// Make the n-th (1-based) `place` call fail; 0 disables.
+pub fn MemoryHost::reject_placement_at(self : MemoryHost, n : Int32) -> Unit {
+  self.reject_placement = n
+}
+
+///|
+/// Pretend to implement another protocol version.
+pub fn MemoryHost::set_protocol_version(
+  self : MemoryHost,
+  version : Int32,
+) -> Unit {
+  self.version = version
+}
+
+///|
+pub fn MemoryHost::is_closed(self : MemoryHost) -> Bool {
+  self.closed
+}
+
+///|
+pub fn MemoryHost::node_count(self : MemoryHost) -> Int32 {
+  self.nodes.length()
+}
+
+///|
+/// The text currently shown by a node, if it is mounted.
+pub fn MemoryHost::text_of(self : MemoryHost, id : Int32) -> String? {
+  self.nodes.get(id).map(fn(n) { n.text })
+}
+
+///|
+/// The last frames passed to `place` for one node.
+pub fn MemoryHost::frame_of(self : MemoryHost, id : Int32) -> Frame? {
+  if self.placements.length() == 0 {
+    return None
+  }
+  let last = self.placements[self.placements.length() - 1]
+  last.search_by(fn(f) { f.id == id }).map(fn(i) { last[i] })
+}
+
+///|
+/// Simulate the user editing an input once the script reaches this step: the
+/// node's text changes without a patch (as a native control's does) and
+/// `TextChanged` is delivered.
+pub fn MemoryHost::type_text(
+  self : MemoryHost,
+  id : Int32,
+  text : String,
+) -> Unit {
+  self.script.push(Type(id, text))
+}
+
+///|
+/// The mounted tree as indented text, one `kind#id "text"` line per node.
+pub fn MemoryHost::dump(self : MemoryHost) -> String {
+  let out = StringBuilder()
+  if self.root != 0 {
+    self.dump_node(self.root, 0, out)
+  }
+  out.to_string()
+}
+
+///|
+fn MemoryHost::dump_node(
+  self : MemoryHost,
+  id : Int32,
+  depth : Int32,
+  out : StringBuilder,
+) -> Unit {
+  match self.nodes.get(id) {
+    None => ()
+    Some(n) => {
+      out.write_string(String::make(depth * 2, ' '))
+      out.write_string("\{n.kind}#\{n.id}")
+      if n.text != "" {
+        out.write_string(" \"\{n.text}\"")
+      }
+      out.write_char('\n')
+      for c in n.children {
+        self.dump_node(c, depth + 1, out)
+      }
+    }
+  }
+}
+
+///|
+fn MemoryHost::remove_subtree(self : MemoryHost, id : Int32) -> Unit {
+  match self.nodes.get(id) {
+    None => ()
+    Some(n) => {
+      for c in n.children {
+        self.remove_subtree(c)
+      }
+      self.nodes.remove(id)
+    }
+  }
+}
+
+///|
+fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
+  match patch {
+    Create(id, parent, index, kind, text) => {
+      if id <= 0 ||
+        index < 0 ||
+        self.nodes.contains(id) ||
+        !is_known_kind(kind) ||
+        text.contains("\u{0}") {
+        return false
+      }
+      if parent == 0 {
+        if self.root != 0 {
+          return false
+        }
+        self.root = id
+      } else {
+        match self.nodes.get(parent) {
+          Some(p) if is_container(p.kind) => {
+            let at = if index < p.children.length() {
+              index
+            } else {
+              p.children.length()
+            }
+            p.children.insert(at, id)
+          }
+          _ => return false
+        }
+      }
+      self.nodes[id] = { id, parent, kind, text, children: [], }
+      true
+    }
+    SetText(id, text) =>
+      match self.nodes.get(id) {
+        Some(n) if !is_container(n.kind) && !text.contains("\u{0}") => {
+          n.text = text
+          true
+        }
+        _ => false
+      }
+    Remove(id) =>
+      match self.nodes.get(id) {
+        None => false
+        Some(n) => {
+          if n.parent == 0 {
+            self.root = 0
+          } else {
+            match self.nodes.get(n.parent) {
+              Some(p) =>
+                match p.children.search(id) {
+                  Some(i) => ignore(p.children.remove(i))
+                  None => ()
+                }
+              None => ()
+            }
+          }
+          self.remove_subtree(id)
+          true
+        }
+      }
+  }
+}
+
+///|
+pub impl Host for MemoryHost with fn apply(self, patches) {
+  self.batches.push(patches)
+  if self.batches.length() == self.reject_batch {
+    return false
+  }
+  for p in patches {
+    if !self.apply_one(p) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+pub impl Host for MemoryHost with fn next_event(self) {
+  if self.script.length() == 0 {
+    return Closed
+  }
+  match self.script.remove(0) {
+    Deliver(event) => event
+    Resize(w, h) => {
+      self.width = w
+      self.height = h
+      Resized
+    }
+    Type(id, text) => {
+      match self.nodes.get(id) {
+        Some(n) => n.text = text
+        None => ()
+      }
+      TextChanged(id, text)
+    }
+  }
+}
+
+///|
+pub impl Host for MemoryHost with fn viewport(self) {
+  (self.width, self.height)
+}
+
+///|
+pub impl Host for MemoryHost with fn place(self, frames) {
+  self.placements.push(frames)
+  if self.placements.length() == self.reject_placement {
+    return false
+  }
+  for f in frames {
+    if !self.nodes.contains(f.id) || f.width < 0 || f.height < 0 {
+      return false
+    }
+  }
+  true
+}
+
+///|
+pub impl Host for MemoryHost with fn close(self) {
+  self.closed = true
+}
+
+///|
+pub impl Host for MemoryHost with fn protocol_version(self) {
+  self.version
+}

@@ -13,12 +13,7 @@ fn main {
       return
     }
   }
-  let root : @core.Element = {
-    id: 1,
-    kind: "column",
-    text: "",
-    children: [{ id: 2, kind: "input", text: "", children: [], }],
-  }
+  let root = @core.column(1, [@core.input(2, "")])
   if !@gtk.apply(@core.initial(root)) || !@core.relayout(host, root) {
     fail(2)
     return
