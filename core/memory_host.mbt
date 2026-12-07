@@ -5,6 +5,12 @@ struct MemoryNode {
   kind : String
   mut text : String
   children : Array[Int32]
+  mut checked : Bool
+  mut enabled : Bool
+  mut sel_start : Int32
+  mut sel_end : Int32
+  mut scroll_x : Int32
+  mut scroll_y : Int32
 }
 
 ///|
@@ -12,6 +18,12 @@ enum Step {
   Deliver(Event)
   Resize(Int32, Int32)
   Rescale(Int32)
+  Toggle(Int32)
+  Key(String, Int32)
+  UserSelect(Int32, Int32, Int32)
+  UserFocus(Int32)
+  UserScroll(Int32, Int32, Int32)
+  Compose(Int32, String)
   Type(Int32, String)
 }
 
@@ -40,6 +52,7 @@ pub struct MemoryHost {
   mut version : Int32
   mut root : Int32
   mut scale : Int32
+  mut focused : Int32
   /// How many times `measure` was called (to test measurement caching).
   mut measure_calls : Int32
 }
@@ -62,6 +75,7 @@ pub fn MemoryHost::new(
     version: protocol_version,
     root: 0,
     scale: 100,
+    focused: 0,
     measure_calls: 0,
   }
 }
@@ -80,6 +94,90 @@ pub fn MemoryHost::push_resize(
   height : Int32,
 ) -> Unit {
   self.script.push(Resize(width, height))
+}
+
+///|
+/// Simulate the user clicking a checkbox or toggle: its state flips without a
+/// patch and `Toggled` is delivered.
+pub fn MemoryHost::toggle(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Toggle(id))
+}
+
+///|
+/// Simulate a key press the host would report (see `Event::KeyPressed`).
+pub fn MemoryHost::press_key(
+  self : MemoryHost,
+  key : String,
+  mods : Int32,
+) -> Unit {
+  self.script.push(Key(key, mods))
+}
+
+///|
+/// Simulate the user moving the caret or selection of an input.
+pub fn MemoryHost::user_select(
+  self : MemoryHost,
+  id : Int32,
+  start : Int32,
+  end : Int32,
+) -> Unit {
+  self.script.push(UserSelect(id, start, end))
+}
+
+///|
+/// Simulate the user clicking into a control.
+pub fn MemoryHost::user_focus(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(UserFocus(id))
+}
+
+///|
+/// Simulate the user scrolling a `scroll` container.
+pub fn MemoryHost::user_scroll(
+  self : MemoryHost,
+  id : Int32,
+  x : Int32,
+  y : Int32,
+) -> Unit {
+  self.script.push(UserScroll(id, x, y))
+}
+
+///|
+/// Simulate an input method composing `preedit` in an input.
+pub fn MemoryHost::compose(
+  self : MemoryHost,
+  id : Int32,
+  preedit : String,
+) -> Unit {
+  self.script.push(Compose(id, preedit))
+}
+
+///|
+pub fn MemoryHost::checked_of(self : MemoryHost, id : Int32) -> Bool? {
+  self.nodes.get(id).map(fn(n) { n.checked })
+}
+
+///|
+pub fn MemoryHost::enabled_of(self : MemoryHost, id : Int32) -> Bool? {
+  self.nodes.get(id).map(fn(n) { n.enabled })
+}
+
+///|
+/// The element that holds keyboard focus (0 = none).
+pub fn MemoryHost::focused_id(self : MemoryHost) -> Int32 {
+  self.focused
+}
+
+///|
+pub fn MemoryHost::selection_of(
+  self : MemoryHost,
+  id : Int32,
+) -> (Int32, Int32)? {
+  self.nodes.get(id).map(fn(n) { (n.sel_start, n.sel_end) })
+}
+
+///|
+pub fn MemoryHost::scroll_of(self : MemoryHost, id : Int32) -> (Int32, Int32)? {
+  self.nodes.get(id).map(fn(n) { (n.scroll_x, n.scroll_y) })
 }
 
 ///|
@@ -177,6 +275,12 @@ fn MemoryHost::dump_node(
       if n.text != "" {
         out.write_string(" \"\{n.text}\"")
       }
+      if n.checked {
+        out.write_string(" [x]")
+      }
+      if !n.enabled {
+        out.write_string(" (disabled)")
+      }
       out.write_char('\n')
       for c in n.children {
         self.dump_node(c, depth + 1, out)
@@ -227,13 +331,93 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
           _ => return false
         }
       }
-      self.nodes[id] = { id, parent, kind, text, children: [], }
+      self.nodes[id] = {
+        id,
+        parent,
+        kind,
+        text,
+        children: [],
+        checked: false,
+        enabled: true,
+        sel_start: 0,
+        sel_end: 0,
+        scroll_x: 0,
+        scroll_y: 0,
+      }
       true
     }
     SetText(id, text) =>
       match self.nodes.get(id) {
         Some(n) if !is_container(n.kind) && !text.contains("\u{0}") => {
           n.text = text
+          true
+        }
+        _ => false
+      }
+    SetChecked(id, checked) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_checkbox || n.kind == kind_toggle => {
+          n.checked = checked
+          true
+        }
+        _ => false
+      }
+    SetEnabled(id, enabled) =>
+      match self.nodes.get(id) {
+        Some(n) if !is_container(n.kind) => {
+          n.enabled = enabled
+          if !enabled && self.focused == id {
+            self.focused = 0
+          }
+          true
+        }
+        _ => false
+      }
+    Focus(id) =>
+      match self.nodes.get(id) {
+        Some(n) if is_focusable(n.kind) => {
+          if n.enabled && self.focused != id {
+            let old = self.focused
+            self.focused = id
+            // Like a native host, report the change before later user input.
+            self.script.insert(0, Deliver(FocusChanged(id, true)))
+            if old != 0 {
+              self.script.insert(0, Deliver(FocusChanged(old, false)))
+            }
+          }
+          true
+        }
+        _ => false
+      }
+    SetSelection(id, start, end) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_input || n.kind == kind_textarea => {
+          let len = n.text.length()
+          let clamp_to = fn(v : Int32) {
+            if v < 0 {
+              0
+            } else if v > len {
+              len
+            } else {
+              v
+            }
+          }
+          n.sel_start = clamp_to(start)
+          n.sel_end = clamp_to(end)
+          self.script.insert(
+            0,
+            Deliver(SelectionChanged(id, n.sel_start, n.sel_end)),
+          )
+          true
+        }
+        _ => false
+      }
+    ScrollTo(id, x, y) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_scroll => {
+          n.scroll_x = if x < 0 { 0 } else { x }
+          n.scroll_y = if y < 0 { 0 } else { y }
+          self.script.insert(0, Deliver(Scrolled(id, n.scroll_x, n.scroll_y)))
           true
         }
         _ => false
@@ -298,6 +482,49 @@ pub impl Host for MemoryHost with fn next_event(self) {
       }
       TextChanged(id, text)
     }
+    Toggle(id) => {
+      let mut now = false
+      match self.nodes.get(id) {
+        Some(n) => {
+          n.checked = !n.checked
+          now = n.checked
+        }
+        None => ()
+      }
+      Toggled(id, now)
+    }
+    Key(key, mods) => KeyPressed(key, mods)
+    UserSelect(id, start, end) => {
+      match self.nodes.get(id) {
+        Some(n) => {
+          n.sel_start = start
+          n.sel_end = end
+        }
+        None => ()
+      }
+      SelectionChanged(id, start, end)
+    }
+    UserFocus(id) => {
+      let old = self.focused
+      self.focused = id
+      if old != 0 && old != id {
+        self.script.insert(0, Deliver(FocusChanged(id, true)))
+        FocusChanged(old, false)
+      } else {
+        FocusChanged(id, true)
+      }
+    }
+    UserScroll(id, x, y) => {
+      match self.nodes.get(id) {
+        Some(n) => {
+          n.scroll_x = x
+          n.scroll_y = y
+        }
+        None => ()
+      }
+      Scrolled(id, x, y)
+    }
+    Compose(id, preedit) => Composition(id, preedit)
   }
 }
 

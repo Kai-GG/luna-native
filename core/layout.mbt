@@ -392,6 +392,10 @@ fn place_node(
       }
       let b = if cs.height > 0 {
         clamp_h(child, cs.height)
+      } else if child.kind == kind_scroll && cs.grow > 0 {
+        // Like CSS `flex: 1`: a growing scroll container starts empty and
+        // takes what the siblings leave, instead of squeezing them.
+        0
       } else {
         let (_, ph) = preferred(child, cw, m)
         ph

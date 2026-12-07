@@ -4,7 +4,7 @@ test "the sample app mounts the expected tree" {
   assert_eq(@core.run(host, CounterApp::new()), Ok(()))
   assert_eq(
     host.dump(),
-    "column#1\n  label#2 \"Count: 0\"\n  row#6\n    button#3 \"Increment\"\n    button#7 \"Reset\"\n  input#4\n  label#5 \"Type your name\"\n",
+    "column#1\n  label#2 \"Count: 0\"\n  row#6\n    button#3 \"Increment\"\n    button#7 \"Reset\"\n  input#4\n  label#5 \"Type your name\"\n  scroll#8\n    checkbox#9 \"Shout\"\n    toggle#10 \"Lock counter\"\n    textarea#11\n    label#12 \"Notes length: 0\"\n    label#13 \"Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.\"\n",
   )
 }
 
@@ -55,4 +55,41 @@ test "clearing the input restores the prompt" {
   host.type_text(id_name, "")
   assert_eq(@core.run(host, CounterApp::new()), Ok(()))
   assert_eq(host.text_of(id_greeting), Some("Type your name"))
+}
+
+///|
+test "checkbox, toggle, notes and shortcuts drive the sample" {
+  let host = @core.MemoryHost::new(width=360, height=240)
+  host.type_text(id_name, "luna")
+  host.toggle(id_shout)
+  host.toggle(id_lock)
+  host.type_text(id_notes, "a\nb")
+  host.push_event(Pressed(id_increment))
+  host.press_key("r", @core.mod_primary)
+  host.press_key("Escape", 0)
+  let app = CounterApp::new()
+  assert_eq(@core.run(host, app), Ok(()))
+  assert_eq(host.text_of(id_greeting), Some("HELLO, LUNA!"))
+  assert_eq(host.checked_of(id_shout), Some(true))
+  assert_eq(host.enabled_of(id_increment), Some(false))
+  assert_eq(host.text_of(id_notes_length), Some("Notes length: 3"))
+  assert_eq(host.focused_id(), id_name)
+}
+
+///|
+test "the scroll area keeps the top of the sample at its natural size" {
+  let host = @core.MemoryHost::new(width=360, height=240)
+  assert_eq(@core.run(host, CounterApp::new()), Ok(()))
+  // The scroll area takes what is left and its content overflows it.
+  match host.frame_of(8) {
+    Some(f) => {
+      assert_true(f.height < f.content_height)
+      assert_eq(f.y + f.height, 240 - 12)
+    }
+    None => fail("scroll frame missing")
+  }
+  match host.frame_of(id_increment) {
+    Some(f) => assert_eq(f.height, 28)
+    None => fail("button frame missing")
+  }
 }

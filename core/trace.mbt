@@ -26,18 +26,32 @@ pub fn format_patch(patch : Patch) -> String {
       "create id=\{id} parent=\{parent} index=\{index} kind=\{kind} text=\{quote(text)}"
     SetText(id, text) => "set-text id=\{id} text=\{quote(text)}"
     Remove(id) => "remove id=\{id}"
+    SetChecked(id, checked) => "set-checked id=\{id} checked=\{checked}"
+    SetEnabled(id, enabled) => "set-enabled id=\{id} enabled=\{enabled}"
+    Focus(id) => "focus id=\{id}"
+    SetSelection(id, start, end) =>
+      "set-selection id=\{id} start=\{start} end=\{end}"
+    ScrollTo(id, x, y) => "scroll-to id=\{id} x=\{x} y=\{y}"
   }
 }
 
 ///|
 /// A stable one-line rendering of an event: `closed`, `resized`,
-/// `pressed id=3`, `text-changed id=4 text="Luna"`.
+/// `pressed id=3`, `text-changed id=4 text="Luna"`, `toggled id=8 checked=true`,
+/// `key-pressed key="s" mods=18`.
 pub fn format_event(event : Event) -> String {
   match event {
     Closed => "closed"
     Resized => "resized"
     Pressed(id) => "pressed id=\{id}"
     TextChanged(id, text) => "text-changed id=\{id} text=\{quote(text)}"
+    Toggled(id, checked) => "toggled id=\{id} checked=\{checked}"
+    FocusChanged(id, gained) => "focus-changed id=\{id} gained=\{gained}"
+    SelectionChanged(id, start, end) =>
+      "selection-changed id=\{id} start=\{start} end=\{end}"
+    Scrolled(id, x, y) => "scrolled id=\{id} x=\{x} y=\{y}"
+    KeyPressed(key, mods) => "key-pressed key=\{quote(key)} mods=\{mods}"
+    Composition(id, preedit) => "composition id=\{id} text=\{quote(preedit)}"
   }
 }
 

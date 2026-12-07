@@ -16,7 +16,7 @@ extern "C" fn frame_is(
 
 ///|
 fn main {
-  let host = match @gtk.GtkHost::open() {
+  let host = match @gtk.open_host() {
     Some(h) => h
     None => {
       fail(1)
@@ -24,29 +24,29 @@ fn main {
     }
   }
   let before = counter_tree(0)
-  if !@gtk.apply(@core.initial(before)) || !@core.relayout(host, before) {
+  if !host.apply(@core.initial(before)) || !@core.relayout(host, before) {
     fail(2)
     return
   }
-  let mut id = @gtk.next_event()
-  while id == -1 {
+  let mut ev = host.next_typed_event()
+  while ev == @core.Resized {
     if !@core.relayout(host, before) {
       fail(5)
       return
     }
-    id = @gtk.next_event()
+    ev = host.next_typed_event()
   }
   let after = counter_tree(1)
-  if !@gtk.apply(@core.update(before, after)) {
+  if !host.apply(@core.update(before, after)) {
     fail(3)
     return
   }
   let text = @utf8.encode("Count: 1")
-  let ok = id == 3 &&
+  let ok = ev == @core.Pressed(3) &&
     text_is(2, text, text.length()) == 1 &&
     frame_is(2, 0, 0, 300, 96) == 1 &&
     frame_is(3, 0, 104, 300, 96) == 1
-  @gtk.close()
+  host.close()
   if !ok {
     fail(4)
   }

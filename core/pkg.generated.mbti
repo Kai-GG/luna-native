@@ -7,9 +7,11 @@ import {
 }
 
 // Values
-pub fn button(Int32, String, style? : Style) -> Element
+pub fn button(Int32, String, style? : Style, enabled? : Bool) -> Element
 
 pub fn changes_structure(Array[Patch]) -> Bool
+
+pub fn checkbox(Int32, String, checked? : Bool, style? : Style, enabled? : Bool) -> Element
 
 pub fn column(Int32, Array[Element], style? : Style) -> Element
 
@@ -29,9 +31,11 @@ pub fn format_patch(Patch) -> String
 
 pub fn initial(Element) -> Array[Patch]
 
-pub fn input(Int32, String, style? : Style) -> Element
+pub fn input(Int32, String, style? : Style, enabled? : Bool) -> Element
 
 pub let kind_button : String
+
+pub let kind_checkbox : String
 
 pub let kind_column : String
 
@@ -43,11 +47,27 @@ pub let kind_row : String
 
 pub let kind_scroll : String
 
-pub fn label(Int32, String, style? : Style) -> Element
+pub let kind_textarea : String
+
+pub let kind_toggle : String
+
+pub fn label(Int32, String, style? : Style, enabled? : Bool) -> Element
 
 pub fn layout(Element, Int32, Int32) -> Array[Frame]
 
 pub fn layout_with(Element, Int32, Int32, (String, String, Int32) -> (Int32, Int32)) -> Array[Frame]
+
+pub let mod_alt : Int32
+
+pub let mod_ctrl : Int32
+
+pub let mod_meta : Int32
+
+pub let mod_primary : Int32
+
+pub let mod_shift : Int32
+
+pub fn next_focus(Element, Int32, Bool) -> Int32
 
 pub let protocol_version : Int32
 
@@ -59,9 +79,15 @@ pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
 
 pub fn scroll(Int32, Array[Element], style? : Style) -> Element
 
+pub fn textarea(Int32, String, style? : Style, enabled? : Bool) -> Element
+
+pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool) -> Element
+
 pub fn update(Element, Element) -> Array[Patch]
 
 pub fn validate(Element) -> Result[Unit, TreeError]
+
+pub fn with_checked(Element, Int32, Bool) -> Element
 
 pub fn with_text(Element, Int32, String) -> Element
 
@@ -83,6 +109,8 @@ pub(all) struct Element {
   text : String
   children : Array[Element]
   style : Style
+  checked : Bool
+  enabled : Bool
 }
 
 #derive(Eq, @debug.Debug)
@@ -91,6 +119,12 @@ pub(all) enum Event {
   Resized
   Pressed(Int32)
   TextChanged(Int32, String)
+  Toggled(Int32, Bool)
+  FocusChanged(Int32, Bool)
+  SelectionChanged(Int32, Int32, Int32)
+  Scrolled(Int32, Int32, Int32)
+  KeyPressed(String, Int32)
+  Composition(Int32, String)
 }
 
 #derive(Eq, @debug.Debug)
@@ -137,21 +171,33 @@ pub struct MemoryHost {
   mut version : Int32
   mut root : Int32
   mut scale : Int32
+  mut focused : Int32
   mut measure_calls : Int32
 }
+pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
+pub fn MemoryHost::compose(Self, Int32, String) -> Unit
 pub fn MemoryHost::dump(Self) -> String
+pub fn MemoryHost::enabled_of(Self, Int32) -> Bool?
+pub fn MemoryHost::focused_id(Self) -> Int32
 pub fn MemoryHost::frame_of(Self, Int32) -> Frame?
 pub fn MemoryHost::is_closed(Self) -> Bool
 pub fn MemoryHost::new(width? : Int32, height? : Int32) -> Self
 pub fn MemoryHost::node_count(Self) -> Int32
+pub fn MemoryHost::press_key(Self, String, Int32) -> Unit
 pub fn MemoryHost::push_event(Self, Event) -> Unit
 pub fn MemoryHost::push_resize(Self, Int32, Int32) -> Unit
 pub fn MemoryHost::push_scale(Self, Int32) -> Unit
 pub fn MemoryHost::reject_batch_at(Self, Int32) -> Unit
 pub fn MemoryHost::reject_placement_at(Self, Int32) -> Unit
+pub fn MemoryHost::scroll_of(Self, Int32) -> (Int32, Int32)?
+pub fn MemoryHost::selection_of(Self, Int32) -> (Int32, Int32)?
 pub fn MemoryHost::set_protocol_version(Self, Int32) -> Unit
 pub fn MemoryHost::text_of(Self, Int32) -> String?
+pub fn MemoryHost::toggle(Self, Int32) -> Unit
 pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
+pub fn MemoryHost::user_focus(Self, Int32) -> Unit
+pub fn MemoryHost::user_scroll(Self, Int32, Int32, Int32) -> Unit
+pub fn MemoryHost::user_select(Self, Int32, Int32, Int32) -> Unit
 pub impl Host for MemoryHost
 
 type MemoryNode
@@ -161,6 +207,11 @@ pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
   SetText(Int32, String)
   Remove(Int32)
+  SetChecked(Int32, Bool)
+  SetEnabled(Int32, Bool)
+  Focus(Int32)
+  SetSelection(Int32, Int32, Int32)
+  ScrollTo(Int32, Int32, Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -174,11 +225,16 @@ pub(all) enum RunError {
 pub struct Runtime {
   mut dirty : Bool
   mut commits : Int32
+  commands : Array[Patch]
 }
 pub fn Runtime::commit_count(Self) -> Int32
 pub fn Runtime::finish_commit(Self) -> Unit
+pub fn Runtime::focus(Self, Int32) -> Unit
 pub fn Runtime::is_dirty(Self) -> Bool
 pub fn Runtime::new() -> Self
+pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
+pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
+pub fn Runtime::take_commands(Self) -> Array[Patch]
 
 pub struct Signal[T] {
   runtime : Runtime

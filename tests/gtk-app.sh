@@ -39,6 +39,17 @@ center() {
   echo "$(( ($1 + $3 / 2) * S )) $(( ($2 + $4 / 2) * S ))"
 }
 
+# inside <id>: X11 pixel center of an element in the scroll area (id 8), whose
+# frames are relative to the scroll content origin; valid at scroll offset 0.
+inside() {
+  set -- $(frame 8) $(frame "$1")
+  echo "$(( ($1 + $5 + $7 / 2) * S )) $(( ($2 + $6 + $8 / 2) * S ))"
+}
+absent() { # absent <description> <fixed string>
+  if grep -qF -- "$2" "$log"; then echo "FAILED: $1" >&2; cat "$log" >&2; exit 1; fi
+  echo "ok: $1"
+}
+
 i=0
 while [ "$i" -lt 100 ]; do
   win=$(xdotool search --name 'Luna Native' 2>/dev/null | head -n 1 || true)
@@ -79,6 +90,46 @@ if grep -qF 'luna: patch set-text id=4' "$log"; then
 fi
 echo 'ok: edit not echoed back'
 
+step 'widgets: checkbox, toggle, disabled button'
+expect 'scroll area mounted' 'luna: patch create id=8 parent=1 index=4 kind=scroll'
+expect 'scroll content is larger than the scroll area' ' content='
+xdotool mousemove --window "$win" $(inside 9) click 1
+expect 'checkbox toggles' 'luna: event toggled id=9 checked=true'
+expect 'shout upper-cases the greeting' 'luna: patch set-text id=5 text="HELLO, LUNA!"'
+absent 'the checkbox state is not echoed back' 'luna: patch set-checked id=9'
+xdotool mousemove --window "$win" $(inside 10) click 1
+expect 'toggle toggles' 'luna: event toggled id=10 checked=true'
+expect 'lock disables Increment' 'luna: patch set-enabled id=3 enabled=false'
+before=$(grep -cF 'luna: event pressed id=3' "$log" || true)
+xdotool mousemove --window "$win" $(center 3) click 1
+sleep 0.5
+[ "$(grep -cF 'luna: event pressed id=3' "$log" || true)" = "$before" ] || { echo 'FAILED: a disabled button was pressed' >&2; exit 1; }
+echo 'ok: disabled button ignores clicks'
+
+step 'keyboard: shortcuts and focus traversal'
+xdotool key ctrl+r
+expect 'Ctrl+R reaches core with the primary modifier' 'luna: event key-pressed key="r" mods=18'
+xdotool key Escape
+expect 'Escape reaches core' 'luna: event key-pressed key="Escape" mods=0'
+expect 'core moves focus to the name input' 'luna: patch focus id=4'
+expect 'host reports the focus' 'luna: event focus-changed id=4 gained=true'
+xdotool key Tab
+expect 'Tab reaches core' 'luna: event key-pressed key="Tab" mods=0'
+expect 'Tab skips the disabled button and lands on the checkbox' 'luna: patch focus id=9'
+xdotool key Tab Tab
+expect 'Tab reaches the notes textarea' 'luna: patch focus id=11'
+xdotool type --delay 40 'ab'
+expect 'textarea text reaches core' 'luna: event text-changed id=11 text="ab"'
+xdotool key Return
+expect 'Enter inserts a line break' 'luna: event text-changed id=11 text="ab\n"'
+expect 'derived label follows the textarea' 'luna: patch set-text id=12 text="Notes length: 3"'
+expect 'selection is reported' 'luna: event selection-changed id=11 start=3 end=3'
+
+step 'scroll the settings area with the wheel'
+xdotool mousemove --window "$win" $(center 8) click --repeat 3 --delay 100 5
+expect 'scroll offset reaches core' 'luna: event scrolled id=8'
+absent 'the scroll offset is not echoed back' 'luna: patch scroll-to'
+
 step 'resize'
 xdotool windowsize "$win" 600 400
 expect 'resize event' 'luna: event resized'
@@ -86,7 +137,9 @@ expect 'new viewport' "luna: viewport $((600 / S))x$((400 / S))"
 expect 'frames follow the viewport' "luna: frame id=1 x=0 y=0 w=$((600 / S)) h=$((400 / S))"
 
 step 'close'
-xdotool windowclose "$win" || true
+# Close like a window manager does (WM_DELETE_WINDOW); xdotool windowclose
+# would destroy the X window under GTK, which GDK treats as a fatal X error.
+python3 "$(dirname "$0")/x11-close.py" "$win" || xdotool windowclose "$win" || true
 wait "$pid" || true
 trap - EXIT HUP INT TERM
 expect 'close event' 'luna: event closed'

@@ -140,6 +140,11 @@ pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
     return abort_run(host, PlacementRejected)
   }
   runtime.finish_commit()
+  let mut focused : Int32 = 0
+  let startup = runtime.take_commands()
+  if startup.length() > 0 && !host.apply(startup) {
+    return abort_run(host, BatchRejected)
+  }
   while true {
     let event = host.next_event()
     match event {
@@ -149,28 +154,49 @@ pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
           return abort_run(host, PlacementRejected)
         }
       _ => {
-        // The host already shows an edit; record it so it is not echoed back.
+        // The host already shows what the user did; record it so it is not
+        // echoed back.
         match event {
           TextChanged(id, text) => tree = with_text(tree, id, text)
+          Toggled(id, checked) => tree = with_checked(tree, id, checked)
+          FocusChanged(id, gained) =>
+            if gained {
+              focused = id
+            } else if focused == id {
+              focused = 0
+            }
           _ => ()
         }
         app.on_event(event)
+        let mut patches : Array[Patch] = []
         if runtime.is_dirty() {
           let next = app.view()
           match validate(next) {
             Err(e) => return abort_run(host, InvalidTree(e))
             Ok(_) => ()
           }
-          let patches = update(tree, next)
-          if patches.length() > 0 && !host.apply(patches) {
-            return abort_run(host, BatchRejected)
-          }
-          // Text changes can change a measured size, so any batch re-places.
-          if patches.length() > 0 && !placer.relayout(host, next) {
-            return abort_run(host, PlacementRejected)
-          }
+          patches = update(tree, next)
           tree = next
           runtime.finish_commit()
+        }
+        let relayout_needed = patches.length() > 0
+        patches.append(runtime.take_commands())
+        // Tab and Shift+Tab move focus in tree order, the same on every host.
+        match event {
+          KeyPressed("Tab", mods) => {
+            let id = next_focus(tree, focused, (mods & mod_shift) != 0)
+            if id != 0 {
+              patches.push(Focus(id))
+            }
+          }
+          _ => ()
+        }
+        if patches.length() > 0 && !host.apply(patches) {
+          return abort_run(host, BatchRejected)
+        }
+        // Text changes can change a measured size, so any batch re-places.
+        if relayout_needed && !placer.relayout(host, tree) {
+          return abort_run(host, PlacementRejected)
         }
       }
     }

@@ -1,13 +1,23 @@
 ///|
 /// One instruction of the batch protocol. `Create(id, parent, index, kind,
 /// text)` mounts a node (parent 0 is the window; parents are created before
-/// their children), `SetText(id, text)` changes a label, button or input and
-/// `Remove(id)` unmounts a node with its whole subtree.
+/// their children), `SetText(id, text)` changes the text of a label, button,
+/// input, checkbox, toggle or textarea, `Remove(id)` unmounts a node with its
+/// whole subtree. `SetChecked` and `SetEnabled` set a control's state.
+/// `Focus(id)`, `SetSelection(id, start, end)` (UTF-16 offsets into the text
+/// of an input or textarea) and `ScrollTo(id, x, y)` (logical pixels of a
+/// `scroll` container) are commands, not state: they come from
+/// `Runtime::focus`/`select`/`scroll_to` and the Tab traversal.
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
   SetText(Int32, String)
   Remove(Int32)
+  SetChecked(Int32, Bool)
+  SetEnabled(Int32, Bool)
+  Focus(Int32)
+  SetSelection(Int32, Int32, Int32)
+  ScrollTo(Int32, Int32, Int32)
 }
 
 ///|
@@ -19,6 +29,13 @@ fn mount(
   out : Array[Patch],
 ) -> Unit {
   out.push(Create(node.id, parent, index, node.kind, node.text))
+  // State that is not part of Create follows it, before the children.
+  if node.checked {
+    out.push(SetChecked(node.id, true))
+  }
+  if !node.enabled {
+    out.push(SetEnabled(node.id, false))
+  }
   for i = 0; i < node.children.length(); i = i + 1 {
     mount(node.children[i], node.id, i, out)
   }
@@ -46,6 +63,12 @@ fn diff_node(
 ) -> Unit {
   if old.text != next.text {
     out.push(SetText(next.id, next.text))
+  }
+  if old.checked != next.checked {
+    out.push(SetChecked(next.id, next.checked))
+  }
+  if old.enabled != next.enabled {
+    out.push(SetEnabled(next.id, next.enabled))
   }
   let old_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
   for c in old.children {
@@ -115,8 +138,8 @@ pub fn update(old : Element, next : Element) -> Array[Patch] {
 pub fn changes_structure(patches : Array[Patch]) -> Bool {
   patches.any(fn(p) {
     match p {
-      SetText(_, _) => false
-      _ => true
+      Create(_, _, _, _, _) | Remove(_) => true
+      _ => false
     }
   })
 }

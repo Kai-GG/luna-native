@@ -1,6 +1,5 @@
 import {
-  "luna-native/luna/core",
-  "moonbitlang/core/encoding/utf8",
+  "luna-native/luna/desktop/common",
 }
 
 options(

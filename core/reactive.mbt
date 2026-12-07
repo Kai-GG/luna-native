@@ -6,11 +6,50 @@
 pub struct Runtime {
   mut dirty : Bool
   mut commits : Int32
+  commands : Array[Patch]
 }
 
 ///|
 pub fn Runtime::new() -> Runtime {
-  { dirty: false, commits: 0, }
+  { dirty: false, commits: 0, commands: [], }
+}
+
+///|
+/// Ask the host to move keyboard focus to `id` after the next commit.
+pub fn Runtime::focus(self : Runtime, id : Int32) -> Unit {
+  self.commands.push(Focus(id))
+}
+
+///|
+/// Ask the host to select `start..end` (UTF-16 offsets) in an input or
+/// textarea; `start == end` places the caret.
+pub fn Runtime::select(
+  self : Runtime,
+  id : Int32,
+  start : Int32,
+  end : Int32,
+) -> Unit {
+  self.commands.push(SetSelection(id, start, end))
+}
+
+///|
+/// Ask a `scroll` container to scroll to `x`, `y` (logical pixels).
+pub fn Runtime::scroll_to(
+  self : Runtime,
+  id : Int32,
+  x : Int32,
+  y : Int32,
+) -> Unit {
+  self.commands.push(ScrollTo(id, x, y))
+}
+
+///|
+/// The commands requested since the last call; the runner appends them to the
+/// next batch.
+pub fn Runtime::take_commands(self : Runtime) -> Array[Patch] {
+  let out = self.commands.copy()
+  self.commands.clear()
+  out
 }
 
 ///|
