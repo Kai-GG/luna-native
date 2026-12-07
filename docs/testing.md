@@ -14,11 +14,16 @@
    应用以 `--trace` 启动，向 stdout 输出 `luna: ...` 行（见 `host-protocol.md`），
    脚本驱动真实窗口并同时检查原生控件状态与轨迹：
 
+   端到端脚本从轨迹里读取布局帧（因为文本由各平台自己测量，帧不再是写死的数字），
+   用它们计算点击位置，并与原生控件的实际矩形比较。`gtk-app.sh` 会在末尾用 `GDK_SCALE=2` 再跑一遍
+   （HiDPI），`windows-app.ps1` 会在末尾用 `LUNA_FORCE_SCALE=150` 再跑一遍（Win32 对缩放的覆盖，
+   不是真实的高 DPI 显示器）。这两个“再跑一遍”写在脚本里，工作流不必改动。
+
    | 平台 | 脚本 | 驱动方式 | 检查 |
    | --- | --- | --- | --- |
-   | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`windowclose` | 点击两个按钮、键入、视口变化、关闭；轨迹中无回显 |
-   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击与 Unicode 键入） | 按钮、一次 CGEvent 鼠标点击、ASCII 键入、CJK 与非 BMP 键入、缩放、关闭；轨迹 |
-   | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与共享布局逐像素一致**（缩放前后）、轨迹 |
+   | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`windowclose` | 点击两个按钮、键入、视口变化、关闭；轨迹中无回显；标签高度不为空；`GDK_SCALE=2` 时报告缩放 200 |
+   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击与 Unicode 键入） | 按钮的原生尺寸等于轨迹中的帧（辅助功能框架允许相差 ≤2 点）、一次 CGEvent 鼠标点击、ASCII 键入、CJK 与非 BMP 键入、缩放、关闭；轨迹 |
+   | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与轨迹中的帧（按报告的缩放换算成物理像素）逐像素一致**（缩放前后；100% 与强制 150% 两遍）、GDI 测量高度不为空、轨迹 |
    | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 点击按钮、向输入框键入 CJK 字符，核对原生控件与核心；CI 门禁 |
 
    旧的低层脚本（`gtk-input.sh`、`gtk-text.sh`、`windows-text.ps1`、`macos-text.sh`）
