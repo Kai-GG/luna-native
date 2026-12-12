@@ -3685,3 +3685,33 @@ test "gentest/block/part_5" {
     ),
   ])
 }
+
+///|
+test "gentest/block/part_grid" {
+  run_gentest_suite([
+    (
+      "block_absolute_shrink_to_fit_excludes_margin__border_box_ltr", "1|M,M|(d=b;pos=a#0,0,100,400(d=b;pos=r;w=100;h=100#0,0,100,100(pos=a;ml=20;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(d=b;pos=r;w=100;h=100#0,100,100,100(pos=a;ml=20;fw=w#20,0,80,30(pos=r;w=20;h=10;fs=0#0,0,20,10)(pos=r;w=20;h=10;fs=0#20,0,20,10)(pos=r;w=20;h=10;fs=0#40,0,20,10)(pos=r;w=20;h=10;fs=0#60,0,20,10)(pos=r;w=20;h=10;fs=0#0,10,20,10)(pos=r;w=20;h=10;fs=0#20,10,20,10)(pos=r;w=20;h=10;fs=0#40,10,20,10)(pos=r;w=20;h=10;fs=0#60,10,20,10)(pos=r;w=20;h=10;fs=0#0,20,20,10)(pos=r;w=20;h=10;fs=0#20,20,20,10)))(d=b;pos=r;w=100;h=100#0,200,100,100(d=b;pos=a;ml=20#20,0,80,30(pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(d=b;pos=r;w=100;h=100#0,300,100,100(d=g;pos=a;ml=20#20,0,80,30(pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "block_absolute_shrink_to_fit_excludes_margin__border_box_rtl", "1|M,M|(d=b;dir=r;pos=a#0,0,100,400(d=b;dir=r;pos=r;w=100;h=100#0,0,100,100(dir=r;pos=a;ml=20;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(d=b;dir=r;pos=r;w=100;h=100#0,100,100,100(dir=r;pos=a;ml=20;fw=w#20,0,80,30(dir=r;pos=r;w=20;h=10;fs=0#60,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#40,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#20,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#0,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#60,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#40,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#20,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#0,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#60,20,20,10)(dir=r;pos=r;w=20;h=10;fs=0#40,20,20,10)))(d=b;dir=r;pos=r;w=100;h=100#0,200,100,100(d=b;dir=r;pos=a;ml=20#20,0,80,30(dir=r;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(d=b;dir=r;pos=r;w=100;h=100#0,300,100,100(d=g;dir=r;pos=a;ml=20#20,0,80,30(dir=r;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "block_absolute_shrink_to_fit_excludes_margin__content_box_ltr", "1|M,M|(d=b;bs=c;pos=a#0,0,100,400(d=b;bs=c;pos=r;w=100;h=100#0,0,100,100(bs=c;pos=a;ml=20;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(d=b;bs=c;pos=r;w=100;h=100#0,100,100,100(bs=c;pos=a;ml=20;fw=w#20,0,80,30(bs=c;pos=r;w=20;h=10;fs=0#0,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#20,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#40,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#60,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#0,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#20,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#40,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#60,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#0,20,20,10)(bs=c;pos=r;w=20;h=10;fs=0#20,20,20,10)))(d=b;bs=c;pos=r;w=100;h=100#0,200,100,100(d=b;bs=c;pos=a;ml=20#20,0,80,30(bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(d=b;bs=c;pos=r;w=100;h=100#0,300,100,100(d=g;bs=c;pos=a;ml=20#20,0,80,30(bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "block_absolute_shrink_to_fit_excludes_margin__content_box_rtl", "1|M,M|(d=b;dir=r;bs=c;pos=a#0,0,100,400(d=b;dir=r;bs=c;pos=r;w=100;h=100#0,0,100,100(dir=r;bs=c;pos=a;ml=20;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(d=b;dir=r;bs=c;pos=r;w=100;h=100#0,100,100,100(dir=r;bs=c;pos=a;ml=20;fw=w#20,0,80,30(dir=r;bs=c;pos=r;w=20;h=10;fs=0#60,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#40,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#20,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#0,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#60,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#40,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#20,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#0,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#60,20,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#40,20,20,10)))(d=b;dir=r;bs=c;pos=r;w=100;h=100#0,200,100,100(d=b;dir=r;bs=c;pos=a;ml=20#20,0,80,30(dir=r;bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(d=b;dir=r;bs=c;pos=r;w=100;h=100#0,300,100,100(d=g;dir=r;bs=c;pos=a;ml=20#20,0,80,30(dir=r;bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "block_container_baseline_ignores_relative_offset__border_box_ltr", "1|M,M|(pos=a;w=200;h=100;ai=b#0,0,200,100(d=b;pos=r;w=100;h=50#0,0,100,50(d=g;pos=r;w=30;h=30;it=7#0,7,30,30(pos=r;w=30;h=20#0,0,30,20)))(pos=r;w=10;h=10#100,10,10,10))",
+    ),
+    (
+      "block_container_baseline_ignores_relative_offset__border_box_rtl", "1|M,M|(dir=r;pos=a;w=200;h=100;ai=b#0,0,200,100(d=b;dir=r;pos=r;w=100;h=50#100,0,100,50(d=g;dir=r;pos=r;w=30;h=30;it=7#70,7,30,30(dir=r;pos=r;w=30;h=20#0,0,30,20)))(dir=r;pos=r;w=10;h=10#90,10,10,10))",
+    ),
+    (
+      "block_container_baseline_ignores_relative_offset__content_box_ltr", "1|M,M|(bs=c;pos=a;w=200;h=100;ai=b#0,0,200,100(d=b;bs=c;pos=r;w=100;h=50#0,0,100,50(d=g;bs=c;pos=r;w=30;h=30;it=7#0,7,30,30(bs=c;pos=r;w=30;h=20#0,0,30,20)))(bs=c;pos=r;w=10;h=10#100,10,10,10))",
+    ),
+    (
+      "block_container_baseline_ignores_relative_offset__content_box_rtl", "1|M,M|(dir=r;bs=c;pos=a;w=200;h=100;ai=b#0,0,200,100(d=b;dir=r;bs=c;pos=r;w=100;h=50#100,0,100,50(d=g;dir=r;bs=c;pos=r;w=30;h=30;it=7#70,7,30,30(dir=r;bs=c;pos=r;w=30;h=20#0,0,30,20)))(dir=r;bs=c;pos=r;w=10;h=10#90,10,10,10))",
+    ),
+  ])
+}

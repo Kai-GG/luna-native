@@ -232,6 +232,7 @@ pub fn Dimension::length(Double) -> Self
 pub fn Dimension::maybe_resolve(Self, Double?) -> Double?
 pub fn Dimension::percent(Double) -> Self
 pub fn Dimension::resolve_or_zero(Self, Double?) -> Double
+pub fn Dimension::uses_percentage(Self) -> Bool
 pub fn Dimension::zero() -> Self
 
 #derive(Eq, @debug.Debug)
@@ -275,6 +276,58 @@ pub(all) enum FlexWrap {
 pub fn FlexWrap::is_balance(Self) -> Bool
 pub fn FlexWrap::is_multi_line(Self) -> Bool
 pub fn FlexWrap::is_reverse(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridAutoFlow {
+  Row
+  Column
+  RowDense
+  ColumnDense
+}
+pub fn GridAutoFlow::is_dense(Self) -> Bool
+pub fn GridAutoFlow::primary_axis(Self) -> AbsoluteAxis
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridPlacement {
+  Auto
+  Line(Int32)
+  NamedLine(String, Int32)
+  Span(Int32)
+  NamedSpan(String, Int32)
+}
+pub fn GridPlacement::auto() -> Self
+pub fn GridPlacement::line(Int32) -> Self
+pub fn GridPlacement::span(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GridTemplateArea {
+  name : String
+  row_start : Int32
+  row_end : Int32
+  column_start : Int32
+  column_end : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GridTemplateAreas {
+  areas : Array[GridTemplateArea]
+  row_count : Int32
+  column_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridTemplateComponent {
+  Single(TrackSizingFunction)
+  Repeat(GridTemplateRepetition)
+}
+pub fn GridTemplateComponent::is_auto_repetition(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GridTemplateRepetition {
+  count : RepetitionCount
+  tracks : Array[TrackSizingFunction]
+  line_names : Array[Array[String]]
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Layout {
@@ -360,6 +413,71 @@ pub fn[T, U] Line::map(Self[T], (T) -> U) -> Self[U]
 pub fn[T] Line::new(T, T) -> Self[T]
 pub fn Line::sum(Self[Double]) -> Double
 
+#derive(Eq, @debug.Debug)
+pub(all) enum MaxTrackSizingFunction {
+  Length(Double)
+  Percent(Double)
+  Auto
+  MinContent
+  MaxContent
+  FitContentPx(Double)
+  FitContentPercent(Double)
+  Fr(Double)
+}
+pub fn MaxTrackSizingFunction::auto() -> Self
+pub fn MaxTrackSizingFunction::definite_limit(Self, Double?) -> Double?
+pub fn MaxTrackSizingFunction::definite_value(Self, Double?) -> Double?
+pub fn MaxTrackSizingFunction::fit_content(LengthPercentage) -> Self
+pub fn MaxTrackSizingFunction::fit_content_limit(Self, Double?) -> Double?
+pub fn MaxTrackSizingFunction::fit_content_percent(Double) -> Self
+pub fn MaxTrackSizingFunction::fit_content_px(Double) -> Self
+pub fn MaxTrackSizingFunction::fr(Double) -> Self
+pub fn MaxTrackSizingFunction::fr_value(Self) -> Double
+pub fn MaxTrackSizingFunction::from_lp(LengthPercentage) -> Self
+pub fn MaxTrackSizingFunction::has_definite_value(Self, Double?) -> Bool
+pub fn MaxTrackSizingFunction::is_auto(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_fit_content(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_fixed(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_fr(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_intrinsic(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_max_content(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_max_content_alike(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_max_or_fit_content(Self) -> Bool
+pub fn MaxTrackSizingFunction::is_min_content(Self) -> Bool
+pub fn MaxTrackSizingFunction::length(Double) -> Self
+pub fn MaxTrackSizingFunction::max_content() -> Self
+pub fn MaxTrackSizingFunction::min_content() -> Self
+pub fn MaxTrackSizingFunction::percent(Double) -> Self
+pub fn MaxTrackSizingFunction::resolved_percentage_size(Self, Double) -> Double?
+pub fn MaxTrackSizingFunction::uses_percentage(Self) -> Bool
+pub fn MaxTrackSizingFunction::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MinTrackSizingFunction {
+  Length(Double)
+  Percent(Double)
+  Auto
+  MinContent
+  MaxContent
+}
+pub fn MinTrackSizingFunction::auto() -> Self
+pub fn MinTrackSizingFunction::behaves_as_auto(Self, Double?) -> Bool
+pub fn MinTrackSizingFunction::definite_value(Self, Double?) -> Double?
+pub fn MinTrackSizingFunction::from_lp(LengthPercentage) -> Self
+pub fn MinTrackSizingFunction::is_auto(Self) -> Bool
+pub fn MinTrackSizingFunction::is_fixed(Self) -> Bool
+pub fn MinTrackSizingFunction::is_intrinsic(Self) -> Bool
+pub fn MinTrackSizingFunction::is_max_content(Self) -> Bool
+pub fn MinTrackSizingFunction::is_min_content(Self) -> Bool
+pub fn MinTrackSizingFunction::is_min_or_max_content(Self) -> Bool
+pub fn MinTrackSizingFunction::length(Double) -> Self
+pub fn MinTrackSizingFunction::max_content() -> Self
+pub fn MinTrackSizingFunction::min_content() -> Self
+pub fn MinTrackSizingFunction::percent(Double) -> Self
+pub fn MinTrackSizingFunction::resolved_percentage_size(Self, Double) -> Double?
+pub fn MinTrackSizingFunction::uses_percentage(Self) -> Bool
+pub fn MinTrackSizingFunction::zero() -> Self
+
 #derive(Eq, Hash, @debug.Debug)
 pub(all) struct NodeId {
   id : Int32
@@ -443,6 +561,13 @@ pub fn Rect::vertical_axis_sum(Self[Double]) -> Double
 pub fn[T] Rect::vertical_components(Self[T]) -> Line[T]
 pub fn Rect::zero() -> Self[Double]
 pub fn[T, U, V] Rect::zip_map(Self[T], Self[U], (T, U) -> V) -> Self[V]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RepetitionCount {
+  AutoFill
+  AutoFit
+  Count(Int32)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RequestedAxis {
@@ -540,6 +665,16 @@ pub(all) struct Style {
   flex_grow : Double
   flex_shrink : Double
   flex_basis : Dimension
+  grid_template_rows : Array[GridTemplateComponent]
+  grid_template_columns : Array[GridTemplateComponent]
+  grid_auto_rows : Array[TrackSizingFunction]
+  grid_auto_columns : Array[TrackSizingFunction]
+  grid_auto_flow : GridAutoFlow
+  grid_template_areas : GridTemplateAreas?
+  grid_template_column_names : Array[Array[String]]
+  grid_template_row_names : Array[Array[String]]
+  grid_row : Line[GridPlacement]
+  grid_column : Line[GridPlacement]
 }
 pub fn Style::default() -> Self
 pub fn Style::is_block(Self) -> Bool
@@ -579,6 +714,22 @@ pub(all) enum TextAlign {
   LegacyRight
   LegacyCenter
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TrackSizingFunction {
+  min : MinTrackSizingFunction
+  max : MaxTrackSizingFunction
+}
+pub fn TrackSizingFunction::auto() -> Self
+pub fn TrackSizingFunction::fit_content(LengthPercentage) -> Self
+pub fn TrackSizingFunction::fr(Double) -> Self
+pub fn TrackSizingFunction::has_fixed_component(Self) -> Bool
+pub fn TrackSizingFunction::length(Double) -> Self
+pub fn TrackSizingFunction::max_content() -> Self
+pub fn TrackSizingFunction::min_content() -> Self
+pub fn TrackSizingFunction::new(MinTrackSizingFunction, MaxTrackSizingFunction) -> Self
+pub fn TrackSizingFunction::percent(Double) -> Self
+pub fn TrackSizingFunction::zero() -> Self
 
 // Type aliases
 

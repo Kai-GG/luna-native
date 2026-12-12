@@ -157,12 +157,286 @@ fn parse_dim(v : String) -> @taffy.Dimension {
     "st" => Stretch
     _ => {
       let n = v.length()
+      if n > 3 && v[0] == 'f' && v[1] == 'c' && v[2] == ':' {
+        let inner = sub_str(v, 3, n)
+        let ilen = inner.length()
+        if ilen > 0 && inner[ilen - 1] == '%' {
+          FitContentPercent(
+            parse_test_double(sub_str(inner, 0, ilen - 1)) / 100.0,
+          )
+        } else {
+          FitContentPx(parse_test_double(inner))
+        }
+      } else if n > 0 && v[n - 1] == '%' {
+        Percent(parse_test_double(sub_str(v, 0, n - 1)) / 100.0)
+      } else {
+        Length(parse_test_double(v))
+      }
+    }
+  }
+}
+
+///|
+fn parse_min_tsf(v : String) -> @taffy.MinTrackSizingFunction {
+  match v {
+    "a" => Auto
+    "mn" => MinContent
+    "mx" => MaxContent
+    _ => {
+      let n = v.length()
       if n > 0 && v[n - 1] == '%' {
         Percent(parse_test_double(sub_str(v, 0, n - 1)) / 100.0)
       } else {
         Length(parse_test_double(v))
       }
     }
+  }
+}
+
+///|
+fn parse_max_tsf(v : String) -> @taffy.MaxTrackSizingFunction {
+  match v {
+    "a" => Auto
+    "mn" => MinContent
+    "mx" => MaxContent
+    _ => {
+      let n = v.length()
+      if n > 3 && v[0] == 'f' && v[1] == 'c' && v[2] == ':' {
+        let inner = sub_str(v, 3, n)
+        let ilen = inner.length()
+        if ilen > 0 && inner[ilen - 1] == '%' {
+          FitContentPercent(
+            parse_test_double(sub_str(inner, 0, ilen - 1)) / 100.0,
+          )
+        } else {
+          FitContentPx(parse_test_double(inner))
+        }
+      } else if n > 2 && v[n - 2] == 'f' && v[n - 1] == 'r' {
+        Fr(parse_test_double(sub_str(v, 0, n - 2)))
+      } else if n > 0 && v[n - 1] == '%' {
+        Percent(parse_test_double(sub_str(v, 0, n - 1)) / 100.0)
+      } else {
+        Length(parse_test_double(v))
+      }
+    }
+  }
+}
+
+///|
+fn parse_tsf(v : String) -> @taffy.TrackSizingFunction {
+  let n = v.length()
+  if n > 3 && v[0] == 'm' && v[1] == 'm' && v[2] == ':' {
+    let body = sub_str(v, 3, n)
+    let parts = split_char(body, '~')
+    { min: parse_min_tsf(parts[0]), max: parse_max_tsf(parts[1]), }
+  } else {
+    let mx = parse_max_tsf(v)
+    let mn : @taffy.MinTrackSizingFunction = match mx {
+      Length(x) => Length(x)
+      Percent(p) => Percent(p)
+      MinContent => MinContent
+      MaxContent => MaxContent
+      Auto | FitContentPx(_) | FitContentPercent(_) | Fr(_) => Auto
+    }
+    { min: mn, max: mx, }
+  }
+}
+
+///|
+fn parse_line_name_group(tok : String) -> Array[String] {
+  let n = tok.length()
+  if n <= 2 {
+    return []
+  }
+  let inner = sub_str(tok, 1, n - 1)
+  if inner.is_empty() {
+    []
+  } else {
+    split_char(inner, ',')
+  }
+}
+
+///|
+fn expand_rle_tokens(tokens : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  for i = 0; i < tokens.length(); i = i + 1 {
+    let tok = tokens[i]
+    let is_rep = tok.length() > 4 &&
+      tok[0] == 'r' &&
+      tok[1] == 'e' &&
+      tok[2] == 'p' &&
+      tok[3] == ':'
+    let mut star = -1
+    if !is_rep {
+      for j = 0; j < tok.length(); j = j + 1 {
+        if tok[j] == '*' {
+          star = j
+          break
+        }
+      }
+    }
+    if star > 0 {
+      let base = sub_str(tok, 0, star)
+      let cnt = parse_test_int(sub_str(tok, star + 1, tok.length()))
+      for _k = 0; _k < cnt; _k = _k + 1 {
+        out.push(base)
+      }
+    } else {
+      out.push(tok)
+    }
+  }
+  out
+}
+
+///|
+fn parse_tsf_list_with_names(
+  tokens : Array[String],
+) -> (Array[@taffy.TrackSizingFunction], Array[Array[String]]) {
+  let expanded = expand_rle_tokens(tokens)
+  let tracks : Array[@taffy.TrackSizingFunction] = []
+  let names : Array[Array[String]] = []
+  let mut has_any_names = false
+  let mut idx = 0
+  let n = expanded.length()
+  if idx < n && expanded[idx].length() >= 2 && expanded[idx][0] == '[' {
+    let g = parse_line_name_group(expanded[idx])
+    if !g.is_empty() {
+      has_any_names = true
+    }
+    names.push(g)
+    idx = idx + 1
+  } else {
+    names.push([])
+  }
+  while idx < n {
+    tracks.push(parse_tsf(expanded[idx]))
+    idx = idx + 1
+    if idx < n && expanded[idx].length() >= 2 && expanded[idx][0] == '[' {
+      let g = parse_line_name_group(expanded[idx])
+      if !g.is_empty() {
+        has_any_names = true
+      }
+      names.push(g)
+      idx = idx + 1
+    } else {
+      names.push([])
+    }
+  }
+  if has_any_names {
+    (tracks, names)
+  } else {
+    (tracks, [])
+  }
+}
+
+///|
+fn parse_grid_template(
+  v : String,
+) -> (Array[@taffy.GridTemplateComponent], Array[Array[String]]) {
+  if v.is_empty() {
+    return ([], [])
+  }
+  let raw_tokens = expand_rle_tokens(split_char(v, ' '))
+  let comps : Array[@taffy.GridTemplateComponent] = []
+  let names : Array[Array[String]] = []
+  let mut has_any_names = false
+  let mut idx = 0
+  let n = raw_tokens.length()
+  if idx < n && raw_tokens[idx].length() >= 2 && raw_tokens[idx][0] == '[' {
+    let g = parse_line_name_group(raw_tokens[idx])
+    if !g.is_empty() {
+      has_any_names = true
+    }
+    names.push(g)
+    idx = idx + 1
+  } else {
+    names.push([])
+  }
+  while idx < n {
+    let tok = raw_tokens[idx]
+    idx = idx + 1
+    if tok.length() > 4 &&
+      tok[0] == 'r' &&
+      tok[1] == 'e' &&
+      tok[2] == 'p' &&
+      tok[3] == ':' {
+      // rep:COUNT:{INNER}
+      let rest = sub_str(tok, 4, tok.length())
+      let mut colon = -1
+      for j = 0; j < rest.length(); j = j + 1 {
+        if rest[j] == ':' {
+          colon = j
+          break
+        }
+      }
+      let cnt_str = sub_str(rest, 0, colon)
+      let count : @taffy.RepetitionCount = match cnt_str {
+        "af" => AutoFill
+        "at" => AutoFit
+        _ => Count(parse_test_int(cnt_str))
+      }
+      // strip surrounding { ... }
+      let inner_str = sub_str(rest, colon + 2, rest.length() - 1)
+      let inner_tokens = if inner_str.is_empty() {
+        []
+      } else {
+        split_char(inner_str, '+')
+      }
+      let (rep_tracks, rep_names) = parse_tsf_list_with_names(inner_tokens)
+      if !rep_names.is_empty() {
+        has_any_names = true
+      }
+      comps.push(Repeat({ count, tracks: rep_tracks, line_names: rep_names, }))
+    } else {
+      comps.push(Single(parse_tsf(tok)))
+    }
+    if idx < n && raw_tokens[idx].length() >= 2 && raw_tokens[idx][0] == '[' {
+      let g = parse_line_name_group(raw_tokens[idx])
+      if !g.is_empty() {
+        has_any_names = true
+      }
+      names.push(g)
+      idx = idx + 1
+    } else {
+      names.push([])
+    }
+  }
+  if has_any_names {
+    (comps, names)
+  } else {
+    (comps, [])
+  }
+}
+
+///|
+fn parse_grid_auto_tracks(v : String) -> Array[@taffy.TrackSizingFunction] {
+  if v.is_empty() {
+    return []
+  }
+  let toks = expand_rle_tokens(split_char(v, ' '))
+  let out : Array[@taffy.TrackSizingFunction] = []
+  for i = 0; i < toks.length(); i = i + 1 {
+    out.push(parse_tsf(toks[i]))
+  }
+  out
+}
+
+///|
+fn parse_grid_placement(v : String) -> @taffy.GridPlacement {
+  if v == "a" {
+    return Auto
+  }
+  let n = v.length()
+  if n > 2 && v[0] == 's' && v[1] == ':' {
+    Span(parse_test_int(sub_str(v, 2, n)))
+  } else if n > 3 && v[0] == 'n' && v[1] == 's' && v[2] == ':' {
+    let parts = split_char(sub_str(v, 3, n), ':')
+    NamedSpan(parts[0], parse_test_int(parts[1]))
+  } else if n > 3 && v[0] == 'n' && v[1] == 'l' && v[2] == ':' {
+    let parts = split_char(sub_str(v, 3, n), ':')
+    NamedLine(parts[0], parse_test_int(parts[1]))
+  } else {
+    Line(parse_test_int(v))
   }
 }
 
@@ -430,6 +704,64 @@ fn parse_props(props_str : String) -> (@taffy.Style, AhemText?, String?) {
       "fg" => style = { ..style, flex_grow: parse_test_double(v), }
       "fs" => style = { ..style, flex_shrink: parse_test_double(v), }
       "fb" => style = { ..style, flex_basis: parse_dim(v), }
+      "gaf" =>
+        style = {
+          ..style,
+          grid_auto_flow: match v {
+            "c" => Column
+            "rd" => RowDense
+            "cd" => ColumnDense
+            _ => Row
+          },
+        }
+      "gar" => style = { ..style, grid_auto_rows: parse_grid_auto_tracks(v), }
+      "gac" =>
+        style = { ..style, grid_auto_columns: parse_grid_auto_tracks(v), }
+      "gtr" => {
+        let (tracks, names) = parse_grid_template(v)
+        style = {
+          ..style,
+          grid_template_rows: tracks,
+          grid_template_row_names: names,
+        }
+      }
+      "gtc" => {
+        let (tracks, names) = parse_grid_template(v)
+        style = {
+          ..style,
+          grid_template_columns: tracks,
+          grid_template_column_names: names,
+        }
+      }
+      "grs" =>
+        style = {
+          ..style,
+          grid_row: { start: parse_grid_placement(v), end: style.grid_row.end, },
+        }
+      "gre" =>
+        style = {
+          ..style,
+          grid_row: {
+            start: style.grid_row.start,
+            end: parse_grid_placement(v),
+          },
+        }
+      "gcs" =>
+        style = {
+          ..style,
+          grid_column: {
+            start: parse_grid_placement(v),
+            end: style.grid_column.end,
+          },
+        }
+      "gce" =>
+        style = {
+          ..style,
+          grid_column: {
+            start: style.grid_column.start,
+            end: parse_grid_placement(v),
+          },
+        }
       "wm" => is_vertical = v == "v"
       "tx" => {
         let parts = split_char(v, '.')

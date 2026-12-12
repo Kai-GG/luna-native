@@ -144,6 +144,14 @@ pub fn Dimension::is_sizing_keyword(self : Dimension) -> Bool {
 }
 
 ///|
+pub fn Dimension::uses_percentage(self : Dimension) -> Bool {
+  match self {
+    Percent(_) | FitContentPercent(_) => true
+    _ => false
+  }
+}
+
+///|
 /// Space available for laying out a node in a single axis.
 #derive(Eq, Debug)
 pub(all) enum AvailableSpace {
@@ -778,6 +786,16 @@ pub(all) struct Style {
   flex_grow : Double
   flex_shrink : Double
   flex_basis : Dimension
+  grid_template_rows : Array[GridTemplateComponent]
+  grid_template_columns : Array[GridTemplateComponent]
+  grid_auto_rows : Array[TrackSizingFunction]
+  grid_auto_columns : Array[TrackSizingFunction]
+  grid_auto_flow : GridAutoFlow
+  grid_template_areas : GridTemplateAreas?
+  grid_template_column_names : Array[Array[String]]
+  grid_template_row_names : Array[Array[String]]
+  grid_row : Line[GridPlacement]
+  grid_column : Line[GridPlacement]
 }
 
 ///|
@@ -830,6 +848,16 @@ pub fn Style::default() -> Style {
     flex_grow: 0.0,
     flex_shrink: 1.0,
     flex_basis: Auto,
+    grid_template_rows: [],
+    grid_template_columns: [],
+    grid_auto_rows: [],
+    grid_auto_columns: [],
+    grid_auto_flow: Row,
+    grid_template_areas: None,
+    grid_template_column_names: [],
+    grid_template_row_names: [],
+    grid_row: { start: Auto, end: Auto, },
+    grid_column: { start: Auto, end: Auto, },
   }
 }
 

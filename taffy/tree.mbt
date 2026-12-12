@@ -11,6 +11,7 @@ pub struct TaffyTree {
   priv unrounded_layouts : Array[Layout]
   priv final_layouts : Array[Layout]
   priv hoisted_children : Array[Array[NodeId]]
+  priv detailed_grid_info : Array[DetailedGridInfo?]
   priv alive : Array[Bool]
   priv free_list : Array[Int32]
   priv mut use_rounding : Bool
@@ -26,6 +27,7 @@ pub fn TaffyTree::new() -> TaffyTree {
     unrounded_layouts: [],
     final_layouts: [],
     hoisted_children: [],
+    detailed_grid_info: [],
     alive: [],
     free_list: [],
     use_rounding: true,
@@ -53,6 +55,7 @@ pub fn TaffyTree::new_leaf(self : TaffyTree, style : Style) -> NodeId {
       self.unrounded_layouts[idx] = Layout::new()
       self.final_layouts[idx] = Layout::new()
       self.hoisted_children[idx] = []
+      self.detailed_grid_info[idx] = None
       self.alive[idx] = true
       { id: idx, }
     }
@@ -65,6 +68,7 @@ pub fn TaffyTree::new_leaf(self : TaffyTree, style : Style) -> NodeId {
       self.unrounded_layouts.push(Layout::new())
       self.final_layouts.push(Layout::new())
       self.hoisted_children.push([])
+      self.detailed_grid_info.push(None)
       self.alive.push(true)
       { id: idx, }
     }
@@ -146,6 +150,7 @@ pub fn TaffyTree::remove(self : TaffyTree, node : NodeId) -> Unit {
   }
   self.children[node.id] = []
   self.hoisted_children[node.id] = []
+  self.detailed_grid_info[node.id] = None
   let _ = self.caches[node.id].clear()
   self.alive[node.id] = false
   self.free_list.push(node.id)
@@ -160,6 +165,7 @@ pub fn TaffyTree::clear(self : TaffyTree) -> Unit {
   self.unrounded_layouts.clear()
   self.final_layouts.clear()
   self.hoisted_children.clear()
+  self.detailed_grid_info.clear()
   self.alive.clear()
   self.free_list.clear()
 }
@@ -266,6 +272,23 @@ fn TaffyTree::add_hoisted_children(
 }
 
 ///|
+fn TaffyTree::set_detailed_grid_info(
+  self : TaffyTree,
+  node : NodeId,
+  info : DetailedGridInfo?,
+) -> Unit {
+  self.detailed_grid_info[node.id] = info
+}
+
+///|
+fn TaffyTree::get_detailed_grid_info(
+  self : TaffyTree,
+  node : NodeId,
+) -> DetailedGridInfo? {
+  self.detailed_grid_info[node.id]
+}
+
+///|
 fn TaffyTree::compute_child_layout(
   self : TaffyTree,
   leaf_fn : (LayoutInput, NodeId, Style) -> LayoutOutput,
@@ -305,12 +328,23 @@ fn TaffyTree::compute_child_layout_with_bfc(
   let has_children = !self.children[node.id].is_empty()
   let output = match (style.display, has_children) {
     (None, _) => self.compute_hidden_layout(leaf_fn, node)
-    (Block, true) =>
+    (Block, true) => {
+      self.detailed_grid_info[node.id] = None
       compute_block_layout(self, leaf_fn, node, inputs, is_bfc_root)
-    (FlowRoot, true) => compute_block_layout(self, leaf_fn, node, inputs, true)
-    (Flex, true) => compute_flexbox_layout(self, leaf_fn, node, inputs)
-    (Grid, true) => compute_flexbox_layout(self, leaf_fn, node, inputs)
-    (_, false) => leaf_fn(inputs, node, style)
+    }
+    (FlowRoot, true) => {
+      self.detailed_grid_info[node.id] = None
+      compute_block_layout(self, leaf_fn, node, inputs, true)
+    }
+    (Flex, true) => {
+      self.detailed_grid_info[node.id] = None
+      compute_flexbox_layout(self, leaf_fn, node, inputs)
+    }
+    (Grid, true) => compute_grid_layout(self, leaf_fn, node, inputs)
+    (_, false) => {
+      self.detailed_grid_info[node.id] = None
+      leaf_fn(inputs, node, style)
+    }
   }
   if inputs.run_mode == PerformLayout {
     compute_oof_layout(self, leaf_fn, node, output)
@@ -329,6 +363,7 @@ fn TaffyTree::compute_hidden_layout(
   self.unrounded_layouts[node.id] = Layout::with_order(0)
   self.final_layouts[node.id] = Layout::with_order(0)
   self.hoisted_children[node.id] = []
+  self.detailed_grid_info[node.id] = None
   let kids = self.children[node.id]
   for i = 0; i < kids.length(); i = i + 1 {
     let _ = self.compute_child_layout(leaf_fn, kids[i], LayoutInput::hidden())
@@ -464,6 +499,7 @@ pub fn TaffyTree::compute_layout_with_leaf_layout(
         Point::zero(),
         direction,
         { x: Visible, y: Visible, },
+        None,
         fn(t, inp) { root_is_cached = t.caches[root.id].get(inp) is Some(_) },
       )
       (oof_res.layout, oof_res.surfaced)
@@ -501,6 +537,7 @@ pub fn TaffyTree::compute_layout_with_leaf_layout(
     let _ = perform_oof_layout(
       self,
       leaf_fn,
+      root,
       candidates,
       { width: area_w, height: area_h, },
       { x: area_x, y: area_y, },
