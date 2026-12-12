@@ -117,6 +117,8 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 | 100 行表单完整提交 | 503 | **274.71 µs** ± 1.24 µs | 323.00 µs ± 9.29 µs | 1.65% |
 | 200 行表单完整提交 | 1,003 | **585.00 µs** ± 4.63 µs | 696.47 µs ± 10.95 µs | 3.51% |
 
+（在真机 macOS 15.7.1 arm64 / MoonBit `0.1.20261207` 上同批基准测得：13 节点 **6.39 µs**、103 节点 **53.46 µs**、503 节点 **285.70 µs**、1,003 节点 **596.74 µs**，结论完全一致。）
+
 503 节点各阶段拆分（Native `--release`）：
 
 | 阶段 | 耗时（mean ± σ） | 占四阶段之和比例 |
@@ -140,8 +142,8 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 - 布局是单行 flexbox 子集，没有换行容器、grid、绝对定位、文本样式（字体、字号、颜色）；
   文本测量发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
 - DPI：布局在逻辑像素；Win32 已是 per-monitor DPI v2，GTK/AppKit 报告系统缩放。
-  真实高分屏/分数缩放/跨显示器拖动只在 Linux（`GDK_SCALE=2`）与 Windows（强制缩放覆盖）上用自动化走通，
-  真实的高 DPI 显示器**未验证**。
+  macOS 真机 2x Retina 屏（`scale 200`）已验证；Linux（`GDK_SCALE=2`）与 Windows（`LUNA_FORCE_SCALE=150`）已走通缩放路径；
+  但 Linux/Windows 真实高 DPI 显示器、分数缩放与跨显示器拖动（`WM_DPICHANGED` / `windowDidChangeBackingProperties:`）**未验证**。
 - 输入法组字：GTK 用内置组合表（dead key）在 CI 中验证；AppKit 的 marked text 路径已实现但**未验证**；Win32 不报告组字。
   真实输入法（ibus/fcitx、拼音、微软拼音）、物理键盘均**未验证**。
 - 协议没有“移动节点”指令；滚动条在 Win32 上会盖住内容右侧约 17 像素（核心不知道滚动条宽度）。

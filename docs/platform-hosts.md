@@ -124,6 +124,19 @@ the shared trait or the non-native fallback builds.
   深色主题读注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`，监听 `WM_SETTINGCHANGE`（`ImmersiveColorSet`），
   并动态加载 `dwmapi.dll` 设置 `DWMWA_USE_IMMERSIVE_DARK_MODE`（20）。
 - **诚实限制**：
-  - 实时系统深色/浅色切换在 Linux（GTK `GtkSettings` 白盒测试 + `GTK_THEME=Adwaita:dark` 端到端）已验证；macOS KVO 与 Win32 `WM_SETTINGCHANGE` 路径在代码中实现但未在 CI 切换系统外观验证。
-  - 原生文件对话框（`GtkFileChooserDialog` 保存取消）在 Linux CI 中端到端验证；macOS `NSOpenPanel`/`NSSavePanel` 与 Win32 `GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，CI 中主要对原生消息框（`NSAlert`/`MessageBoxW`）做端到端弹窗与确认验证。
-  - 光标视觉形状与 macOS Dock 图标外观依赖人眼/桌面合成器观察，CI 只验证补丁接收与原生句柄/状态（Linux `gtk_window_get_icon`、Windows `WM_GETICON`）。
+  - 实时系统深色/浅色切换在 Linux（GTK `GtkSettings` 白盒测试 + `GTK_THEME=Adwaita:dark` 端到端）已验证；macOS KVO 与 Win32 `WM_SETTINGCHANGE` 路径在代码中实现但未在 CI/真机上切换系统外观验证。
+  - 原生文件对话框（`GtkFileChooserDialog` 保存取消）在 Linux CI 中端到端验证；macOS `NSOpenPanel`/`NSSavePanel` 与 Win32 `GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，自动化主要对原生消息框（`NSAlert`/`MessageBoxW`）做端到端弹窗与确认验证。
+  - 光标视觉形状与 macOS Dock 图标外观依赖人眼/桌面合成器观察，自动化只验证补丁接收与原生句柄/状态（Linux `gtk_window_get_icon`、Windows `WM_GETICON`）。
+
+## 0.3 真机验证记录（2026-12-12，协议 v4）
+
+- **macOS 15.7.1 arm64（Build 24G231，Built-in Liquid Retina XDR 2x 显示屏，MoonBit `0.1.20261207`）**：
+  - `moon test core examples --target native`：59/59 通过。
+  - `moon bench core --target native --release`：13 节点 6.39 µs、103 节点 53.46 µs、503 节点 285.70 µs、1,003 节点 596.74 µs。
+  - `tests/macos-app.sh` 与 `tests/macos-text.sh` 全部通过；主窗口与次级窗口均在真实 2x Retina 显示屏上报告 `scale 200`（`luna: scale 200`、`luna: window-scale window=1 200`）。
+  - 发现 macOS 15 Sequoia 对 `NSBezelStylePush` 按钮报告的 `AXFrame` 带有约 12×10 点的视觉边框内边距（而 macOS 26 CI runner 偏差 ≤2 点），已调整 `tests/macos-app.sh` 校验统一内边距与精确相对偏移。
+- **Windows 11 build 22631 x64（MSVC 2019 BuildTools，MoonBit `0.1.20261207`）**：
+  - `moon test core examples --target native`：59/59 通过。
+  - `tests/windows-app.ps1`（原生 100% 屏与 `LUNA_FORCE_SCALE=150` 两遍）与 `tests/windows-text.ps1` 全部通过，原生控件矩形与轨迹帧逐像素一致。
+  - `tests/windows-physical.ps1`（`SendInput`）因远程桌面会话处于断开状态无法置前窗口，仅在 Windows CI 交互式 runner 上通过。
+  - 发现并修复了 `desktop/windows/windows.c` 中 `load_cursor` 使用 `LPCWSTR` 接 `IDC_*` 导致的 8 处 MSVC `C4133` 警告（改为 `LPCTSTR` + `LoadCursor`），并在真机上复测通过。

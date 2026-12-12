@@ -106,7 +106,7 @@ static void apply_dark_titlebar(HWND hwnd,int dark) {
   FreeLibrary(dwm);
 }
 static HCURSOR load_cursor(int code) {
-  LPCWSTR idc=IDC_ARROW;
+  LPCTSTR idc=IDC_ARROW;
   switch(code) {
   case 1: idc=IDC_HAND; break;
   case 2: idc=IDC_IBEAM; break;
@@ -116,7 +116,7 @@ static HCURSOR load_cursor(int code) {
   case 6: idc=IDC_SIZEWE; break;
   case 7: idc=IDC_SIZENS; break;
   }
-  return LoadCursorW(NULL,idc);
+  return LoadCursor(NULL,idc);
 }
 static char *dup_utf8(const wchar_t *text,int len,int multiline) {
   wchar_t *flat=calloc((size_t)len+1,sizeof(*flat)); if(!flat) return NULL;
