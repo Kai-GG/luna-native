@@ -26,7 +26,7 @@ fn build_bench_tree(rows : Int32, tick : Int32) -> Element {
           checkbox(chk_id, "On", checked=i % 2 == 0),
           input(inp_id, "value-\{i}", style=Style::flex(1)),
         ],
-        style={ ..Style::new(), gap: 6, },
+        style={ ..Style::new(), gap: gap_all(6.0), },
       ),
     )
   }
@@ -34,9 +34,52 @@ fn build_bench_tree(rows : Int32, tick : Int32) -> Element {
     1,
     [
       label(2, "Count: \{tick}"),
-      scroll(3, items, style={ ..Style::flex(1), gap: 4, }),
+      scroll(3, items, style={ ..Style::flex(1), gap: gap_all(4.0), }),
     ],
-    style={ ..Style::new(), padding: Insets::all(12), gap: 8, },
+    style={ ..Style::new(), padding: edges_all(12.0), gap: gap_all(8.0), },
+  )
+}
+
+///|
+/// Build a CSS Grid tree with `rows` rows x 4 columns inside a scroll container
+/// (`4 * rows + 4` nodes total, e.g. 125 rows = 504 nodes).
+fn build_grid_bench_tree(rows : Int32, tick : Int32) -> Element {
+  let cells : Array[Element] = []
+  let mut id : Int32 = 10
+  for i = 0; i < rows; i = i + 1 {
+    let lbl_id = id
+    id = id + 1
+    let btn_id = id
+    id = id + 1
+    let chk_id = id
+    id = id + 1
+    let inp_id = id
+    id = id + 1
+    cells.push(label(lbl_id, "Item \{i}"))
+    cells.push(button(btn_id, "Edit"))
+    cells.push(checkbox(chk_id, "On", checked=i % 2 == 0))
+    cells.push(input(inp_id, "value-\{i}"))
+  }
+  column(
+    1,
+    [
+      label(2, "Count: \{tick}"),
+      scroll(
+        3,
+        [
+          grid(
+            4,
+            cells,
+            style=Style::grid(
+              [track_px(80.0), track_fr(1.0), track_px(60.0), track_fr(2.0)],
+              gap=gap_xy(6.0, 4.0),
+            ),
+          ),
+        ],
+        style=Style::flex(1),
+      ),
+    ],
+    style={ ..Style::new(), padding: edges_all(12.0), gap: gap_all(8.0), },
   )
 }
 
@@ -53,7 +96,7 @@ fn build_sample_tree(tick : Int32) -> Element {
           button(3, "Increment", style=Style::flex(1)),
           button(7, "Reset", style=Style::flex(1)),
         ],
-        style={ ..Style::new(), gap: 8, },
+        style={ ..Style::new(), gap: gap_all(8.0), },
       ),
       input(4, "Luna"),
       label(5, "Hello, Luna!"),
@@ -66,10 +109,10 @@ fn build_sample_tree(tick : Int32) -> Element {
           label(12, "Notes length: 25"),
           label(13, "Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus."),
         ],
-        style={ ..Style::flex(1), gap: 8, },
+        style={ ..Style::flex(1), gap: gap_all(8.0), },
       ),
     ],
-    style={ ..Style::new(), padding: Insets::all(12), gap: 8, },
+    style={ ..Style::new(), padding: edges_all(12.0), gap: gap_all(8.0), },
   )
 }
 
@@ -164,4 +207,9 @@ test "stage diff: 503 nodes" (it : @bench.T) {
 ///|
 test "stage relayout (warm cache): 503 nodes" (it : @bench.T) {
   bench_stages(it, 100, "relayout")
+}
+
+///|
+test "commit: grid 504 nodes (125x4)" (it : @bench.T) {
+  bench_commit(it, fn(t) { build_grid_bench_tree(125, t) })
 }

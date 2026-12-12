@@ -42,6 +42,7 @@ pub(all) enum RunError {
 /// (dropped when the display scale changes), because asking the host crosses
 /// the FFI and a native text engine is the slowest part of a layout.
 priv struct Placer {
+  session : TaffySession
   frames : @hashmap.HashMap[Int32, Frame]
   cache : @hashmap.HashMap[String, (Int32, Int32)]
   mut scale : Int32
@@ -51,6 +52,7 @@ priv struct Placer {
 ///|
 fn Placer::new() -> Placer {
   {
+    session: TaffySession::new(),
     frames: @hashmap.HashMap([]),
     cache: @hashmap.HashMap([]),
     scale: 0,
@@ -91,10 +93,11 @@ fn[H : Host] Placer::relayout_window(
     host.window_scale_percent(win_id)
   }
   if scale != self.scale {
-    // A new scale invalidates metrics and every native frame.
+    // A new scale invalidates metrics, Taffy caches, and every native frame.
     self.scale = scale
     self.cache.clear()
     self.frames.clear()
+    self.session.invalidate_all()
   }
   if self.cache.length() > 4096 {
     self.cache.clear()
@@ -104,7 +107,11 @@ fn[H : Host] Placer::relayout_window(
   } else {
     host.window_viewport(win_id)
   }
-  let frames = layout_with(root, width, height, fn(kind, text, max_width) {
+  let frames = self.session.compute(root, width, height, fn(
+    kind,
+    text,
+    max_width,
+  ) {
     // Text that fits on one line measures the same at any width that holds
     // it, so a resize reuses the unconstrained measurement.
     let (nw, nh) = self.measure_cached(host, kind, text, 0)
@@ -170,6 +177,22 @@ fn[H : Host] abort_run(host : H, error : RunError) -> Result[Unit, RunError] {
 }
 
 ///|
+fn styles_changed(old : Element, next : Element) -> Bool {
+  if old.id != next.id ||
+    old.kind != next.kind ||
+    old.style != next.style ||
+    old.children.length() != next.children.length() {
+    return true
+  }
+  for i = 0; i < old.children.length(); i = i + 1 {
+    if styles_changed(old.children[i], next.children[i]) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn commit_windows(
   mounted : @hashmap.HashMap[Int32, MountedWindow],
   next_windows : Array[Window],
@@ -229,7 +252,9 @@ fn commit_windows(
             _ => creates.push(p)
           }
         }
-        if diff.length() > 0 || menus_changed {
+        if diff.length() > 0 ||
+          menus_changed ||
+          styles_changed(mw.win.root, nw.root) {
           relayout_ids.push(nw.id)
         }
         mw.win = nw

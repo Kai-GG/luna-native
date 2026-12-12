@@ -13,8 +13,8 @@
 ///   5 greeting label, 6 button row, 7 reset button, 8 scroll area,
 ///   9 "Shout" checkbox, 10 "Lock counter" toggle, 11 notes textarea,
 ///   12 notes length label, 13 hint label, 14 "Confirm close" checkbox,
-///   15 desktop status label, 16 desktop action row, 17 Inspector button,
-///   18 Clipboard button, 19 Alert button.
+///   15 desktop status label, 16 desktop action grid (3-column CSS Grid),
+///   17 Inspector button, 18 Clipboard button, 19 Alert button.
 /// Window 1 ("Luna Inspector"):
 ///   20 root column, 21 inspector label, 22 increment button, 23 rename button.
 /// Menu items:
@@ -214,7 +214,7 @@ pub fn view_of(
             cursor=@core.cursor_pointer,
           ),
         ],
-        style={ ..@core.Style::new(), gap: 8, },
+        style={ ..@core.Style::new(), gap: @core.gap_all(8.0), },
       ),
       @core.input(id_name, name),
       @core.label(id_greeting, greeting_for(name, shout)),
@@ -231,29 +231,38 @@ pub fn view_of(
           ),
           @core.checkbox(id_guard_close, "Confirm close", checked=guard_close),
           @core.label(id_status, status),
-          @core.row(
+          @core.grid(
             16,
             [
               @core.button(
                 id_inspector,
                 "Inspector",
-                style=@core.Style::flex(1),
                 cursor=@core.cursor_pointer,
               ),
-              @core.button(
-                id_clipboard,
-                "Clipboard",
-                style=@core.Style::flex(1),
-              ),
-              @core.button(id_alert, "Alert", style=@core.Style::flex(1)),
+              @core.button(id_clipboard, "Clipboard"),
+              @core.button(id_alert, "Alert"),
             ],
-            style={ ..@core.Style::new(), gap: 6, },
+            style={
+              ..@core.Style::grid(
+                [
+                  @core.track_fr(1.0),
+                  @core.track_fr(1.0),
+                  @core.track_fr(1.0),
+                ],
+                gap=@core.gap_all(6.0),
+              ),
+              margin: @core.margin_sides(top=4.0),
+            },
           ),
         ],
-        style={ ..@core.Style::flex(1), gap: 8, },
+        style={ ..@core.Style::flex(1), gap: @core.gap_all(8.0), },
       ),
     ],
-    style={ ..@core.Style::new(), padding: @core.Insets::all(12), gap: 8, },
+    style={
+      ..@core.Style::new(),
+      padding: @core.edges_all(12.0),
+      gap: @core.gap_all(8.0),
+    },
   )
 }
 
@@ -324,7 +333,11 @@ pub impl @core.App for CounterApp with fn windows(self) {
             ),
             @core.button(id_sub_rename, "Rename Main"),
           ],
-          style={ ..@core.Style::new(), padding: @core.Insets::all(12), gap: 8, },
+          style={
+            ..@core.Style::new(),
+            padding: @core.edges_all(12.0),
+            gap: @core.gap_all(8.0),
+          },
         ),
         width=280,
         height=180,

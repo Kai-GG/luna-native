@@ -130,17 +130,15 @@
   Win32 用 GDI `DrawText`；不是 DirectWrite）。只有 `label` 会换行；`input` 的文本不影响尺寸
   （核心总是传空文本）。默认实现是确定性的 `estimate_metrics`（`MemoryHost` 使用它）。
   运行器按 (kind, text, 宽度) 缓存，能放进一行的文本在更宽的宽度下复用无约束的测量结果。
-- 布局由 `core.layout_with` 完成，是单行 flexbox 的子集（`Style`，零表示“未设置”）：
-  容器沿主轴排列子项；子项主轴尺寸取 `width`/`height`，否则取内容尺寸（文本测量，或子项的总和/最大值），
-  剩余空间按 `grow` 分配，不足时按 `shrink × 尺寸` 缩减，受 `min_*`/`max_*` 约束（越界的子项被冻结后其余重新分配），
-  余数像素给靠前者。`align`（`Stretch` 默认/`Start`/`Center`/`End`，子项可用 `align_self` 覆盖）决定交叉轴，
-  `justify`（`JustifyStart`/`JustifyCenter`/`JustifyEnd`/`SpaceBetween`）决定没有 `grow` 时的主轴位置，
-  `padding` 与 `gap` 为内边距与子项间隔。叶子（按钮、列中的标签与输入）和 `row` 中的按钮不会缩到小于自身尺寸；
-  容器、`scroll` 与 `row` 中的标签/输入可以缩到 0（标签随之换行）。没有换行容器、网格、绝对定位。
-- `scroll`：像列一样排列但子项不缩小；它的帧带有 `content_width`/`content_height`，其后代的坐标相对该容器的内容原点。
+- 布局由 `core.layout_with`（以及运行器 `Placer` 维护的持久 `TaffyTree`）委托纯 MoonBit `taffy/` 引擎完成：
+  完整支持 CSS Block、Flexbox（含多行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、
+  绝对/固定/相对定位（`position` + `inset`）、`margin`/`padding`/`border`/`gap`、`box-sizing`、`aspect-ratio` 与 `display: None`。
+  `core.grid` 与 `core.block` 构造器向宿主发送 `kind_column`（逻辑容器，无需新的原生控件种类，宿主协议保持 v4 兼容）。
+  `row` 默认 `FlexDirection::Row`，`column`/`scroll` 默认 `FlexDirection::Column`。叶子控件（按钮、复选框、开关、多行输入）的最小宽度为其测量宽度，标签与单行输入可在主轴收缩至 0 并按可用宽度换行。
+- `scroll`：默认 `overflow-y: scroll`，其直接 flex 子项不缩小（`flex_shrink = 0`）；它的帧通过 Taffy 的 `scrollable_overflow_rect` 报告完整 `content_width`/`content_height`，其后代的坐标相对该容器的内容原点。
 - `place(Array[Frame]) -> Bool`：摆放**发生变化**的帧（挂载与缩放变化时为全部）。宿主不做自己的布局；
   Win32 把两条边分别换算成物理像素，使相邻帧在非整数缩放下仍然相接。
-- 运行器在挂载、视口/缩放变化以及每个非空批次之后重新布局，只把与上次不同的帧交给 `place`。
+- 运行器在挂载、视口/缩放变化以及每个非空批次或样式变更之后重新布局，只把与上次不同的帧交给 `place`。
 
 ## 线程与生命周期
 

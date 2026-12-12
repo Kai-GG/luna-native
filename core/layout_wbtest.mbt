@@ -15,7 +15,7 @@ test "children take their measured size and stretch across" {
 
 ///|
 test "padding and gap shrink the content box" {
-  let st = { ..Style::new(), padding: Insets::all(10), gap: 4, }
+  let st = { ..Style::new(), padding: edges_all(10.0), gap: gap_all(4.0), }
   let root = column(1, [label(2, "abc"), button(3, "ok")], style=st)
   assert_eq(layout(root, 100, 200), [
     Frame::new(1, 0, 0, 100, 200),
@@ -39,7 +39,7 @@ test "grow takes the free space, fixed sizes stay" {
 }
 
 ///|
-test "grow weights share by ratio and remainders go first" {
+test "grow weights share by ratio with pixel-snapped edges" {
   let g = Style::flex(1)
   let root = row(1, [
     label(2, "", style=g),
@@ -47,12 +47,13 @@ test "grow weights share by ratio and remainders go first" {
     label(4, "", style=g),
   ])
   let f = layout(root, 101, 40)
+  // Taffy rounds cumulative edges: 0 -> 34 -> 67 -> 101 (widths 34, 33, 34).
   assert_eq(
     [find_frame(f, 2).width, find_frame(f, 3).width, find_frame(f, 4).width],
-    [34, 34, 33],
+    [34, 33, 34],
   )
   assert_eq([find_frame(f, 2).x, find_frame(f, 3).x, find_frame(f, 4).x], [
-    0, 34, 68,
+    0, 34, 67,
   ])
   let weighted = row(1, [
     label(2, "", style=Style::flex(1)),
@@ -76,9 +77,9 @@ test "shrink is weighted by size" {
   ])
   let f = layout(root, 100, 10)
   assert_eq([find_frame(f, 2).width, find_frame(f, 3).width], [33, 67])
-  // shrink 0 refuses to give anything up
+  // flex_shrink 0 refuses to give anything up
   let root = row(1, [
-    label(2, "", style={ ..Style::wide(80), shrink: 0, }),
+    label(2, "", style={ ..Style::wide(80), flex_shrink: 0.0, }),
     label(3, "", style=Style::wide(80)),
   ])
   let f = layout(root, 100, 10)
@@ -88,13 +89,13 @@ test "shrink is weighted by size" {
 ///|
 test "min and max freeze an item and the rest is resolved again" {
   let root = row(1, [
-    label(2, "", style={ ..Style::flex(1), max_width: 50, }),
+    label(2, "", style={ ..Style::flex(1), max_width: lpa_px(50.0), }),
     label(3, "", style=Style::flex(1)),
   ])
   let f = layout(root, 200, 10)
   assert_eq([find_frame(f, 2).width, find_frame(f, 3).width], [50, 150])
   let root = row(1, [
-    label(2, "", style={ ..Style::wide(100), min_width: 90, }),
+    label(2, "", style={ ..Style::wide(100), min_width: lpa_px(90.0), }),
     label(3, "", style=Style::wide(100)),
   ])
   let f = layout(root, 120, 10)
@@ -103,25 +104,28 @@ test "min and max freeze an item and the rest is resolved again" {
 
 ///|
 test "cross-axis alignment" {
-  let make = fn(a : Align) {
+  let make = fn(a : AlignItems) {
     column(1, [button(2, "ok", style=Style::wide(60))], style={
       ..Style::new(),
-      align: a,
+      align_items: a,
     })
   }
-  assert_eq(find_frame(layout(make(Stretch), 200, 100), 2).x, 0)
-  assert_eq(find_frame(layout(make(Start), 200, 100), 2).x, 0)
-  assert_eq(find_frame(layout(make(Center), 200, 100), 2).x, 70)
-  assert_eq(find_frame(layout(make(End), 200, 100), 2).x, 140)
+  assert_eq(find_frame(layout(make(AlignItems::stretch()), 200, 100), 2).x, 0)
+  assert_eq(find_frame(layout(make(AlignItems::start()), 200, 100), 2).x, 0)
+  assert_eq(find_frame(layout(make(AlignItems::center()), 200, 100), 2).x, 70)
+  assert_eq(find_frame(layout(make(AlignItems::end()), 200, 100), 2).x, 140)
   // auto width + Center: the measured width, centered
   let root = column(1, [button(2, "ok")], style={
     ..Style::new(),
-    align: Center,
+    align_items: AlignItems::center(),
   })
   assert_eq(find_frame(layout(root, 200, 100), 2), Frame::new(2, 80, 0, 40, 28))
   // align_self overrides
   let root = column(1, [
-    button(2, "ok", style={ ..Style::new(), align_self: Some(End), }),
+    button(2, "ok", style={
+      ..Style::new(),
+      align_self: Some(AlignItems::end()),
+    }),
   ])
   assert_eq(find_frame(layout(root, 200, 100), 2).x, 160)
 }
@@ -134,18 +138,18 @@ test "main-axis justification" {
       button(3, "b", style=Style::wide(20)),
     ]
   }
-  let at = fn(j : Justify) {
+  let at = fn(j : JustifyContent) {
     let f = layout(
-      row(1, kids(), style={ ..Style::new(), justify: j, }),
+      row(1, kids(), style={ ..Style::new(), justify_content: j, }),
       100,
       30,
     )
     (find_frame(f, 2).x, find_frame(f, 3).x)
   }
-  assert_eq(at(JustifyStart), (0, 20))
-  assert_eq(at(JustifyCenter), (30, 50))
-  assert_eq(at(JustifyEnd), (60, 80))
-  assert_eq(at(SpaceBetween), (0, 80))
+  assert_eq(at(AlignContent::start()), (0, 20))
+  assert_eq(at(AlignContent::center()), (30, 50))
+  assert_eq(at(AlignContent::end()), (60, 80))
+  assert_eq(at(AlignContent::space_between()), (0, 80))
 }
 
 ///|
@@ -156,14 +160,9 @@ test "labels wrap to the width they are given" {
   assert_eq(find_frame(f, 2), Frame::new(2, 0, 0, 80, 32))
   assert_eq(find_frame(f, 3), Frame::new(3, 0, 32, 80, 28))
   // In a row the label is shrunk first, then measured again at its new width.
-  let root = row(1, [
-    label(2, "aaaaaaaaaaaaaaaaaaaa", style={ ..Style::new(), align: Start, }),
-  ])
-  let f = layout(root, 80, 200)
-  assert_eq(find_frame(f, 2).width, 80)
   let root = row(1, [label(2, "aaaaaaaaaaaaaaaaaaaa")], style={
     ..Style::new(),
-    align: Start,
+    align_items: AlignItems::start(),
   })
   assert_eq(find_frame(layout(root, 80, 200), 2), Frame::new(2, 0, 0, 80, 32))
 }
@@ -204,7 +203,7 @@ test "a scroll container with little content has no overflow" {
 
 ///|
 test "scroll padding and gap are part of the content extent" {
-  let st = { ..Style::new(), padding: Insets::all(5), gap: 2, }
+  let st = { ..Style::new(), padding: edges_all(5.0), gap: gap_all(2.0), }
   let root = scroll(
     1,
     [label(2, "a", style=Style::tall(40)), label(3, "b", style=Style::tall(40))],
@@ -248,4 +247,236 @@ test "estimated metrics are deterministic" {
   assert_eq(estimate_text("abcdef", 24), (24, 32))
   assert_eq(estimate_metrics(kind_input, "anything", 0), (160, 28))
   assert_eq(estimate_metrics(kind_button, "ok", 0), (40, 28))
+}
+
+///|
+test "taffy flex-wrap wraps items across multiple lines with gap" {
+  let box_st = { ..Style::new(), width: px(60.0), height: px(20.0), }
+  let root = row(
+    1,
+    [
+      button(2, "a", style=box_st),
+      button(3, "b", style=box_st),
+      button(4, "c", style=box_st),
+    ],
+    style={
+      ..Style::new(),
+      flex_wrap: Wrap,
+      align_content: AlignContent::start(),
+      gap: gap_xy(10.0, 8.0),
+    },
+  )
+  // Container 150 wide: 60 + 10 + 60 = 130 fits on line 1; item 4 wraps to line 2 (y = 20 + 8 = 28).
+  let f = layout(root, 150, 100)
+  assert_eq(find_frame(f, 2), Frame::new(2, 0, 0, 60, 20))
+  assert_eq(find_frame(f, 3), Frame::new(3, 70, 0, 60, 20))
+  assert_eq(find_frame(f, 4), Frame::new(4, 0, 28, 60, 20))
+}
+
+///|
+test "taffy css grid places tracks, fr units, spans and gaps" {
+  let root = grid(
+    1,
+    [
+      label(2, "header", style={
+        ..Style::tall(30),
+        grid_column: grid_span(3),
+      }),
+      button(3, "nav", style=Style::tall(40)),
+      button(4, "main", style=Style::tall(40)),
+      button(5, "aside", style=Style::tall(40)),
+    ],
+    style={
+      ..Style::grid(
+        [track_px(50.0), track_fr(2.0), track_fr(1.0)],
+        gap=gap_xy(10.0, 6.0),
+      ),
+      padding: edges_all(10.0),
+      align_content: AlignContent::start(),
+    },
+  )
+  // Viewport 320 wide, 10 padding each side -> inner 300 wide.
+  // Two 10px column gaps -> 280 for tracks: 50px + 2fr + 1fr -> 230 / 3 = 76.67 -> 153 + 77.
+  let f = layout(root, 320, 200)
+  assert_eq(find_frame(f, 2), Frame::new(2, 10, 10, 300, 30))
+  assert_eq(find_frame(f, 3), Frame::new(3, 10, 46, 50, 40))
+  assert_eq(find_frame(f, 4), Frame::new(4, 70, 46, 153, 40))
+  assert_eq(find_frame(f, 5), Frame::new(5, 233, 46, 77, 40))
+}
+
+///|
+test "taffy margin, border, padding and percentage sizing" {
+  let root = column(
+    1,
+    [
+      label(2, "", style={
+        ..Style::new(),
+        width: pct(0.5),
+        height: pct(0.25),
+        margin: margin_sides(top=10.0, left=20.0),
+      }),
+    ],
+    style={
+      ..Style::new(),
+      padding: edges_all(8.0),
+      border: edges_all(2.0),
+      align_items: AlignItems::start(),
+    },
+  )
+  // Content box of root = (220 - 20) x (120 - 20) = 200 x 100.
+  // Child: 50% of 200 = 100 wide, 25% of 100 = 25 tall; origin = (2+8+20, 2+8+10) = (30, 20).
+  let f = layout(root, 220, 120)
+  assert_eq(find_frame(f, 2), Frame::new(2, 30, 20, 100, 25))
+}
+
+///|
+test "taffy block layout and display none" {
+  let root = block(1, [
+    label(2, "a", style={ ..Style::tall(20), margin: margin_sides(bottom=10.0), }),
+    label(3, "hidden", style={ ..Style::tall(50), display: None, }),
+    label(4, "b", style={ ..Style::tall(25), margin: margin_sides(top=15.0), }),
+  ])
+  // Block vertical margins collapse: max(10, 15) = 15; display:None takes 0 space.
+  let f = layout(root, 100, 200)
+  assert_eq(find_frame(f, 2), Frame::new(2, 0, 0, 100, 20))
+  assert_eq(find_frame(f, 3), Frame::new(3, 0, 0, 0, 0))
+  assert_eq(find_frame(f, 4), Frame::new(4, 0, 35, 100, 25))
+}
+
+///|
+test "taffy absolute positioning relative to containing block" {
+  let root = column(
+    1,
+    [
+      column(
+        2,
+        [
+          label(3, "badge", style={
+            ..Style::new(),
+            position: Absolute,
+            width: px(30.0),
+            height: px(16.0),
+            inset: {
+              left: Auto,
+              right: lpa_px(4.0),
+              top: lpa_px(6.0),
+              bottom: Auto,
+            },
+          }),
+        ],
+        style={
+          ..Style::new(),
+          position: Relative,
+          width: px(100.0),
+          height: px(80.0),
+          margin: margin_sides(top=10.0, left=15.0),
+        },
+      ),
+    ],
+    style={ ..Style::new(), align_items: AlignItems::start(), },
+  )
+  let f = layout(root, 200, 200)
+  assert_eq(find_frame(f, 2), Frame::new(2, 15, 10, 100, 80))
+  // Inside relative box at (15, 10): right=4 -> x = 15 + 100 - 4 - 30 = 81; top=6 -> y = 10 + 6 = 16.
+  assert_eq(find_frame(f, 3), Frame::new(3, 81, 16, 30, 16))
+}
+
+///|
+test "taffy aspect ratio resolves height from width" {
+  let root = column(1, [
+    label(2, "", style={
+      ..Style::new(),
+      width: px(120.0),
+      aspect_ratio: Some(2.0),
+    }),
+  ])
+  let f = layout(root, 200, 200)
+  assert_eq(find_frame(f, 2), Frame::new(2, 0, 0, 120, 60))
+}
+
+///|
+test "taffy scroll container wraps grid content and reports full content extent" {
+  let items : Array[Element] = []
+  for i = 0; i < 6; i = i + 1 {
+    items.push(button(10 + i, "b", style=Style::tall(40)))
+  }
+  let root = scroll(
+    1,
+    [
+      grid(
+        2,
+        items,
+        style=Style::grid(
+          [track_fr(1.0), track_fr(1.0)],
+          gap=gap_xy(8.0, 10.0),
+        ),
+      ),
+    ],
+    style={ ..Style::new(), padding: edges_all(6.0), },
+  )
+  // 3 rows * 40 + 2 * 10 gap = 140 grid height + 12 scroll padding = 152 content_height.
+  let f = layout(root, 212, 100)
+  assert_eq(find_frame(f, 1), {
+    id: 1,
+    x: 0,
+    y: 0,
+    width: 212,
+    height: 100,
+    content_width: 212,
+    content_height: 152,
+  })
+  // Grid is at (6, 6), 200 wide -> two columns of (200 - 8)/2 = 96.
+  assert_eq(find_frame(f, 10), Frame::new(10, 6, 6, 96, 40))
+  assert_eq(find_frame(f, 11), Frame::new(11, 110, 6, 96, 40))
+  assert_eq(find_frame(f, 15), Frame::new(15, 110, 106, 96, 40))
+}
+
+///|
+struct StyleToggleApp {
+  rt : Runtime
+  compact : Signal[Bool]
+}
+
+///|
+impl App for StyleToggleApp with fn runtime(self) {
+  self.rt
+}
+
+///|
+impl App for StyleToggleApp with fn view(self) {
+  let cols = if self.compact.get() {
+    [track_fr(1.0), track_fr(1.0)]
+  } else {
+    [track_px(60.0), track_fr(1.0)]
+  }
+  grid(
+    1,
+    [button(2, "A", style=Style::tall(30)), button(3, "B", style=Style::tall(30))],
+    style=Style::grid(cols, gap=gap_all(10.0)),
+  )
+}
+
+///|
+impl App for StyleToggleApp with fn on_event(self, event) {
+  match event {
+    Pressed(2) => self.compact.update(fn(v) { !v })
+    _ => ()
+  }
+}
+
+///|
+test "style-only reactive change triggers incremental Taffy relayout in run()" {
+  let host = MemoryHost::new(width=210, height=100)
+  let log : Array[String] = []
+  let traced = TracingHost::new(host, fn(line) { log.push(line) })
+  host.push_event(Pressed(2))
+  let rt = Runtime::new()
+  let app : StyleToggleApp = { rt, compact: Signal::new(rt, false), }
+  assert_eq(run(traced, app), Ok(()))
+  // Initial layout: 60 + 10 + 140; after Pressed(2) (style-only change): 100 + 10 + 100.
+  assert_eq(host.batches.length(), 1) // no DOM/text patches needed
+  assert_eq(host.placements.length(), 2)
+  assert_eq(host.frame_of(2), Some(Frame::new(2, 0, 0, 100, 30)))
+  assert_eq(host.frame_of(3), Some(Frame::new(3, 110, 0, 100, 30)))
+  assert_true(log.any(fn(s) { s.contains("luna: frame id=3 x=110 y=0 w=100 h=30") }))
 }

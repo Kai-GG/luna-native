@@ -148,6 +148,19 @@ try {
   if (-not [LunaApp]::MoveWindow($window,100,100,600,400,$true)) { throw 'Resize failed' }
   Expect-Log 'luna: event resized'
   Check-Layout
+  Wait-Condition {
+    $g17 = Last-Match 'luna: frame id=17 x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)'
+    $g18 = Last-Match 'luna: frame id=18 x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)'
+    $g19 = Last-Match 'luna: frame id=19 x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)'
+    $g17 -and $g18 -and $g19 -and
+      ([int]$g17[2].Value -eq [int]$g18[2].Value) -and ([int]$g18[2].Value -eq [int]$g19[2].Value) -and
+      ([int]$g18[1].Value -eq ([int]$g17[1].Value + [int]$g17[3].Value + 6)) -and
+      ([int]$g19[1].Value -eq ([int]$g18[1].Value + [int]$g18[3].Value + 6))
+  } 'CSS Grid action bar frames misaligned'
+  $g17 = Last-Match 'luna: frame id=17 x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)'
+  $g18 = Last-Match 'luna: frame id=18 x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)'
+  $g19 = Last-Match 'luna: frame id=19 x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)'
+  Write-Output "ok: CSS Grid action bar aligned (w=$($g17[3].Value),$($g18[3].Value),$($g19[3].Value) gap=6)"
 
   # Buttons.
   [void][LunaApp]::SendMessage($inc,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero) # BM_CLICK

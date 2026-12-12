@@ -8,7 +8,40 @@ protocol. The host protocol has its own number (`core.protocol_version`).
 Protocol v2 and v3 only existed on `main` before 0.3.0; v4 is what 0.3.0 will
 ship. Migration from v3 on `main` (custom hosts and apps):
 
-- `core.protocol_version` is **4**.
+- `core.protocol_version` is **4** (unchanged by Taffy integration: `Frame`,
+  `Patch`, `Event`, and the C shim ABI v4 stay wire-compatible).
+- **Pure MoonBit Taffy layout engine (`taffy/` + `core/` integration)**:
+  - Added standalone pure MoonBit `taffy/` package implementing CSS Block,
+    Flexbox (including multi-line `flex-wrap`), CSS Grid (explicit/implicit
+    tracks, `fr`/percentage/`minmax`/`repeat`, named lines/areas, spans, dense
+    auto-flow), out-of-flow (`absolute`/`fixed`) positioning, margins, borders,
+    padding, gaps, `aspect-ratio`, and scrollable overflow — passing
+    **6,604/6,604** non-float upstream Gentest fixtures on both `--target native`
+    and `--target js`, with zero Luna/OS dependencies.
+  - Replaced `core`'s hand-written single-line flexbox layout with `taffy/`:
+    `core` now imports `taffy` only (`tests/layering.sh` updated to enforce
+    `taffy ← core ← desktop/common ← desktop/<os>`).
+  - `core.Style` now exposes Taffy's full CSS style surface (and re-exports
+    Taffy's CSS value types so apps still import `@core` only), plus ergonomic
+    helpers (`px`, `pct`, `edges_all`/`edges_xy`/`edges`, `margin_all`/
+    `margin_sides`, `gap_all`/`gap_xy`, `track_px`/`track_fr`/`track_pct`/
+    `track_minmax`/`track_repeat`, `grid_line`/`grid_span`/`grid_range`,
+    `Style::grid`) and `grid()` / `block()` element constructors (emitting
+    logical `kind_column` for protocol v4 compatibility). `Insets`, `Align`, and
+    `Justify` are replaced by Taffy's `Rect[LengthPercentage]`, `AlignItems`,
+    and `AlignContent`/`JustifyContent`.
+  - `Placer` maintains a persistent `TaffyTree` per mounted window so unchanged
+    subtrees hit Taffy's built-in layout cache, feeds `Host::measure` through
+    Taffy's leaf measure callback with measurement caching intact, reports
+    scroll content extent via `Layout::content_size()`, and triggers incremental
+    relayout on style-only reactive changes as well as text/structure diffs.
+  - Updated `examples/counter` desktop action bar (`Inspector`, `Clipboard`,
+    `Alert`) to use a 3-column CSS Grid (`1fr 1fr 1fr`, `gap: 6px`) verified by
+    E2E assertions on Linux, macOS arm64, and Windows CI.
+  - Updated benchmarks in `core/bench_wbtest.mbt` (including a 504-node CSS
+    Grid benchmark): on Linux native `--release`, 13 nodes `15.22 µs`, 103 nodes
+    `54.47 µs`, 503 nodes `298.35 µs`, 1,003 nodes `634.46 µs`, 504-node CSS
+    Grid `322.69 µs` (see `docs/architecture.md` Section 5.1).
 - **Desktop integration & multi-window**:
   - `Element` gains `cursor : String` (constructors default `cursor~ = ""`;
     standard constants `cursor_default`, `cursor_pointer`, `cursor_text`,
