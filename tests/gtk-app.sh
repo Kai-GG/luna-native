@@ -179,6 +179,15 @@ step 'resize'
 xdotool windowsize "$win" 600 400
 expect 'resize event' 'luna: event resized'
 expect 'frames follow the viewport width' "luna: frame id=1 x=0 y=0 w=$((600 / S)) "
+i=0
+while [ "$i" -lt 40 ]; do
+  set -- $(frame 17) $(frame 18) $(frame 19)
+  if [ "$#" -eq 12 ] && [ "$2" -eq "$6" ] && [ "$6" -eq "${10}" ] && [ "$5" -eq $(( $1 + $3 + 6 )) ] && [ "$9" -eq $(( $5 + $7 + 6 )) ]; then break; fi
+  i=$((i+1)); sleep 0.05
+done
+set -- $(frame 17) $(frame 18) $(frame 19)
+[ "$#" -eq 12 ] && [ "$2" -eq "$6" ] && [ "$6" -eq "${10}" ] && [ "$5" -eq $(( $1 + $3 + 6 )) ] && [ "$9" -eq $(( $5 + $7 + 6 )) ] || { echo "FAILED: CSS Grid action bar frames misaligned ($*)" >&2; cat "$log" >&2; exit 1; }
+echo "ok: CSS Grid action bar aligned (w=$3,$7,${11} gap=6)"
 
 step 'desktop integration: native menu, clipboard, multi-window, title, dialogs, close veto'
 # Menu item 1 (Reset Counter)

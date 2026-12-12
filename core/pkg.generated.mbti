@@ -2,11 +2,14 @@
 package "luna-native/luna/core"
 
 import {
+  "luna-native/luna/taffy",
   "moonbitlang/core/debug",
   "moonbitlang/core/hashmap",
 }
 
 // Values
+pub fn block(Int32, Array[Element], style? : Style, cursor? : String) -> Element
+
 pub fn button(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
 pub fn changes_structure(Array[Patch]) -> Bool
@@ -33,6 +36,16 @@ pub let cursor_wait : String
 
 pub fn describe_tree_error(TreeError) -> String
 
+pub fn dim_auto() -> @taffy.Dimension
+
+pub fn edges(top? : Double, right? : Double, bottom? : Double, left? : Double) -> @taffy.Rect[@taffy.LengthPercentage]
+
+pub fn edges_all(Double) -> @taffy.Rect[@taffy.LengthPercentage]
+
+pub fn edges_xy(Double, Double) -> @taffy.Rect[@taffy.LengthPercentage]
+
+pub fn edges_zero() -> @taffy.Rect[@taffy.LengthPercentage]
+
 pub let estimate_line_height : Int32
 
 pub fn estimate_metrics(String, String, Int32) -> (Int32, Int32)
@@ -45,11 +58,27 @@ pub fn format_event(Event) -> String
 
 pub fn format_patch(Patch) -> String
 
+pub fn gap_all(Double) -> @taffy.Size[@taffy.LengthPercentage]
+
+pub fn gap_xy(Double, Double) -> @taffy.Size[@taffy.LengthPercentage]
+
+pub fn gap_zero() -> @taffy.Size[@taffy.LengthPercentage]
+
+pub fn grid(Int32, Array[Element], style? : Style, cursor? : String) -> Element
+
+pub fn grid_line(Int32) -> @taffy.Line[@taffy.GridPlacement]
+
+pub fn grid_range(Int32, Int32) -> @taffy.Line[@taffy.GridPlacement]
+
+pub fn grid_span(Int32) -> @taffy.Line[@taffy.GridPlacement]
+
 pub fn initial(Element) -> Array[Patch]
 
 pub fn initial_window(Int32, Element) -> Array[Patch]
 
 pub fn input(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
+
+pub fn inset_auto() -> @taffy.Rect[@taffy.LengthPercentageAuto]
 
 pub fn is_known_cursor(String) -> Bool
 
@@ -77,6 +106,24 @@ pub fn layout(Element, Int32, Int32) -> Array[Frame]
 
 pub fn layout_with(Element, Int32, Int32, (String, String, Int32) -> (Int32, Int32)) -> Array[Frame]
 
+pub fn lp_pct(Double) -> @taffy.LengthPercentage
+
+pub fn lp_px(Double) -> @taffy.LengthPercentage
+
+pub fn lpa_auto() -> @taffy.LengthPercentageAuto
+
+pub fn lpa_pct(Double) -> @taffy.LengthPercentageAuto
+
+pub fn lpa_px(Double) -> @taffy.LengthPercentageAuto
+
+pub fn margin_all(Double) -> @taffy.Rect[@taffy.LengthPercentageAuto]
+
+pub fn margin_sides(top? : Double, right? : Double, bottom? : Double, left? : Double) -> @taffy.Rect[@taffy.LengthPercentageAuto]
+
+pub fn margin_xy(Double, Double) -> @taffy.Rect[@taffy.LengthPercentageAuto]
+
+pub fn margin_zero() -> @taffy.Rect[@taffy.LengthPercentageAuto]
+
 pub fn menu(String, Array[MenuItem]) -> Menu
 
 pub fn menu_item(Int32, String, shortcut? : String, enabled? : Bool) -> MenuItem
@@ -95,7 +142,11 @@ pub let mod_shift : Int32
 
 pub fn next_focus(Element, Int32, Bool) -> Int32
 
+pub fn pct(Double) -> @taffy.Dimension
+
 pub let protocol_version : Int32
+
+pub fn px(Double) -> @taffy.Dimension
 
 pub fn[H : Host] relayout(H, Element) -> Bool
 
@@ -108,6 +159,18 @@ pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String) -> Elemen
 pub fn textarea(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
 pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String) -> Element
+
+pub fn track_auto() -> @taffy.GridTemplateComponent
+
+pub fn track_fr(Double) -> @taffy.GridTemplateComponent
+
+pub fn track_minmax(@taffy.MinTrackSizingFunction, @taffy.MaxTrackSizingFunction) -> @taffy.GridTemplateComponent
+
+pub fn track_pct(Double) -> @taffy.GridTemplateComponent
+
+pub fn track_px(Double) -> @taffy.GridTemplateComponent
+
+pub fn track_repeat(@taffy.RepetitionCount, Array[@taffy.TrackSizingFunction], line_names? : Array[Array[String]]) -> @taffy.GridTemplateComponent
 
 pub fn update(Element, Element) -> Array[Patch]
 
@@ -126,14 +189,6 @@ pub fn with_text(Element, Int32, String) -> Element
 // Errors
 
 // Types and methods
-#derive(Eq, @debug.Debug)
-pub(all) enum Align {
-  Stretch
-  Start
-  Center
-  End
-}
-
 #derive(Eq, @debug.Debug)
 pub(all) struct Element {
   id : Int32
@@ -187,25 +242,6 @@ pub(all) struct Icon {
   rgba : Bytes
 }
 pub fn Icon::new(Int32, Int32, Bytes) -> Self
-
-#derive(Eq, @debug.Debug)
-pub(all) struct Insets {
-  top : Int32
-  right : Int32
-  bottom : Int32
-  left : Int32
-}
-pub fn Insets::all(Int32) -> Self
-pub fn Insets::xy(Int32, Int32) -> Self
-pub fn Insets::zero() -> Self
-
-#derive(Eq, @debug.Debug)
-pub(all) enum Justify {
-  JustifyStart
-  JustifyCenter
-  JustifyEnd
-  SpaceBetween
-}
 
 pub struct MemoryHost {
   nodes : @hashmap.HashMap[Int32, MemoryNode]
@@ -349,21 +385,50 @@ type Step
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Style {
-  width : Int32
-  height : Int32
-  min_width : Int32
-  min_height : Int32
-  max_width : Int32
-  max_height : Int32
-  grow : Int32
-  shrink : Int32
-  padding : Insets
-  gap : Int32
-  align : Align
-  justify : Justify
-  align_self : Align?
+  display : @taffy.Display
+  direction : @taffy.Direction
+  box_sizing : @taffy.BoxSizing
+  overflow : @taffy.Point[@taffy.Overflow]
+  scrollbar_width : Double
+  contain : @taffy.Contain
+  position : @taffy.Position
+  inset : @taffy.Rect[@taffy.LengthPercentageAuto]
+  width : @taffy.Dimension
+  height : @taffy.Dimension
+  min_width : @taffy.LengthPercentageAuto
+  min_height : @taffy.LengthPercentageAuto
+  max_width : @taffy.LengthPercentageAuto
+  max_height : @taffy.LengthPercentageAuto
+  aspect_ratio : Double?
+  margin : @taffy.Rect[@taffy.LengthPercentageAuto]
+  padding : @taffy.Rect[@taffy.LengthPercentage]
+  border : @taffy.Rect[@taffy.LengthPercentage]
+  gap : @taffy.Size[@taffy.LengthPercentage]
+  align_items : @taffy.AlignItems
+  align_self : @taffy.AlignItems?
+  justify_items : @taffy.AlignItems
+  justify_self : @taffy.AlignItems?
+  align_content : @taffy.AlignContent
+  justify_content : @taffy.AlignContent
+  text_align : @taffy.TextAlign
+  flex_direction : @taffy.FlexDirection?
+  flex_wrap : @taffy.FlexWrap
+  flex_grow : Double
+  flex_shrink : Double
+  flex_basis : @taffy.Dimension
+  grid_template_rows : Array[@taffy.GridTemplateComponent]
+  grid_template_columns : Array[@taffy.GridTemplateComponent]
+  grid_auto_rows : Array[@taffy.TrackSizingFunction]
+  grid_auto_columns : Array[@taffy.TrackSizingFunction]
+  grid_auto_flow : @taffy.GridAutoFlow
+  grid_template_areas : @taffy.GridTemplateAreas?
+  grid_template_column_names : Array[Array[String]]
+  grid_template_row_names : Array[Array[String]]
+  grid_row : @taffy.Line[@taffy.GridPlacement]
+  grid_column : @taffy.Line[@taffy.GridPlacement]
 }
 pub fn Style::flex(Int32) -> Self
+pub fn Style::grid(Array[@taffy.GridTemplateComponent], rows? : Array[@taffy.GridTemplateComponent], gap? : @taffy.Size[@taffy.LengthPercentage]) -> Self
 pub fn Style::new() -> Self
 pub fn Style::tall(Int32) -> Self
 pub fn Style::wide(Int32) -> Self
@@ -409,6 +474,75 @@ pub(all) struct Window {
 pub fn Window::new(Int32, String, Element, width? : Int32, height? : Int32, icon? : Icon?, menus? : Array[Menu]) -> Self
 
 // Type aliases
+pub using @taffy {type AlignContent}
+
+pub using @taffy {type AlignContentKeyword}
+
+pub using @taffy {type AlignItems}
+
+pub using @taffy {type AlignItemsKeyword}
+
+pub using @taffy {type AlignItems as AlignSelf}
+
+pub using @taffy {type AlignmentSafety}
+
+pub using @taffy {type BoxSizing}
+
+pub using @taffy {type Contain}
+
+pub using @taffy {type Dimension}
+
+pub using @taffy {type Direction}
+
+pub using @taffy {type Display}
+
+pub using @taffy {type FlexDirection}
+
+pub using @taffy {type FlexWrap}
+
+pub using @taffy {type GridAutoFlow}
+
+pub using @taffy {type GridPlacement}
+
+pub using @taffy {type GridTemplateArea}
+
+pub using @taffy {type GridTemplateAreas}
+
+pub using @taffy {type GridTemplateComponent}
+
+pub using @taffy {type GridTemplateRepetition}
+
+pub using @taffy {type AlignContent as JustifyContent}
+
+pub using @taffy {type AlignItems as JustifyItems}
+
+pub using @taffy {type AlignItems as JustifySelf}
+
+pub using @taffy {type LengthPercentage}
+
+pub using @taffy {type LengthPercentageAuto}
+
+pub using @taffy {type Line}
+
+pub using @taffy {type MaxTrackSizingFunction}
+
+pub using @taffy {type MinTrackSizingFunction}
+
+pub using @taffy {type Overflow}
+
+pub using @taffy {type Point}
+
+pub using @taffy {type Position}
+
+pub using @taffy {type Rect}
+
+pub using @taffy {type RepetitionCount}
+
+pub using @taffy {type Size}
+
+pub using @taffy {type TextAlign}
+
+pub using @taffy {type TrackSizingFunction}
 
 // Traits
 pub(open) trait App {

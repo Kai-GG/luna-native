@@ -4,7 +4,7 @@ test "the sample app mounts the expected tree" {
   assert_eq(@core.run(host, CounterApp::new()), Ok(()))
   assert_eq(
     host.dump(),
-    "column#1\n  label#2 \"Count: 0\"\n  row#6\n    button#3 \"Increment\"\n    button#7 \"Reset\"\n  input#4\n  label#5 \"Type your name\"\n  scroll#8\n    checkbox#9 \"Shout\"\n    toggle#10 \"Lock counter\"\n    textarea#11\n    label#12 \"Notes length: 0\"\n    label#13 \"Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.\"\n    checkbox#14 \"Confirm close\"\n    label#15 \"Theme: light\"\n    row#16\n      button#17 \"Inspector\"\n      button#18 \"Clipboard\"\n      button#19 \"Alert\"\n",
+    "column#1\n  label#2 \"Count: 0\"\n  row#6\n    button#3 \"Increment\"\n    button#7 \"Reset\"\n  input#4\n  label#5 \"Type your name\"\n  scroll#8\n    checkbox#9 \"Shout\"\n    toggle#10 \"Lock counter\"\n    textarea#11\n    label#12 \"Notes length: 0\"\n    label#13 \"Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.\"\n    checkbox#14 \"Confirm close\"\n    label#15 \"Theme: light\"\n    column#16\n      button#17 \"Inspector\"\n      button#18 \"Clipboard\"\n      button#19 \"Alert\"\n",
   )
 }
 
@@ -91,6 +91,23 @@ test "the scroll area keeps the top of the sample at its natural size" {
   match host.frame_of(id_increment) {
     Some(f) => assert_eq(f.height, 28)
     None => fail("button frame missing")
+  }
+  // Action bar id=16 is a 3-column CSS Grid (1fr 1fr 1fr, gap 6) inside scroll#8 (336 wide).
+  match (
+    host.frame_of(id_inspector),
+    host.frame_of(id_clipboard),
+    host.frame_of(id_alert),
+  ) {
+    (Some(f1), Some(f2), Some(f3)) => {
+      assert_eq(f1.y, f2.y)
+      assert_eq(f2.y, f3.y)
+      assert_eq(f1.width, 108)
+      assert_eq(f2.width, 108)
+      assert_eq(f3.width, 108)
+      assert_eq(f2.x, f1.x + f1.width + 6)
+      assert_eq(f3.x, f2.x + f2.width + 6)
+    }
+    _ => fail("grid action buttons missing")
   }
 }
 

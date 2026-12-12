@@ -68,6 +68,6 @@ fn counter_tree(count : Int32) -> @core.Element {
       @core.label(2, "Count: \{count}", style=@core.Style::tall(96)),
       @core.button(3, "Increment", style=@core.Style::tall(96)),
     ],
-    style={ ..@core.Style::new(), gap: 8, },
+    style={ ..@core.Style::new(), gap: @core.gap_all(8.0), },
   )
 }

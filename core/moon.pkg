@@ -1,4 +1,5 @@
 import {
+  "luna-native/luna/taffy",
   "moonbitlang/core/hashmap",
   "moonbitlang/core/hashset",
 }

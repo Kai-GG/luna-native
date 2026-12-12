@@ -51,6 +51,33 @@ test "validation rejects each broken invariant" {
     validate(label(1, "a", style=Style::tall(-1))),
     Err(NegativeStyle(1)),
   )
+  assert_eq(
+    validate(label(1, "a", style={ ..Style::new(), padding: edges_all(-2.0), })),
+    Err(NegativeStyle(1)),
+  )
+  assert_eq(
+    validate(label(1, "a", style={ ..Style::new(), border: edges_all(-1.0), })),
+    Err(NegativeStyle(1)),
+  )
+  assert_eq(
+    validate(label(1, "a", style={ ..Style::new(), gap: gap_all(-4.0), })),
+    Err(NegativeStyle(1)),
+  )
+  assert_eq(
+    validate(label(1, "a", style={ ..Style::new(), aspect_ratio: Some(0.0), })),
+    Err(NegativeStyle(1)),
+  )
+  // Negative margins and insets are valid CSS.
+  assert_eq(
+    validate(
+      label(1, "a", style={
+        ..Style::new(),
+        margin: margin_all(-4.0),
+        inset: { left: lpa_px(-2.0), right: Auto, top: Auto, bottom: Auto, },
+      }),
+    ),
+    Ok(()),
+  )
 }
 
 ///|

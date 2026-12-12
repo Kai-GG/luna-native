@@ -29,40 +29,6 @@ pub fn Frame::new(
 }
 
 ///|
-fn clamp(v : Int32, lo : Int32, hi : Int32) -> Int32 {
-  // `hi == 0` means "no maximum"; a minimum wins over a maximum.
-  let v = if hi > 0 && v > hi { hi } else { v }
-  if v < lo {
-    lo
-  } else {
-    v
-  }
-}
-
-///|
-/// The smallest main-axis size flex may shrink `node` to: its `min_*` if set;
-/// otherwise nothing for containers (a scroll container may shrink to
-/// nothing) and labels and inputs in a row (they wrap or clip), and its own
-/// size for everything else (a button, or a leaf in a column), so a squeezed
-/// layout never cuts a control or a line of text in half.
-fn auto_min(
-  node : Element,
-  explicit : Int32,
-  basis : Int32,
-  horizontal : Bool,
-) -> Int32 {
-  if explicit > 0 {
-    explicit
-  } else if is_container(node.kind) {
-    0
-  } else if horizontal && (node.kind == kind_label || node.kind == kind_input) {
-    0
-  } else {
-    basis
-  }
-}
-
-///|
 fn non_negative(v : Int32) -> Int32 {
   if v < 0 {
     0
@@ -72,215 +38,361 @@ fn non_negative(v : Int32) -> Int32 {
 }
 
 ///|
-fn clamp_w(node : Element, v : Int32) -> Int32 {
-  clamp(v, node.style.min_width, node.style.max_width)
+priv struct LeafMeta {
+  mut kind : String
+  mut text : String
 }
 
 ///|
-fn clamp_h(node : Element, v : Int32) -> Int32 {
-  clamp(v, node.style.min_height, node.style.max_height)
+priv struct LayoutNodeEntry {
+  taffy_id : @taffy.NodeId
+  mut kind : String
+  mut text : String
+  mut style : Style
+  mut in_scroll : Bool
+  mut root_vp : (Int32, Int32)?
+  mut child_ids : Array[Int32]
+  mut gen : Int32
 }
 
 ///|
-fn pad_h(node : Element) -> Int32 {
-  node.style.padding.left + node.style.padding.right
+/// Persistent Taffy layout tree kept by `Placer` across commits/resizes so
+/// unchanged subtrees hit Taffy's built-in layout cache without re-running
+/// flexbox/grid sizing.
+priv struct TaffySession {
+  tree : @taffy.TaffyTree
+  entries : @hashmap.HashMap[Int32, LayoutNodeEntry]
+  leaf_meta : Array[LeafMeta]
+  mut gen : Int32
 }
 
 ///|
-fn pad_v(node : Element) -> Int32 {
-  node.style.padding.top + node.style.padding.bottom
+fn TaffySession::new() -> TaffySession {
+  { tree: @taffy.TaffyTree::new(), entries: @hashmap.HashMap([]), leaf_meta: [], gen: 0, }
 }
 
 ///|
-/// The size `node` prefers when at most `max_width` is available (0 =
-/// unconstrained): its fixed width/height where set, else the measured text,
-/// or the children's combined size. Always within the node's min/max.
-fn preferred(
-  node : Element,
-  max_width : Int32,
-  m : (String, String, Int32) -> (Int32, Int32),
-) -> (Int32, Int32) {
-  let st = node.style
-  let avail = if st.width > 0 {
-    st.width
-  } else if max_width > 0 {
-    max_width
-  } else {
-    0
+fn TaffySession::invalidate_all(self : TaffySession) -> Unit {
+  self.tree.clear()
+  self.entries.clear()
+  self.leaf_meta.clear()
+  self.gen = 0
+}
+
+///|
+fn TaffySession::set_meta(
+  self : TaffySession,
+  nid : @taffy.NodeId,
+  kind : String,
+  text : String,
+) -> Unit {
+  while self.leaf_meta.length() <= nid.id {
+    self.leaf_meta.push({ kind: "", text: "", })
   }
-  let mut w = 0
-  let mut h = 0
-  if !is_container(node.kind) {
-    let text = if node.kind == kind_input { "" } else { node.text }
-    let (mw, mh) = m(node.kind, text, avail)
-    w = mw
-    h = mh
-  } else {
-    let inner = if avail > 0 { non_negative(avail - pad_h(node)) } else { 0 }
-    let count = node.children.length()
-    let gaps = if count > 1 { st.gap * (count - 1) } else { 0 }
-    if node.kind == kind_row {
-      let mut sum = 0
-      let mut tallest = 0
-      for child in node.children {
-        let (cw, ch) = preferred(child, 0, m)
-        sum = sum + cw
-        if ch > tallest {
-          tallest = ch
-        }
-      }
-      w = sum + gaps + pad_h(node)
-      h = tallest + pad_v(node)
-    } else {
-      let mut widest = 0
-      let mut sum = 0
-      for child in node.children {
-        let (cw, ch) = preferred(child, inner, m)
-        sum = sum + ch
-        if cw > widest {
-          widest = cw
-        }
-      }
-      w = widest + pad_h(node)
-      h = sum + gaps + pad_v(node)
+  self.leaf_meta[nid.id].kind = kind
+  self.leaf_meta[nid.id].text = text
+}
+
+///|
+fn same_id_array(a : Array[Int32], b : Array[Int32]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i = 0; i < a.length(); i = i + 1 {
+    if a[i] != b[i] {
+      return false
     }
   }
-  if st.width > 0 {
-    w = st.width
-  }
-  if st.height > 0 {
-    h = st.height
-  }
-  (clamp_w(node, w), clamp_h(node, h))
+  true
 }
 
 ///|
-/// Resolve main-axis sizes like CSS flexbox (flex-basis `basis`, items frozen
-/// when they hit a min/max, remainder pixels going to earlier items). `maxv`
-/// 0 means unbounded.
-fn flex_sizes(
-  basis : Array[Int32],
-  grow : Array[Int32],
-  shrink : Array[Int32],
-  minv : Array[Int32],
-  maxv : Array[Int32],
-  avail : Int32,
-) -> Array[Int32] {
-  let n = basis.length()
-  let size : Array[Int32] = []
-  let frozen : Array[Bool] = []
-  let mut hypothetical = 0
-  for i = 0; i < n; i = i + 1 {
-    let s = clamp(basis[i], minv[i], maxv[i])
-    size.push(s)
-    hypothetical = hypothetical + s
+let empty_i32_ids : Array[Int32] = []
+
+///|
+let empty_taffy_nids : Array[@taffy.NodeId] = []
+
+///|
+fn TaffySession::sync_node(
+  self : TaffySession,
+  node : Element,
+  in_scroll : Bool,
+  root_vp : (Int32, Int32)?,
+  preorder_nids : Array[@taffy.NodeId],
+) -> @taffy.NodeId {
+  let slot = preorder_nids.length()
+  preorder_nids.push(@taffy.NodeId::new(0))
+  let n_children = node.children.length()
+  let child_nids : Array[@taffy.NodeId] = if n_children == 0 {
+    empty_taffy_nids
+  } else {
+    Array(capacity=n_children)
   }
-  let growing = hypothetical <= avail
-  for i = 0; i < n; i = i + 1 {
-    frozen.push(
-      if growing {
-        grow[i] == 0
+  let child_eids : Array[Int32] = if n_children == 0 {
+    empty_i32_ids
+  } else {
+    Array(capacity=n_children)
+  }
+  if n_children > 0 {
+    let child_in_scroll = node.kind == kind_scroll && node.style.display == Flex
+    for child in node.children {
+      child_nids.push(
+        self.sync_node(child, child_in_scroll, None, preorder_nids),
+      )
+      child_eids.push(child.id)
+    }
+  }
+  let nid = match self.entries.get(node.id) {
+    Some(entry) => {
+      entry.gen = self.gen
+      let nid = entry.taffy_id
+      let kind_changed = entry.kind != node.kind
+      let text_changed = entry.text != node.text
+      let style_same = physical_equal(entry.style, node.style) ||
+        entry.style == node.style
+      if kind_changed ||
+        entry.in_scroll != in_scroll ||
+        entry.root_vp != root_vp ||
+        !style_same {
+        entry.kind = node.kind
+        entry.style = node.style
+        entry.in_scroll = in_scroll
+        entry.root_vp = root_vp
+        let ts = node.style.to_taffy(node.kind, in_scroll, root_vp)
+        self.tree.set_style(nid, ts)
+      }
+      if kind_changed || text_changed {
+        entry.text = node.text
+        self.set_meta(nid, node.kind, node.text)
+        if !is_container(node.kind) {
+          self.tree.mark_dirty(nid)
+        }
+      }
+      if !(n_children == 0 && entry.child_ids.length() == 0) &&
+        !same_id_array(entry.child_ids, child_eids) {
+        entry.child_ids = child_eids
+        self.tree.set_children(nid, child_nids)
+      }
+      nid
+    }
+    None => {
+      let ts = node.style.to_taffy(node.kind, in_scroll, root_vp)
+      let nid = if n_children > 0 {
+        self.tree.new_with_children(ts, child_nids)
       } else {
-        shrink[i] == 0 || basis[i] == 0
-      },
+        self.tree.new_leaf(ts)
+      }
+      self.set_meta(nid, node.kind, node.text)
+      self.entries[node.id] = {
+        taffy_id: nid,
+        kind: node.kind,
+        text: node.text,
+        style: node.style,
+        in_scroll,
+        root_vp,
+        child_ids: child_eids,
+        gen: self.gen,
+      }
+      nid
+    }
+  }
+  preorder_nids[slot] = nid
+  nid
+}
+
+///|
+fn measure_leaf(
+  meta : LeafMeta,
+  known : @taffy.Size[Double?],
+  avail : @taffy.Size[@taffy.AvailableSpace],
+  m : (String, String, Int32) -> (Int32, Int32),
+) -> @taffy.Size[Double] {
+  if is_container(meta.kind) {
+    return {
+      width: known.width.unwrap_or(0.0),
+      height: known.height.unwrap_or(0.0),
+    }
+  }
+  match (known.width, known.height) {
+    (Some(kw), Some(kh)) => return { width: kw, height: kh, }
+    _ => ()
+  }
+  let text = if meta.kind == kind_input || meta.kind == kind_textarea {
+    ""
+  } else {
+    meta.text
+  }
+  match avail.width {
+    MinContent => {
+      let (mw, mh) = m(meta.kind, text, 0)
+      let w = match known.width {
+        Some(kw) => kw
+        None =>
+          if meta.kind == kind_label || meta.kind == kind_input {
+            0.0
+          } else {
+            mw.to_double()
+          }
+      }
+      { width: w, height: known.height.unwrap_or(mh.to_double()), }
+    }
+    MaxContent => {
+      let (mw, mh) = m(meta.kind, text, 0)
+      {
+        width: known.width.unwrap_or(mw.to_double()),
+        height: known.height.unwrap_or(mh.to_double()),
+      }
+    }
+    Definite(av_w) => {
+      let max_w : Int32 = if av_w <= 0.0 { 1 } else { av_w.to_int() }
+      let (mw, mh) = m(meta.kind, text, max_w)
+      {
+        width: known.width.unwrap_or(mw.to_double()),
+        height: known.height.unwrap_or(mh.to_double()),
+      }
+    }
+  }
+}
+
+///|
+fn collect_frames(
+  tree : @taffy.TaffyTree,
+  preorder_nids : Array[@taffy.NodeId],
+  cursor : Ref[Int32],
+  node : Element,
+  parent_x : Int32,
+  parent_y : Int32,
+  abs_cb_x : Int32,
+  abs_cb_y : Int32,
+  fixed_cb_x : Int32,
+  fixed_cb_y : Int32,
+  out : Array[Frame],
+) -> Unit {
+  let nid = preorder_nids[cursor.val]
+  cursor.val = cursor.val + 1
+  let l = tree.layout(nid)
+  let tstyle = tree.style(nid)
+  let (ox, oy) = match tstyle.position {
+    Absolute => (abs_cb_x, abs_cb_y)
+    Fixed => (fixed_cb_x, fixed_cb_y)
+    Static | Relative | Sticky => (parent_x, parent_y)
+  }
+  let x = ox + l.location.x.to_int()
+  let y = oy + l.location.y.to_int()
+  let w = non_negative(l.size.width.to_int())
+  let h = non_negative(l.size.height.to_int())
+  let is_scroll = node.kind == kind_scroll
+  let (cw, ch) = if is_scroll {
+    let cs = l.content_size()
+    let cwi = cs.width.to_int()
+    let chi = cs.height.to_int()
+    (if cwi > w { cwi } else { w }, if chi > h { chi } else { h })
+  } else {
+    (w, h)
+  }
+  out.push({
+    id: node.id,
+    x,
+    y,
+    width: w,
+    height: h,
+    content_width: cw,
+    content_height: ch,
+  })
+  // Children of a scroll container live in the container's own surface (0, 0).
+  let child_px = if is_scroll { 0 } else { x }
+  let child_py = if is_scroll { 0 } else { y }
+  let claims = tstyle.is_containing_block()
+  let next_abs_x = if claims.absolute {
+    child_px
+  } else if is_scroll {
+    abs_cb_x - x
+  } else {
+    abs_cb_x
+  }
+  let next_abs_y = if claims.absolute {
+    child_py
+  } else if is_scroll {
+    abs_cb_y - y
+  } else {
+    abs_cb_y
+  }
+  let next_fixed_x = if claims.fixed {
+    child_px
+  } else if is_scroll {
+    fixed_cb_x - x
+  } else {
+    fixed_cb_x
+  }
+  let next_fixed_y = if claims.fixed {
+    child_py
+  } else if is_scroll {
+    fixed_cb_y - y
+  } else {
+    fixed_cb_y
+  }
+  for child in node.children {
+    collect_frames(
+      tree,
+      preorder_nids,
+      cursor,
+      child,
+      child_px,
+      child_py,
+      next_abs_x,
+      next_abs_y,
+      next_fixed_x,
+      next_fixed_y,
+      out,
     )
   }
-  let mut round = 0
-  while round <= n {
-    round = round + 1
-    let mut used = 0
-    let mut weight_sum = 0
-    let mut any = false
-    for i = 0; i < n; i = i + 1 {
-      if frozen[i] {
-        used = used + size[i]
-      } else {
-        any = true
-        used = used + basis[i]
-        weight_sum = weight_sum +
-          (if growing { grow[i] } else { shrink[i] * basis[i] })
+}
+
+///|
+fn TaffySession::compute(
+  self : TaffySession,
+  root : Element,
+  width : Int32,
+  height : Int32,
+  measure : (String, String, Int32) -> (Int32, Int32),
+) -> Array[Frame] {
+  let w = non_negative(width)
+  let h = non_negative(height)
+  self.gen = self.gen + 1
+  let preorder_nids : Array[@taffy.NodeId] = Array(
+    capacity=if self.entries.length() > 0 { self.entries.length() } else { 16 },
+  )
+  let root_nid = self.sync_node(root, false, Some((w, h)), preorder_nids)
+  let visited = preorder_nids.length()
+  if visited != self.entries.length() {
+    let stale : Array[(Int32, @taffy.NodeId)] = []
+    for eid, entry in self.entries {
+      if entry.gen != self.gen {
+        stale.push((eid, entry.taffy_id))
       }
     }
-    if !any || weight_sum == 0 {
-      break
-    }
-    let free = avail - used
-    let amount = if growing {
-      if free > 0 {
-        free
-      } else {
-        0
-      }
-    } else if free < 0 {
-      -free
-    } else {
-      0
-    }
-    // Targets by weight; the remainder goes to the earliest unfrozen items.
-    let target : Array[Int32] = Array::make(n, 0)
-    let mut given = 0
-    for i = 0; i < n; i = i + 1 {
-      if !frozen[i] {
-        let w = if growing { grow[i] } else { shrink[i] * basis[i] }
-        let share = amount * w / weight_sum
-        given = given + share
-        target[i] = share
-      }
-    }
-    let mut rest = amount - given
-    for i = 0; i < n && rest > 0; i = i + 1 {
-      let w = if growing { grow[i] } else { shrink[i] * basis[i] }
-      if !frozen[i] && w > 0 {
-        target[i] = target[i] + 1
-        rest = rest - 1
-      }
-    }
-    let mut violation = 0
-    let clamped : Array[Int32] = Array::make(n, 0)
-    for i = 0; i < n; i = i + 1 {
-      if !frozen[i] {
-        let raw = if growing {
-          basis[i] + target[i]
-        } else {
-          basis[i] - target[i]
-        }
-        let c = clamp(non_negative(raw), minv[i], maxv[i])
-        clamped[i] = c
-        violation = violation + (c - raw)
-      }
-    }
-    if violation == 0 {
-      for i = 0; i < n; i = i + 1 {
-        if !frozen[i] {
-          size[i] = clamped[i]
-          frozen[i] = true
-        }
-      }
-      break
-    }
-    // Freeze the items that hit a bound (minimums if the total violation is
-    // positive, maximums if negative) and resolve the rest again.
-    for i = 0; i < n; i = i + 1 {
-      if !frozen[i] {
-        let raw = if growing {
-          basis[i] + target[i]
-        } else {
-          basis[i] - target[i]
-        }
-        let c = clamped[i]
-        if (violation > 0 && c > raw) || (violation < 0 && c < raw) {
-          size[i] = c
-          frozen[i] = true
-        }
-      }
+    for pair in stale {
+      let (eid, nid) = pair
+      self.tree.remove(nid)
+      self.entries.remove(eid)
     }
   }
-  for i = 0; i < n; i = i + 1 {
-    if !frozen[i] {
-      size[i] = clamp(non_negative(basis[i]), minv[i], maxv[i])
-    }
+  let avail : @taffy.Size[@taffy.AvailableSpace] = {
+    width: Definite(w.to_double()),
+    height: Definite(h.to_double()),
   }
-  size
+  self.tree.compute_layout_with_measure(root_nid, avail, fn(
+    known,
+    av,
+    nid,
+    _style,
+  ) {
+    measure_leaf(self.leaf_meta[nid.id], known, av, measure)
+  })
+  let out : Array[Frame] = Array(capacity=visited)
+  let cursor : Ref[Int32] = { val: 0, }
+  collect_frames(self.tree, preorder_nids, cursor, root, 0, 0, 0, 0, 0, 0, out)
+  out
 }
 
 ///|
@@ -293,218 +405,22 @@ pub fn layout(root : Element, width : Int32, height : Int32) -> Array[Frame] {
 }
 
 ///|
-/// Place `root` in a `width` x `height` viewport, asking `measure` how big
-/// each label, button or input wants to be. The root fills the viewport.
+/// Place `root` in a `width` x `height` viewport using the pure MoonBit `taffy`
+/// layout engine (Block, Flexbox, CSS Grid, out-of-flow positioning), asking
+/// `measure` how big each leaf control wants to be. The root fills the
+/// viewport.
 ///
-/// Containers are single-line flexboxes (see `Style`): `row` lays children
-/// out horizontally, `column` vertically, `scroll` like a column whose
-/// children keep their content size (nothing shrinks) and whose frame carries
-/// the content extent for the host to scroll. Frames come out parents first,
-/// in tree order.
+/// `row` defaults to `FlexDirection::Row`, `column` and `scroll` default to
+/// `FlexDirection::Column`, and `grid` / `block` set `Display::Grid` /
+/// `Display::Block`. `scroll` containers lay children out without shrinking
+/// them and report total scrollable extent in `Frame.content_width` /
+/// `Frame.content_height`. Frames come out parents first, in tree order.
 pub fn layout_with(
   root : Element,
   width : Int32,
   height : Int32,
   measure : (String, String, Int32) -> (Int32, Int32),
 ) -> Array[Frame] {
-  let out : Array[Frame] = []
-  let w = non_negative(width)
-  let h = non_negative(height)
-  place_node(root, 0, 0, w, h, measure, out)
-  out
-}
-
-///|
-fn place_node(
-  node : Element,
-  x : Int32,
-  y : Int32,
-  width : Int32,
-  height : Int32,
-  m : (String, String, Int32) -> (Int32, Int32),
-  out : Array[Frame],
-) -> Unit {
-  let frame_index = out.length()
-  out.push({
-    id: node.id,
-    x,
-    y,
-    width,
-    height,
-    content_width: width,
-    content_height: height,
-  })
-  let count = node.children.length()
-  if count == 0 || !is_container(node.kind) {
-    return
-  }
-  let st = node.style
-  let scroll = node.kind == kind_scroll
-  let horizontal = node.kind == kind_row
-  let pl = st.padding.left
-  let pt = st.padding.top
-  let inner_w = non_negative(width - pad_h(node))
-  let inner_h = non_negative(height - pad_v(node))
-  // Children of a scroll container live in the container's own surface.
-  let ox = if scroll { pl } else { x + pl }
-  let oy = if scroll { pt } else { y + pt }
-  let cross_inner = if horizontal { inner_h } else { inner_w }
-  let gaps = if count > 1 { st.gap * (count - 1) } else { 0 }
-  // Cross sizes that do not depend on the final main size (columns), and
-  // main-axis bases.
-  let basis : Array[Int32] = []
-  let grow : Array[Int32] = []
-  let shrink : Array[Int32] = []
-  let minv : Array[Int32] = []
-  let maxv : Array[Int32] = []
-  let cross : Array[Int32] = []
-  let mut sum_basis = 0
-  for child in node.children {
-    let cs = child.style
-    let align = match cs.align_self {
-      Some(a) => a
-      None => st.align
-    }
-    if horizontal {
-      let b = if cs.width > 0 {
-        clamp_w(child, cs.width)
-      } else {
-        let (pw, _) = preferred(child, 0, m)
-        pw
-      }
-      basis.push(b)
-      minv.push(auto_min(child, cs.min_width, b, true))
-      maxv.push(cs.max_width)
-      cross.push(-1)
-      sum_basis = sum_basis + b
-    } else {
-      let cw = if cs.width > 0 {
-        clamp_w(child, cs.width)
-      } else if align == Stretch {
-        clamp_w(child, cross_inner)
-      } else {
-        let (pw, _) = preferred(child, cross_inner, m)
-        if pw > cross_inner && cross_inner > 0 {
-          cross_inner
-        } else {
-          pw
-        }
-      }
-      let b = if cs.height > 0 {
-        clamp_h(child, cs.height)
-      } else if child.kind == kind_scroll && cs.grow > 0 {
-        // Like CSS `flex: 1`: a growing scroll container starts empty and
-        // takes what the siblings leave, instead of squeezing them.
-        0
-      } else {
-        let (_, ph) = preferred(child, cw, m)
-        ph
-      }
-      basis.push(b)
-      minv.push(auto_min(child, cs.min_height, b, false))
-      maxv.push(cs.max_height)
-      cross.push(cw)
-      sum_basis = sum_basis + b
-    }
-    grow.push(cs.grow)
-    shrink.push(cs.shrink)
-  }
-  let main_inner = if horizontal { inner_w } else { inner_h }
-  // A scroll container never squeezes its content: it grows to fit it.
-  let main_avail = if scroll && sum_basis + gaps > main_inner {
-    sum_basis + gaps
-  } else {
-    main_inner
-  }
-  let sizes = flex_sizes(
-    basis,
-    grow,
-    shrink,
-    minv,
-    maxv,
-    non_negative(main_avail - gaps),
-  )
-  let mut total = gaps
-  for s in sizes {
-    total = total + s
-  }
-  let leftover = non_negative(main_avail - total)
-  let mut offset = 0
-  let mut between = 0
-  match st.justify {
-    JustifyStart => ()
-    JustifyCenter => offset = leftover / 2
-    JustifyEnd => offset = leftover
-    SpaceBetween => if count > 1 { between = leftover / (count - 1) }
-  }
-  let mut cursor = offset
-  for i = 0; i < count; i = i + 1 {
-    let child = node.children[i]
-    let cs = child.style
-    let align = match cs.align_self {
-      Some(a) => a
-      None => st.align
-    }
-    let main = sizes[i]
-    let mut cross_size = cross[i]
-    if cross_size < 0 {
-      // Row child: its height may depend on the width it ended up with.
-      cross_size = if cs.height > 0 {
-        clamp_h(child, cs.height)
-      } else if align == Stretch {
-        clamp_h(child, cross_inner)
-      } else {
-        let (_, ph) = preferred(child, main, m)
-        if ph > cross_inner && cross_inner > 0 {
-          cross_inner
-        } else {
-          ph
-        }
-      }
-    }
-    let cross_offset = match align {
-      Stretch | Start => 0
-      Center => non_negative(cross_inner - cross_size) / 2
-      End => non_negative(cross_inner - cross_size)
-    }
-    if horizontal {
-      place_node(
-        child,
-        ox + cursor,
-        oy + cross_offset,
-        main,
-        cross_size,
-        m,
-        out,
-      )
-    } else {
-      place_node(
-        child,
-        ox + cross_offset,
-        oy + cursor,
-        cross_size,
-        main,
-        m,
-        out,
-      )
-    }
-    cursor = cursor + main + st.gap + between
-  }
-  if scroll {
-    let content_h = pt + main_avail + st.padding.bottom
-    let frame = out[frame_index]
-    out[frame_index] = {
-      ..frame,
-      content_width: if width > pad_h(node) {
-        width
-      } else {
-        pad_h(node)
-      },
-      content_height: if content_h > height {
-        content_h
-      } else {
-        height
-      },
-    }
-  }
+  let session = TaffySession::new()
+  session.compute(root, width, height, measure)
 }

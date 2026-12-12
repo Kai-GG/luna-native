@@ -113,6 +113,58 @@ pub fn scroll(
 }
 
 ///|
+/// A CSS Grid container (`display: Grid` unless `style.display` is overridden).
+/// Emits `kind_column` to the host so protocol v4 backends need no grid widget.
+pub fn grid(
+  id : Int32,
+  children : Array[Element],
+  style~ : Style = Style::new(),
+  cursor~ : String = "",
+) -> Element {
+  let effective_style = if style.display == Flex {
+    { ..style, display: Grid, }
+  } else {
+    style
+  }
+  {
+    id,
+    kind: kind_column,
+    text: "",
+    children,
+    style: effective_style,
+    checked: false,
+    enabled: true,
+    cursor,
+  }
+}
+
+///|
+/// A CSS Block container (`display: Block` unless `style.display` is
+/// overridden). Emits `kind_column` to the host.
+pub fn block(
+  id : Int32,
+  children : Array[Element],
+  style~ : Style = Style::new(),
+  cursor~ : String = "",
+) -> Element {
+  let effective_style = if style.display == Flex {
+    { ..style, display: Block, }
+  } else {
+    style
+  }
+  {
+    id,
+    kind: kind_column,
+    text: "",
+    children,
+    style: effective_style,
+    checked: false,
+    enabled: true,
+    cursor,
+  }
+}
+
+///|
 /// Static text.
 pub fn label(
   id : Int32,
@@ -283,20 +335,57 @@ fn is_focusable(kind : String) -> Bool {
 }
 
 ///|
+fn neg_dim(d : Dimension) -> Bool {
+  match d {
+    Length(v) | Percent(v) | FitContentPx(v) | FitContentPercent(v) => v < 0.0
+    Auto | Content | MinContent | MaxContent | FitContentKeyword | Stretch =>
+      false
+  }
+}
+
+///|
+fn neg_lp(lp : LengthPercentage) -> Bool {
+  match lp {
+    Length(v) | Percent(v) => v < 0.0
+  }
+}
+
+///|
+fn neg_lpa(lpa : LengthPercentageAuto) -> Bool {
+  match lpa {
+    Length(v) | Percent(v) => v < 0.0
+    Auto => false
+  }
+}
+
+///|
+fn neg_rect_lp(r : Rect[LengthPercentage]) -> Bool {
+  neg_lp(r.top) || neg_lp(r.right) || neg_lp(r.bottom) || neg_lp(r.left)
+}
+
+///|
 fn has_negative(s : Style) -> Bool {
-  s.width < 0 ||
-  s.height < 0 ||
-  s.min_width < 0 ||
-  s.min_height < 0 ||
-  s.max_width < 0 ||
-  s.max_height < 0 ||
-  s.grow < 0 ||
-  s.shrink < 0 ||
-  s.gap < 0 ||
-  s.padding.top < 0 ||
-  s.padding.right < 0 ||
-  s.padding.bottom < 0 ||
-  s.padding.left < 0
+  if physical_equal(s, default_style) || physical_equal(s, flex_one_style) {
+    return false
+  }
+  neg_dim(s.width) ||
+  neg_dim(s.height) ||
+  neg_lpa(s.min_width) ||
+  neg_lpa(s.min_height) ||
+  neg_lpa(s.max_width) ||
+  neg_lpa(s.max_height) ||
+  neg_dim(s.flex_basis) ||
+  s.flex_grow < 0.0 ||
+  s.flex_shrink < 0.0 ||
+  s.scrollbar_width < 0.0 ||
+  neg_lp(s.gap.width) ||
+  neg_lp(s.gap.height) ||
+  neg_rect_lp(s.padding) ||
+  neg_rect_lp(s.border) ||
+  (match s.aspect_ratio {
+    Some(r) => r <= 0.0
+    None => false
+  })
 }
 
 ///|

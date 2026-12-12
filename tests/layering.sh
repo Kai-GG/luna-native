@@ -2,7 +2,7 @@
 # Enforce the package layering of docs/architecture.md by reading moon.pkg
 # imports (the equivalent of NSGo's layering test):
 #   taffy     imports no Luna package
-#   core      imports no Luna package
+#   core      imports taffy only
 #   examples  import core only
 #   desktop/common imports core only
 #   desktop/<os> import core and desktop/common (never another backend)
@@ -18,7 +18,7 @@ check() { # check <pkgfile> <allowed-regex>
   done
 }
 [ -f taffy/moon.pkg ] && check taffy/moon.pkg '^$'
-[ -f core/moon.pkg ] && check core/moon.pkg '^$'
+[ -f core/moon.pkg ] && check core/moon.pkg '^taffy$'
 for f in examples/*/moon.pkg; do check "$f" '^core$'; done
 for f in desktop/*/moon.pkg; do
   case "$f" in desktop/common/*) check "$f" "^core$" ;; *) check "$f" "^(core|desktop/common)$" ;; esac

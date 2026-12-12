@@ -71,6 +71,15 @@ while :; do
 done
 echo "ok: button frames equal the traced layout ($tw x $th, then $rtw x $rth)"
 [ "$th" -gt 10 ] || { echo 'FAILED: measured button height looks empty' >&2; exit 1; }
+i=0
+while [ "$i" -lt 40 ]; do
+  set -- $(tf 17) $(tf 18) $(tf 19)
+  if [ "$#" -eq 12 ] && [ "$2" -eq "$6" ] && [ "$6" -eq "${10}" ] && [ "$5" -eq $(( $1 + $3 + 6 )) ] && [ "$9" -eq $(( $5 + $7 + 6 )) ]; then break; fi
+  i=$((i+1)); sleep 0.05
+done
+set -- $(tf 17) $(tf 18) $(tf 19)
+[ "$#" -eq 12 ] && [ "$2" -eq "$6" ] && [ "$6" -eq "${10}" ] && [ "$5" -eq $(( $1 + $3 + 6 )) ] && [ "$9" -eq $(( $5 + $7 + 6 )) ] || { echo "FAILED: CSS Grid action bar frames misaligned ($*)" >&2; cat "$log" >&2; exit 1; }
+echo "ok: CSS Grid action bar aligned (w=$3,$7,${11} gap=6)"
 
 echo '== buttons'
 osascript -e "$script" -e 'click button "Increment" of window 1' -e 'end tell' >/dev/null

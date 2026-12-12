@@ -20,18 +20,23 @@ Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端�
      │        └──────────► desktop/gtk | desktop/macos | desktop/windows
      ▼                         （C 垫片 + MoonBit 适配器，实现 core.Host）
  examples/counter                          │
-     │  （应用：只依赖 core）                │
+     │  （应用：只依赖 core）                ▼
+     │                              desktop/common（Shim trait + NativeHost）
+     │                                     │
      └──────────────► core ◄───────────────┘
-                       元素树 · 信号/运行时 · 补丁与 diff · 布局 · 事件 · Host trait
+                       元素树 · 信号/运行时 · 补丁与 diff · 布局接入 · 事件 · Host trait
                        · 运行循环 · MemoryHost · TracingHost
+                        │
+                        ▼
+                      taffy（纯 MoonBit Block + Flexbox + CSS Grid 布局引擎，零平台/Luna 依赖）
 ```
 
 规则（`sh tests/layering.sh` 在 CI 中强制，相当于 NSGo 的 layering test）：
 
-- `core` 不 import 任何 Luna 包，也不依赖任何平台或原生库，因此可以在 native 与 JS 目标上
-  做无界面测试。
-- `examples/*`（应用）只 import `core`。同一份应用代码在三个桌面上运行。
-- `desktop/<os>` 只 import `core`，互相不 import。每个后端自成目录：
+- `taffy` 不 import 任何 Luna 包，也不依赖任何平台或原生库（6,604/6,604 非 float 上游 Gentest 夹具在 native 与 JS 目标全部通过）。
+- `core` 只 import `taffy`，不依赖任何平台或原生库，因此可以在 native 与 JS 目标上做无界面测试。
+- `examples/*`（应用）只 import `core`（`core` 重新导出全部样式类型）。同一份应用代码在三个桌面上运行。
+- `desktop/common` 只 import `core`；`desktop/<os>` 只 import `core` 与 `desktop/common`，互相不 import。每个后端自成目录：
   `xxx.c`（薄的原生垫片，导出统一的 `luna_<os>_*` ABI）、`xxx.mbt`（把垫片适配为 `core.Host`）。
 - `cmd/*` 把一个应用和**恰好一个**后端接起来。MoonBit 没有按操作系统选择包的条件编译，
   所以每个平台有一个几行的启动器；不同之处只有“怎样打开宿主”。
@@ -65,7 +70,8 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 | 影子树 + diff | 核心保留 shadow tree，提交时做差异 | `run` 保留已挂载的 `Element` 树，`update` 以 ID+kind 匹配，先删后建 | 应用 ID 稳定，匹配简单且可预测 |
 | 薄后端，主线程一次应用批次 | 平台后端“单次跳转到主线程，按顺序应用条目”，事件排队回传 | `Host::apply` 顺序执行；垫片内有事件队列；`next_event` 阻塞取事件 | 后端只做原生控件的创建、更新与事件转发，没有应用逻辑 |
 | 后端按目标独立成包 | `internal/platform/<target>`，各自对应 `nsh-platform-*` | `desktop/gtk`、`desktop/macos`、`desktop/windows` 各自一个目录，彼此不依赖，只共享 `desktop/common` 的 `Shim` trait 与 `NativeHost[S]`（把补丁/事件映射到类型化 C ABI 的唯一一份代码） | 清晰分层，可单独演进、单独构建与测试；协议映射不会在三个后端间漂移 |
-| 强制分层 | NSGo 用 `layering_test.go` 在每个目标上检查包只向下 import | `tests/layering.sh` 读取 `moon.pkg` 检查依赖方向（`core ← desktop/common ← desktop/<os>`），进 CI | 架构规则写成可执行检查，不靠自觉 |
+| 强制分层 | NSGo 用 `layering_test.go` 在每个目标上检查包只向下 import | `tests/layering.sh` 读取 `moon.pkg` 检查依赖方向（`taffy ← core ← desktop/common ← desktop/<os>`），进 CI | 架构规则写成可执行检查，不靠自觉 |
+| Taffy 布局引擎 | 布局移植 Taffy，并对上游 Gentest 夹具校验 | 纯 MoonBit `taffy/` 包完整实现 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio），**6,604/6,604** 非 float 上游 Gentest 夹具通过；`core` 的 `Placer` 为每个窗口维护持久 `TaffyTree` 并复用内置布局缓存 | 跨平台一致的完整现代 CSS 布局，同时零外部/FFI 依赖 |
 | 版本化的原生接口 | `nativeext` 的 `nsgo_nativeext_entry_v1` 与清单校验 | `core.protocol_version`、带默认实现的 `Host::protocol_version`、统一的 C 垫片 ABI v1 | 宿主接口稳定化：允许后端独立演进，并能在运行时拒绝不匹配的宿主 |
 | 测试分层 | 核心/引擎无界面测试；`nsgotest`/`nsh-testing` 在各后端用原生输入跑应用，并有 agent 驱动运行中的应用 | `MemoryHost` 单元测试；`TracingHost` 的稳定 `luna:` 轨迹；各平台端到端脚本用原生输入驱动真实应用并断言轨迹 | 同一份应用既在无界面环境里测逻辑，又在真实后端里测集成 |
 | 文档即设计契约 | NSGo 有 “Subjects / Read before changing” 表，把每份文档对应到要改的代码 | 见本文第 7 节 | 让修改者知道改什么前该读什么 |
@@ -75,9 +81,8 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 
 | 没有借鉴 | 他们的做法 | 我们的取舍与理由 |
 | --- | --- | --- |
-| 细粒度响应式图 | Solid 风格：组件只运行一次，绑定追踪依赖，只重跑绑定 | 我们的视图是对信号的纯函数，每次提交整体求值再 diff。**已做基准测量（见第 5.1 节）**：1,003 个原生控件的整树提交仅需 **0.585 ms**（60 Hz 帧预算的 3.5%），且其中一半以上是 `relayout` 而非视图求值；引入细粒度响应式图的复杂度不被收益证明，因此**明确暂不引入**。 |
+| 细粒度响应式图 | Solid 风格：组件只运行一次，绑定追踪依赖，只重跑绑定 | 我们的视图是对信号的纯函数，每次提交整体求值再 diff。**已做基准测量（见第 5.1 节）**：集成完整 Taffy 后，1,003 个原生控件的整树提交仍仅需 **0.634 ms**（60 Hz 帧预算的 3.8%），因此当前保持纯函数视图，后续阶段再按需评估细粒度依赖图。 |
 | 独立引擎线程 / 邮箱 | 应用逻辑在引擎线程，主线程“从不等待 JS”，动画和滚动不被忙碌的逻辑冻结 | 本仓库是单线程运行循环：处理器就在 UI 线程上执行。MoonBit native 的线程方案超出当前范围；代价是耗时处理器会卡界面，已在协议文档中写明。 |
-| Taffy 的 flexbox/grid | 布局逐步移植 Taffy，并对其夹具测试 | 核心里有自己的**单行 flexbox 子集**（`grow`/`shrink`/`min`/`max`、对齐、`justify`、内边距、`gap`、`scroll` 容器），有单元测试，但**没有**移植 Taffy、没有 grid、没有换行容器，也没有对 Taffy 夹具做校验。 |
 | 引擎侧文本测量与排版 | 经平台 `TextEngine` 在引擎线程排版，主线程只绘制 | 部分借鉴：核心通过 `Host::measure` 向平台文本引擎询问偏好尺寸（GTK/Pango、AppKit 单元格度量、Win32 GDI），按内容与宽度缓存，布局在核心里完成。**不同**：文本仍由原生控件自己绘制，测量发生在 UI 线程，没有 CoreText/DirectWrite 的富文本排版。 |
 | 自绘与渲染管线、动画时钟、样式/Tailwind/主题、虚拟化列表与滚动 | NSH 的核心职责之一 | 不在范围内。我们只有一小组原生控件词汇。 |
 | 无障碍、i18n、系统托盘、通知、托管视图（WebView/Video）、音频等 | NSGo 的大量包 | 不在范围内；原生控件自带系统无障碍行为，但我们没有为它提供应用层 API，也没有验证。菜单、剪贴板、对话框、多窗口、光标、浅色/深色主题已在协议 v4 提供。 |
@@ -97,50 +102,51 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 5. **协议版本是 trait 的默认方法。** 既让现有宿主无需改动，又允许日后拒绝不匹配的宿主。
 6. **轨迹是测试预言。** `TracingHost` 的 `luna:` 行有稳定格式，三个平台的端到端脚本断言同一组行，
    于是“同一份应用逻辑在三端行为一致”不依赖各平台的截图或辅助功能树。
-7. **每个非空批次后重新布局，但只发送变化的帧。** 文本变化可能改变测量尺寸；运行器对比上一次的帧，
-   只把不同的交给宿主（对应 NSH 的“只有变化才传输”）。显示缩放变化时丢弃测量缓存并重发全部帧。
+7. **每个非空批次或纯样式变更后重新布局，但只发送变化的帧。** 文本或样式变化可能改变几何；`Placer` 为每个窗口维护持久 `TaffyTree`，
+   仅对变化节点标脏并复用未变子树的 Taffy 缓存，对比上一次的帧只把不同的交给宿主（对应 NSH 的“只有变化才传输”）。显示缩放变化时丢弃测量缓存与 Taffy 缓存并重发全部帧。
 8. **只做桌面。** 因此可以直接用原生控件而不自绘。
 9. **焦点遍历在核心里。** 宿主吞掉 Tab 并上报 `KeyPressed`，运行器按树顺序发出 `Focus` 补丁（跳过禁用控件），
    三个平台顺序一致，不依赖各自的原生 Tab 链；Runtime 的 `focus/select/scroll_to` 命令与视图补丁合并成同一批。
-10. **增长的 `scroll` 容器像 CSS `flex: 1` 一样基准为 0。** 否则它的内容高度会把兄弟节点挤小。
+10. **增长的 `scroll` 容器像 CSS `flex: 1` 一样基准为 0，并默认 `overflow-y: scroll`。** 否则它的内容高度会把兄弟节点挤小；`scroll` 的直接 flex 子项不缩小（`flex_shrink = 0`），由 Taffy 的 `scrollable_overflow_rect` 计算准确的内容范围。
 
-### 5.1 视图更新开销测量与决定（为何暂不引入细粒度响应式）
+### 5.1 视图更新开销测量与决定（含 Taffy 集成前后对比）
 
-在考虑是否用细粒度依赖追踪取代纯函数 `view() -> Element` 之前，我们在 `core/bench_wbtest.mbt` 中对不同规模的树测量了单叶子更新（仅修改顶部计数标签文本）的完整提交路径（`view` + `validate` + `update` + 带热缓存的 `Placer::relayout`）。
+在考虑是否用细粒度依赖追踪取代纯函数 `view() -> Element` 以及将布局引擎从手写单行 flexbox 切换为纯 MoonBit `taffy/` 之际，我们在 `core/bench_wbtest.mbt` 中对不同规模的树测量了单叶子更新（仅修改顶部计数标签文本）的完整提交路径（`view` + `validate` + `update` + 带热缓存的 `Placer::relayout`）。
 
 测试环境：Linux x86-64，Intel Core i5-13500H，MoonBit `0.1.20261126`，命令 `moon bench core --target native --release`（以及 `--target js`）：
 
-| 场景 | 节点数 | Native `--release`（mean ± σ） | JS 目标（mean ± σ） | 占 16.67 ms（60 Hz）帧预算 |
+| 场景 | 节点数 | Native `--release`（Taffy 前 → 后） | JS 目标（Taffy 前 → 后） | Taffy 后占 16.67 ms（60 Hz）预算 |
 | --- | ---: | ---: | ---: | ---: |
-| 示例应用完整提交 | 13 | **5.86 µs** ± 39.7 ns | 7.83 µs ± 164 ns | 0.035% |
-| 20 行表单完整提交 | 103 | **49.34 µs** ± 295 ns | 59.83 µs ± 928 ns | 0.30% |
-| 100 行表单完整提交 | 503 | **274.71 µs** ± 1.24 µs | 323.00 µs ± 9.29 µs | 1.65% |
-| 200 行表单完整提交 | 1,003 | **585.00 µs** ± 4.63 µs | 696.47 µs ± 10.95 µs | 3.51% |
+| 示例应用完整提交 | 13 | 5.75 µs → **15.22 µs** ± 217 ns | 7.52 µs → 16.08 µs ± 527 ns | 0.091% |
+| 20 行表单完整提交 | 103 | 48.10 µs → **54.47 µs** ± 1.59 µs | 60.31 µs → 62.24 µs ± 513 ns | 0.33% |
+| 100 行表单完整提交 | 503 | 273.82 µs → **298.35 µs** ± 2.98 µs | 314.97 µs → 328.38 µs ± 7.52 µs | 1.79% |
+| 200 行表单完整提交 | 1,003 | 589.19 µs → **634.46 µs** ± 13.27 µs | 695.17 µs → 769.77 µs ± 16.57 µs | 3.81% |
+| CSS Grid（125×4）完整提交 | 504 | — → **322.69 µs** ± 2.53 µs | — → 459.05 µs ± 10.42 µs | 1.94% |
 
-（在真机 macOS 15.7.1 arm64 / MoonBit `0.1.20261207` 上同批基准测得：13 节点 **6.39 µs**、103 节点 **53.46 µs**、503 节点 **285.70 µs**、1,003 节点 **596.74 µs**，结论完全一致。）
+（注：Taffy 集成前的 0.3 版本曾在真机 macOS 15.7.1 arm64 / MoonBit `0.1.20261207` 上测得 13 节点 6.39 µs、103 节点 53.46 µs、503 节点 285.70 µs、1,003 节点 596.74 µs；Taffy 集成后尚未在真机复跑基准。）
 
-503 节点各阶段拆分（Native `--release`）：
+503 节点各阶段拆分（Native `--release`，Taffy 集成后）：
 
-| 阶段 | 耗时（mean ± σ） | 占四阶段之和比例 |
-| --- | ---: | ---: |
-| `view`（整树构造） | 26.76 µs ± 152 ns | 11.6% |
-| `validate`（树校验） | 15.43 µs ± 77 ns | 6.7% |
-| `update`（按 ID 差异） | 64.42 µs ± 393 ns | 28.0% |
-| `relayout`（热缓存重排与帧差异） | 123.17 µs ± 1.20 µs | 53.6% |
+| 阶段 | Taffy 前 | Taffy 后（mean ± σ） | 占四阶段之和比例 |
+| --- | ---: | ---: | ---: |
+| `view`（整树构造，共享默认 `Style`） | 28.42 µs | **29.64 µs** ± 148 ns | 12.1% |
+| `validate`（树校验） | 15.39 µs | **16.34 µs** ± 45 ns | 6.7% |
+| `update`（按 ID 差异） | 59.93 µs | **61.94 µs** ± 362 ns | 25.3% |
+| `relayout`（持久 `TaffyTree` 热缓存重排与帧差异） | 121.53 µs | **136.86 µs** ± 903 ns | 55.9% |
 
-**结论：当前不引入细粒度响应式图。**
+（在 JS 目标下，503 节点热缓存 `relayout` 甚至从 159.48 µs 降到了 **156.48 µs**，得益于持久 `TaffyTree` 跳过未变子树的布局计算。）
 
-1. **总量远低于预算**：即便挂载 1,003 个真实原生控件（已接近不虚拟化时 OS 原生控件树的实用上限），整树提交仍只需 **0.585 ms**（60 Hz 预算的 3.5%，120 Hz 的 7%）。
-2. **细粒度响应式省下的不是主要瓶颈**：细粒度绑定最多只能省去 `view + validate + update`（503 节点下合计约 **107 µs**，占 60 Hz 帧预算 0.64%），比单次 `relayout`（123 µs）还小；而在真实桌面上，原生文本测量与系统控件重绘通常远高于此。
-3. **工程代价不划算**：引入细粒度图需要依赖订阅表、卸载清理、闭包生命周期管理，并会破坏“视图是纯函数、可直接用 `MemoryHost` 做确定性快照测试”的简单模型。
-4. **重新评估门槛**：仅当真实应用测得核心提交超过约 **2 ms**（例如数千节点或昂贵派生计算）时再重新考虑；且届时优先优化占比最大的增量 `relayout`（53.6%）与 `diff_node` 的哈希表分配（28.0%），而不是直接引入细粒度依赖图。
+**结论：**
+
+1. **完整 CSS 布局几乎零额外成本**：引入完整 Block + Flexbox + CSS Grid 后，1,003 个真实原生控件的整树提交仅增加 7.7%（**0.634 ms**，60 Hz 预算的 3.8%），504 节点 CSS Grid 也仅需 **0.323 ms**。
+2. **当前纯函数视图依然足够快**：503 节点下 `view + validate + update` 合计仅约 **108 µs**（占 60 Hz 帧预算 0.65%），仍小于单次 `relayout`（137 µs）；后续引入细粒度响应式依赖图时可与增量 Taffy 同步结合，进一步避免全树遍历。
 
 ## 6. 已知缺口与未决问题
 
-- 没有细粒度依赖追踪；已测量整树提交开销并决定暂不引入（见第 5.1 节）。
+- 没有细粒度依赖追踪；当前整树提交在 1,003 节点下为 0.634 ms（见第 5.1 节），计划在下一阶段评估与演进。
 - 没有独立的引擎线程；长处理器会阻塞 UI。
-- 布局是单行 flexbox 子集，没有换行容器、grid、绝对定位、文本样式（字体、字号、颜色）；
-  文本测量发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
+- 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float`、行内富文本流与文本样式（字体、字号、颜色）；
+  文本测量仍发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
 - DPI：布局在逻辑像素；Win32 已是 per-monitor DPI v2，GTK/AppKit 报告系统缩放。
   macOS 真机 2x Retina 屏（`scale 200`）已验证；Linux（`GDK_SCALE=2`）与 Windows（`LUNA_FORCE_SCALE=150`）已走通缩放路径；
   但 Linux/Windows 真实高 DPI 显示器、分数缩放与跨显示器拖动（`WM_DPICHANGED` / `windowDidChangeBackingProperties:`）**未验证**。

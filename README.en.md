@@ -18,8 +18,11 @@ not borrowed, and why.
 ```
 cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · flexbox layout · events · host protocol v4
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · events · host protocol v4
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
+                                      │
+                                      ▼
+                                    taffy  pure MoonBit Block + Flexbox + CSS Grid layout engine (zero external deps)
 ```
 
 - An app is `App { runtime, view, on_event }`: state lives in `Signal`s and `view` is a pure function;
@@ -35,15 +38,17 @@ cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples --target native        # core and example tests (no display)
+moon test core examples --target native        # core and example tests (no display, 67/67)
 moon test core examples --target js            # the same tests on the JS target
+moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
+moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
 moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 ```
 
-The sample app has a counter (increment, reset), a text input (typing a name shows a greeting), a native menu bar ("Actions"), a 16×16 RGBA window icon, light/dark theme reporting, clipboard copy/read, native alert/file dialogs, a secondary Inspector window, an interceptable close guard, and a scrolling settings area ("Shout" checkbox, "Lock counter" toggle, multi-line notes, and Ctrl/Cmd+R, Esc, Tab shortcuts).
+The sample app has a counter (increment, reset), a text input (typing a name shows a greeting), a native menu bar ("Actions"), a 16×16 RGBA window icon, light/dark theme reporting, clipboard copy/read, native alert/file dialogs, a secondary Inspector window, an interceptable close guard, and a scrolling settings area ("Shout" checkbox, "Lock counter" toggle, multi-line notes, a 3-column CSS Grid action bar, and Ctrl/Cmd+R, Esc, Tab shortcuts).
 The `--trace` argument prints every batch, frame and event exchanged between the core and the backend as stable
 `luna: ...` lines.
 
@@ -52,11 +57,12 @@ The `--trace` argument prints every batch, frame and event exchanged between the
 "**Verified**" means we observed it and it can be reproduced from the CI logs or the real-machine records below; "**build only**"
 means it was only confirmed to compile/link; "**not verified**" means exactly that.
 
-The table below summarizes the current **0.3 / Host Protocol v4** sample app across GitHub Actions CI (Ubuntu, macOS 26 arm64, Windows Server 2025) and the **2026-12-12 real-machine pass** (macOS 15.7.1 arm64 on a Built-in Liquid Retina XDR 2x display and Windows 11 build 22631 x64, MoonBit `0.1.20261207`).
+The table below summarizes the current **0.3 / Host Protocol v4 (with pure MoonBit Taffy layout engine integrated)** sample app across GitHub Actions CI (Ubuntu, macOS 26 arm64, Windows Server 2025), alongside the **2026-12-12 real-machine pass** (on **pre-Taffy** 0.3: macOS 15.7.1 arm64 on a Built-in Liquid Retina XDR 2x display and Windows 11 build 22631 x64, MoonBit `0.1.20261207`). Taffy integration and the CSS Grid sample layout are verified locally on Linux and on CI across Linux, macOS arm64, and Windows; real-machine tests have not been re-run post-Taffy.
 
 | | Linux (GTK 3) | macOS (AppKit, arm64) | Windows (Win32, x64) |
 | --- | --- | --- | --- |
-| Core tests (native / JS) | **Verified**: CI + local, native and JS 59/59 pass | **Verified**: CI (macOS 26 arm64) and **real macOS 15.7.1 arm64** native 59/59 pass | **Verified**: CI (Windows Server 2025) and **real Windows 11 build 22631 x64** native 59/59 pass |
+| Core & example tests (native / JS) | **Verified**: CI + local, native and JS 67/67 pass | **Verified**: CI (macOS 26 arm64) native 67/67 pass (pre-Taffy real 15.7.1: 59/59) | **Verified**: CI (Windows Server 2025) native 67/67 pass (pre-Taffy real Win11: 59/59) |
+| Taffy layout engine (Block/Flexbox/Grid) | **Verified**: CI + local, native and JS 40/40 suites (6,604/6,604 non-float upstream Gentest fixtures) pass | **Verified**: CI (macOS 26 arm64) native 40/40 suites (6,604/6,604 fixtures) pass; E2E asserts 3-column CSS Grid action bar frames | **Verified**: CI (Windows Server 2025) native 40/40 suites (6,604/6,604 fixtures) pass; E2E asserts 3-column CSS Grid action bar frames |
 | Backend build | **Verified** (CI + local) | **Verified** (CI + real 15.7.1 arm64) | **Verified** (CI + real MSVC 2019) |
 | Window, label, button, click updates | **Verified** (Xvfb + xdotool real X11 mouse events, CI + local) | **Verified** (CI + real 15.7.1: System Events + CGEvent mouse click) | **Verified** (CI + real Win11 22631: `BM_CLICK`) |
 | Single-line input (ASCII) | **Verified** (xdotool keyboard) | **Verified** (CI + real 15.7.1: System Events typing) | **Verified** (CI + real Win11: `WM_SETTEXT`, not the keyboard) |
@@ -76,24 +82,29 @@ The table below summarizes the current **0.3 / Host Protocol v4** sample app acr
 
 Notes:
 
-- **0.3 / Protocol v4 real-machine verification (2026-12-12)**:
-  - **macOS 15.7.1 arm64 (Build 24G231, Built-in Liquid Retina XDR 2x display, MoonBit `0.1.20261207`)**: 59/59 core and example tests passed; Apple Silicon native `--release` benchmarks measured 6.39 µs (13 nodes), 285.70 µs (503 nodes), and 596.74 µs (1,003 nodes); `tests/macos-app.sh` (both primary and secondary windows reporting real 2x `scale 200`, covering widgets, menu bar, clipboard, multi-window, title rename, `NSAlert`, and close veto) and `tests/macos-text.sh` passed. The real macOS 15 run uncovered that macOS 15 reports push-button `AXFrame` inset by ~12×10 pt of visual bezel (vs ≤2 pt on macOS 26 CI), so `tests/macos-app.sh` was updated to assert uniform bezel inset and exact relative layout.
+- **0.3 / Protocol v4 real-machine verification (2026-12-12, pre-Taffy)**:
+  - **macOS 15.7.1 arm64 (Build 24G231, Built-in Liquid Retina XDR 2x display, MoonBit `0.1.20261207`)**: 59/59 core and example tests passed; pre-Taffy Apple Silicon native `--release` benchmarks measured 6.39 µs (13 nodes), 285.70 µs (503 nodes), and 596.74 µs (1,003 nodes); `tests/macos-app.sh` (both primary and secondary windows reporting real 2x `scale 200`, covering widgets, menu bar, clipboard, multi-window, title rename, `NSAlert`, and close veto) and `tests/macos-text.sh` passed. The real macOS 15 run uncovered that macOS 15 reports push-button `AXFrame` inset by ~12×10 pt of visual bezel (vs ≤2 pt on macOS 26 CI), so `tests/macos-app.sh` was updated to assert uniform bezel inset and exact relative layout.
   - **Windows 11 build 22631 x64 (MSVC 2019 BuildTools, MoonBit `0.1.20261207`)**: 59/59 core and example tests passed; `tests/windows-app.ps1` (both native 100% and forced 150% scale passes, covering icon, menu bar, clipboard, multi-window, title rename, `MessageBoxW`, and close veto) and `tests/windows-text.ps1` passed; `tests/windows-physical.ps1` (`SendInput`) could not foreground the window in a disconnected remote session and remains CI-verified only. The real MSVC 2019 build also surfaced 8 `C4133` pointer-type warnings in `windows.c` (`LoadCursorW`), which were fixed (`LPCTSTR` + `LoadCursor`) and re-verified clean on the real machine.
+  - **Post-Taffy verification scope**: `taffy/` (6,604/6,604 non-float Gentest fixtures), `core/` (67/67 core & example tests), and the 3-column CSS Grid sample app E2E suites are verified locally on Linux and on GitHub Actions CI across Linux (Ubuntu), macOS 26 arm64, and Windows Server 2025; the real macOS 15.7.1 and Win11 machines have not yet been re-run post-Taffy.
 - **Earlier finding on a real Windows machine**: a synchronous `WM_SIZE`/`WM_COMMAND` may not wake the `GetMessage` loop, so the backend posts a `WM_APP` message instead (`b17cc8d`); the current code includes that fix.
 - Each backend uses process-global host state: one host instance per process, which may own multiple native windows (protocol v4).
 
 ## Current contract and limits
 
-- Element kinds: `column`, `row`, `scroll`, `label`, `button`, `input`, `checkbox`, `toggle`, `textarea`. Layout is a
-  single-line flexbox subset (`grow`/`shrink`/`min`/`max`, alignment, `justify`, padding, `gap`); labels wrap using
-  the platform text engine's metrics. No font/colour styling, grid or absolute positioning.
+- Element kinds: `column`, `row`, `scroll`, `label`, `button`, `input`, `checkbox`, `toggle`, `textarea` (plus `grid`
+  and `block` container helpers that emit logical `kind_column` for protocol v4 compatibility). Layout is powered by the
+  pure MoonBit `taffy/` engine supporting CSS Block, multi-line Flexbox (`flex-wrap`), CSS Grid (track templates, `fr`,
+  percentages, `minmax`, `repeat`, spans, auto-flow), absolute/fixed/relative positioning, `margin`/`border`/`padding`/`gap`,
+  `aspect-ratio`, and `display: None` (6,604/6,604 non-float upstream Gentest fixtures passing); labels wrap using the
+  platform text engine's metrics. No font/colour text styling yet.
 - Desktop integration & events (protocol v4): multiple windows (`App::windows()`), window title and RGBA icon, native
   menu bars, 8 standard cursors, clipboard write/read, open/save/message dialogs, light/dark theme detection, and
   interceptable close (`CloseRequested` + `Runtime::cancel_close()`); full patch and event lists are in
-  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is now 4).
-- View-update strategy: based on benchmark measurements (`275 µs` at 503 nodes, `585 µs` at 1,003 nodes; see
-  [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定为何暂不引入细粒度响应式)), the core keeps pure
-  `view` evaluation plus id-keyed diffing and intentionally omits a fine-grained reactive dependency graph.
+  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` remains 4).
+- View-update strategy: based on post-Taffy benchmarks (`298 µs` at 503 nodes, `323 µs` for a 504-node CSS Grid,
+  `634 µs` at 1,003 nodes; see
+  [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)), the core currently keeps pure
+  `view` evaluation plus id-keyed diffing and persistent per-window `TaffyTree` caching.
 - All host calls happen serially on the platform UI thread, and so do application handlers; a long handler freezes
   the UI.
 - No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in

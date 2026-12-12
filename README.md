@@ -8,11 +8,12 @@
 
 > **English summary.** Luna Native is an experimental MoonBit UI framework for
 > desktops. A platform-independent core (element tree, signals with
-> one-commit-per-event batching, id-keyed diff, box layout, a versioned host
+> one-commit-per-event batching, id-keyed diff, pure MoonBit Taffy Block/Flexbox/Grid
+> layout engine passing 6,604/6,604 non-float upstream Gentest fixtures, a versioned host
 > protocol) is applied by three independent native backends — GTK 3, AppKit and
 > Win32 — that talk to the core only through the `core.Host` trait. The same
-> sample app (`examples/counter`: counter + text input) runs on all three. The
-> design follows [NSH](https://nsh.dev/docs/architecture/) and
+> sample app (`examples/counter`: counter + text input + 3-column CSS Grid action bar)
+> runs on all three. The design follows [NSH](https://nsh.dev/docs/architecture/) and
 > [NSGo](https://github.com/nsgo-dev/nsgo/blob/main/ARCHITECTURE.md); see
 > [`docs/architecture.md`](docs/architecture.md) for what was and was not
 > borrowed. The status table below separates what is verified, only built, and
@@ -23,8 +24,11 @@
 ```
 cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 弹性布局 · 事件 · Host 协议 v4
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 事件 · Host 协议 v4
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
+                                      │
+                                      ▼
+                                    taffy  纯 MoonBit Block + Flexbox + CSS Grid 布局引擎（零外部依赖）
 ```
 
 - 应用写成 `App { runtime, view, on_event }`：状态放在 `Signal` 里，`view` 是纯函数；
@@ -38,15 +42,17 @@ cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适�
 安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
 
 ```sh
-moon test core examples --target native        # 核心与示例测试（无界面）
+moon test core examples --target native        # 核心与示例测试（无界面，67/67）
 moon test core examples --target js            # 同一批测试在 JS 目标上
+moon test taffy --target native                # 纯 MoonBit Taffy 布局测试（6,604/6,604 非 float Gentest 夹具）
+moon test taffy --target js                    # 同一批 Taffy 夹具在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
 moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 ```
 
-示例应用：计数器（加一、重置）、一个文本输入框（输入名字后显示问候语）、原生菜单栏（Actions）、16×16 RGBA 窗口图标、浅色/深色主题感知、剪贴板读写、原生弹窗（消息框与文件对话框）、可打开的次级 Inspector 窗口与可拦截的关闭确认，以及一个可滚动的设置区（“Shout”复选框、“Lock counter”开关、多行笔记与 Ctrl/Cmd+R、Esc、Tab 快捷键）。加 `--trace`
+示例应用：计数器（加一、重置）、一个文本输入框（输入名字后显示问候语）、原生菜单栏（Actions）、16×16 RGBA 窗口图标、浅色/深色主题感知、剪贴板读写、原生弹窗（消息框与文件对话框）、可打开的次级 Inspector 窗口与可拦截的关闭确认，以及一个可滚动的设置区（“Shout”复选框、“Lock counter”开关、多行笔记、3 列 CSS Grid 操作按钮栏与 Ctrl/Cmd+R、Esc、Tab 快捷键）。加 `--trace`
 参数会把核心与后端之间的每个批次、帧和事件打印成稳定的 `luna: ...` 行。
 
 ```moonbit
@@ -65,12 +71,12 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 “**已验证**”是我们实际观察到、并能在 CI 日志或真机记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
 “**未验证**”就是没有验证。
 
-下表汇总了当前 **0.3 / 宿主协议 v4** 示例应用在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）
-以及 **2026-12-12 真机验证**（macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`）上的实际结果。
+下表汇总了当前 **0.3 / 宿主协议 v4（已集成纯 MoonBit Taffy 布局引擎）** 示例应用在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果，以及 **2026-12-12 真机验证**（**Taffy 集成前**的 0.3 版本：macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`）的实际记录。Taffy 集成与示例 CSS Grid 布局已在 Linux 本地与三平台 CI 验证，真机尚未在 Taffy 集成后复跑。
 
 | | Linux（GTK 3） | macOS（AppKit，arm64） | Windows（Win32，x64） |
 | --- | --- | --- | --- |
-| 核心测试（native / JS） | **已验证**：CI + 本地，native 与 JS 59/59 全部通过 | **已验证**：CI（macOS 26 arm64）与**真机 macOS 15.7.1 arm64** native 59/59 通过 | **已验证**：CI（Windows Server 2025）与**真机 Windows 11 build 22631 x64** native 59/59 通过 |
+| 核心与示例测试（native / JS） | **已验证**：CI + 本地，native 与 JS 67/67 全部通过 | **已验证**：CI（macOS 26 arm64）native 67/67 通过（Taffy 前真机 15.7.1 为 59/59） | **已验证**：CI（Windows Server 2025）native 67/67 通过（Taffy 前真机 Win11 为 59/59） |
+| Taffy 布局测试（Block/Flexbox/Grid） | **已验证**：CI + 本地，native 与 JS 40/40 套件（6,604/6,604 非 float 上游 Gentest 夹具）全部通过 | **已验证**：CI（macOS 26 arm64）native 40/40 套件（6,604/6,604 夹具）全部通过；端到端断言 3 列 CSS Grid 按钮帧 | **已验证**：CI（Windows Server 2025）native 40/40 套件（6,604/6,604 夹具）全部通过；端到端断言 3 列 CSS Grid 按钮帧 |
 | 后端构建 | **已验证**（CI + 本地） | **已验证**（CI + 真机 15.7.1 arm64） | **已验证**（CI + 真机 MSVC 2019） |
 | 窗口、标签、按钮、点击更新 | **已验证**（Xvfb + xdotool 真实 X11 鼠标事件，CI + 本地） | **已验证**（CI + 真机 15.7.1：System Events + CGEvent 鼠标点击） | **已验证**（CI + 真机 Win11 22631：`BM_CLICK`） |
 | 单行输入（ASCII） | **已验证**（xdotool 键盘） | **已验证**（CI + 真机 15.7.1：System Events 键入） | **已验证**（CI + 真机 Win11：`WM_SETTEXT`，不是键盘） |
@@ -90,19 +96,19 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 
 补充说明：
 
-- **0.3 / 协议 v4 真机验证记录（2026-12-12）**：
-  - **macOS 15.7.1 arm64（Build 24G231，Built-in Liquid Retina XDR 2x 显示屏，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；Apple Silicon 基准测试 13 节点 6.39 µs、503 节点 285.70 µs、1,003 节点 596.74 µs；`tests/macos-app.sh`（主窗口与次级窗口均报告真实 2x `scale 200`，完整走通控件、菜单栏、剪贴板、多窗口、改标题、`NSAlert`、关闭拦截）与 `tests/macos-text.sh` 全部通过。真机上发现 macOS 15 的 `NSButton` `AXFrame` 带有约 12×10 点外观内边距（与 macOS 26 CI runner 的 ≤2 点不同），已修正测试断言以校验统一内边距与精确相对坐标。
+- **0.3 / 协议 v4 真机验证记录（2026-12-12，Taffy 集成前）**：
+  - **macOS 15.7.1 arm64（Build 24G231，Built-in Liquid Retina XDR 2x 显示屏，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；Apple Silicon 基准测试（Taffy 前）13 节点 6.39 µs、503 节点 285.70 µs、1,003 节点 596.74 µs；`tests/macos-app.sh`（主窗口与次级窗口均报告真实 2x `scale 200`，完整走通控件、菜单栏、剪贴板、多窗口、改标题、`NSAlert`、关闭拦截）与 `tests/macos-text.sh` 全部通过。真机上发现 macOS 15 的 `NSButton` `AXFrame` 带有约 12×10 点外观内边距（与 macOS 26 CI runner 的 ≤2 点不同），已修正测试断言以校验统一内边距与精确相对坐标。
   - **Windows 11 build 22631 x64（MSVC 2019 BuildTools，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；`tests/windows-app.ps1`（原生 100% 与强制 150% 两遍，含图标、菜单、剪贴板、多窗口、改标题、`MessageBoxW`、关闭拦截）与 `tests/windows-text.ps1` 全部通过；`tests/windows-physical.ps1`（`SendInput`）因远程交互会话处于断开状态无法把窗口置前而跳过（该测试在 Windows CI 上门禁通过）。真机编译还暴露了 `windows.c` 中 `LoadCursorW` 的 8 处 `C4133` 指针类型警告，已改为 `LPCTSTR` + `LoadCursor` 并在真机复测通过。
+  - **Taffy 集成后验证范围**：`taffy/`（6,604/6,604 非 float Gentest 夹具）、`core/`（67/67 核心与示例测试）以及含 3 列 CSS Grid 操作栏的示例应用端到端脚本已在 Linux 本地和三平台 GitHub Actions CI（Ubuntu / macOS 26 arm64 / Windows Server 2025）通过；macOS 15.7.1 / Win11 真机尚未在 Taffy 集成后复跑。
 - **Windows 真机早期发现**：同步 `WM_SIZE`/`WM_COMMAND` 可能不唤醒 `GetMessage` 循环，已改为投递 `WM_APP` 消息（`b17cc8d`），当前代码包含该修复。
 - 三个后端各自使用进程级全局宿主状态：每进程一个宿主实例，但单个宿主支持打开多个原生窗口（协议 v4）。
 
 ## 当前契约与限制
 
-- 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`；
-  布局是单行 flexbox 子集（`grow`/`shrink`/`min`/`max`、对齐、`justify`、内边距、`gap`），
-  标签会按平台文本引擎的度量换行；没有字体/颜色等文本样式、没有 grid 或绝对定位。
-- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，版本号 `core.protocol_version` 现为 4。
-- 视图更新策略：经基准测试（503 节点全提交 275 µs、1,003 节点 585 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定为何暂不引入细粒度响应式)），明确保持纯函数 `view` + 影子树 diff，暂不引入细粒度响应式图。
+- 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`（以及复用逻辑容器 `kind_column` 的 `grid`、`block` 构造器）；
+  布局由纯 MoonBit `taffy/` 引擎驱动，支持 CSS Block、Flexbox（含多行换行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、绝对/固定/相对定位、`margin`/`border`/`padding`/`gap`、`aspect-ratio` 与 `display: None`（6,604/6,604 非 float 上游 Gentest 夹具通过）；标签按平台文本引擎度量换行；尚无字体/颜色等文本样式。
+- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，版本号 `core.protocol_version` 保持为 4。
+- 视图更新策略：经基准测试（集成 Taffy 后 503 节点全提交 298 µs、504 节点 CSS Grid 323 µs、1,003 节点 634 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)），当前保持纯函数 `view` + 影子树 diff + 持久 `TaffyTree` 缓存。
 - 所有宿主调用都在平台 UI 线程上串行发生；应用处理器也在该线程，长处理会卡界面。
 - 没有无障碍 API、系统托盘/通知、正式分发签名或安装器；完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
