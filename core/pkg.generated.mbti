@@ -7,13 +7,29 @@ import {
 }
 
 // Values
-pub fn button(Int32, String, style? : Style, enabled? : Bool) -> Element
+pub fn button(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
 pub fn changes_structure(Array[Patch]) -> Bool
 
-pub fn checkbox(Int32, String, checked? : Bool, style? : Style, enabled? : Bool) -> Element
+pub fn checkbox(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
-pub fn column(Int32, Array[Element], style? : Style) -> Element
+pub fn column(Int32, Array[Element], style? : Style, cursor? : String) -> Element
+
+pub let cursor_crosshair : String
+
+pub let cursor_default : String
+
+pub let cursor_ew_resize : String
+
+pub let cursor_not_allowed : String
+
+pub let cursor_ns_resize : String
+
+pub let cursor_pointer : String
+
+pub let cursor_text : String
+
+pub let cursor_wait : String
 
 pub fn describe_tree_error(TreeError) -> String
 
@@ -31,7 +47,11 @@ pub fn format_patch(Patch) -> String
 
 pub fn initial(Element) -> Array[Patch]
 
-pub fn input(Int32, String, style? : Style, enabled? : Bool) -> Element
+pub fn initial_window(Int32, Element) -> Array[Patch]
+
+pub fn input(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
+
+pub fn is_known_cursor(String) -> Bool
 
 pub let kind_button : String
 
@@ -51,11 +71,17 @@ pub let kind_textarea : String
 
 pub let kind_toggle : String
 
-pub fn label(Int32, String, style? : Style, enabled? : Bool) -> Element
+pub fn label(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
 pub fn layout(Element, Int32, Int32) -> Array[Frame]
 
 pub fn layout_with(Element, Int32, Int32, (String, String, Int32) -> (Int32, Int32)) -> Array[Frame]
+
+pub fn menu(String, Array[MenuItem]) -> Menu
+
+pub fn menu_item(Int32, String, shortcut? : String, enabled? : Bool) -> MenuItem
+
+pub fn menu_separator() -> MenuItem
 
 pub let mod_alt : Int32
 
@@ -73,19 +99,25 @@ pub let protocol_version : Int32
 
 pub fn[H : Host] relayout(H, Element) -> Bool
 
-pub fn row(Int32, Array[Element], style? : Style) -> Element
+pub fn row(Int32, Array[Element], style? : Style, cursor? : String) -> Element
 
 pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
 
-pub fn scroll(Int32, Array[Element], style? : Style) -> Element
+pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String) -> Element
 
-pub fn textarea(Int32, String, style? : Style, enabled? : Bool) -> Element
+pub fn textarea(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
-pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool) -> Element
+pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
 pub fn update(Element, Element) -> Array[Patch]
 
+pub fn update_window(Int32, Element, Element) -> Array[Patch]
+
 pub fn validate(Element) -> Result[Unit, TreeError]
+
+pub fn validate_windows(Array[Window]) -> Result[Unit, TreeError]
+
+pub fn window_parent(Int32) -> Int32
 
 pub fn with_checked(Element, Int32, Bool) -> Element
 
@@ -111,6 +143,7 @@ pub(all) struct Element {
   style : Style
   checked : Bool
   enabled : Bool
+  cursor : String
 }
 
 #derive(Eq, @debug.Debug)
@@ -125,6 +158,14 @@ pub(all) enum Event {
   Scrolled(Int32, Int32, Int32)
   KeyPressed(String, Int32)
   Composition(Int32, String)
+  WindowResized(Int32)
+  CloseRequested(Int32)
+  WindowClosed(Int32)
+  Activated(Int32, Bool)
+  ThemeChanged(Theme)
+  MenuSelected(Int32)
+  ClipboardRead(Int32, String)
+  DialogResult(Int32, Bool, String)
 }
 
 #derive(Eq, @debug.Debug)
@@ -138,6 +179,14 @@ pub(all) struct Frame {
   content_height : Int32
 }
 pub fn Frame::new(Int32, Int32, Int32, Int32, Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Icon {
+  width : Int32
+  height : Int32
+  rgba : Bytes
+}
+pub fn Icon::new(Int32, Int32, Bytes) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Insets {
@@ -160,47 +209,76 @@ pub(all) enum Justify {
 
 pub struct MemoryHost {
   nodes : @hashmap.HashMap[Int32, MemoryNode]
+  windows : @hashmap.HashMap[Int32, MemoryWindow]
   script : Array[Step]
+  dialog_replies : Array[(Bool, String)]
   batches : Array[Array[Patch]]
   placements : Array[Array[Frame]]
-  mut width : Int32
-  mut height : Int32
   mut closed : Bool
   mut reject_batch : Int32
   mut reject_placement : Int32
   mut version : Int32
-  mut root : Int32
-  mut scale : Int32
   mut focused : Int32
+  mut current_theme : Theme
+  mut clipboard : String
   mut measure_calls : Int32
 }
 pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
+pub fn MemoryHost::clipboard_text(Self) -> String
 pub fn MemoryHost::compose(Self, Int32, String) -> Unit
+pub fn MemoryHost::cursor_of(Self, Int32) -> String?
 pub fn MemoryHost::dump(Self) -> String
+pub fn MemoryHost::dump_window(Self, Int32) -> String
 pub fn MemoryHost::enabled_of(Self, Int32) -> Bool?
 pub fn MemoryHost::focused_id(Self) -> Int32
 pub fn MemoryHost::frame_of(Self, Int32) -> Frame?
+pub fn MemoryHost::icon_of(Self, Int32) -> Icon?
 pub fn MemoryHost::is_closed(Self) -> Bool
+pub fn MemoryHost::menus_of(Self, Int32) -> Array[Menu]?
 pub fn MemoryHost::new(width? : Int32, height? : Int32) -> Self
 pub fn MemoryHost::node_count(Self) -> Int32
 pub fn MemoryHost::press_key(Self, String, Int32) -> Unit
+pub fn MemoryHost::push_dialog_reply(Self, Bool, String) -> Unit
 pub fn MemoryHost::push_event(Self, Event) -> Unit
 pub fn MemoryHost::push_resize(Self, Int32, Int32) -> Unit
 pub fn MemoryHost::push_scale(Self, Int32) -> Unit
+pub fn MemoryHost::push_theme(Self, Theme) -> Unit
+pub fn MemoryHost::push_window_resize(Self, Int32, Int32, Int32) -> Unit
+pub fn MemoryHost::push_window_scale(Self, Int32, Int32) -> Unit
 pub fn MemoryHost::reject_batch_at(Self, Int32) -> Unit
 pub fn MemoryHost::reject_placement_at(Self, Int32) -> Unit
 pub fn MemoryHost::scroll_of(Self, Int32) -> (Int32, Int32)?
 pub fn MemoryHost::selection_of(Self, Int32) -> (Int32, Int32)?
+pub fn MemoryHost::set_clipboard_text(Self, String) -> Unit
 pub fn MemoryHost::set_protocol_version(Self, Int32) -> Unit
+pub fn MemoryHost::set_theme(Self, Theme) -> Unit
 pub fn MemoryHost::text_of(Self, Int32) -> String?
+pub fn MemoryHost::title_of(Self, Int32) -> String?
 pub fn MemoryHost::toggle(Self, Int32) -> Unit
 pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
 pub fn MemoryHost::user_focus(Self, Int32) -> Unit
 pub fn MemoryHost::user_scroll(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::user_select(Self, Int32, Int32, Int32) -> Unit
+pub fn MemoryHost::window_count(Self) -> Int32
 pub impl Host for MemoryHost
 
 type MemoryNode
+
+type MemoryWindow
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Menu {
+  title : String
+  items : Array[MenuItem]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MenuItem {
+  id : Int32
+  label : String
+  shortcut : String
+  enabled : Bool
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Patch {
@@ -212,6 +290,17 @@ pub(all) enum Patch {
   Focus(Int32)
   SetSelection(Int32, Int32, Int32)
   ScrollTo(Int32, Int32, Int32)
+  SetCursor(Int32, String)
+  OpenWindow(Int32, String, Int32, Int32)
+  CloseWindow(Int32)
+  SetTitle(Int32, String)
+  SetIcon(Int32, Int32, Int32, Bytes)
+  SetMenu(Int32, Array[Menu])
+  SetClipboard(String)
+  ReadClipboard(Int32)
+  OpenFileDialog(Int32, String)
+  SaveFileDialog(Int32, String, String)
+  MessageDialog(Int32, String, String, Bool)
 }
 
 #derive(Eq, @debug.Debug)
@@ -226,15 +315,26 @@ pub struct Runtime {
   mut dirty : Bool
   mut commits : Int32
   commands : Array[Patch]
+  mut current_theme : Theme
+  mut close_cancelled : Bool
+  mut quit_requested : Bool
 }
+pub fn Runtime::cancel_close(Self) -> Unit
 pub fn Runtime::commit_count(Self) -> Int32
 pub fn Runtime::finish_commit(Self) -> Unit
 pub fn Runtime::focus(Self, Int32) -> Unit
 pub fn Runtime::is_dirty(Self) -> Bool
+pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
 pub fn Runtime::new() -> Self
+pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
+pub fn Runtime::quit(Self) -> Unit
+pub fn Runtime::read_clipboard(Self, Int32) -> Unit
+pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
+pub fn Runtime::set_clipboard(Self, String) -> Unit
 pub fn Runtime::take_commands(Self) -> Array[Patch]
+pub fn Runtime::theme(Self) -> Theme
 
 pub struct Signal[T] {
   runtime : Runtime
@@ -268,6 +368,12 @@ pub fn Style::new() -> Self
 pub fn Style::tall(Int32) -> Self
 pub fn Style::wide(Int32) -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) enum Theme {
+  Light
+  Dark
+}
+
 pub struct TracingHost[H] {
   inner : H
   log : (String) -> Unit
@@ -283,7 +389,24 @@ pub(all) enum TreeError {
   LeafHasChildren(Int32)
   TextHasNul(Int32)
   NegativeStyle(Int32)
+  UnknownCursor(Int32, String)
+  InvalidWindow(Int32, String)
+  DuplicateWindow(Int32)
+  InvalidIcon(Int32)
+  InvalidMenu(Int32, String)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Window {
+  id : Int32
+  title : String
+  width : Int32
+  height : Int32
+  root : Element
+  icon : Icon?
+  menus : Array[Menu]
+}
+pub fn Window::new(Int32, String, Element, width? : Int32, height? : Int32, icon? : Icon?, menus? : Array[Menu]) -> Self
 
 // Type aliases
 
@@ -292,6 +415,7 @@ pub(open) trait App {
   fn runtime(Self) -> Runtime
   fn view(Self) -> Element
   fn on_event(Self, Event) -> Unit = _
+  fn windows(Self) -> Array[Window] = _
 }
 
 pub(open) trait Host {
@@ -303,4 +427,7 @@ pub(open) trait Host {
   fn protocol_version(Self) -> Int32 = _
   fn scale_percent(Self) -> Int32 = _
   fn measure(Self, String, String, Int32) -> (Int32, Int32) = _
+  fn window_viewport(Self, Int32) -> (Int32, Int32) = _
+  fn window_scale_percent(Self, Int32) -> Int32 = _
+  fn theme(Self) -> Theme = _
 }

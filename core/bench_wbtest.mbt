@@ -82,7 +82,7 @@ fn bench_commit(
   let mut tree = build(0)
   let _ = Host::apply(host, initial(tree))
   let placer = Placer::new()
-  let _ = placer.relayout(host, tree)
+  let _ = placer.relayout_window(host, 0, tree)
   let mut tick : Int32 = 1
   it.bench(fn() {
     tick = tick + 1
@@ -90,7 +90,7 @@ fn bench_commit(
     let valid = validate(next)
     let patches = update(tree, next)
     tree = next
-    let ok = placer.relayout(host, tree)
+    let ok = placer.relayout_window(host, 0, tree)
     it.keep((valid, patches.length(), ok))
   })
 }
@@ -106,7 +106,7 @@ fn bench_stages(
   let host = MemoryHost::new(width=800, height=600)
   let _ = Host::apply(host, initial(old))
   let placer = Placer::new()
-  let _ = placer.relayout(host, old)
+  let _ = placer.relayout_window(host, 0, old)
   let mut tick : Int32 = 1
   match stage {
     "view" =>
@@ -120,7 +120,7 @@ fn bench_stages(
       it.bench(fn() {
         let t = if tick % 2 == 0 { old } else { next }
         tick = tick + 1
-        it.keep(placer.relayout(host, t))
+        it.keep(placer.relayout_window(host, 0, t))
       })
     _ => ()
   }

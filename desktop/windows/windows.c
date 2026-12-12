@@ -1,23 +1,40 @@
-/* Win32 backend: exports the luna_windows_* shim ABI described in
+/* Win32 backend: exports the luna_windows_* shim ABI v4 described in
  * docs/host-protocol.md. Element kinds: 1 column, 2 label, 3 button, 4 row,
- * 5 input, 6 scroll, 7 checkbox, 8 toggle, 9 textarea. Event kinds: 0 closed,
- * 1 resized, 2 pressed, 3 text, 4 toggled, 5 focus, 6 selection, 7 scrolled,
- * 8 key. (9, composition, is not produced on Windows: the EDIT control keeps
- * its IME composition to itself.) */
+ * 5 input, 6 scroll, 7 checkbox, 8 toggle, 9 textarea.
+ * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
+ * 5 focus, 6 selection, 7 scrolled, 8 key, 10 close-requested, 11 activated,
+ * 12 theme-changed, 13 menu-selected, 14 clipboard-read, 15 dialog-result.
+ * (9, composition, is not produced on Windows: EDIT keeps IME composition
+ * internal.) */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <ctype.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commdlg.h>
+#include <wctype.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "advapi32.lib")
 #endif
 
+typedef struct Win {
+  int id;
+  HWND window;
+  HMENU menu;
+  HICON icon;
+  int width, height; /* physical client pixels */
+  int scale;         /* display scale in percent */
+  int resized;
+  struct Win *next;
+} Win;
 typedef struct Node {
-  int id, parent, index, kind, dead;
+  int id, parent, index, kind, win_id, cursor, dead;
   HWND widget;         /* NULL for column and row */
   HWND panel;          /* scroll: the clipping window children live in */
   int x, y, w, h;      /* last logical frame, relative to the content origin */
@@ -26,30 +43,44 @@ typedef struct Node {
   struct Node *next;
 } Node;
 typedef struct Event { int kind, id, a, b; char *text; struct Event *next; } Event;
-static HWND window;
+
+static Win *wins;
 static Node *nodes;
 static Event *head, *tail;
 static Event cur;
-static int closed, suppress_change, focused_id;
-static int viewport_width=360, viewport_height=240, resized; /* viewport in physical pixels */
-static int scale=100, forced_scale, measured_height;           /* display scale in percent */
+static int closed, suppress_change, focused_id, last_dark;
+static int base_scale=100, forced_scale, measured_height;
 static HFONT font;
 static int class_registered;
-#define PX(v) MulDiv((v),scale,100)
-static int logical_ceil(int px) { return (int)(((long long)px*100+scale-1)/scale); }
+
+static Win *find_win(int id) { for (Win *w=wins;w;w=w->next) if(w->id==id) return w; return NULL; }
+static Win *win_for_hwnd(HWND h) { for (Win *w=wins;w;w=w->next) if(w->window==h) return w; return NULL; }
+static int win_scale(int win_id) { Win *w=find_win(win_id); return w ? w->scale : base_scale; }
+#define PXS(v,s) MulDiv((v),(s),100)
+#define PX(v) PXS((v),base_scale)
+static int logical_ceil(int px,int s) { return (int)(((long long)px*100+s-1)/s); }
 static Node *find(int id) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->id==id) return n; return NULL; }
 static Node *by_widget(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->widget==w) return n; return NULL; }
 static Node *by_panel(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->panel==w) return n; return NULL; }
+static char *copy_cstr(const unsigned char *s,int len) {
+  if (len<0 || memchr(s,0,(size_t)len)) return NULL;
+  char *p=malloc((size_t)len+1); if (!p) return NULL;
+  if (len>0) memcpy(p,s,(size_t)len);
+  p[len]=0; return p;
+}
 static wchar_t *wide(const unsigned char *s,int len) {
   if (len<0 || memchr(s,0,(size_t)len)) return NULL;
   int count=len ? MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)s,len,NULL,0) : 0;
   if (len && !count) return NULL;
-  /* Multi-line text is stored with CRLF line breaks. */
   wchar_t *p=calloc((size_t)count*2+1,sizeof(wchar_t)); if(!p) return NULL;
   if(count && !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)s,len,p,count)) { free(p); return NULL; }
   return p;
 }
-static void wake(void) { if(window) PostMessageW(window,WM_APP,0,0); else PostThreadMessageW(GetCurrentThreadId(),WM_APP,0,0); }
+static void wake(void) {
+  Win *w0=find_win(0);
+  if(w0 && w0->window) PostMessageW(w0->window,WM_APP,0,0);
+  else PostThreadMessageW(GetCurrentThreadId(),WM_APP,0,0);
+}
 static void enqueue(int kind,int id,int a,int b,char *text) {
   Event *e=calloc(1,sizeof(*e));
   if(!e) { free(text); closed=1; wake(); return; }
@@ -57,8 +88,37 @@ static void enqueue(int kind,int id,int a,int b,char *text) {
   if(tail) tail->next=e; else head=e; tail=e;
   wake();
 }
+static int detect_dark_theme(void) {
+  HKEY key=NULL;
+  if(RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",0,KEY_READ,&key)!=ERROR_SUCCESS)
+    return 0;
+  DWORD val=1, size=sizeof(val), type=0;
+  LONG rc=RegQueryValueExW(key,L"AppsUseLightTheme",NULL,&type,(LPBYTE)&val,&size);
+  RegCloseKey(key);
+  return (rc==ERROR_SUCCESS && type==REG_DWORD && val==0) ? 1 : 0;
+}
+typedef HRESULT (WINAPI *DwmSetAttrFn)(HWND,DWORD,LPCVOID,DWORD);
+static void apply_dark_titlebar(HWND hwnd,int dark) {
+  if(!hwnd) return;
+  HMODULE dwm=LoadLibraryW(L"dwmapi.dll"); if(!dwm) return;
+  DwmSetAttrFn fn=(DwmSetAttrFn)GetProcAddress(dwm,"DwmSetWindowAttribute");
+  if(fn) { BOOL v=dark?TRUE:FALSE; fn(hwnd,20,&v,sizeof(v)); }
+  FreeLibrary(dwm);
+}
+static HCURSOR load_cursor(int code) {
+  LPCWSTR idc=IDC_ARROW;
+  switch(code) {
+  case 1: idc=IDC_HAND; break;
+  case 2: idc=IDC_IBEAM; break;
+  case 3: idc=IDC_WAIT; break;
+  case 4: idc=IDC_CROSS; break;
+  case 5: idc=IDC_NO; break;
+  case 6: idc=IDC_SIZEWE; break;
+  case 7: idc=IDC_SIZENS; break;
+  }
+  return LoadCursorW(NULL,idc);
+}
 static char *dup_utf8(const wchar_t *text,int len,int multiline) {
-  /* Drop the CR of every CRLF pair for multi-line text. */
   wchar_t *flat=calloc((size_t)len+1,sizeof(*flat)); if(!flat) return NULL;
   int n=0;
   for(int i=0;i<len;i++) { if(multiline && text[i]==L'\r' && i+1<len && text[i+1]==L'\n') continue; flat[n++]=text[i]; }
@@ -79,8 +139,6 @@ static char *edit_text(HWND widget,int multiline) {
   int len=0; wchar_t *text=edit_wide(widget,&len); if(!text) return NULL;
   char *out=dup_utf8(text,len,multiline); free(text); return out;
 }
-/* Selection offsets in the core are UTF-16 units of the text with LF line
-   breaks; a multi-line EDIT counts CRLF as two units. */
 static int logical_from_edit(const wchar_t *t,int n,int ep) {
   int e=0,l=0;
   while(e<ep && e<n) { if(t[e]==L'\r' && e+1<n && t[e+1]==L'\n') e+=2; else e++; l++; }
@@ -107,31 +165,30 @@ static void make_font(void) {
   LOGFONTW lf; memset(&lf,0,sizeof(lf));
   if(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(ncm),&ncm,0)) lf=ncm.lfMessageFont;
   else wcscpy(lf.lfFaceName,L"Segoe UI");
-  lf.lfHeight=-MulDiv(12,scale,100); /* 9 pt at 96 dpi, in the current scale */
+  lf.lfHeight=-MulDiv(12,base_scale,100);
   lf.lfWidth=0;
   HFONT next=CreateFontIndirectW(&lf);
   if(!next) return;
   HFONT old=font; font=next;
-  for(Node *n=nodes;n;n=n->next) if(n->widget) SendMessageW(n->widget,WM_SETFONT,(WPARAM)font,TRUE);
+  for(Node *n=nodes;n;n=n->next) if(!n->dead && n->widget) SendMessageW(n->widget,WM_SETFONT,(WPARAM)font,TRUE);
   if(old) DeleteObject(old);
 }
 static void init_scale(void) {
-  const char *force=getenv("LUNA_FORCE_SCALE"); /* test hook: pretend the display has this scale */
-  if(force && atoi(force)>=50 && atoi(force)<=500) { forced_scale=atoi(force); scale=forced_scale; }
+  const char *force=getenv("LUNA_FORCE_SCALE");
+  if(force && atoi(force)>=50 && atoi(force)<=500) { forced_scale=atoi(force); base_scale=forced_scale; }
   HMODULE user=GetModuleHandleW(L"user32.dll");
   SetDpiContextFn set_ctx=user ? (SetDpiContextFn)GetProcAddress(user,"SetProcessDpiAwarenessContext") : NULL;
-  /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is -4; fall back to system awareness. */
   if(set_ctx) set_ctx((HANDLE)(INT_PTR)-4); else SetProcessDPIAware();
   if(!forced_scale) {
     GetSysDpiFn sys=user ? (GetSysDpiFn)GetProcAddress(user,"GetDpiForSystem") : NULL;
     UINT dpi=sys ? sys() : 96;
-    scale=(int)(dpi*100/96);
+    base_scale=(int)(dpi*100/96);
   }
 }
-static void adjust_for_scale(RECT *r,DWORD style) {
+static void adjust_for_scale(RECT *r,DWORD style,int s) {
   HMODULE user=GetModuleHandleW(L"user32.dll");
   AdjustForDpiFn adj=user ? (AdjustForDpiFn)GetProcAddress(user,"AdjustWindowRectExForDpi") : NULL;
-  if(adj) adj(r,style,FALSE,0,(UINT)(scale*96/100)); else AdjustWindowRectEx(r,style,FALSE,0);
+  if(adj) adj(r,style,FALSE,0,(UINT)(s*96/100)); else AdjustWindowRectEx(r,style,FALSE,0);
 }
 
 static int logical_from_wide_sel(Node *n,int px) {
@@ -139,8 +196,6 @@ static int logical_from_wide_sel(Node *n,int px) {
   int len=0; wchar_t *t=edit_wide(n->widget,&len); if(!t) return px;
   int l=logical_from_edit(t,len,px); free(t); return l;
 }
-/* Map the focus window to a node and report changes; selections of the focused
-   edit are polled too, since EDIT has no selection notification. */
 static void poll_state(void) {
   HWND f=GetFocus();
   Node *fn=f ? by_widget(f) : NULL;
@@ -156,13 +211,12 @@ static void poll_state(void) {
     if(ls!=fn->sel_start || le!=fn->sel_end) { fn->sel_start=ls; fn->sel_end=le; enqueue(6,fn->id,ls,le,NULL); }
   }
 }
-/* Position `n` in its parent window, shifted by the parent scroll offset. */
 static void place(Node *n) {
   if(!n->widget) return;
+  int s=win_scale(n->win_id);
   Node *p=find(n->parent); while(p && p->kind!=6) p=find(p->parent);
   int ox=p ? p->scroll_x : 0, oy=p ? p->scroll_y : 0;
-  /* Convert both edges, so neighbouring frames stay adjacent at fractional scales. */
-  int x0=PX(n->x)-ox, y0=PX(n->y)-oy, x1=PX(n->x+n->w)-ox, y1=PX(n->y+n->h)-oy;
+  int x0=PXS(n->x,s)-ox, y0=PXS(n->y,s)-oy, x1=PXS(n->x+n->w,s)-ox, y1=PXS(n->y+n->h,s)-oy;
   MoveWindow(n->widget,x0,y0,x1-x0,y1-y0,TRUE);
 }
 static void place_children(Node *scroll) {
@@ -173,23 +227,26 @@ static void place_children(Node *scroll) {
   }
 }
 static void scroll_limits(Node *n,int *max_x,int *max_y) {
+  int s=win_scale(n->win_id);
   RECT c; GetClientRect(n->widget,&c);
-  int cw=PX(n->content_w), ch=PX(n->content_h);
+  int cw=PXS(n->content_w,s), ch=PXS(n->content_h,s);
   *max_x=cw>c.right ? cw-c.right : 0; *max_y=ch>c.bottom ? ch-c.bottom : 0;
 }
 static void update_scrollbar(Node *n) {
+  int s=win_scale(n->win_id);
   SCROLLINFO si; memset(&si,0,sizeof si); si.cbSize=sizeof si; si.fMask=SIF_RANGE|SIF_PAGE|SIF_POS;
   RECT c; GetClientRect(n->widget,&c);
-  si.nMin=0; si.nMax=PX(n->content_h)>0 ? PX(n->content_h)-1 : 0; si.nPage=(UINT)c.bottom; si.nPos=n->scroll_y;
+  si.nMin=0; si.nMax=PXS(n->content_h,s)>0 ? PXS(n->content_h,s)-1 : 0; si.nPage=(UINT)c.bottom; si.nPos=n->scroll_y;
   SetScrollInfo(n->widget,SB_VERT,&si,TRUE);
 }
 static void scroll_to(Node *n,int x,int y,int report) {
+  int s=win_scale(n->win_id);
   int mx,my; scroll_limits(n,&mx,&my);
   if(x<0) x=0; if(x>mx) x=mx; if(y<0) y=0; if(y>my) y=my;
   if(x==n->scroll_x && y==n->scroll_y) return;
   n->scroll_x=x; n->scroll_y=y;
   place_children(n); update_scrollbar(n);
-  if(report) enqueue(7,n->id,MulDiv(x,100,scale),MulDiv(y,100,scale),NULL);
+  if(report) enqueue(7,n->id,MulDiv(x,100,s),MulDiv(y,100,s),NULL);
 }
 static int key_event(const MSG *m) {
   int swallow=0, mods=0; char name[16]={0};
@@ -212,7 +269,10 @@ static int key_event(const MSG *m) {
   return swallow;
 }
 static void handle_command(WPARAM wp,LPARAM lp) {
-  if(!lp) return;
+  if(!lp) {
+    if(HIWORD(wp)==0 && LOWORD(wp)>0) enqueue(13,(int)LOWORD(wp),0,0,NULL);
+    return;
+  }
   Node *n=by_widget((HWND)lp); if(!n) return;
   WORD code=HIWORD(wp);
   if(n->kind==3 && code==BN_CLICKED) enqueue(2,n->id,0,0,NULL);
@@ -227,20 +287,31 @@ static void handle_command(WPARAM wp,LPARAM lp) {
 static void handle_wheel(WPARAM wp,LPARAM lp) {
   POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
   HWND h=WindowFromPoint(pt);
-  /* A multi-line EDIT scrolls itself; otherwise the nearest scroll panel under the cursor. */
-  while(h && h!=window) {
+  while(h) {
     Node *n=by_panel(h);
-    if(n) { scroll_to(n,n->scroll_x,n->scroll_y-MulDiv((short)HIWORD(wp),PX(48),WHEEL_DELTA),1); return; }
+    if(n) {
+      int s=win_scale(n->win_id);
+      scroll_to(n,n->scroll_x,n->scroll_y-MulDiv((short)HIWORD(wp),PXS(48,s),WHEEL_DELTA),1);
+      return;
+    }
+    if(win_for_hwnd(h)) break;
     h=GetParent(h);
   }
 }
 static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
     case WM_COMMAND: handle_command(wp,lp); return 0;
+    case WM_SETCURSOR:
+      if(LOWORD(lp)==HTCLIENT) {
+        Node *n=by_widget((HWND)wp);
+        if(n && n->cursor>0) { SetCursor(load_cursor(n->cursor)); return TRUE; }
+      }
+      break;
     case WM_VSCROLL: {
       Node *n=by_panel(w); if(!n) return 0;
+      int s=win_scale(n->win_id);
       SCROLLINFO si; memset(&si,0,sizeof si); si.cbSize=sizeof si; si.fMask=SIF_ALL; GetScrollInfo(w,SB_VERT,&si);
-      int y=n->scroll_y, line=PX(24);
+      int y=n->scroll_y, line=PXS(24,s);
       switch(LOWORD(wp)) {
         case SB_LINEUP: y-=line; break; case SB_LINEDOWN: y+=line; break;
         case SB_PAGEUP: y-=(int)si.nPage; break; case SB_PAGEDOWN: y+=(int)si.nPage; break;
@@ -254,64 +325,120 @@ static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
 }
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
-    case WM_SIZE:
-      viewport_width=LOWORD(lp); viewport_height=HIWORD(lp); resized=1;
-      /* Sent messages can run inside GetMessage without making it return. */
-      PostMessageW(w,WM_APP,0,0); return 0;
+    case WM_SIZE: {
+      Win *win=win_for_hwnd(w);
+      if(win) { win->width=LOWORD(lp); win->height=HIWORD(lp); win->resized=1; }
+      PostMessageW(w,WM_APP,0,0); return 0; }
     case WM_DPICHANGED:
       if(!forced_scale) {
-        RECT *r=(RECT *)lp; scale=(int)(HIWORD(wp)*100/96);
-        make_font();
+        Win *win=win_for_hwnd(w);
+        RECT *r=(RECT *)lp; int ns=(int)(HIWORD(wp)*100/96);
+        if(win) { win->scale=ns; win->resized=1; if(win->id==0) { base_scale=ns; make_font(); } }
         SetWindowPos(w,NULL,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
-        resized=1; PostMessageW(w,WM_APP,0,0);
+        PostMessageW(w,WM_APP,0,0);
       }
       return 0;
     case WM_COMMAND: handle_command(wp,lp); return 0;
     case WM_MOUSEWHEEL: handle_wheel(wp,lp); return 0;
-    case WM_DESTROY: window=NULL; closed=1; PostThreadMessageW(GetCurrentThreadId(),WM_APP,0,0); return 0;
+    case WM_SETCURSOR:
+      if(LOWORD(lp)==HTCLIENT) {
+        Node *n=by_widget((HWND)wp);
+        if(n && n->cursor>0) { SetCursor(load_cursor(n->cursor)); return TRUE; }
+      }
+      break;
+    case WM_ACTIVATE: {
+      Win *win=win_for_hwnd(w);
+      if(win) enqueue(11,win->id,LOWORD(wp)!=WA_INACTIVE ? 1 : 0,0,NULL);
+      return 0; }
+    case WM_SETTINGCHANGE:
+      if(lp && wcscmp((const wchar_t *)lp,L"ImmersiveColorSet")==0) {
+        int d=detect_dark_theme();
+        if(d!=last_dark) {
+          last_dark=d;
+          for(Win *x=wins;x;x=x->next) apply_dark_titlebar(x->window,d);
+          enqueue(12,0,d,0,NULL);
+        }
+      }
+      return 0;
+    case WM_CLOSE: {
+      Win *win=win_for_hwnd(w);
+      if(win) { enqueue(10,win->id,0,0,NULL); return 0; }
+      break; }
+    case WM_DESTROY: {
+      Win *win=win_for_hwnd(w);
+      if(win) { win->window=NULL; if(win->id==0) { closed=1; PostThreadMessageW(GetCurrentThreadId(),WM_APP,0,0); } }
+      return 0; }
   }
   return DefWindowProcW(w,msg,wp,lp);
 }
-int luna_windows_open(void) {
-  if(window || nodes) return -1;
+
+static Win *open_win(int id,const wchar_t *title,int lw,int lh) {
+  if(find_win(id)) return NULL;
+  int ww=lw>0?lw:360, hh=lh>0?lh:240;
   HINSTANCE instance=GetModuleHandleW(NULL);
-  WNDCLASSW wc={0}; wc.lpfnWndProc=proc; wc.hInstance=instance; wc.lpszClassName=L"LunaNativePrototype"; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
-  if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
-  WNDCLASSW pc={0}; pc.lpfnWndProc=panel_proc; pc.hInstance=instance; pc.lpszClassName=L"LunaNativeScroll"; pc.hCursor=LoadCursor(NULL,IDC_ARROW); pc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
-  if(!RegisterClassW(&pc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
-  class_registered=1;
-  init_scale();
-  RECT frame={0,0,PX(360),PX(240)}; adjust_for_scale(&frame,WS_OVERLAPPEDWINDOW);
-  closed=0; window=CreateWindowExW(0,wc.lpszClassName,L"Luna Native",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);
-  if(!window) return -1;
+  RECT frame={0,0,PXS(ww,base_scale),PXS(hh,base_scale)};
+  adjust_for_scale(&frame,WS_OVERLAPPEDWINDOW,base_scale);
+  Win *entry=calloc(1,sizeof(*entry)); if(!entry) return NULL;
+  entry->id=id; entry->scale=base_scale; entry->next=wins; wins=entry;
+  HWND hwnd=CreateWindowExW(0,L"LunaNativePrototype",title,WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);
+  if(!hwnd) { wins=entry->next; free(entry); return NULL; }
+  entry->window=hwnd;
   if(!forced_scale) {
     HMODULE user=GetModuleHandleW(L"user32.dll");
     GetDpiFn get=user ? (GetDpiFn)GetProcAddress(user,"GetDpiForWindow") : NULL;
-    if(get) { UINT dpi=get(window); if(dpi) scale=(int)(dpi*100/96); }
+    if(get) { UINT dpi=get(hwnd); if(dpi) { entry->scale=(int)(dpi*100/96); if(id==0) base_scale=entry->scale; } }
   }
-  make_font();
-  { RECT c; GetClientRect(window,&c); viewport_width=c.right; viewport_height=c.bottom; }
-  ShowWindow(window,SW_SHOW); UpdateWindow(window); return 0;
+  apply_dark_titlebar(hwnd,last_dark);
+  { RECT c; GetClientRect(hwnd,&c); entry->width=c.right; entry->height=c.bottom; }
+  ShowWindow(hwnd,SW_SHOW); UpdateWindow(hwnd);
+  return entry;
 }
-/* The window children of `p` are created in: the nearest scroll panel, else the main window. */
-static HWND host_window(Node *p) {
+
+int luna_windows_open(void) {
+  if(wins || nodes) return -1;
+  HINSTANCE instance=GetModuleHandleW(NULL);
+  if(!class_registered) {
+    WNDCLASSW wc={0}; wc.lpfnWndProc=proc; wc.hInstance=instance; wc.lpszClassName=L"LunaNativePrototype"; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+    if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
+    WNDCLASSW pc={0}; pc.lpfnWndProc=panel_proc; pc.hInstance=instance; pc.lpszClassName=L"LunaNativeScroll"; pc.hCursor=LoadCursor(NULL,IDC_ARROW); pc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+    if(!RegisterClassW(&pc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
+    class_registered=1;
+  }
+  init_scale();
+  last_dark=detect_dark_theme();
+  closed=0;
+  if(!open_win(0,L"Luna Native",360,240)) return -1;
+  make_font();
+  return 0;
+}
+
+static HWND host_window(Node *p,int win_id) {
   while(p) { if(p->kind==6) return p->widget; p=find(p->parent); }
-  return window;
+  Win *w=find_win(win_id);
+  return w ? w->window : NULL;
 }
 int luna_windows_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
-  if(!window || id<=0 || index<0 || find(id) || kind<1 || kind>9) return -1;
-  Node *p=parent ? find(parent) : NULL;
-  if((parent && (!p || (p->kind!=1 && p->kind!=4 && p->kind!=6))) || (!parent && nodes)) return -1;
-  int children=0; for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) children++;
-  if(parent && index!=children) return -1;
+  if(!wins || id<=0 || index<0 || find(id) || kind<1 || kind>9) return -1;
+  Node *p=NULL; int win_id=0;
+  if(parent<=0) {
+    win_id=-parent;
+    if(!find_win(win_id)) return -1;
+    for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) return -1;
+  } else {
+    p=find(parent);
+    if(!p || (p->kind!=1 && p->kind!=4 && p->kind!=6)) return -1;
+    win_id=p->win_id;
+    int children=0; for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) children++;
+    if(index!=children) return -1;
+  }
   wchar_t *raw=wide(text,len); if(!raw) return -1;
   wchar_t *s=kind==9 ? to_crlf(raw) : raw; if(kind==9) free(raw);
   if(!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if(!n) { free(s); return -1; }
-  HWND child=NULL, owner=host_window(p);
+  HWND child=NULL, owner=host_window(p,win_id);
   HINSTANCE inst=GetModuleHandleW(NULL);
   switch(kind) {
-  case 2: child=CreateWindowExW(0,L"STATIC",s,WS_CHILD|WS_VISIBLE|SS_LEFT|SS_NOPREFIX,0,0,1,1,owner,NULL,inst,NULL); break;
+  case 2: child=CreateWindowExW(0,L"STATIC",s,WS_CHILD|WS_VISIBLE|SS_LEFT|SS_NOPREFIX|SS_NOTIFY,0,0,1,1,owner,NULL,inst,NULL); break;
   case 3: child=CreateWindowExW(0,L"BUTTON",s,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,0,0,1,1,owner,NULL,inst,NULL); break;
   case 5: child=CreateWindowExW(0,L"EDIT",s,WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL,0,0,1,1,owner,NULL,inst,NULL); break;
   case 7: child=CreateWindowExW(0,L"BUTTON",s,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX,0,0,1,1,owner,NULL,inst,NULL); break;
@@ -322,7 +449,7 @@ int luna_windows_create(int id,int parent,int index,int kind,const unsigned char
   free(s);
   if((kind!=1 && kind!=4) && !child) { free(n); return -1; }
   if(child && kind!=6 && font) SendMessageW(child,WM_SETFONT,(WPARAM)font,TRUE);
-  n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->widget=child;
+  n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->win_id=win_id; n->widget=child;
   if(kind==6) n->panel=child;
   n->next=nodes; nodes=n;
   return 0;
@@ -334,34 +461,225 @@ int luna_windows_text(int id,const unsigned char *text,int len) {
   if(!s) return -1;
   suppress_change=1; int ok=SetWindowTextW(n->widget,s); suppress_change=0; free(s); return ok?0:-1;
 }
-/* op 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to */
-int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len) {
-  (void)text;(void)len;
-  Node *n=find(id); if(!n || !n->widget) return -1;
-  switch(op) {
-  case 1:
-    if(n->kind!=7 && n->kind!=8) return -1;
-    suppress_change=1; SendMessageW(n->widget,BM_SETCHECK,a?BST_CHECKED:BST_UNCHECKED,0); suppress_change=0; return 0;
-  case 2:
-    if(n->kind==6) return -1;
-    EnableWindow(n->widget,a?TRUE:FALSE); return 0;
-  case 3:
-    if(n->kind==2 || n->kind==6) return -1;
-    SetFocus(n->widget); poll_state(); return 0;
-  case 4: {
-    if(n->kind!=5 && n->kind!=9) return -1;
-    int s=a<b?a:b, e=a<b?b:a;
-    if(n->kind==9) {
-      int tl=0; wchar_t *t=edit_wide(n->widget,&tl); if(!t) return -1;
-      s=edit_from_logical(t,tl,s); e=edit_from_logical(t,tl,e); free(t);
+
+static int apply_menu(Win *w,const unsigned char *data,int len) {
+  if(len==0) {
+    SetMenu(w->window,NULL);
+    if(w->menu) { DestroyMenu(w->menu); w->menu=NULL; }
+    DrawMenuBar(w->window);
+    { RECT c; GetClientRect(w->window,&c); w->width=c.right; w->height=c.bottom; }
+    return 0;
+  }
+  char *buf=copy_cstr(data,len); if(!buf) return -1;
+  HMENU bar=CreateMenu(); if(!bar) { free(buf); return -1; }
+  HMENU cur_sub=NULL;
+  char *p=buf;
+  while(*p) {
+    char *nl=strchr(p,'\n'); if(nl) *nl=0;
+    if(p[0]=='M' && p[1]=='\t') {
+      cur_sub=CreatePopupMenu();
+      wchar_t *wt=wide((const unsigned char *)(p+2),(int)strlen(p+2));
+      if(cur_sub && wt) AppendMenuW(bar,MF_POPUP,(UINT_PTR)cur_sub,wt);
+      free(wt);
+    } else if(p[0]=='S' && cur_sub) {
+      AppendMenuW(cur_sub,MF_SEPARATOR,0,NULL);
+    } else if(p[0]=='I' && p[1]=='\t' && cur_sub) {
+      char *t1=strchr(p+2,'\t');
+      char *t2=t1 ? strchr(t1+1,'\t') : NULL;
+      char *t3=t2 ? strchr(t2+1,'\t') : NULL;
+      if(t1 && t2 && t3) {
+        *t1=0; *t2=0; *t3=0;
+        int item_id=atoi(p+2);
+        int en=atoi(t1+1);
+        const char *sc=t2+1;
+        const char *lbl=t3+1;
+        char full[256];
+        if(sc[0]) snprintf(full,sizeof full,"%s\tCtrl+%c",lbl,(char)toupper((unsigned char)sc[0]));
+        else snprintf(full,sizeof full,"%s",lbl);
+        wchar_t *wl=wide((const unsigned char *)full,(int)strlen(full));
+        if(wl) {
+          AppendMenuW(cur_sub,MF_STRING|(en?0:MF_GRAYED),(UINT_PTR)item_id,wl);
+          free(wl);
+        }
+      }
     }
-    SendMessageW(n->widget,EM_SETSEL,(WPARAM)s,(LPARAM)e); poll_state(); return 0; }
-  case 5:
-    if(n->kind!=6) return -1;
-    scroll_to(n,PX(a),PX(b),0); return 0;
+    if(!nl) break;
+    p=nl+1;
+  }
+  free(buf);
+  HMENU old=w->menu; w->menu=bar;
+  SetMenu(w->window,bar); DrawMenuBar(w->window);
+  if(old) DestroyMenu(old);
+  { RECT c; GetClientRect(w->window,&c); w->width=c.right; w->height=c.bottom; }
+  return 0;
+}
+
+static int apply_icon(Win *w,int iw,int ih,const unsigned char *rgba,int len) {
+  if(iw<=0 || ih<=0 || len!=iw*ih*4) return -1;
+  BITMAPV5HEADER bi; memset(&bi,0,sizeof bi);
+  bi.bV5Size=sizeof bi; bi.bV5Width=iw; bi.bV5Height=-ih; bi.bV5Planes=1; bi.bV5BitCount=32;
+  bi.bV5Compression=BI_BITFIELDS;
+  bi.bV5RedMask=0x00FF0000; bi.bV5GreenMask=0x0000FF00; bi.bV5BlueMask=0x000000FF; bi.bV5AlphaMask=0xFF000000;
+  HDC dc=GetDC(NULL);
+  unsigned char *bits=NULL;
+  HBITMAP color=CreateDIBSection(dc,(BITMAPINFO *)&bi,DIB_RGB_COLORS,(void **)&bits,NULL,0);
+  ReleaseDC(NULL,dc);
+  if(!color || !bits) { if(color) DeleteObject(color); return -1; }
+  for(int i=0;i<iw*ih;i++) {
+    bits[i*4+0]=rgba[i*4+2]; bits[i*4+1]=rgba[i*4+1]; bits[i*4+2]=rgba[i*4+0]; bits[i*4+3]=rgba[i*4+3];
+  }
+  HBITMAP mask=CreateBitmap(iw,ih,1,1,NULL);
+  ICONINFO ii; memset(&ii,0,sizeof ii); ii.fIcon=TRUE; ii.hbmColor=color; ii.hbmMask=mask;
+  HICON hicon=CreateIconIndirect(&ii);
+  DeleteObject(color); if(mask) DeleteObject(mask);
+  if(!hicon) return -1;
+  SendMessageW(w->window,WM_SETICON,ICON_SMALL,(LPARAM)hicon);
+  SendMessageW(w->window,WM_SETICON,ICON_BIG,(LPARAM)hicon);
+  if(w->icon) DestroyIcon(w->icon);
+  w->icon=hicon;
+  return 0;
+}
+
+static void remove_nodes_for_window(int win_id) {
+  for(Node *n=nodes;n;n=n->next) if(!n->dead && n->win_id==win_id) n->dead=1;
+  Event **e=&head; tail=NULL;
+  while(*e) {
+    Event *v=*e; int drop=0;
+    if((v->kind==1 || v->kind==10 || v->kind==11) && v->id==win_id) drop=1;
+    else if(v->kind>=2 && v->kind<=9 && v->id) {
+      for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { drop=1; break; }
+    }
+    if(drop) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; }
+  }
+  for(Node *n=nodes;n;n=n->next) if(n->dead && n->id==focused_id) focused_id=0;
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
+}
+
+/* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
+ * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
+ * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message */
+int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len) {
+  if(op>=1 && op<=6) {
+    Node *n=find(id); if(!n) return -1;
+    switch(op) {
+    case 1:
+      if(!n->widget || (n->kind!=7 && n->kind!=8)) return -1;
+      suppress_change=1; SendMessageW(n->widget,BM_SETCHECK,a?BST_CHECKED:BST_UNCHECKED,0); suppress_change=0; return 0;
+    case 2:
+      if(!n->widget || n->kind==6) return -1;
+      EnableWindow(n->widget,a?TRUE:FALSE); return 0;
+    case 3:
+      if(!n->widget || n->kind==2 || n->kind==6) return -1;
+      SetFocus(n->widget); poll_state(); return 0;
+    case 4: {
+      if(!n->widget || (n->kind!=5 && n->kind!=9)) return -1;
+      int s=a<b?a:b, e=a<b?b:a;
+      if(n->kind==9) {
+        int tl=0; wchar_t *t=edit_wide(n->widget,&tl); if(!t) return -1;
+        s=edit_from_logical(t,tl,s); e=edit_from_logical(t,tl,e); free(t);
+      }
+      SendMessageW(n->widget,EM_SETSEL,(WPARAM)s,(LPARAM)e); poll_state(); return 0; }
+    case 5: {
+      if(!n->widget || n->kind!=6) return -1;
+      int sc=win_scale(n->win_id);
+      scroll_to(n,PXS(a,sc),PXS(b,sc),0); return 0; }
+    case 6:
+      if(a<0 || a>7) return -1;
+      n->cursor=a; return 0;
+    }
+  }
+  Win *w0=find_win(0);
+  HWND owner=w0 ? w0->window : NULL;
+  switch(op) {
+  case 7: { /* open-window */
+    if(id<=0) return -1;
+    wchar_t *t=wide(text,len); if(!t) return -1;
+    Win *w=open_win(id,t,a,b); free(t);
+    return w ? 0 : -1; }
+  case 8: { /* close-window */
+    if(id<=0) return -1;
+    Win **pp=&wins;
+    while(*pp && (*pp)->id!=id) pp=&(*pp)->next;
+    if(!*pp) return -1;
+    Win *w=*pp; *pp=w->next;
+    remove_nodes_for_window(id);
+    if(w->window) DestroyWindow(w->window);
+    if(w->icon) DestroyIcon(w->icon);
+    free(w);
+    return 0; }
+  case 9: { /* set-title */
+    Win *w=find_win(id); if(!w || !w->window) return -1;
+    wchar_t *t=wide(text,len); if(!t) return -1;
+    int ok=SetWindowTextW(w->window,t); free(t); return ok?0:-1; }
+  case 10: { /* set-icon */
+    Win *w=find_win(id); if(!w || !w->window) return -1;
+    return apply_icon(w,a,b,text,len); }
+  case 11: { /* set-menu */
+    Win *w=find_win(id); if(!w || !w->window) return -1;
+    return apply_menu(w,text,len); }
+  case 12: { /* set-clipboard */
+    wchar_t *ws=wide(text,len); if(!ws) return -1;
+    size_t bytes=(wcslen(ws)+1)*sizeof(wchar_t);
+    int opened=0;
+    for(int i=0;i<5 && !opened;i++) { opened=OpenClipboard(owner); if(!opened) Sleep(5); }
+    if(!opened) { free(ws); return 0; }
+    EmptyClipboard();
+    HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,bytes);
+    if(h) {
+      void *dst=GlobalLock(h);
+      if(dst) { memcpy(dst,ws,bytes); GlobalUnlock(h); SetClipboardData(CF_UNICODETEXT,h); }
+      else GlobalFree(h);
+    }
+    CloseClipboard(); free(ws); return 0; }
+  case 13: { /* read-clipboard */
+    char *out=NULL;
+    int opened=0;
+    for(int i=0;i<5 && !opened;i++) { opened=OpenClipboard(owner); if(!opened) Sleep(5); }
+    if(opened) {
+      HANDLE h=GetClipboardData(CF_UNICODETEXT);
+      if(h) {
+        const wchar_t *ws=(const wchar_t *)GlobalLock(h);
+        if(ws) { out=dup_utf8(ws,(int)wcslen(ws),0); GlobalUnlock(h); }
+      }
+      CloseClipboard();
+    }
+    enqueue(14,id,0,0,out);
+    return 0; }
+  case 14: { /* open-file-dialog */
+    wchar_t *t=wide(text,len); if(!t) return -1;
+    wchar_t file[4096]; file[0]=0;
+    OPENFILENAMEW ofn; memset(&ofn,0,sizeof ofn);
+    ofn.lStructSize=sizeof ofn; ofn.hwndOwner=owner; ofn.lpstrFile=file; ofn.nMaxFile=4096;
+    ofn.lpstrTitle=t; ofn.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST;
+    BOOL ok=GetOpenFileNameW(&ofn); free(t);
+    char *path=ok ? dup_utf8(file,(int)wcslen(file),0) : NULL;
+    enqueue(15,id,ok?1:0,0,path);
+    return 0; }
+  case 15: { /* save-file-dialog: a=title_len */
+    if(a<0 || a>len) return -1;
+    wchar_t *t=wide(text,a), *nm=wide(text+a,len-a);
+    if(!t || !nm) { free(t); free(nm); return -1; }
+    wchar_t file[4096]; file[0]=0;
+    wcsncpy(file,nm,4095); file[4095]=0; free(nm);
+    OPENFILENAMEW ofn; memset(&ofn,0,sizeof ofn);
+    ofn.lStructSize=sizeof ofn; ofn.hwndOwner=owner; ofn.lpstrFile=file; ofn.nMaxFile=4096;
+    ofn.lpstrTitle=t; ofn.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_OVERWRITEPROMPT;
+    BOOL ok=GetSaveFileNameW(&ofn); free(t);
+    char *path=ok ? dup_utf8(file,(int)wcslen(file),0) : NULL;
+    enqueue(15,id,ok?1:0,0,path);
+    return 0; }
+  case 16: { /* message-dialog: a=confirm, b=title_len */
+    if(b<0 || b>len) return -1;
+    wchar_t *t=wide(text,b), *m=wide(text+b,len-b);
+    if(!t || !m) { free(t); free(m); return -1; }
+    int rc=MessageBoxW(owner,m,t,a?(MB_OKCANCEL|MB_ICONQUESTION):(MB_OK|MB_ICONINFORMATION));
+    free(t); free(m);
+    enqueue(15,id,rc==IDOK ? 1 : 0,0,NULL);
+    return 0; }
   }
   return -1;
 }
+
 static int descendant(Node *n,int id) { while(n) { if(n->id==id) return 1; n=find(n->parent); } return 0; }
 static int has_removed_ancestor(Node *n) {
   for(Node *a=find(n->parent);a;a=find(a->parent)) if(a->dead && a->widget) return 1;
@@ -373,27 +691,34 @@ int luna_windows_remove(int id) {
   Event **e=&head; tail=NULL;
   while(*e) {
     Event *v=*e; Node *n=NULL;
-    if(v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }
+    if(v->kind>=2 && v->kind<=9 && v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }
     if(n) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; }
   }
   for(Node *n=nodes;n;n=n->next) if(n->dead && n->id==focused_id) focused_id=0;
-  /* Destroying a scroll panel destroys the windows inside it. */
   for(Node *n=nodes;n;n=n->next) if(n->dead && n->widget && !has_removed_ancestor(n)) DestroyWindow(n->widget);
   Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
   return 0;
 }
+static Win *next_resized_win(void) {
+  for(Win *w=wins;w;w=w->next) if(w->resized) return w;
+  return NULL;
+}
 int luna_windows_next(void) {
   MSG msg;
-  while(!closed && !head && !resized) {
+  while(!closed && !head && !next_resized_win()) {
     int rc=GetMessageW(&msg,NULL,0,0); if(rc<=0) { closed=1; break; }
     int swallow=0;
     if(msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN) swallow=key_event(&msg);
-    if(!swallow && (!window || !IsDialogMessageW(window,&msg))) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    HWND dlg=msg.hwnd ? GetAncestor(msg.hwnd,GA_ROOT) : NULL;
+    if(!swallow && (!dlg || !IsDialogMessageW(dlg,&msg))) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     poll_state();
   }
   free(cur.text); memset(&cur,0,sizeof cur);
   if(closed) return 0;
-  if(!head) { resized=0; cur.kind=1; return 1; }
+  if(!head) {
+    Win *w=next_resized_win();
+    w->resized=0; cur.kind=1; cur.id=w->id; return 1;
+  }
   Event *e=head; head=e->next; if(!head) tail=NULL;
   cur=*e; cur.next=NULL; free(e); return cur.kind;
 }
@@ -402,10 +727,18 @@ int luna_windows_event_a(void) { return cur.a; }
 int luna_windows_event_b(void) { return cur.b; }
 int luna_windows_event_text_len(void) { return cur.text ? (int)strlen(cur.text) : 0; }
 int luna_windows_event_text_byte(int index) { return (unsigned char)cur.text[index]; }
-/* The core works in logical pixels; Win32 works in physical ones. */
-int luna_windows_width(void) { return MulDiv(viewport_width,100,scale); }
-int luna_windows_height(void) { return MulDiv(viewport_height,100,scale); }
-int luna_windows_scale(void) { return scale; }
+int luna_windows_metric(int win_id,int kind) {
+  if(kind==3) return detect_dark_theme();
+  Win *w=find_win(win_id);
+  if(!w) return kind==2 ? 100 : 0;
+  if(kind==0) return MulDiv(w->width,100,w->scale);
+  if(kind==1) return MulDiv(w->height,100,w->scale);
+  if(kind==2) return w->scale;
+  return 0;
+}
+int luna_windows_width(void) { return luna_windows_metric(0,0); }
+int luna_windows_height(void) { return luna_windows_metric(0,1); }
+int luna_windows_scale(void) { return luna_windows_metric(0,2); }
 int luna_windows_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   Node *n=find(id); if(!n || w<0 || h<0) return -1;
   n->x=x; n->y=y; n->w=w; n->h=h;
@@ -418,22 +751,20 @@ int luna_windows_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   } else place(n);
   return 0;
 }
-/* Preferred size from GDI text metrics: label 2, button 3, input 5, checkbox 7,
-   toggle 8. Returns the width in logical pixels; luna_windows_measure_height()
-   the height. */
 int luna_windows_measure(int kind,const unsigned char *text,int len,int max_width) {
-  if(!window || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
+  Win *w0=find_win(0);
+  if(!w0 || !w0->window || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
   wchar_t *s=wide(text,len); if(!s) return -1;
-  HDC dc=GetDC(window); if(!dc) { free(s); return -1; }
+  HDC dc=GetDC(w0->window); if(!dc) { free(s); return -1; }
   HGDIOBJ old=font ? SelectObject(dc,font) : NULL;
   TEXTMETRICW tm; GetTextMetricsW(dc,&tm);
   RECT r={0,0,0,0}; UINT flags=DT_CALCRECT|DT_NOPREFIX|DT_EXPANDTABS;
   if(kind==2 && max_width>0) { r.right=PX(max_width); flags|=DT_WORDBREAK; }
   if(len>0) DrawTextW(dc,s,-1,&r,flags);
   if(old) SelectObject(dc,old);
-  ReleaseDC(window,dc); free(s);
-  int text_w=logical_ceil(r.right-r.left);
-  int text_h=logical_ceil(r.bottom-r.top > tm.tmHeight ? r.bottom-r.top : tm.tmHeight);
+  ReleaseDC(w0->window,dc); free(s);
+  int text_w=logical_ceil(r.right-r.left,base_scale);
+  int text_h=logical_ceil(r.bottom-r.top > tm.tmHeight ? r.bottom-r.top : tm.tmHeight,base_scale);
   if(kind==2) { measured_height=text_h; return text_w; }
   if(kind==3) { measured_height=text_h+8 > 23 ? text_h+8 : 23; return text_w+24; }
   if(kind==7) { measured_height=text_h+4 > 20 ? text_h+4 : 20; return text_w+22; }
@@ -442,7 +773,12 @@ int luna_windows_measure(int kind,const unsigned char *text,int len,int max_widt
 }
 int luna_windows_measure_height(void) { return measured_height; }
 void luna_windows_close(void) {
-  if(window) DestroyWindow(window);
+  while(wins) {
+    Win *w=wins; wins=w->next;
+    if(w->window) DestroyWindow(w->window);
+    if(w->icon) DestroyIcon(w->icon);
+    free(w);
+  }
   while(nodes) { Node *n=nodes; nodes=n->next; free(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
@@ -463,6 +799,7 @@ int luna_windows_remove(int id) { (void)id;return -1; }
 int luna_windows_next(void) { return 0; }
 void luna_windows_close(void) {}
 int luna_windows_scale(void) { return 100; }
+int luna_windows_metric(int win_id,int kind) { (void)win_id; return kind==2 ? 100 : 0; }
 int luna_windows_measure(int kind,const unsigned char *text,int len,int max_width) { (void)kind;(void)text;(void)len;(void)max_width;return -1; }
 int luna_windows_measure_height(void) { return 0; }
 int luna_windows_width(void) { return 0; }

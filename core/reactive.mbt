@@ -7,11 +7,21 @@ pub struct Runtime {
   mut dirty : Bool
   mut commits : Int32
   commands : Array[Patch]
+  mut current_theme : Theme
+  mut close_cancelled : Bool
+  mut quit_requested : Bool
 }
 
 ///|
 pub fn Runtime::new() -> Runtime {
-  { dirty: false, commits: 0, commands: [], }
+  {
+    dirty: false,
+    commits: 0,
+    commands: [],
+    current_theme: Light,
+    close_cancelled: false,
+    quit_requested: false,
+  }
 }
 
 ///|
@@ -41,6 +51,97 @@ pub fn Runtime::scroll_to(
   y : Int32,
 ) -> Unit {
   self.commands.push(ScrollTo(id, x, y))
+}
+
+///|
+/// Write UTF-8 text to the system clipboard on the next commit.
+pub fn Runtime::set_clipboard(self : Runtime, text : String) -> Unit {
+  self.commands.push(SetClipboard(text))
+}
+
+///|
+/// Ask the host to read the system clipboard and reply with
+/// `ClipboardRead(tag, text)`.
+pub fn Runtime::read_clipboard(self : Runtime, tag : Int32) -> Unit {
+  self.commands.push(ReadClipboard(tag))
+}
+
+///|
+/// Ask the host to show a native open-file dialog and reply with
+/// `DialogResult(tag, ok, path)`.
+pub fn Runtime::open_file_dialog(
+  self : Runtime,
+  tag : Int32,
+  title : String,
+) -> Unit {
+  self.commands.push(OpenFileDialog(tag, title))
+}
+
+///|
+/// Ask the host to show a native save-file dialog and reply with
+/// `DialogResult(tag, ok, path)`.
+pub fn Runtime::save_file_dialog(
+  self : Runtime,
+  tag : Int32,
+  title : String,
+  default_name : String,
+) -> Unit {
+  self.commands.push(SaveFileDialog(tag, title, default_name))
+}
+
+///|
+/// Ask the host to show a native message alert (`confirm=false`: OK) or
+/// confirmation alert (`confirm=true`: OK / Cancel) and reply with
+/// `DialogResult(tag, accepted, "")`.
+pub fn Runtime::message_dialog(
+  self : Runtime,
+  tag : Int32,
+  title : String,
+  message : String,
+  confirm~ : Bool = false,
+) -> Unit {
+  self.commands.push(MessageDialog(tag, title, message, confirm))
+}
+
+///|
+/// Call inside `on_event(CloseRequested(win_id))` to keep the window open.
+pub fn Runtime::cancel_close(self : Runtime) -> Unit {
+  self.close_cancelled = true
+}
+
+///|
+/// Ask `run` to exit cleanly after the current turn.
+pub fn Runtime::quit(self : Runtime) -> Unit {
+  self.quit_requested = true
+}
+
+///|
+/// The system appearance reported by the host (updated at startup and on
+/// `ThemeChanged`).
+pub fn Runtime::theme(self : Runtime) -> Theme {
+  self.current_theme
+}
+
+///|
+fn Runtime::set_theme_value(self : Runtime, theme : Theme) -> Unit {
+  if self.current_theme != theme {
+    self.current_theme = theme
+    self.dirty = true
+  }
+}
+
+///|
+fn Runtime::take_cancel_close(self : Runtime) -> Bool {
+  let was = self.close_cancelled
+  self.close_cancelled = false
+  was
+}
+
+///|
+fn Runtime::take_quit(self : Runtime) -> Bool {
+  let was = self.quit_requested
+  self.quit_requested = false
+  was
 }
 
 ///|

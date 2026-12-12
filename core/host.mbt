@@ -2,7 +2,7 @@
 /// Version of the host protocol (patches, events, frames, threading rules)
 /// described in `docs/host-protocol.md`. It changes only with a breaking
 /// change of that document.
-pub let protocol_version : Int32 = 3
+pub let protocol_version : Int32 = 4
 
 ///|
 /// A native backend. A host is opened by its platform module and then handed
@@ -35,6 +35,9 @@ pub(open) trait Host {
   fn protocol_version(Self) -> Int32 = _
   fn scale_percent(Self) -> Int32 = _
   fn measure(Self, String, String, Int32) -> (Int32, Int32) = _
+  fn window_viewport(Self, Int32) -> (Int32, Int32) = _
+  fn window_scale_percent(Self, Int32) -> Int32 = _
+  fn theme(Self) -> Theme = _
 }
 
 ///|
@@ -50,6 +53,25 @@ impl Host with fn scale_percent(_) {
 ///|
 impl Host with fn measure(_, kind, text, max_width) {
   estimate_metrics(kind, text, max_width)
+}
+
+///|
+impl Host with fn window_viewport(self, win_id) {
+  if win_id == 0 {
+    self.viewport()
+  } else {
+    (0, 0)
+  }
+}
+
+///|
+impl Host with fn window_scale_percent(self, _) {
+  self.scale_percent()
+}
+
+///|
+impl Host with fn theme(_) {
+  Light
 }
 
 ///|

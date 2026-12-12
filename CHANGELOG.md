@@ -3,10 +3,42 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## Unreleased (0.3.0) — host protocol v3
+## Unreleased (0.3.0) — host protocol v4
 
-Protocol v2 only ever existed on `main` before 0.3.0; v3 is what 0.3.0 will ship.
-Migration from the v2 on `main` (custom hosts and apps):
+Protocol v2 and v3 only existed on `main` before 0.3.0; v4 is what 0.3.0 will
+ship. Migration from v3 on `main` (custom hosts and apps):
+
+- `core.protocol_version` is **4**.
+- **Desktop integration & multi-window**:
+  - `Element` gains `cursor : String` (constructors default `cursor~ = ""`;
+    standard constants `cursor_default`, `cursor_pointer`, `cursor_text`,
+    `cursor_wait`, `cursor_crosshair`, `cursor_not_allowed`,
+    `cursor_ew_resize`, `cursor_ns_resize`).
+  - New core types: `Theme` (`Light`/`Dark`), `Icon` (raw RGBA8888),
+    `MenuItem` (`menu_item`, `menu_separator`), `Menu` (`menu`), and `Window`
+    (`Window::new`, `window_parent`, `validate_windows`).
+  - `App` gains defaulted `windows(Self) -> Array[Window]` (defaults to
+    primary window `0` wrapping `view()`). `Host` gains defaulted
+    `window_viewport`, `window_scale_percent` and `theme`.
+  - `Patch` gains `SetCursor`, `OpenWindow`, `CloseWindow`, `SetTitle`,
+    `SetIcon`, `SetMenu`, `SetClipboard`, `ReadClipboard`, `OpenFileDialog`,
+    `SaveFileDialog`, and `MessageDialog`. `Create` with `parent <= 0` mounts
+    the root of window `-parent`.
+  - `Event` gains `WindowResized`, `CloseRequested`, `WindowClosed`,
+    `Activated`, `ThemeChanged`, `MenuSelected`, `ClipboardRead`, and
+    `DialogResult`. Window close buttons now emit `CloseRequested(win_id)`
+    instead of immediately destroying the window; call `Runtime::cancel_close()`
+    inside `on_event` to veto, otherwise `core.run` closes the window.
+  - `Runtime` gains `set_clipboard`, `read_clipboard`, `open_file_dialog`,
+    `save_file_dialog`, `message_dialog`, `cancel_close`, `quit`, and `theme()`.
+  - C shim ABI v4 adds `luna_<os>_metric(win_id, kind)` and extends `set`
+    opcodes (`6`–`16`) and `next` event kinds (`10`–`15`).
+  - View-update cost benchmarks added in `core/bench_wbtest.mbt` (measured
+    `5.86 µs` for 13 nodes and `585 µs` for 1,003 nodes on native release;
+    decided not to add fine-grained reactivity — see `docs/architecture.md`
+    Section 5.1).
+
+v3 (also in this release):
 
 - `core.protocol_version` is **3**. `Patch` gains `SetChecked`, `SetEnabled`,
   `Focus`, `SetSelection` and `ScrollTo`; `Event` gains `Toggled`,

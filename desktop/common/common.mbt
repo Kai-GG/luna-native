@@ -6,14 +6,18 @@
 /// `NativeHost`; the mapping between protocol values and ABI integers lives
 /// here once, so the three backends cannot drift apart.
 pub(open) trait Shim {
-  /// Open the (only) window; false if the toolkit or display is missing.
+  /// Open the primary window (window 0); false if the toolkit or display is missing.
   fn open(Self) -> Bool
   fn create(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn text(Self, Int32, Bytes, Int32) -> Int32
-  /// `op` 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to.
+  /// `op`:
+  ///  1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
+  ///  7 open-window, 8 close-window, 9 set-title, 10 set-icon (RGBA bytes),
+  /// 11 set-menu, 12 set-clipboard, 13 read-clipboard, 14 open-file-dialog,
+  /// 15 save-file-dialog, 16 message-dialog.
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
-  /// Block for the next event and return its kind (see `event_of`).
+  /// Block for the next event and return its kind (see `next_typed_event`).
   fn next(Self) -> Int32
   fn event_id(Self) -> Int32
   fn event_a(Self) -> Int32
@@ -23,6 +27,9 @@ pub(open) trait Shim {
   fn width(Self) -> Int32
   fn height(Self) -> Int32
   fn scale(Self) -> Int32
+  /// Per-window and system metrics: `kind` 0 = width, 1 = height, 2 = scale
+  /// percent, 3 = theme (0 light, 1 dark).
+  fn metric(Self, Int32, Int32) -> Int32
   fn frame(Self, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Int32
   fn measure(Self, Int32, Bytes, Int32, Int32) -> Int32
   fn measure_height(Self) -> Int32
@@ -30,13 +37,15 @@ pub(open) trait Shim {
 }
 
 ///|
-/// A host made of a shim. Only one may be open per process.
+/// A host made of a shim. Only one may be open per process (it may own
+/// multiple windows).
 pub struct NativeHost[S] {
   shim : S
 }
 
 ///|
-/// Open the platform window, or `None` if the toolkit or display is missing.
+/// Open the platform host (primary window 0), or `None` if the toolkit or
+/// display is missing.
 pub fn[S : Shim] NativeHost::open(shim : S) -> NativeHost[S]? {
   if shim.open() {
     Some({ shim, })
@@ -62,12 +71,56 @@ fn kind_code(kind : String) -> Int32 {
 }
 
 ///|
+fn cursor_code(cursor : String) -> Int32 {
+  match cursor {
+    "" | "default" => 0
+    "pointer" => 1
+    "text" => 2
+    "wait" => 3
+    "crosshair" => 4
+    "not-allowed" => 5
+    "ew-resize" => 6
+    "ns-resize" => 7
+    _ => -1
+  }
+}
+
+///|
 fn b2i(b : Bool) -> Int32 {
   if b {
     1
   } else {
     0
   }
+}
+
+///|
+fn concat_bytes(a : Bytes, b : Bytes) -> Bytes {
+  let out : Array[Byte] = Array(capacity=a.length() + b.length())
+  for i = 0; i < a.length(); i = i + 1 {
+    out.push(a[i])
+  }
+  for i = 0; i < b.length(); i = i + 1 {
+    out.push(b[i])
+  }
+  Bytes::from_array(out)
+}
+
+///|
+fn encode_menus(menus : Array[@core.Menu]) -> String {
+  let out = StringBuilder()
+  for m in menus {
+    out.write_string("M\t\{m.title}\n")
+    for item in m.items {
+      if item.id == 0 {
+        out.write_string("S\n")
+      } else {
+        let en = if item.enabled { "1" } else { "0" }
+        out.write_string("I\t\{item.id}\t\{en}\t\{item.shortcut}\t\{item.label}\n")
+      }
+    }
+  }
+  out.to_string()
 }
 
 ///|
@@ -92,6 +145,50 @@ pub fn[S : Shim] NativeHost::apply_one(
     Focus(id) => self.shim.set(3, id, 0, 0, none, 0)
     SetSelection(id, start, end) => self.shim.set(4, id, start, end, none, 0)
     ScrollTo(id, x, y) => self.shim.set(5, id, x, y, none, 0)
+    SetCursor(id, cursor) => {
+      let code = cursor_code(cursor)
+      if code < 0 {
+        -1
+      } else {
+        self.shim.set(6, id, code, 0, none, 0)
+      }
+    }
+    OpenWindow(win_id, title, w, h) => {
+      let b = @utf8.encode(title)
+      self.shim.set(7, win_id, w, h, b, b.length())
+    }
+    CloseWindow(win_id) => self.shim.set(8, win_id, 0, 0, none, 0)
+    SetTitle(win_id, title) => {
+      let b = @utf8.encode(title)
+      self.shim.set(9, win_id, 0, 0, b, b.length())
+    }
+    SetIcon(win_id, w, h, rgba) =>
+      self.shim.set(10, win_id, w, h, rgba, rgba.length())
+    SetMenu(win_id, menus) => {
+      let b = @utf8.encode(encode_menus(menus))
+      self.shim.set(11, win_id, 0, 0, b, b.length())
+    }
+    SetClipboard(text) => {
+      let b = @utf8.encode(text)
+      self.shim.set(12, 0, 0, 0, b, b.length())
+    }
+    ReadClipboard(tag) => self.shim.set(13, tag, 0, 0, none, 0)
+    OpenFileDialog(tag, title) => {
+      let b = @utf8.encode(title)
+      self.shim.set(14, tag, 0, 0, b, b.length())
+    }
+    SaveFileDialog(tag, title, default_name) => {
+      let b1 = @utf8.encode(title)
+      let b2 = @utf8.encode(default_name)
+      let both = concat_bytes(b1, b2)
+      self.shim.set(15, tag, b1.length(), 0, both, both.length())
+    }
+    MessageDialog(tag, title, message, confirm) => {
+      let b1 = @utf8.encode(title)
+      let b2 = @utf8.encode(message)
+      let both = concat_bytes(b1, b2)
+      self.shim.set(16, tag, b2i(confirm), b1.length(), both, both.length())
+    }
   }
   rc == 0
 }
@@ -131,7 +228,7 @@ pub fn[S : Shim] NativeHost::next_typed_event(
   let a = self.shim.event_a()
   let b = self.shim.event_b()
   match kind {
-    1 => Resized
+    1 => if id == 0 { Resized } else { WindowResized(id) }
     2 => Pressed(id)
     3 => TextChanged(id, self.event_text())
     4 => Toggled(id, a != 0)
@@ -140,6 +237,12 @@ pub fn[S : Shim] NativeHost::next_typed_event(
     7 => Scrolled(id, a, b)
     8 => KeyPressed(self.event_text(), a)
     9 => Composition(id, self.event_text())
+    10 => CloseRequested(id)
+    11 => Activated(id, a != 0)
+    12 => ThemeChanged(if a != 0 { Dark } else { Light })
+    13 => MenuSelected(id)
+    14 => ClipboardRead(id, self.event_text())
+    15 => DialogResult(id, a != 0, self.event_text())
     _ => Closed
   }
 }
@@ -162,6 +265,14 @@ pub impl[S : Shim] @core.Host for NativeHost[S] with fn next_event(self) {
 ///|
 pub impl[S : Shim] @core.Host for NativeHost[S] with fn viewport(self) {
   (self.shim.width(), self.shim.height())
+}
+
+///|
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn window_viewport(
+  self,
+  win_id,
+) {
+  (self.shim.metric(win_id, 0), self.shim.metric(win_id, 1))
 }
 
 ///|
@@ -191,6 +302,23 @@ pub impl[S : Shim] @core.Host for NativeHost[S] with fn close(self) {
 ///|
 pub impl[S : Shim] @core.Host for NativeHost[S] with fn scale_percent(self) {
   self.shim.scale()
+}
+
+///|
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn window_scale_percent(
+  self,
+  win_id,
+) {
+  self.shim.metric(win_id, 2)
+}
+
+///|
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn theme(self) {
+  if self.shim.metric(0, 3) != 0 {
+    Dark
+  } else {
+    Light
+  }
 }
 
 ///|

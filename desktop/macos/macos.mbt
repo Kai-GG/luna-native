@@ -66,6 +66,9 @@ extern "C" fn host_height() -> Int32 = "luna_macos_height"
 extern "C" fn host_scale() -> Int32 = "luna_macos_scale"
 
 ///|
+extern "C" fn host_metric(win_id : Int32, kind : Int32) -> Int32 = "luna_macos_metric"
+
+///|
 extern "C" fn host_frame(
   id : Int32,
   x : Int32,
@@ -167,6 +170,11 @@ pub impl @common.Shim for MacShim with fn height(_) {
 ///|
 pub impl @common.Shim for MacShim with fn scale(_) {
   host_scale()
+}
+
+///|
+pub impl @common.Shim for MacShim with fn metric(_, win_id, kind) {
+  host_metric(win_id, kind)
 }
 
 ///|

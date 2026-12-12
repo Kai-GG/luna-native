@@ -8,13 +8,37 @@ import {
 // Values
 pub fn greeting_for(String, Bool) -> String
 
+pub let id_alert : Int32
+
+pub let id_clipboard : Int32
+
 pub let id_count : Int32
 
 pub let id_greeting : Int32
 
+pub let id_guard_close : Int32
+
 pub let id_increment : Int32
 
+pub let id_inspector : Int32
+
 pub let id_lock : Int32
+
+pub let id_menu_alert : Int32
+
+pub let id_menu_clipboard : Int32
+
+pub let id_menu_inspector : Int32
+
+pub let id_menu_open : Int32
+
+pub let id_menu_quit : Int32
+
+pub let id_menu_rename : Int32
+
+pub let id_menu_reset : Int32
+
+pub let id_menu_save : Int32
 
 pub let id_name : Int32
 
@@ -26,9 +50,19 @@ pub let id_reset : Int32
 
 pub let id_shout : Int32
 
+pub let id_status : Int32
+
+pub let id_sub_increment : Int32
+
+pub let id_sub_info : Int32
+
+pub let id_sub_rename : Int32
+
 pub fn[H : @core.Host] launch(H, flush? : () -> Unit) -> Int32
 
-pub fn view_of(Int32, String, shout? : Bool, lock? : Bool, notes? : String) -> @core.Element
+pub fn luna_icon() -> @core.Icon
+
+pub fn view_of(Int32, String, shout? : Bool, lock? : Bool, notes? : String, guard_close? : Bool, status? : String) -> @core.Element
 
 // Errors
 
@@ -40,6 +74,10 @@ pub struct CounterApp {
   shout : @core.Signal[Bool]
   lock : @core.Signal[Bool]
   notes : @core.Signal[String]
+  title : @core.Signal[String]
+  guard_close : @core.Signal[Bool]
+  status : @core.Signal[String]
+  show_inspector : @core.Signal[Bool]
 }
 pub fn CounterApp::new() -> Self
 pub impl @core.App for CounterApp

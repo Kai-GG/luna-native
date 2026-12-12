@@ -30,7 +30,7 @@ fn main {
           fail(4)
           return
         }
-      Closed => break
+      Closed | CloseRequested(0) => break
       _ => ()
     }
   }

@@ -103,3 +103,27 @@ the shared trait or the non-native fallback builds.
   的消息伪造，所以 Ctrl+R 在 Windows 上**只在代码中**。
 - 滚动条会盖住滚动区右侧（Win32 约 17 像素）。
 - **没有验证**：真实输入法、物理键盘/鼠标、Wayland、真实高 DPI 屏上的滚动与控件尺寸。
+
+## 0.3：桌面集成与多窗口（协议 v4）
+
+- **GTK 3**：每个窗口由 `GtkWindow` + 纵向 `GtkBox`（顶部可选 `GtkMenuBar` + 底部 `GtkLayout` 画布）组成，支持多窗口；
+  `"delete-event"` 返回 `TRUE` 并上报 `CloseRequested(win_id)`；`"notify::is-active"` 上报 `Activated`；
+  图标用 `GdkPixbuf`（`libgdk_pixbuf-2.0.so.0`）写入 `gtk_window_set_icon`；光标用 `gdk_cursor_new_from_name`；
+  剪贴板用 `GtkClipboard`（`CLIPBOARD` atom）；对话框用 `GtkMessageDialog` / `GtkFileChooserDialog`；
+  深色主题读取 `GTK_THEME` 与 `GtkSettings`（`gtk-application-prefer-dark-theme` / `gtk-theme-name`），并监听 `notify` 报告 `ThemeChanged`。
+- **AppKit**：多窗口维护 `Win` 链表；`windowShouldClose:` 返回 `NO` 并上报 `CloseRequested(win_id)`；
+  `windowDidBecomeKey:`/`windowDidResignKey:` 上报 `Activated`；主窗口菜单栏经 `[NSApp setMainMenu:]` 设置（保留索引 0 为应用菜单）；
+  图标经 `NSBitmapImageRep` + `NSImage` 设置为应用 Dock 图标（macOS 窗口标题栏无独立图标）；
+  光标通过覆写 `LunaFlippedView` 的 `resetCursorRects` 注册 `NSCursor`（macOS 无公开的 `wait` 光标，退回默认箭头）；
+  剪贴板用 `NSPasteboard.generalPasteboard`；对话框用 `NSAlert` / `NSOpenPanel` / `NSSavePanel`；
+  深色主题读 `[NSApp effectiveAppearance].name` 并通过 KVO 观察 `effectiveAppearance` 变化。
+- **Win32**：多窗口维护 `Win` 链表（各自记录客户区大小、DPI 缩放、`HMENU`、`HICON`）；`WM_CLOSE` 拦截并上报 `CloseRequested(win_id)`；
+  `WM_ACTIVATE` 上报 `Activated`；菜单用 `CreateMenu`/`CreatePopupMenu`/`SetMenu`，`WM_COMMAND`（`lParam == 0`）上报 `MenuSelected`；
+  图标用 32 位 BGRA `CreateDIBSection` + `CreateIconIndirect` 并通过 `WM_SETICON` 设置；光标在 `WM_SETCURSOR` 中调用 `SetCursor`；
+  剪贴板用 `OpenClipboard`/`CF_UNICODETEXT`；对话框用 `MessageBoxW`、`GetOpenFileNameW`、`GetSaveFileNameW`；
+  深色主题读注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`，监听 `WM_SETTINGCHANGE`（`ImmersiveColorSet`），
+  并动态加载 `dwmapi.dll` 设置 `DWMWA_USE_IMMERSIVE_DARK_MODE`（20）。
+- **诚实限制**：
+  - 实时系统深色/浅色切换在 Linux（GTK `GtkSettings` 白盒测试 + `GTK_THEME=Adwaita:dark` 端到端）已验证；macOS KVO 与 Win32 `WM_SETTINGCHANGE` 路径在代码中实现但未在 CI 切换系统外观验证。
+  - 原生文件对话框（`GtkFileChooserDialog` 保存取消）在 Linux CI 中端到端验证；macOS `NSOpenPanel`/`NSSavePanel` 与 Win32 `GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，CI 中主要对原生消息框（`NSAlert`/`MessageBoxW`）做端到端弹窗与确认验证。
+  - 光标视觉形状与 macOS Dock 图标外观依赖人眼/桌面合成器观察，CI 只验证补丁接收与原生句柄/状态（Linux `gtk_window_get_icon`、Windows `WM_GETICON`）。

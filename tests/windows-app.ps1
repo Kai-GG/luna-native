@@ -1,8 +1,8 @@
 # End-to-end check of the sample app on Win32. Needs an interactive desktop
 # session. It drives the real native controls with window messages (BM_CLICK,
-# WM_SETTEXT, WM_CLOSE, MoveWindow) and asserts both on the control state and
-# on the `luna: ...` trace the app prints with --trace. This is not physical
-# keyboard or mouse input.
+# WM_SETTEXT, WM_COMMAND, WM_CLOSE, MoveWindow) and asserts both on the control
+# state and on the `luna: ...` trace the app prints with --trace. This is not
+# physical keyboard or mouse input.
 # Native frames are compared with the frames in the trace, converted from
 # logical to physical pixels with the scale the app reports (`luna: scale N`);
 # with -ExpectScale N the app must report exactly that scale (the app takes
@@ -18,6 +18,8 @@ public static class LunaApp {
   [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
   public delegate bool EnumProc(IntPtr h, IntPtr state);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr state);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder b, int max);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder b, int max);
   [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr SendText(IntPtr h, uint msg, IntPtr w, string text);
@@ -76,7 +78,15 @@ try {
   if ($window -eq [IntPtr]::Zero) { throw 'No window in this desktop session' }
   if ([LunaApp]::Text($window) -ne 'Luna Native') { throw 'Unexpected window title' }
   # The window exists before the first batch is applied: wait for the last frame.
-  Wait-Condition { (Log-Text).Contains('luna: frame id=5 ') } 'The first mount did not complete'
+  Wait-Condition { (Log-Text).Contains('luna: frame id=19 ') } 'The first mount did not complete'
+  Expect-Log 'luna: theme '
+  Expect-Log 'luna: patch set-icon window=0 size=16x16'
+  Expect-Log 'luna: patch set-menu window=0 menus=1'
+  Expect-Log 'luna: patch set-cursor id=3 cursor="pointer"'
+  if ([LunaApp]::SendMessage($window, 0x007F, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]::Zero) { throw 'Native window icon (WM_GETICON) was not set' }
+  if ([LunaApp]::GetMenu($window) -eq [IntPtr]::Zero) { throw 'Native menu bar (GetMenu) was not set' }
+  Write-Output 'ok: native Win32 icon and menu bar attached'
+
   $children = [System.Collections.Generic.List[IntPtr]]::new()
   $cb = [LunaApp+EnumProc]{ param($h,$state) $children.Add($h); return $true }
   [void][LunaApp]::EnumChildWindows($window,$cb,[IntPtr]::Zero)
@@ -84,9 +94,9 @@ try {
   $buttons = @($children | Where-Object { [LunaApp]::ClassName($_) -eq 'Button' })
   $edits = @($children | Where-Object { [LunaApp]::ClassName($_) -eq 'Edit' })
   $panel = $children | Where-Object { [LunaApp]::ClassName($_) -eq 'LunaNativeScroll' } | Select-Object -First 1
-  # 4 static (count, greeting, notes length, hint), 4 button (increment, reset, shout, lock), 2 edit
-  if ($statics.Count -ne 4 -or $buttons.Count -ne 4 -or $edits.Count -ne 2 -or !$panel) { throw "Unexpected controls: $($statics.Count) static, $($buttons.Count) button, $($edits.Count) edit" }
-  $edit = $edits | Where-Object { ([LunaApp]::GetWindowLong($_, -16) -band 0x4) -eq 0 } | Select-Object -First 1   # not ES_MULTILINE
+  # 5 static (count, greeting, notes length, hint, status), 8 button (inc, reset, shout, lock, confirm-close, inspector, clipboard, alert), 2 edit
+  if ($statics.Count -ne 5 -or $buttons.Count -ne 8 -or $edits.Count -ne 2 -or !$panel) { throw "Unexpected controls: $($statics.Count) static, $($buttons.Count) button, $($edits.Count) edit" }
+  $edit = $edits | Where-Object { ([LunaApp]::GetWindowLong($_, -16) -band 0x4) -eq 0 } | Select-Object -First 1
   $notes = $edits | Where-Object { ([LunaApp]::GetWindowLong($_, -16) -band 0x4) -ne 0 } | Select-Object -First 1
   $count = $statics | Where-Object { [LunaApp]::Text($_).StartsWith('Count:') } | Select-Object -First 1
   $greeting = $statics | Where-Object { $t = [LunaApp]::Text($_); $t -eq 'Type your name' -or $t.StartsWith('Hello') } | Select-Object -First 1
@@ -95,7 +105,8 @@ try {
   $reset = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Reset' } | Select-Object -First 1
   $shout = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Shout' } | Select-Object -First 1
   $lock = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Lock counter' } | Select-Object -First 1
-  if (!$count -or !$greeting -or !$inc -or !$reset -or !$shout -or !$lock -or !$notesLength -or !$edit -or !$notes) { throw 'Controls not identified by text' }
+  $guard = $buttons | Where-Object { [LunaApp]::Text($_) -eq 'Confirm close' } | Select-Object -First 1
+  if (!$count -or !$greeting -or !$inc -or !$reset -or !$shout -or !$lock -or !$guard -or !$notesLength -or !$edit -or !$notes) { throw 'Controls not identified by text' }
   Expect-Log 'luna: patch create id=2 parent=1 index=0 kind=label text="Count: 0"'
   if ([LunaApp]::Text($greeting) -ne 'Type your name') { throw 'Wrong initial greeting' }
 
@@ -120,7 +131,6 @@ try {
       if ($s -le 0) { return $false }
       $vp = Last-Match 'luna: viewport (\d+)x(\d+)'
       if (-not $vp) { return $false }
-      # the trace has caught up with the window's current size
       if ([int]$vp[1].Value -ne [int][math]::Floor(([LunaApp]::ClientWidth($window) * 100 + $s / 2) / $s)) { return $false }
       (Frame-Matches $count 2 $s) -and (Frame-Matches $inc 3 $s) -and (Frame-Matches $reset 7 $s) -and
       (Frame-Matches $edit 4 $s) -and (Frame-Matches $greeting 5 $s) -and (Frame-Matches $panel 8 $s)
@@ -161,18 +171,17 @@ try {
   if (-not [LunaApp]::MoveWindow($window,100,100,360,240,$true)) { throw 'Shrink failed' }
   Check-Layout
 
-  # Checkbox, toggle, textarea (native messages: BM_CLICK, BM_GETCHECK, WM_SETTEXT).
+  # Checkbox, toggle, textarea.
   [void][LunaApp]::SendMessage($shout,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
   Expect-Log 'luna: event toggled id=9 checked=true'
   Wait-Condition { [LunaApp]::Text($greeting) -eq "Hello, $name!".ToUpperInvariant() } 'Shout did not upper-case the greeting'
-  if ([LunaApp]::SendMessage($shout,0x00F0,[IntPtr]::Zero,[IntPtr]::Zero) -ne [IntPtr]1) { throw 'The checkbox is not checked' }  # BM_GETCHECK
+  if ([LunaApp]::SendMessage($shout,0x00F0,[IntPtr]::Zero,[IntPtr]::Zero) -ne [IntPtr]1) { throw 'The checkbox is not checked' }
   if ((Log-Text).Contains('luna: patch set-checked id=9')) { throw 'The checkbox state was echoed back' }
   [void][LunaApp]::SendMessage($lock,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
   Expect-Log 'luna: event toggled id=10 checked=true'
   Expect-Log 'luna: patch set-enabled id=3 enabled=false'
   Wait-Condition { -not [LunaApp]::IsWindowEnabled($inc) } 'Lock did not disable the Increment button'
   Write-Output 'ok: the locked Increment button is disabled'
-  # EN_CHANGE is not sent for WM_SETTEXT on a multi-line EDIT, so insert with EM_REPLACESEL.
   [void][LunaApp]::SendText($notes,0x00C2,[IntPtr]1,"a`r`nb")
   Expect-Log 'luna: event text-changed id=11 text="a\nb"'
   Wait-Condition { [LunaApp]::Text($notesLength) -eq 'Notes length: 3' } 'The notes label did not follow the textarea'
@@ -185,7 +194,7 @@ try {
   Expect-Log 'luna: event key-pressed key="Tab" mods=0'
   Expect-Log 'luna: patch focus id=9'
 
-  # Scrolling: the content is taller than the scroll area at this window size.
+  # Scrolling.
   Expect-Log ' content='
   $before = [LunaApp]::ClientY($panel, $lock)
   [void][LunaApp]::SendMessage($panel,0x0115,[IntPtr]1,[IntPtr]::Zero)  # WM_VSCROLL SB_LINEDOWN
@@ -194,19 +203,67 @@ try {
   Write-Output 'ok: the scroll container moved its content'
   if ((Log-Text).Contains('luna: patch scroll-to')) { throw 'The scroll offset was echoed back' }
 
-  [void][LunaApp]::SendMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) # WM_CLOSE
+  # Desktop integration: menu commands, clipboard, multi-window, title, message dialog, close veto.
+  [void][LunaApp]::PostMessage($window,0x0111,[IntPtr]101,[IntPtr]::Zero) # WM_COMMAND id_menu_reset
+  Expect-Log 'luna: event menu-selected id=101'
+  [void][LunaApp]::PostMessage($window,0x0111,[IntPtr]102,[IntPtr]::Zero) # WM_COMMAND id_menu_clipboard
+  Expect-Log 'luna: event menu-selected id=102'
+  Expect-Log 'luna: patch set-clipboard text='
+  Expect-Log 'luna: event clipboard-read tag=1 text='
+  Write-Output 'ok: native menu command and clipboard round-trip'
+
+  [void][LunaApp]::PostMessage($window,0x0111,[IntPtr]103,[IntPtr]::Zero) # WM_COMMAND id_menu_inspector
+  Expect-Log 'luna: patch open-window id=1 title="Luna Inspector" size=280x180'
+  Expect-Log 'luna: frame id=22 '
+  $sub = [IntPtr]::Zero
+  Wait-Condition { $script:sub = [LunaApp]::FindWindow('LunaNativePrototype', 'Luna Inspector'); $script:sub -ne [IntPtr]::Zero } 'Secondary window did not appear'
+  $subChildren = [System.Collections.Generic.List[IntPtr]]::new()
+  $subCb = [LunaApp+EnumProc]{ param($h,$state) $subChildren.Add($h); return $true }
+  [void][LunaApp]::EnumChildWindows($sub,$subCb,[IntPtr]::Zero)
+  $subInc = $subChildren | Where-Object { [LunaApp]::Text($_) -eq 'Increment from Inspector' } | Select-Object -First 1
+  $subRename = $subChildren | Where-Object { [LunaApp]::Text($_) -eq 'Rename Main' } | Select-Object -First 1
+  if (!$subInc -or !$subRename) { throw 'Secondary window buttons not found' }
+  [void][LunaApp]::SendMessage($subInc,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+  Expect-Log 'luna: event pressed id=22'
+  Wait-Condition { [LunaApp]::Text($count) -eq 'Count: 1' } 'Secondary window button did not update primary count'
+  [void][LunaApp]::SendMessage($subRename,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+  Expect-Log 'luna: patch set-title window=0 title="Luna Native - Active"'
+  Wait-Condition { [LunaApp]::Text($window) -eq 'Luna Native - Active' } 'Primary window title did not update'
+  Write-Output 'ok: secondary window updated shared count and renamed primary window'
+  [void][LunaApp]::PostMessage($sub,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) # WM_CLOSE on window 1
+  Expect-Log 'luna: event close-requested window=1'
+  Expect-Log 'luna: patch close-window id=1'
+  Write-Output 'ok: secondary window closed cleanly'
+
+  # Native MessageBoxW dialog (PostMessage so this script does not block while modal).
+  [void][LunaApp]::PostMessage($window,0x0111,[IntPtr]104,[IntPtr]::Zero) # WM_COMMAND id_menu_alert
+  Expect-Log 'luna: patch message-dialog tag=2'
+  $dlg = [IntPtr]::Zero
+  Wait-Condition { $script:dlg = [LunaApp]::FindWindow('#32770', 'Luna Alert'); $script:dlg -ne [IntPtr]::Zero } 'MessageBoxW dialog did not appear'
+  [void][LunaApp]::PostMessage($dlg,0x0111,[IntPtr]1,[IntPtr]::Zero) # IDOK
+  Expect-Log 'luna: event dialog-result tag=2 ok=true value=""'
+  Write-Output 'ok: native MessageBoxW opened and accepted'
+
+  # Close veto and clean close.
+  [void][LunaApp]::SendMessage($guard,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)
+  Expect-Log 'luna: event toggled id=14 checked=true'
+  [void][LunaApp]::PostMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) # first WM_CLOSE -> vetoed
+  Expect-Log 'luna: event close-requested window=0'
+  Expect-Log 'luna: patch set-text id=15 text="Close cancelled"'
+  $proc.Refresh()
+  if ($proc.HasExited) { throw 'Process exited despite cancel_close' }
+  Write-Output 'ok: first close was vetoed and window stayed open'
+  [void][LunaApp]::PostMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) # second WM_CLOSE -> exits
   if (-not $proc.WaitForExit(5000)) { throw 'Close did not stop the process' }
   if ($proc.ExitCode -ne 0) { throw "Nonzero exit: $($proc.ExitCode)" }
-  Expect-Log 'luna: event closed'
+  Expect-Log 'luna: close'
   Write-Output 'Windows app end-to-end passed'
 } finally {
   if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
   Remove-Item -Force -ErrorAction SilentlyContinue $log, $err
 }
 
-# The workflow runs this script once; repeat it with a forced 150% display
-# scale (the app's LUNA_FORCE_SCALE test override) so the scale path is
-# covered too. Set LUNA_SKIP_SCALE_PASS=1 to skip.
+# Repeat with a forced 150% display scale (LUNA_FORCE_SCALE).
 if ($ExpectScale -eq 0 -and $env:LUNA_SKIP_SCALE_PASS -ne '1') {
   Write-Output '== forced 150% scale pass'
   $env:LUNA_FORCE_SCALE = '150'
