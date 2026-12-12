@@ -61,43 +61,38 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 
 ## 平台支持状态（如实记录）
 
-“**已验证**”是我们实际观察到、并能在 CI 日志或下列记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
+“**已验证**”是我们实际观察到、并能在 CI 日志或真机记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
 “**未验证**”就是没有验证。
 
-阶段一目标是“同一套应用逻辑在三个桌面上完成基本交互”。**阶段一由项目所有者在真机上验证**
-（下表“真机”列是所有者此前提交的验证记录，本仓库作者没有亲自在这些真机上观察）。
-v0.2 的示例应用（计数器 + 重置 + 输入）以及下面的 CI 端到端测试，则是本仓库自己的自动化证据。
+下表汇总了当前 **0.3 / 宿主协议 v4** 示例应用在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）
+以及 **2026-12-12 真机验证**（macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`）上的实际结果。
 
 | | Linux（GTK 3） | macOS（AppKit，arm64） | Windows（Win32，x64） |
 | --- | --- | --- | --- |
-| 核心测试（native / JS） | **已验证**：CI + 本地，native 与 JS 全部通过 | **已验证**：CI（macOS 26 arm64 runner）native 通过；真机 15.7.1 arm64 上早期记录 10/10 | **已验证**：CI（Windows Server 2025 runner）native 通过；真机 Windows 11 build 22631 上早期记录通过 |
-| 后端构建 | **已验证**（CI） | **已验证**（CI） | **已验证**（CI，MSVC） |
-| 窗口、标签、按钮、点击更新 | **已验证**（Xvfb + xdotool 真实 X11 鼠标事件，CI + 本地） | **已验证**：CI 经 System Events 点击；真机早期原型记录通过 | **已验证**：CI 经 `BM_CLICK`；真机早期原型记录通过 |
-| 单行输入（ASCII） | **已验证**（xdotool 键盘） | **已验证**：CI（System Events 键入）；真机早期记录通过 | **已验证**：CI 经 `WM_SETTEXT`（不是键盘）；真机早期记录通过 |
-| 单行输入（CJK、非 BMP） | 部分：白盒测试用 `GtkEntry` 编辑事件注入，**没有**用键盘键入 | **已验证**：CI（CGEvent Unicode）；真机早期记录通过（CJK + U+1F319） | **已验证**：CI 经 `WM_SETTEXT`；真机早期记录通过（含非 BMP）；SendInput 键击也通过（见“真实键盘/鼠标”行） |
-| 文本测量（平台文本引擎喂给共享布局） | **已验证**：GTK/Pango 度量，CI 断言标签高度非空；布局帧由点击落点验证 | **已验证**：CI 中按钮原生尺寸等于轨迹帧（辅助功能框架允许 ≤2 点偏差）；真机未跑 | **已验证**：GDI `DrawText` 度量；CI 中原生控件矩形与轨迹帧逐像素一致 |
-| 窗口大小变化 | **已验证**（xdotool `windowsize`，帧一致） | 已验证：CI 通过 System Events 调整窗口并收到 `Resized`；按钮尺寸与轨迹帧一致，其余控件**未**逐一比较 | **已验证**：CI 缩放前后原生控件矩形与轨迹帧逐像素一致 |
-| 复选框、开关（toggle）、多行输入、滚动容器 | **已验证**（CI，Xvfb + xdotool：点击切换、`Toggled` 事件、禁用按钮不再响应点击、多行键入与回车、滚轮滚动并上报偏移，`GDK_SCALE=2` 下同样通过） | **已验证**（CI：System Events 点击 `AXCheckBox`、键入多行文本，CGEvent 滚轮；控件状态与轨迹一致） | **已验证**（CI：`BM_CLICK`/`BM_GETCHECK`、`EM_REPLACESEL`、`WM_VSCROLL`；`IsWindowEnabled` 与轨迹一致；100% 与强制 150% 缩放两遍）。开关在 Win32 上是“按下式”切换按钮（没有原生 switch）；**滚轮**消息路径只在代码中，CI 用 `WM_VSCROLL` 验证 |
-| 焦点与 Tab 遍历、快捷键、选区事件 | **已验证**（CI：Escape/Ctrl+R/Tab 到达核心，核心发出的 `Focus` 补丁移动焦点并回报，跳过被禁用控件，多行选区事件） | **已验证**（CI：`key code` 与 `keystroke ... using command down`；Tab 被宿主吞掉并由核心遍历；程序性焦点变化靠 0.1 秒周期事件发现） | **已验证**（CI：向控件投递 `WM_KEYDOWN` 的 Escape/Tab；**Ctrl 等修饰键的快捷键只在代码中**，因为 `GetKeyState` 无法由投递的消息伪造；选区事件靠轮询 `EM_GETSEL`，CI 未单独断言） |
-| 桌面集成：多窗口、标题/图标、菜单、剪贴板、关闭拦截 | **已验证**（CI，Xvfb + xdotool：原生 `GtkMenuBar` 点击、剪贴板读写往返、次级窗口打开/点击更新主窗口计数/改主窗口标题并经 `xdotool getwindowname` 校验/关闭、`gtk_window_get_icon` 图标白盒校验、`Confirm close` 首次关闭拦截后二次关闭） | **已验证**（CI，System Events：原生 macOS 菜单栏点击、剪贴板读写往返、次级窗口打开/交互/改主标题/关闭、`Confirm close` 关闭拦截后二次关闭；Dock 图标视觉外观**未验证**） | **已验证**（CI，窗口消息：`WM_GETICON` 图标与 `GetMenu` 菜单栏校验、菜单命令、剪贴板读写往返、次级窗口打开/交互/改主标题/关闭、`Confirm close` 关闭拦截后二次关闭） |
-| 原生对话框（消息 / 打开 / 保存） | **已验证**（CI：`GtkMessageDialog` 弹窗确认 + `GtkFileChooserDialog` 保存对话框取消）；打开文件对话框已实现，CI 未单独触发 | **部分验证**（CI：`NSAlert` 弹窗确认通过）；`NSOpenPanel`/`NSSavePanel` 已实现并编译，**CI 未驱动** | **部分验证**（CI：`MessageBoxW` 弹窗确认通过）；`GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，**CI 未驱动** |
-| 浅色/深色主题与光标 | **已验证**（CI：`GTK_THEME=Adwaita:dark` 报告 `luna: theme dark`；白盒测试通过 `GtkSettings` 触发实时 `ThemeChanged(Dark)`；`SetCursor` 补丁通过，光标视觉形状**未验证**） | **部分验证**（CI：启动时报告系统主题 `luna: theme ...`，`SetCursor` 补丁通过）；实时系统主题切换（KVO）、光标视觉外观与无 `wait` 光标**未验证** | **部分验证**（CI：启动时读取注册表报告 `luna: theme ...`，`SetCursor` 补丁通过）；实时系统主题切换（`WM_SETTINGCHANGE`）与光标视觉外观**未验证** |
-| 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 按钮用辅助功能 `AXPress`，另有一次 CGEvent 鼠标点击；键盘是 CGEvent；都是合成输入，**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入的鼠标点击与 Unicode 键击）测试在 CI 中通过 |
-| 输入法（IME）组合 | **部分验证**（CI：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，CI 没有触发过（曾观察到拼音输入法干扰模拟按键，故测试切换到 ABC） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
-| 高 DPI / 缩放因子 | **已验证**（CI，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **仅编译 + CI 在 100% 下运行**：宿主读取 `backingScaleFactor` 并响应缩放变化，但 CI 没有 2x 屏幕，2x/Retina **未验证** | **部分验证**：per-monitor DPI v2；CI 用 `LUNA_FORCE_SCALE=150` 覆盖走通了换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
+| 核心测试（native / JS） | **已验证**：CI + 本地，native 与 JS 59/59 全部通过 | **已验证**：CI（macOS 26 arm64）与**真机 macOS 15.7.1 arm64** native 59/59 通过 | **已验证**：CI（Windows Server 2025）与**真机 Windows 11 build 22631 x64** native 59/59 通过 |
+| 后端构建 | **已验证**（CI + 本地） | **已验证**（CI + 真机 15.7.1 arm64） | **已验证**（CI + 真机 MSVC 2019） |
+| 窗口、标签、按钮、点击更新 | **已验证**（Xvfb + xdotool 真实 X11 鼠标事件，CI + 本地） | **已验证**（CI + 真机 15.7.1：System Events + CGEvent 鼠标点击） | **已验证**（CI + 真机 Win11 22631：`BM_CLICK`） |
+| 单行输入（ASCII） | **已验证**（xdotool 键盘） | **已验证**（CI + 真机 15.7.1：System Events 键入） | **已验证**（CI + 真机 Win11：`WM_SETTEXT`，不是键盘） |
+| 单行输入（CJK、非 BMP） | 部分：白盒测试用 `GtkEntry` 编辑事件注入，**没有**用键盘键入 | **已验证**（CI + 真机 15.7.1：CGEvent Unicode，含 CJK + U+1F319，`macos-app.sh` 与 `macos-text.sh` 均通过） | **已验证**（CI + 真机 Win11：`WM_SETTEXT` 含非 BMP，`windows-app.ps1` 与 `windows-text.ps1` 均通过；`SendInput` 键击在 CI 通过，见“真实键盘/鼠标”行） |
+| 文本测量（平台文本引擎喂给共享布局） | **已验证**：GTK/Pango 度量，CI 断言标签高度非空；布局帧由点击落点验证 | **已验证**（CI + 真机 15.7.1）：AppKit 单元格度量；按钮相对偏移与尺寸差与轨迹帧逐点一致（macOS 15 按钮 `AXFrame` 含约 12×10 点外观内边距，macOS 26 偏差 ≤2 点） | **已验证**（CI + 真机 Win11）：GDI `DrawText` 度量；原生控件矩形与轨迹帧逐像素一致 |
+| 窗口大小变化 | **已验证**（xdotool `windowsize`，帧一致） | **已验证**（CI + 真机 15.7.1）：System Events 调整窗口并收到 `Resized`；按钮相对布局与轨迹帧一致，其余控件**未**逐一比较 | **已验证**（CI + 真机 Win11）：缩放前后原生控件矩形与轨迹帧逐像素一致 |
+| 复选框、开关（toggle）、多行输入、滚动容器 | **已验证**（CI + 本地，Xvfb + xdotool：点击切换、`Toggled` 事件、禁用按钮不再响应点击、多行键入与回车、滚轮滚动并上报偏移，`GDK_SCALE=2` 下同样通过） | **已验证**（CI + 真机 15.7.1：System Events 点击 `AXCheckBox`、键入多行文本，CGEvent 滚轮；控件状态与轨迹一致） | **已验证**（CI + 真机 Win11：`BM_CLICK`/`BM_GETCHECK`、`EM_REPLACESEL`、`WM_VSCROLL`；`IsWindowEnabled` 与轨迹一致；100% 与强制 150% 缩放两遍）。开关在 Win32 上是“按下式”切换按钮（没有原生 switch）；**滚轮**消息路径只在代码中，自动化用 `WM_VSCROLL` 验证 |
+| 焦点与 Tab 遍历、快捷键、选区事件 | **已验证**（CI + 本地：Escape/Ctrl+R/Tab 到达核心，核心发出的 `Focus` 补丁移动焦点并回报，跳过被禁用控件，多行选区事件） | **已验证**（CI + 真机 15.7.1：`key code` 与 `keystroke ... using command down`；Tab 被宿主吞掉并由核心遍历；程序性焦点变化靠 0.1 秒周期事件发现） | **已验证**（CI + 真机 Win11：向控件投递 `WM_KEYDOWN` 的 Escape/Tab；**Ctrl 等修饰键的快捷键只在代码中**，因为 `GetKeyState` 无法由投递的消息伪造；选区事件靠轮询 `EM_GETSEL`，自动化未单独断言） |
+| 桌面集成：多窗口、标题/图标、菜单、剪贴板、关闭拦截 | **已验证**（CI + 本地，Xvfb + xdotool：原生 `GtkMenuBar` 点击、剪贴板读写往返、次级窗口打开/点击更新主窗口计数/改主窗口标题并经 `xdotool getwindowname` 校验/关闭、`gtk_window_get_icon` 图标白盒校验、`Confirm close` 首次关闭拦截后二次关闭） | **已验证**（CI + 真机 15.7.1，System Events：原生 macOS 菜单栏点击、剪贴板读写往返、次级窗口打开/交互/改主标题/关闭、`Confirm close` 关闭拦截后二次关闭；Dock 图标视觉外观**未验证**） | **已验证**（CI + 真机 Win11，窗口消息：`WM_GETICON` 图标与 `GetMenu` 菜单栏校验、菜单命令、剪贴板读写往返、次级窗口打开/交互/改主标题/关闭、`Confirm close` 关闭拦截后二次关闭） |
+| 原生对话框（消息 / 打开 / 保存） | **已验证**（CI + 本地：`GtkMessageDialog` 弹窗确认 + `GtkFileChooserDialog` 保存对话框取消）；打开文件对话框已实现，CI 未单独触发 | **部分验证**（CI + 真机 15.7.1：`NSAlert` 弹窗确认通过）；`NSOpenPanel`/`NSSavePanel` 已实现并编译，**未做交互式自动化驱动** | **部分验证**（CI + 真机 Win11：`MessageBoxW` 弹窗确认通过）；`GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，**未做交互式自动化驱动** |
+| 浅色/深色主题与光标 | **已验证**（CI + 本地：`GTK_THEME=Adwaita:dark` 报告 `luna: theme dark`；白盒测试通过 `GtkSettings` 触发实时 `ThemeChanged(Dark)`；`SetCursor` 补丁通过，光标视觉形状**未验证**） | **部分验证**（CI + 真机 15.7.1：启动时报告系统主题 `luna: theme light`，`SetCursor` 补丁通过）；实时系统主题切换（KVO）、光标视觉外观与无 `wait` 光标**未验证** | **部分验证**（CI + 真机 Win11：启动时读取注册表报告 `luna: theme ...`，`SetCursor` 补丁通过）；实时系统主题切换（`WM_SETTINGCHANGE`）与光标视觉外观**未验证** |
+| 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 按钮用辅助功能 `AXPress`，另有一次 CGEvent 鼠标点击；键盘是 CGEvent；都是合成输入，**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入的鼠标点击与 Unicode 键击）测试在 **Windows CI** 通过；真机测试时因远程会话处于断开状态（无法置前窗口），`SendInput` 在真机上**未验证** |
+| 输入法（IME）组合 | **部分验证**（CI + 本地：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，自动化未触发（测试切换到 ABC 布局） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
+| 高 DPI / 缩放因子 | **已验证**（CI + 本地，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **已验证（真机 2x Retina）**：真机 macOS 15.7.1 Liquid Retina XDR 屏上主窗口与次级窗口均报告 `scale 200` 且全套端到端通过；跨显示器动态切缩放（`windowDidChangeBackingProperties:`）**未验证** | **部分验证**：per-monitor DPI v2；CI 与真机 Win11（100% 屏）上通过 `LUNA_FORCE_SCALE=150` 覆盖走通换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
 | 打包、签名、安装器、无障碍 API | **没有** | **没有** | **没有** |
 
 补充说明：
 
-- **真机验证记录（所有者提交，日期 2026-12-06 前后）**：macOS 15.7.1 ARM64 与 Windows 11 build 22631 x64 上
-  各通过 9 项早期核心测试（后续文本输入后为 10 项）；原生计数器的窗口、缩放、按钮动作与关闭各自被驱动过；
-  文本输入：Windows 用 `WM_SETTEXT` 注入（含非 BMP），macOS 用 System Events 键入 ASCII、CGEvent 键入 CJK 与
-  U+1F319，均为合成输入，不是物理键盘或 IME。这些真机记录针对的是 0.1 原型（单标签 + 单按钮应用与独立的文本测试应用）。
-- **最新 0.3 示例应用目前仅在 CI runner 上自动验证**（Ubuntu、Windows Server 2025、macOS 26 arm64 虚拟机），
-  尚未在最新代码上做真机验证；runner 是否等价于用户桌面（多显示器、IME、辅助功能设置）没有保证。
-- **Windows 真机曾发现**：同步 `WM_SIZE`/`WM_COMMAND` 可能不唤醒 `GetMessage` 循环，已改为投递 `WM_APP`
-  消息（`b17cc8d`），当前代码包含该修复。
+- **0.3 / 协议 v4 真机验证记录（2026-12-12）**：
+  - **macOS 15.7.1 arm64（Build 24G231，Built-in Liquid Retina XDR 2x 显示屏，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；Apple Silicon 基准测试 13 节点 6.39 µs、503 节点 285.70 µs、1,003 节点 596.74 µs；`tests/macos-app.sh`（主窗口与次级窗口均报告真实 2x `scale 200`，完整走通控件、菜单栏、剪贴板、多窗口、改标题、`NSAlert`、关闭拦截）与 `tests/macos-text.sh` 全部通过。真机上发现 macOS 15 的 `NSButton` `AXFrame` 带有约 12×10 点外观内边距（与 macOS 26 CI runner 的 ≤2 点不同），已修正测试断言以校验统一内边距与精确相对坐标。
+  - **Windows 11 build 22631 x64（MSVC 2019 BuildTools，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；`tests/windows-app.ps1`（原生 100% 与强制 150% 两遍，含图标、菜单、剪贴板、多窗口、改标题、`MessageBoxW`、关闭拦截）与 `tests/windows-text.ps1` 全部通过；`tests/windows-physical.ps1`（`SendInput`）因远程交互会话处于断开状态无法把窗口置前而跳过（该测试在 Windows CI 上门禁通过）。真机编译还暴露了 `windows.c` 中 `LoadCursorW` 的 8 处 `C4133` 指针类型警告，已改为 `LPCTSTR` + `LoadCursor` 并在真机复测通过。
+- **Windows 真机早期发现**：同步 `WM_SIZE`/`WM_COMMAND` 可能不唤醒 `GetMessage` 循环，已改为投递 `WM_APP` 消息（`b17cc8d`），当前代码包含该修复。
 - 三个后端各自使用进程级全局宿主状态：每进程一个宿主实例，但单个宿主支持打开多个原生窗口（协议 v4）。
 
 ## 当前契约与限制

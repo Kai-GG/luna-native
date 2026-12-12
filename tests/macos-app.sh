@@ -54,7 +54,9 @@ echo '== native frames follow the traced layout (AppKit measured the text)'
 expect 'luna: scale '
 tf() { grep -F "luna: frame id=$1 " "$log" | tail -n 1 | sed -E 's/.* x=(-?[0-9]+) y=(-?[0-9]+) w=([0-9]+) h=([0-9]+).*/\1 \2 \3 \4/'; }
 ax() { osascript -e "$script" -e "get {position, size} of button \"$1\" of window 1" -e 'end tell' | tr ',' ' '; }
-near() { d=$(( $1 - $2 )); [ "$d" -ge -2 ] && [ "$d" -le 2 ]; }
+# macOS 15 reports push-button AXFrame inset by the visual bezel (~12x10 pt);
+# macOS 26 reports within 2 pt. Check uniform bezel inset and exact relative layout.
+near() { d=$(( $2 - $1 )); [ "$d" -ge -2 ] && [ "$d" -le 14 ]; }
 i=0
 while :; do
   set -- $(ax Increment); ipx=$1; ipy=$2; iw=$3; ih=$4
@@ -62,6 +64,7 @@ while :; do
   set -- $(tf 3); ix=$1; iy=$2; tw=$3; th=$4
   set -- $(tf 7); rx=$1; ry=$2; rtw=$3; rth=$4
   if near "$iw" "$tw" && near "$ih" "$th" && near "$rw" "$rtw" && near "$rh" "$rth" &&
+     [ $((tw - iw)) -eq $((rtw - rw)) ] && [ $((th - ih)) -eq $((rth - rh)) ] &&
      [ $((rpx - ipx)) -eq $((rx - ix)) ] && [ $((rpy - ipy)) -eq $((ry - iy)) ]; then break; fi
   i=$((i+1)); [ "$i" -lt 50 ] || { echo "FAILED: native buttons ($iw x $ih at $ipx,$ipy; $rw x $rh at $rpx,$rpy) differ from the trace ($tw x $th at $ix,$iy; $rtw x $rth at $rx,$ry)" >&2; cat "$log" >&2; exit 1; }
   sleep 0.1
