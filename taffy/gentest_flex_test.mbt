@@ -8797,3 +8797,101 @@ test "gentest/flex/part_12" {
     ),
   ])
 }
+
+///|
+test "gentest/flex/part_grid" {
+  run_gentest_suite([
+    (
+      "aspect_ratio_flex_column_fill_width_flex__border_box_ltr", "1|M,M|(d=g;pos=a;w=100;h=100;fd=c#0,0,100,100(pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_column_fill_width_flex__border_box_rtl", "1|M,M|(d=g;dir=r;pos=a;w=100;h=100;fd=c#0,0,100,100(dir=r;pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_column_fill_width_flex__content_box_ltr", "1|M,M|(d=g;bs=c;pos=a;w=100;h=100;fd=c#0,0,100,100(bs=c;pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_column_fill_width_flex__content_box_rtl", "1|M,M|(d=g;dir=r;bs=c;pos=a;w=100;h=100;fd=c#0,0,100,100(dir=r;bs=c;pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_row_fill_width_flex__border_box_ltr", "1|M,M|(d=g;pos=a;w=100;h=100;ai=s#0,0,100,100(pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_row_fill_width_flex__border_box_rtl", "1|M,M|(d=g;dir=r;pos=a;w=100;h=100;ai=s#0,0,100,100(dir=r;pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_row_fill_width_flex__content_box_ltr", "1|M,M|(d=g;bs=c;pos=a;w=100;h=100;ai=s#0,0,100,100(bs=c;pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "aspect_ratio_flex_row_fill_width_flex__content_box_rtl", "1|M,M|(d=g;dir=r;bs=c;pos=a;w=100;h=100;ai=s#0,0,100,100(dir=r;bs=c;pos=r;h=50;ar=2#0,0,100,50))",
+    ),
+    (
+      "bevy_issue_10343_grid__border_box_ltr", "1|M,M|(pos=a;w=100;h=100;jc=sa;fd=c#0,0,100,100(pos=r#0,0,100,210(d=g;pos=r;w=200;h=200;mt=5;mr=5;mb=5;ml=5#5,5,90,200(pos=r#0,0,90,200))))",
+    ),
+    (
+      "bevy_issue_10343_grid__border_box_rtl", "1|M,M|(dir=r;pos=a;w=100;h=100;jc=sa;fd=c#0,0,100,100(dir=r;pos=r#0,0,100,210(d=g;dir=r;pos=r;w=200;h=200;mt=5;mr=5;mb=5;ml=5#5,5,90,200(dir=r;pos=r#0,0,90,200))))",
+    ),
+    (
+      "bevy_issue_10343_grid__content_box_ltr", "1|M,M|(bs=c;pos=a;w=100;h=100;jc=sa;fd=c#0,0,100,100(bs=c;pos=r#0,0,100,210(d=g;bs=c;pos=r;w=200;h=200;mt=5;mr=5;mb=5;ml=5#5,5,90,200(bs=c;pos=r#0,0,90,200))))",
+    ),
+    (
+      "bevy_issue_10343_grid__content_box_rtl", "1|M,M|(dir=r;bs=c;pos=a;w=100;h=100;jc=sa;fd=c#0,0,100,100(dir=r;bs=c;pos=r#0,0,100,210(d=g;dir=r;bs=c;pos=r;w=200;h=200;mt=5;mr=5;mb=5;ml=5#5,5,90,200(dir=r;bs=c;pos=r#0,0,90,200))))",
+    ),
+    (
+      "bevy_issue_21240__border_box_ltr", "1|M,M|(d=g;pos=a;pt=8;pr=8;pb=8;pl=8;cg=8;rg=8;gtr=40 40 40;gtc=40 40 40 40#0,0,200,152(pos=r#8,8,40,40)(pos=r#56,8,40,40)(pos=r#104,8,40,40)(pos=r#152,8,40,40)(pos=r;gcs=1;gce=-1#8,56,184,40)(pos=r;gcs=1;gce=s:4#8,104,184,40))",
+    ),
+    (
+      "bevy_issue_21240__border_box_rtl", "1|M,M|(d=g;dir=r;pos=a;pt=8;pr=8;pb=8;pl=8;cg=8;rg=8;gtr=40 40 40;gtc=40 40 40 40#0,0,200,152(dir=r;pos=r#152,8,40,40)(dir=r;pos=r#104,8,40,40)(dir=r;pos=r#56,8,40,40)(dir=r;pos=r#8,8,40,40)(dir=r;pos=r;gcs=1;gce=-1#8,56,184,40)(dir=r;pos=r;gcs=1;gce=s:4#8,104,184,40))",
+    ),
+    (
+      "bevy_issue_21240__content_box_ltr", "1|M,M|(d=g;bs=c;pos=a;pt=8;pr=8;pb=8;pl=8;cg=8;rg=8;gtr=40 40 40;gtc=40 40 40 40#0,0,200,152(bs=c;pos=r#8,8,40,40)(bs=c;pos=r#56,8,40,40)(bs=c;pos=r#104,8,40,40)(bs=c;pos=r#152,8,40,40)(bs=c;pos=r;gcs=1;gce=-1#8,56,184,40)(bs=c;pos=r;gcs=1;gce=s:4#8,104,184,40))",
+    ),
+    (
+      "bevy_issue_21240__content_box_rtl", "1|M,M|(d=g;dir=r;bs=c;pos=a;pt=8;pr=8;pb=8;pl=8;cg=8;rg=8;gtr=40 40 40;gtc=40 40 40 40#0,0,200,152(dir=r;bs=c;pos=r#152,8,40,40)(dir=r;bs=c;pos=r#104,8,40,40)(dir=r;bs=c;pos=r#56,8,40,40)(dir=r;bs=c;pos=r#8,8,40,40)(dir=r;bs=c;pos=r;gcs=1;gce=-1#8,56,184,40)(dir=r;bs=c;pos=r;gcs=1;gce=s:4#8,104,184,40))",
+    ),
+    (
+      "flex_column_align_start_shrink_to_fit_excludes_margin__border_box_ltr", "1|M,M|(d=b;pos=a#0,0,100,120(pos=r;w=100;fd=c#0,0,100,30(pos=r;ml=20;as=fs;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(pos=r;w=100;fd=c#0,30,100,30(pos=r;ml=20;as=fs;fw=w#20,0,80,30(pos=r;w=20;h=10;fs=0#0,0,20,10)(pos=r;w=20;h=10;fs=0#20,0,20,10)(pos=r;w=20;h=10;fs=0#40,0,20,10)(pos=r;w=20;h=10;fs=0#60,0,20,10)(pos=r;w=20;h=10;fs=0#0,10,20,10)(pos=r;w=20;h=10;fs=0#20,10,20,10)(pos=r;w=20;h=10;fs=0#40,10,20,10)(pos=r;w=20;h=10;fs=0#60,10,20,10)(pos=r;w=20;h=10;fs=0#0,20,20,10)(pos=r;w=20;h=10;fs=0#20,20,20,10)))(pos=r;w=100;fd=c#0,60,100,30(d=b;pos=r;ml=20;as=fs#20,0,80,30(pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(pos=r;w=100;fd=c#0,90,100,30(d=g;pos=r;ml=20;as=fs#20,0,80,30(pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "flex_column_align_start_shrink_to_fit_excludes_margin__border_box_rtl", "1|M,M|(d=b;dir=r;pos=a#0,0,100,120(dir=r;pos=r;w=100;fd=c#0,0,100,30(dir=r;pos=r;ml=20;as=fs;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(dir=r;pos=r;w=100;fd=c#0,30,100,30(dir=r;pos=r;ml=20;as=fs;fw=w#20,0,80,30(dir=r;pos=r;w=20;h=10;fs=0#60,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#40,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#20,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#0,0,20,10)(dir=r;pos=r;w=20;h=10;fs=0#60,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#40,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#20,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#0,10,20,10)(dir=r;pos=r;w=20;h=10;fs=0#60,20,20,10)(dir=r;pos=r;w=20;h=10;fs=0#40,20,20,10)))(dir=r;pos=r;w=100;fd=c#0,60,100,30(d=b;dir=r;pos=r;ml=20;as=fs#20,0,80,30(dir=r;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(dir=r;pos=r;w=100;fd=c#0,90,100,30(d=g;dir=r;pos=r;ml=20;as=fs#20,0,80,30(dir=r;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "flex_column_align_start_shrink_to_fit_excludes_margin__content_box_ltr", "1|M,M|(d=b;bs=c;pos=a#0,0,100,120(bs=c;pos=r;w=100;fd=c#0,0,100,30(bs=c;pos=r;ml=20;as=fs;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(bs=c;pos=r;w=100;fd=c#0,30,100,30(bs=c;pos=r;ml=20;as=fs;fw=w#20,0,80,30(bs=c;pos=r;w=20;h=10;fs=0#0,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#20,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#40,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#60,0,20,10)(bs=c;pos=r;w=20;h=10;fs=0#0,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#20,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#40,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#60,10,20,10)(bs=c;pos=r;w=20;h=10;fs=0#0,20,20,10)(bs=c;pos=r;w=20;h=10;fs=0#20,20,20,10)))(bs=c;pos=r;w=100;fd=c#0,60,100,30(d=b;bs=c;pos=r;ml=20;as=fs#20,0,80,30(bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(bs=c;pos=r;w=100;fd=c#0,90,100,30(d=g;bs=c;pos=r;ml=20;as=fs#20,0,80,30(bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "flex_column_align_start_shrink_to_fit_excludes_margin__content_box_rtl", "1|M,M|(d=b;dir=r;bs=c;pos=a#0,0,100,120(dir=r;bs=c;pos=r;w=100;fd=c#0,0,100,30(dir=r;bs=c;pos=r;ml=20;as=fs;tx=2.2.2.2.2.2.2.2.2.2#20,0,80,30))(dir=r;bs=c;pos=r;w=100;fd=c#0,30,100,30(dir=r;bs=c;pos=r;ml=20;as=fs;fw=w#20,0,80,30(dir=r;bs=c;pos=r;w=20;h=10;fs=0#60,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#40,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#20,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#0,0,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#60,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#40,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#20,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#0,10,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#60,20,20,10)(dir=r;bs=c;pos=r;w=20;h=10;fs=0#40,20,20,10)))(dir=r;bs=c;pos=r;w=100;fd=c#0,60,100,30(d=b;dir=r;bs=c;pos=r;ml=20;as=fs#20,0,80,30(dir=r;bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30)))(dir=r;bs=c;pos=r;w=100;fd=c#0,90,100,30(d=g;dir=r;bs=c;pos=r;ml=20;as=fs#20,0,80,30(dir=r;bs=c;pos=r;tx=2.2.2.2.2.2.2.2.2.2#0,0,80,30))))",
+    ),
+    (
+      "flex_container_baseline_column_scroll_container_clamped__border_box_ltr",
+      "1|M,M|(pos=a;w=200;h=100;ai=b#0,0,200,100(pos=r;w=100;h=50;ai=fs;fd=c#0,0,100,50(d=g;ox=h;oy=h;sb=15;pos=r;w=30;h=10#0,0,30,10,0,20(pos=r;w=30;h=30#0,0,30,30)))(pos=r;w=10;h=10#100,0,10,10))",
+    ),
+    (
+      "flex_container_baseline_column_scroll_container_clamped__border_box_rtl",
+      "1|M,M|(dir=r;pos=a;w=200;h=100;ai=b#0,0,200,100(dir=r;pos=r;w=100;h=50;ai=fs;fd=c#100,0,100,50(d=g;dir=r;ox=h;oy=h;sb=15;pos=r;w=30;h=10#70,0,30,10,0,20(dir=r;pos=r;w=30;h=30#0,0,30,30)))(dir=r;pos=r;w=10;h=10#90,0,10,10))",
+    ),
+    (
+      "flex_container_baseline_column_scroll_container_clamped__content_box_ltr",
+      "1|M,M|(bs=c;pos=a;w=200;h=100;ai=b#0,0,200,100(bs=c;pos=r;w=100;h=50;ai=fs;fd=c#0,0,100,50(d=g;bs=c;ox=h;oy=h;sb=15;pos=r;w=30;h=10#0,0,30,10,0,20(bs=c;pos=r;w=30;h=30#0,0,30,30)))(bs=c;pos=r;w=10;h=10#100,0,10,10))",
+    ),
+    (
+      "flex_container_baseline_column_scroll_container_clamped__content_box_rtl",
+      "1|M,M|(dir=r;bs=c;pos=a;w=200;h=100;ai=b#0,0,200,100(dir=r;bs=c;pos=r;w=100;h=50;ai=fs;fd=c#100,0,100,50(d=g;dir=r;bs=c;ox=h;oy=h;sb=15;pos=r;w=30;h=10#70,0,30,10,0,20(dir=r;bs=c;pos=r;w=30;h=30#0,0,30,30)))(dir=r;bs=c;pos=r;w=10;h=10#90,0,10,10))",
+    ),
+    (
+      "flex_percent_child_of_stretched_grid_item_in_auto_height_row_resolves__border_box_ltr",
+      "1|M,M|(pos=a;w=200#0,0,200,100(d=g;pos=r;w=100#0,0,100,100(d=b;pos=r;w=20;h=50%#0,0,20,50(d=b;pos=r;h=10#0,0,20,10)))(d=b;pos=r;w=50;h=100#100,0,50,100))",
+    ),
+    (
+      "flex_percent_child_of_stretched_grid_item_in_auto_height_row_resolves__border_box_rtl",
+      "1|M,M|(dir=r;pos=a;w=200#0,0,200,100(d=g;dir=r;pos=r;w=100#100,0,100,100(d=b;dir=r;pos=r;w=20;h=50%#80,0,20,50(d=b;dir=r;pos=r;h=10#0,0,20,10)))(d=b;dir=r;pos=r;w=50;h=100#50,0,50,100))",
+    ),
+    (
+      "flex_percent_child_of_stretched_grid_item_in_auto_height_row_resolves__content_box_ltr",
+      "1|M,M|(bs=c;pos=a;w=200#0,0,200,100(d=g;bs=c;pos=r;w=100#0,0,100,100(d=b;bs=c;pos=r;w=20;h=50%#0,0,20,50(d=b;bs=c;pos=r;h=10#0,0,20,10)))(d=b;bs=c;pos=r;w=50;h=100#100,0,50,100))",
+    ),
+    (
+      "flex_percent_child_of_stretched_grid_item_in_auto_height_row_resolves__content_box_rtl",
+      "1|M,M|(dir=r;bs=c;pos=a;w=200#0,0,200,100(d=g;dir=r;bs=c;pos=r;w=100#100,0,100,100(d=b;dir=r;bs=c;pos=r;w=20;h=50%#80,0,20,50(d=b;dir=r;bs=c;pos=r;h=10#0,0,20,10)))(d=b;dir=r;bs=c;pos=r;w=50;h=100#50,0,50,100))",
+    ),
+  ])
+}

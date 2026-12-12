@@ -1,4 +1,4 @@
-// Unit tests for TaffyTree public API, caching, Display::Grid placeholder,
+// Unit tests for TaffyTree public API, caching, CSS Grid public API,
 // and Gentest harness negative verification (MIT License).
 
 ///|
@@ -151,7 +151,7 @@ test "rounding toggle and unrounded layout" {
 }
 
 ///|
-test "display none hides subtree and grid placeholder returns cleanly" {
+test "display none hides subtree and css grid container lays out items" {
   let tree = @taffy.TaffyTree::new()
   let hidden_child = tree.new_leaf({
     ..@taffy.Style::default(),
@@ -175,4 +175,87 @@ test "display none hides subtree and grid placeholder returns cleanly" {
   assert_eq(tree.layout(hidden_child).size.width, 0.0)
   assert_eq(tree.layout(grid_box).size.width, 30.0)
   assert_eq(tree.layout(grid_box).size.height, 20.0)
+}
+
+///|
+test "css grid public api: areas, fr tracks, repeat, and alignment" {
+  let tree = @taffy.TaffyTree::new()
+  let header = tree.new_leaf({
+    ..@taffy.Style::default(),
+    grid_row: { start: NamedLine("header", 0), end: NamedLine("header", 0), },
+    grid_column: { start: NamedLine("header", 0), end: NamedLine("header", 0), },
+  })
+  let sidebar = tree.new_leaf({
+    ..@taffy.Style::default(),
+    grid_row: { start: NamedLine("side", 0), end: NamedLine("side", 0), },
+    grid_column: { start: NamedLine("side", 0), end: NamedLine("side", 0), },
+  })
+  let main_cell = tree.new_leaf({
+    ..@taffy.Style::default(),
+    grid_row: { start: NamedLine("main", 0), end: NamedLine("main", 0), },
+    grid_column: { start: NamedLine("main", 0), end: NamedLine("main", 0), },
+    size: { width: Length(40.0), height: Length(20.0), },
+    justify_self: Some(@taffy.AlignItems::center()),
+    align_self: Some(@taffy.AlignItems::end()),
+  })
+  let grid = tree.new_with_children(
+    {
+      ..@taffy.Style::default(),
+      display: Grid,
+      size: { width: Length(300.0), height: Length(200.0), },
+      gap: { width: Length(10.0), height: Length(10.0), },
+      grid_template_columns: [
+        Single(@taffy.TrackSizingFunction::length(80.0)),
+        Single(@taffy.TrackSizingFunction::fr(1.0)),
+      ],
+      grid_template_rows: [
+        Single(@taffy.TrackSizingFunction::length(40.0)),
+        Single(@taffy.TrackSizingFunction::fr(1.0)),
+      ],
+      grid_template_areas: Some({
+        areas: [
+          {
+            name: "header",
+            row_start: 1,
+            row_end: 2,
+            column_start: 1,
+            column_end: 3,
+          },
+          {
+            name: "side",
+            row_start: 2,
+            row_end: 3,
+            column_start: 1,
+            column_end: 2,
+          },
+          {
+            name: "main",
+            row_start: 2,
+            row_end: 3,
+            column_start: 2,
+            column_end: 3,
+          },
+        ],
+        row_count: 2,
+        column_count: 2,
+      }),
+    },
+    [header, sidebar, main_cell],
+  )
+  tree.compute_layout(grid, { width: MaxContent, height: MaxContent, })
+  assert_eq(tree.layout(header).location.x, 0.0)
+  assert_eq(tree.layout(header).location.y, 0.0)
+  assert_eq(tree.layout(header).size.width, 300.0)
+  assert_eq(tree.layout(header).size.height, 40.0)
+
+  assert_eq(tree.layout(sidebar).location.x, 0.0)
+  assert_eq(tree.layout(sidebar).location.y, 50.0)
+  assert_eq(tree.layout(sidebar).size.width, 80.0)
+  assert_eq(tree.layout(sidebar).size.height, 150.0)
+
+  // main_cell is in [90..300] (w=210) x [50..200] (h=150), centered x and end y
+  assert_eq(tree.layout(main_cell).location.x, 90.0 + (210.0 - 40.0) / 2.0)
+  assert_eq(tree.layout(main_cell).location.y, 200.0 - 20.0)
+  assert_eq(tree.layout(main_cell).size.width, 40.0)
+  assert_eq(tree.layout(main_cell).size.height, 20.0)
 }

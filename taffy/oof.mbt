@@ -247,13 +247,43 @@ fn layout_oof_box(
   tree : TaffyTree,
   leaf_fn : (LayoutInput, NodeId, Style) -> LayoutOutput,
   candidate : OofCandidate,
-  area_size : Size[Double],
-  area_offset : Point[Double],
+  area_size_in : Size[Double],
+  area_offset_in : Point[Double],
   direction : Direction,
   container_overflow : Point[Overflow],
+  grid_owner : NodeId?,
   before_layout : (TaffyTree, LayoutInput) -> Unit,
 ) -> OofBoxLayout {
   let child_style = tree.get_style(candidate.node)
+  let (area_size, area_offset) : (Size[Double], Point[Double]) = match
+    grid_owner {
+    Some(owner) =>
+      match tree.get_detailed_grid_info(owner) {
+        Some(grid_info) => {
+          let area_rect : Rect[Double] = {
+            left: area_offset_in.x,
+            right: area_offset_in.x + area_size_in.width,
+            top: area_offset_in.y,
+            bottom: area_offset_in.y + area_size_in.height,
+          }
+          let grid_area = grid_info.resolve_absolute_grid_area(
+            child_style.grid_row,
+            child_style.grid_column,
+            direction,
+            area_rect,
+          )
+          (
+            {
+              width: grid_area.right - grid_area.left,
+              height: grid_area.bottom - grid_area.top,
+            },
+            { x: grid_area.left, y: grid_area.top, },
+          )
+        }
+        None => (area_size_in, area_offset_in)
+      }
+    None => (area_size_in, area_offset_in)
+  }
   let area_width = area_size.width
   let area_height = area_size.height
 
@@ -525,6 +555,7 @@ fn layout_oof_box(
 fn perform_oof_layout(
   tree : TaffyTree,
   leaf_fn : (LayoutInput, NodeId, Style) -> LayoutOutput,
+  node_id : NodeId,
   candidates : Array[OofCandidate],
   area_size : Size[Double],
   area_offset : Point[Double],
@@ -576,6 +607,7 @@ fn perform_oof_layout(
       area_offset,
       direction,
       container_overflow,
+      Some(node_id),
       fn(_, _) { () },
     )
     let loc = box_layout.layout.location
@@ -637,6 +669,7 @@ fn compute_oof_layout(
   let oof_overflow = perform_oof_layout(
     tree,
     leaf_fn,
+    node_id,
     candidates,
     area.size,
     area.offset,
