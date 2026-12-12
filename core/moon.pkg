@@ -2,3 +2,7 @@ import {
   "moonbitlang/core/hashmap",
   "moonbitlang/core/hashset",
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "wbtest"

@@ -44,6 +44,7 @@ MoonBit 通过官方安装脚本安装（取当前最新版；每个作业打印
 ```sh
 moon test core examples --target native
 moon test core examples --target js
+moon bench core --target native --release                      # 视图更新开销基准（见 docs/architecture.md 5.1）
 NO_AT_BRIDGE=1 xvfb-run -a moon test --target native           # 含 GTK 白盒测试
 moon build cmd/counter --target native && xvfb-run -a sh tests/gtk-app.sh
 sh tests/layering.sh
