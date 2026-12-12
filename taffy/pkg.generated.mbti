@@ -1,0 +1,585 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/taffy"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn compute_block_align_content_offset(AlignContent, Double) -> Double
+
+pub fn compute_leaf_layout(LayoutInput, Style, (Size[Double?], Size[AvailableSpace]) -> Size[Double]) -> LayoutOutput
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AbsoluteAxis {
+  Horizontal
+  Vertical
+}
+pub fn AbsoluteAxis::other_axis(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AbstractAxis {
+  Inline
+  Block
+}
+pub fn AbstractAxis::other(Self) -> Self
+pub fn AbstractAxis::to_abs(Self) -> AbsoluteAxis
+
+#alias(JustifyContent)
+#derive(Eq, @debug.Debug)
+pub(all) struct AlignContent {
+  keyword : AlignContentKeyword
+  safety : AlignmentSafety
+}
+pub fn AlignContent::center() -> Self
+pub fn AlignContent::end() -> Self
+pub fn AlignContent::flex_end() -> Self
+pub fn AlignContent::flex_start() -> Self
+pub fn AlignContent::new(AlignContentKeyword, safety? : AlignmentSafety) -> Self
+pub fn AlignContent::normal() -> Self
+pub fn AlignContent::reversed(Self) -> Self
+pub fn AlignContent::space_around() -> Self
+pub fn AlignContent::space_between() -> Self
+pub fn AlignContent::space_evenly() -> Self
+pub fn AlignContent::start() -> Self
+pub fn AlignContent::stretch() -> Self
+pub fn AlignContent::with_safety(Self, AlignmentSafety) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AlignContentKeyword {
+  Normal
+  Start
+  End
+  FlexStart
+  FlexEnd
+  Center
+  Stretch
+  SpaceBetween
+  SpaceEvenly
+  SpaceAround
+}
+pub fn AlignContentKeyword::reversed(Self) -> Self
+
+#alias(AlignSelf)
+#alias(JustifyItems)
+#alias(JustifySelf)
+#derive(Eq, @debug.Debug)
+pub(all) struct AlignItems {
+  keyword : AlignItemsKeyword
+  safety : AlignmentSafety
+}
+pub fn AlignItems::baseline() -> Self
+pub fn AlignItems::center() -> Self
+pub fn AlignItems::end() -> Self
+pub fn AlignItems::flex_end() -> Self
+pub fn AlignItems::flex_start() -> Self
+pub fn AlignItems::is_safe(Self) -> Bool
+pub fn AlignItems::is_stretch_or_normal(Self) -> Bool
+pub fn AlignItems::new(AlignItemsKeyword, safety? : AlignmentSafety) -> Self
+pub fn AlignItems::normal() -> Self
+pub fn AlignItems::resolve_self_relative(Self, Direction, Direction, Bool) -> Self
+pub fn AlignItems::safe_center() -> Self
+pub fn AlignItems::safe_end() -> Self
+pub fn AlignItems::safe_flex_end() -> Self
+pub fn AlignItems::safe_flex_start() -> Self
+pub fn AlignItems::safe_start() -> Self
+pub fn AlignItems::self_end() -> Self
+pub fn AlignItems::self_start() -> Self
+pub fn AlignItems::start() -> Self
+pub fn AlignItems::stretch() -> Self
+pub fn AlignItems::with_safety(Self, AlignmentSafety) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AlignItemsKeyword {
+  Normal
+  Start
+  End
+  FlexStart
+  FlexEnd
+  SelfStart
+  SelfEnd
+  Center
+  Baseline
+  Stretch
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AlignmentSafety {
+  Default
+  Unsafe
+  Safe
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AvailableSpace {
+  Definite(Double)
+  MinContent
+  MaxContent
+}
+pub fn AvailableSpace::from_option(Double?) -> Self
+pub fn AvailableSpace::into_option(Self) -> Double?
+pub fn AvailableSpace::is_definite(Self) -> Bool
+pub fn AvailableSpace::map_definite_value(Self, (Double) -> Double) -> Self
+pub fn AvailableSpace::maybe_set(Self, Double?) -> Self
+pub fn AvailableSpace::unwrap_or(Self, Double) -> Double
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxisStaticAlign {
+  keyword : AxisStaticEdge
+  safety : AlignmentSafety
+  fallback : AxisStaticEdge
+}
+pub fn AxisStaticAlign::from_keyword(AxisStaticEdge) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxisStaticEdge {
+  Start
+  End
+  Center
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxisStaticPosition {
+  area : Line[Double]
+  align : AxisStaticAlign
+}
+pub fn AxisStaticPosition::from_alignment(AlignItems, Line[Double], Bool) -> Self
+pub fn AxisStaticPosition::from_edge(Double, AxisStaticEdge) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Baselines {
+  first : Double?
+  last : Double?
+}
+pub fn Baselines::from_first(Double?) -> Self
+pub fn Baselines::none() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BoxSizing {
+  BorderBox
+  ContentBox
+}
+
+pub struct Cache {
+  // private fields
+}
+pub fn Cache::clear(Self) -> ClearState
+pub fn Cache::get(Self, LayoutInput) -> LayoutOutput?
+pub fn Cache::is_empty(Self) -> Bool
+pub fn Cache::new() -> Self
+pub fn Cache::store(Self, LayoutInput, LayoutOutput) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ClearState {
+  Cleared
+  AlreadyEmpty
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CollapsibleMarginSet {
+  mut positive : Double
+  mut negative : Double
+}
+pub fn CollapsibleMarginSet::collapse_with_margin(Self, Double) -> Self
+pub fn CollapsibleMarginSet::collapse_with_set(Self, Self) -> Self
+pub fn CollapsibleMarginSet::from_margin(Double) -> Self
+pub fn CollapsibleMarginSet::resolve(Self) -> Double
+pub fn CollapsibleMarginSet::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Contain {
+  size : Bool
+  inline_size : Bool
+  layout : Bool
+  paint : Bool
+}
+pub fn Contain::contains_scrollable_overflow(Self) -> Bool
+pub fn Contain::establishes_containing_block(Self) -> Bool
+pub fn Contain::establishes_independent_formatting_context(Self) -> Bool
+pub fn Contain::none() -> Self
+pub fn Contain::suppresses_baseline(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ContainingBlockClaims {
+  absolute : Bool
+  fixed : Bool
+}
+pub fn ContainingBlockClaims::all() -> Self
+pub fn ContainingBlockClaims::for_position(Self, Position) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Dimension {
+  Length(Double)
+  Percent(Double)
+  Auto
+  Content
+  MinContent
+  MaxContent
+  FitContentPx(Double)
+  FitContentPercent(Double)
+  FitContentKeyword
+  Stretch
+}
+pub fn Dimension::auto() -> Self
+pub fn Dimension::is_auto(Self) -> Bool
+pub fn Dimension::is_content(Self) -> Bool
+pub fn Dimension::is_sizing_keyword(Self) -> Bool
+pub fn Dimension::is_stretch(Self) -> Bool
+pub fn Dimension::length(Double) -> Self
+pub fn Dimension::maybe_resolve(Self, Double?) -> Double?
+pub fn Dimension::percent(Double) -> Self
+pub fn Dimension::resolve_or_zero(Self, Double?) -> Double
+pub fn Dimension::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Direction {
+  Ltr
+  Rtl
+}
+pub fn Direction::is_rtl(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Display {
+  Block
+  FlowRoot
+  Flex
+  Grid
+  None
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexDirection {
+  Row
+  Column
+  RowReverse
+  ColumnReverse
+}
+pub fn FlexDirection::cross_axis(Self) -> AbsoluteAxis
+pub fn FlexDirection::is_column(Self) -> Bool
+pub fn FlexDirection::is_reverse(Self) -> Bool
+pub fn FlexDirection::is_row(Self) -> Bool
+pub fn FlexDirection::main_axis(Self) -> AbsoluteAxis
+pub fn FlexDirection::main_axis_is_requested_axis(Self, RequestedAxis) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexWrap {
+  NoWrap
+  Wrap
+  WrapReverse
+  Balance
+  BalanceReverse
+}
+pub fn FlexWrap::is_balance(Self) -> Bool
+pub fn FlexWrap::is_multi_line(Self) -> Bool
+pub fn FlexWrap::is_reverse(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Layout {
+  order : Int32
+  mut location : Point[Double]
+  mut size : Size[Double]
+  mut scrollable_overflow_rect : ScrollableOverflow
+  mut scrollbar_size : Size[Double]
+  mut border : Rect[Double]
+  mut padding : Rect[Double]
+  mut margin : Rect[Double]
+}
+pub fn Layout::content_box_height(Self) -> Double
+pub fn Layout::content_box_width(Self) -> Double
+pub fn Layout::content_size(Self) -> Size[Double]
+pub fn Layout::new() -> Self
+pub fn Layout::scroll_height(Self) -> Double
+pub fn Layout::scroll_width(Self) -> Double
+pub fn Layout::with_order(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutInput {
+  run_mode : RunMode
+  sizing_mode : SizingMode
+  axis : RequestedAxis
+  known_dimensions : Size[Double?]
+  known_dimensions_are_definite : Size[Bool]
+  parent_size : Size[Double?]
+  available_space : Size[AvailableSpace]
+  vertical_margins_are_collapsible : Line[Bool]
+}
+pub fn LayoutInput::hidden() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutOutput {
+  size : Size[Double]
+  mut scrollable_overflow_rect : ScrollableOverflow
+  mut baselines : Baselines
+  top_margin : CollapsibleMarginSet
+  bottom_margin : CollapsibleMarginSet
+  margins_can_collapse_through : Bool
+  mut oof_candidates : Array[OofCandidate]
+  oof_positioning_area : OofPositioningArea?
+}
+pub fn LayoutOutput::from_outer_size(Size[Double]) -> Self
+pub fn LayoutOutput::from_sizes_and_baselines(Size[Double], ScrollableOverflow, Baselines) -> Self
+pub fn LayoutOutput::hidden() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LengthPercentage {
+  Length(Double)
+  Percent(Double)
+}
+pub fn LengthPercentage::length(Double) -> Self
+pub fn LengthPercentage::maybe_resolve(Self, Double?) -> Double?
+pub fn LengthPercentage::percent(Double) -> Self
+pub fn LengthPercentage::resolve_or_zero(Self, Double?) -> Double
+pub fn LengthPercentage::to_auto(Self) -> LengthPercentageAuto
+pub fn LengthPercentage::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LengthPercentageAuto {
+  Length(Double)
+  Percent(Double)
+  Auto
+}
+pub fn LengthPercentageAuto::auto() -> Self
+pub fn LengthPercentageAuto::is_auto(Self) -> Bool
+pub fn LengthPercentageAuto::length(Double) -> Self
+pub fn LengthPercentageAuto::maybe_resolve(Self, Double?) -> Double?
+pub fn LengthPercentageAuto::percent(Double) -> Self
+pub fn LengthPercentageAuto::resolve_or_zero(Self, Double?) -> Double
+pub fn LengthPercentageAuto::resolve_to_option(Self, Double) -> Double?
+pub fn LengthPercentageAuto::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Line[T] {
+  mut start : T
+  mut end : T
+}
+pub fn Line::false_line() -> Self[Bool]
+pub fn[T, U] Line::map(Self[T], (T) -> U) -> Self[U]
+pub fn[T] Line::new(T, T) -> Self[T]
+pub fn Line::sum(Self[Double]) -> Double
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct NodeId {
+  id : Int32
+}
+pub fn NodeId::new(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OofCandidate {
+  node : NodeId
+  order : Int32
+  position : Position
+  static_position : Point[AxisStaticPosition]
+}
+pub fn OofCandidate::translate(Self, Point[Double]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OofPositioningArea {
+  size : Size[Double]
+  offset : Point[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Overflow {
+  Visible
+  Clip
+  Hidden
+  Scroll
+}
+pub fn Overflow::is_scroll_container(Self) -> Bool
+pub fn Overflow::maybe_into_automatic_min_size(Self) -> Double?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Point[T] {
+  mut x : T
+  mut y : T
+}
+pub fn Point::add(Self[Double], Self[Double]) -> Self[Double]
+pub fn[T] Point::cross(Self[T], FlexDirection) -> T
+pub fn[T] Point::get_abs(Self[T], AbsoluteAxis) -> T
+pub fn[T] Point::main(Self[T], FlexDirection) -> T
+pub fn[T, U] Point::map(Self[T], (T) -> U) -> Self[U]
+pub fn[T] Point::new(T, T) -> Self[T]
+pub fn[T] Point::set_abs(Self[T], AbsoluteAxis, T) -> Unit
+pub fn Point::sub(Self[Double], Self[Double]) -> Self[Double]
+pub fn[T] Point::transpose(Self[T]) -> Self[T]
+pub fn Point::zero() -> Self[Double]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Position {
+  Static
+  Relative
+  Absolute
+  Fixed
+  Sticky
+}
+pub fn Position::is_out_of_flow(Self) -> Bool
+pub fn Position::is_positioned(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rect[T] {
+  mut left : T
+  mut right : T
+  mut top : T
+  mut bottom : T
+}
+pub fn Rect::add(Self[Double], Self[Double]) -> Self[Double]
+pub fn Rect::cross_axis_sum(Self[Double], FlexDirection) -> Double
+pub fn[T] Rect::cross_end(Self[T], FlexDirection) -> T
+pub fn[T] Rect::cross_start(Self[T], FlexDirection) -> T
+pub fn Rect::horizontal_axis_sum(Self[Double]) -> Double
+pub fn[T] Rect::horizontal_components(Self[T]) -> Line[T]
+pub fn Rect::main_axis_sum(Self[Double], FlexDirection) -> Double
+pub fn[T] Rect::main_end(Self[T], FlexDirection) -> T
+pub fn[T] Rect::main_start(Self[T], FlexDirection) -> T
+pub fn[T, U] Rect::map(Self[T], (T) -> U) -> Self[U]
+pub fn[T] Rect::new(T, T, T, T) -> Self[T]
+pub fn Rect::sum_axes(Self[Double]) -> Size[Double]
+pub fn[T] Rect::transpose(Self[T]) -> Self[T]
+pub fn Rect::union(Self[Double], Self[Double]) -> Self[Double]
+pub fn Rect::vertical_axis_sum(Self[Double]) -> Double
+pub fn[T] Rect::vertical_components(Self[T]) -> Line[T]
+pub fn Rect::zero() -> Self[Double]
+pub fn[T, U, V] Rect::zip_map(Self[T], Self[U], (T, U) -> V) -> Self[V]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RequestedAxis {
+  Horizontal
+  Vertical
+  Both
+}
+pub fn RequestedAxis::from_abs(AbsoluteAxis) -> Self
+pub fn RequestedAxis::transpose(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RunMode {
+  PerformLayout
+  ComputeSize
+  PerformHiddenLayout
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScrollableOverflow {
+  rect : Rect[Double]
+  reversed : Point[Bool]
+}
+pub fn ScrollableOverflow::new(Rect[Double], Point[Bool]) -> Self
+pub fn ScrollableOverflow::transpose(Self) -> Self
+pub fn ScrollableOverflow::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Size[T] {
+  mut width : T
+  mut height : T
+}
+pub fn Size::add(Self[Double], Self[Double]) -> Self[Double]
+pub fn[T] Size::both_axis_defined(Self[T?]) -> Bool
+pub fn[T] Size::cross(Self[T], FlexDirection) -> T
+pub fn[T] Size::either_axis_defined(Self[T?]) -> Bool
+pub fn Size::fmax(Self[Double], Self[Double]) -> Self[Double]
+pub fn Size::fmin(Self[Double], Self[Double]) -> Self[Double]
+pub fn[T] Size::from_cross(FlexDirection, T?) -> Self[T?]
+pub fn[T] Size::get_abs(Self[T], AbsoluteAxis) -> T
+pub fn Size::into_options(Self[AvailableSpace]) -> Self[Double?]
+pub fn[T] Size::main(Self[T], FlexDirection) -> T
+pub fn[T, U] Size::map(Self[T], (T) -> U) -> Self[U]
+pub fn Size::maybe_apply_aspect_ratio(Self[Double?], Double?) -> Self[Double?]
+pub fn[T] Size::new(T, T) -> Self[T]
+pub fn[T] Size::none() -> Self[T?]
+pub fn[T] Size::or(Self[T?], Self[T?]) -> Self[T?]
+pub fn[T] Size::set_abs(Self[T], AbsoluteAxis, T) -> Unit
+pub fn[T] Size::set_cross(Self[T], FlexDirection, T) -> Unit
+pub fn[T] Size::set_main(Self[T], FlexDirection, T) -> Unit
+pub fn Size::sub(Self[Double], Self[Double]) -> Self[Double]
+pub fn[T] Size::transpose(Self[T]) -> Self[T]
+pub fn[T] Size::unwrap_or(Self[T?], Self[T]) -> Self[T]
+pub fn[T] Size::with_cross(Self[T], FlexDirection, T) -> Self[T]
+pub fn[T] Size::with_main(Self[T], FlexDirection, T) -> Self[T]
+pub fn Size::zero() -> Self[Double]
+pub fn[T, U, V] Size::zip_map(Self[T], Self[U], (T, U) -> V) -> Self[V]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SizingMode {
+  ContentSize
+  InherentSize
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Style {
+  display : Display
+  direction : Direction
+  item_is_table : Bool
+  item_is_replaced : Bool
+  item_is_compressible_replaced : Bool
+  box_sizing : BoxSizing
+  overflow : Point[Overflow]
+  scrollbar_width : Double
+  contain : Contain
+  position : Position
+  inset : Rect[LengthPercentageAuto]
+  size : Size[Dimension]
+  min_size : Size[LengthPercentageAuto]
+  max_size : Size[LengthPercentageAuto]
+  aspect_ratio : Double?
+  margin : Rect[LengthPercentageAuto]
+  padding : Rect[LengthPercentage]
+  border : Rect[LengthPercentage]
+  gap : Size[LengthPercentage]
+  align_items : AlignItems
+  align_self : AlignItems?
+  justify_items : AlignItems
+  justify_self : AlignItems?
+  align_content : AlignContent
+  justify_content : AlignContent
+  text_align : TextAlign
+  flex_direction : FlexDirection
+  flex_wrap : FlexWrap
+  flex_line_count : Int32
+  flex_grow : Double
+  flex_shrink : Double
+  flex_basis : Dimension
+}
+pub fn Style::default() -> Self
+pub fn Style::is_block(Self) -> Bool
+pub fn Style::is_compressible_replaced(Self) -> Bool
+pub fn Style::is_containing_block(Self) -> ContainingBlockClaims
+
+pub struct TaffyTree {
+  // private fields
+}
+pub fn TaffyTree::add_child(Self, NodeId, NodeId) -> Unit
+pub fn TaffyTree::child_count(Self, NodeId) -> Int32
+pub fn TaffyTree::children(Self, NodeId) -> Array[NodeId]
+pub fn TaffyTree::clear(Self) -> Unit
+pub fn TaffyTree::compute_layout(Self, NodeId, Size[AvailableSpace]) -> Unit
+pub fn TaffyTree::compute_layout_with_leaf_layout(Self, NodeId, Size[AvailableSpace], (LayoutInput, NodeId, Style) -> LayoutOutput) -> Unit
+pub fn TaffyTree::compute_layout_with_measure(Self, NodeId, Size[AvailableSpace], (Size[Double?], Size[AvailableSpace], NodeId, Style) -> Size[Double]) -> Unit
+pub fn TaffyTree::dirty(Self, NodeId) -> Bool
+pub fn TaffyTree::disable_rounding(Self) -> Unit
+pub fn TaffyTree::enable_rounding(Self) -> Unit
+pub fn TaffyTree::layout(Self, NodeId) -> Layout
+pub fn TaffyTree::mark_dirty(Self, NodeId) -> Unit
+pub fn TaffyTree::new() -> Self
+pub fn TaffyTree::new_leaf(Self, Style) -> NodeId
+pub fn TaffyTree::new_with_children(Self, Style, Array[NodeId]) -> NodeId
+pub fn TaffyTree::parent(Self, NodeId) -> NodeId?
+pub fn TaffyTree::remove(Self, NodeId) -> Unit
+pub fn TaffyTree::remove_child(Self, NodeId, NodeId) -> Unit
+pub fn TaffyTree::set_children(Self, NodeId, Array[NodeId]) -> Unit
+pub fn TaffyTree::set_style(Self, NodeId, Style) -> Unit
+pub fn TaffyTree::style(Self, NodeId) -> Style
+pub fn TaffyTree::unrounded_layout(Self, NodeId) -> Layout
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TextAlign {
+  Auto
+  LegacyLeft
+  LegacyRight
+  LegacyCenter
+}
+
+// Type aliases
+
+// Traits
