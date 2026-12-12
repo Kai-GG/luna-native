@@ -39,6 +39,7 @@ moon test core examples --target native        # core and example tests (no disp
 moon test core examples --target js            # the same tests on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
 moon run cmd/counter_macos --target native     # on macOS
+sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 ```
 
@@ -71,7 +72,7 @@ The table below summarizes the current **0.3 / Host Protocol v4** sample app acr
 | IME composition | **Partly verified** (CI + local: GTK's built-in compose table; `dead_acute` + `a` reports `Composition("´")` → `Composition("")` → commits `á`); real input methods such as ibus/fcitx **not verified** | **Implemented, not verified**: composition is reported through `hasMarkedText`/`markedRange` but automation does not trigger it (tests switch to ABC layout) | **Not supported**: the `EDIT` control handles IME composition itself and the host does not report `Composition` (the committed `TextChanged` still arrives); **not verified** |
 | High DPI / scale factor | **Verified** (CI + local, `GDK_SCALE=2` under Xvfb: scale 200 is reported and clicks land on the logical frames); real HiDPI monitors, fractional scaling and Wayland scaling **not verified** | **Verified on real 2x Retina**: on real macOS 15.7.1 Liquid Retina XDR, both primary and secondary windows reported `scale 200` and passed the full end-to-end suite; dynamic scale change when dragging between monitors (`windowDidChangeBackingProperties:`) is **not verified** | **Partly verified**: per-monitor DPI v2; CI and real Win11 (at 100% display) exercise conversion, font and measurement through `LUNA_FORCE_SCALE=150`; **never run on a real high-DPI monitor**, and `WM_DPICHANGED` (dragging between monitors) is **not verified** |
 | Other environments | Wayland and a real window manager **not verified** | macOS x86-64: **not supported** — MoonBit ships no toolchain for it; other macOS versions **not verified** | Other Windows versions **not verified** |
-| Packaging, signing, installers, accessibility API | **None** | **None** | **None** |
+| Packaging, signing, installers, accessibility API | **None** | **Partial**: `scripts/package-macos.sh` builds a release arm64 `Luna Native.app` (with `Info.plist`, `AppIcon.icns`, and ad-hoc signing), verified in CI for bundle layout, `arm64` arch, and `codesign --verify`; Developer ID signing, notarization, DMG installer, and accessibility API: **None** | **None** |
 
 Notes:
 
@@ -95,7 +96,7 @@ Notes:
   `view` evaluation plus id-keyed diffing and intentionally omits a fine-grained reactive dependency graph.
 - All host calls happen serially on the platform UI thread, and so do application handlers; a long handler freezes
   the UI.
-- No accessibility API, system tray/notifications, or packaging. The full list of gaps is in
+- No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 
 ## License

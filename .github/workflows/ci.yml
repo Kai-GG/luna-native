@@ -70,6 +70,16 @@ jobs:
       - name: Sample app UI test (System Events + CGEvent)
         run: |
           LUNA_KEEP_LOG="$RUNNER_TEMP/macos-trace.log" sh tests/macos-app.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
+      - name: Package macOS arm64 .app bundle and verify
+        run: |
+          sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
+          app="$RUNNER_TEMP/dist/Luna Native.app"
+          test -x "$app/Contents/MacOS/luna-native"
+          test -f "$app/Contents/Info.plist"
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          plutil -lint "$app/Contents/Info.plist"
+          lipo -archs "$app/Contents/MacOS/luna-native" | grep -qx 'arm64'
+          codesign --verify --deep --strict --verbose=2 "$app"
 
   windows:
     name: Windows (core + Win32 build and UI test)
@@ -80,7 +90,26 @@ jobs:
       - name: Install MoonBit
         shell: pwsh
         run: |
-          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          $ErrorActionPreference = 'Stop'
+          $ok = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              if ($attempt -gt 1) {
+                Write-Host "Retrying MoonBit install (attempt $attempt/3)..."
+                Get-Process moon* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds (3 * $attempt)
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\.moon\.install"
+              }
+              irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+              if (Test-Path "$env:USERPROFILE\.moon\bin\moon.exe") {
+                $ok = $true
+                break
+              }
+            } catch {
+              Write-Warning "MoonBit install attempt $attempt failed: $_"
+            }
+          }
+          if (-not $ok) { throw "Failed to install MoonBit after 3 attempts." }
           "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Toolchain version
         shell: pwsh

@@ -37,6 +37,11 @@ ship. Migration from v3 on `main` (custom hosts and apps):
     `5.86 µs` for 13 nodes and `585 µs` for 1,003 nodes on native release;
     decided not to add fine-grained reactivity — see `docs/architecture.md`
     Section 5.1).
+  - Added `scripts/package-macos.sh` to build a release macOS arm64
+    `Luna Native.app` bundle (`Info.plist`, generated `AppIcon.icns`, ad-hoc
+    `codesign`) with CI bundle/architecture/signature verification; hardened
+    Windows CI MoonBit installation with retries against transient directory
+    lock errors.
 
 v3 (also in this release):
 

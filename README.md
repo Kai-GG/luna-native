@@ -42,6 +42,7 @@ moon test core examples --target native        # 核心与示例测试（无界�
 moon test core examples --target js            # 同一批测试在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
 moon run cmd/counter_macos --target native     # 在 macOS 上
+sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 ```
 
@@ -85,7 +86,7 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 | 输入法（IME）组合 | **部分验证**（CI + 本地：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，自动化未触发（测试切换到 ABC 布局） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
 | 高 DPI / 缩放因子 | **已验证**（CI + 本地，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **已验证（真机 2x Retina）**：真机 macOS 15.7.1 Liquid Retina XDR 屏上主窗口与次级窗口均报告 `scale 200` 且全套端到端通过；跨显示器动态切缩放（`windowDidChangeBackingProperties:`）**未验证** | **部分验证**：per-monitor DPI v2；CI 与真机 Win11（100% 屏）上通过 `LUNA_FORCE_SCALE=150` 覆盖走通换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
-| 打包、签名、安装器、无障碍 API | **没有** | **没有** | **没有** |
+| 打包、签名、安装器、无障碍 API | **没有** | **部分**：`scripts/package-macos.sh` 构建 arm64 发布版 `Luna Native.app`（含 `Info.plist`、`AppIcon.icns` 与 ad-hoc 签名），CI 校验包结构、架构与 `codesign --verify`；Developer ID 签名、公证、DMG 安装器与无障碍 API **没有** | **没有** |
 
 补充说明：
 
@@ -103,7 +104,7 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 - 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，版本号 `core.protocol_version` 现为 4。
 - 视图更新策略：经基准测试（503 节点全提交 275 µs、1,003 节点 585 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定为何暂不引入细粒度响应式)），明确保持纯函数 `view` + 影子树 diff，暂不引入细粒度响应式图。
 - 所有宿主调用都在平台 UI 线程上串行发生；应用处理器也在该线程，长处理会卡界面。
-- 没有无障碍 API、系统托盘/通知、打包签名；完整的缺口清单见
+- 没有无障碍 API、系统托盘/通知、正式分发签名或安装器；完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 
 ## 许可证
