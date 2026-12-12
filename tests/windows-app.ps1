@@ -240,7 +240,12 @@ try {
   Expect-Log 'luna: patch message-dialog tag=2'
   $dlg = [IntPtr]::Zero
   Wait-Condition { $script:dlg = [LunaApp]::FindWindow('#32770', 'Luna Alert'); $script:dlg -ne [IntPtr]::Zero } 'MessageBoxW dialog did not appear'
-  [void][LunaApp]::PostMessage($dlg,0x0111,[IntPtr]1,[IntPtr]::Zero) # IDOK
+  $dlgChildren = [System.Collections.Generic.List[IntPtr]]::new()
+  $dlgCb = [LunaApp+EnumProc]{ param($h,$state) $dlgChildren.Add($h); return $true }
+  [void][LunaApp]::EnumChildWindows($dlg,$dlgCb,[IntPtr]::Zero)
+  $okBtn = $dlgChildren | Where-Object { [LunaApp]::ClassName($_) -eq 'Button' } | Select-Object -First 1
+  if (!$okBtn) { throw 'MessageBoxW OK button not found' }
+  [void][LunaApp]::PostMessage($okBtn,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero) # BM_CLICK on OK button
   Expect-Log 'luna: event dialog-result tag=2 ok=true value=""'
   Write-Output 'ok: native MessageBoxW opened and accepted'
 
