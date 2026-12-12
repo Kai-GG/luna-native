@@ -4,7 +4,7 @@ test "the sample app mounts the expected tree" {
   assert_eq(@core.run(host, CounterApp::new()), Ok(()))
   assert_eq(
     host.dump(),
-    "column#1\n  label#2 \"Count: 0\"\n  row#6\n    button#3 \"Increment\"\n    button#7 \"Reset\"\n  input#4\n  label#5 \"Type your name\"\n  scroll#8\n    checkbox#9 \"Shout\"\n    toggle#10 \"Lock counter\"\n    textarea#11\n    label#12 \"Notes length: 0\"\n    label#13 \"Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.\"\n",
+    "column#1\n  label#2 \"Count: 0\"\n  row#6\n    button#3 \"Increment\"\n    button#7 \"Reset\"\n  input#4\n  label#5 \"Type your name\"\n  scroll#8\n    checkbox#9 \"Shout\"\n    toggle#10 \"Lock counter\"\n    textarea#11\n    label#12 \"Notes length: 0\"\n    label#13 \"Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.\"\n    checkbox#14 \"Confirm close\"\n    label#15 \"Theme: light\"\n    row#16\n      button#17 \"Inspector\"\n      button#18 \"Clipboard\"\n      button#19 \"Alert\"\n",
   )
 }
 
@@ -92,4 +92,29 @@ test "the scroll area keeps the top of the sample at its natural size" {
     Some(f) => assert_eq(f.height, 28)
     None => fail("button frame missing")
   }
+}
+
+///|
+test "sample app exercises menus, clipboard, dialogs, secondary window and close guard" {
+  let host = @core.MemoryHost::new(width=360, height=240)
+  host.set_theme(Dark)
+  host.type_text(id_name, "Luna")
+  host.push_event(MenuSelected(id_menu_clipboard))
+  host.push_event(MenuSelected(id_menu_inspector))
+  host.push_event(Pressed(id_sub_increment))
+  host.push_event(Pressed(id_sub_rename))
+  host.push_event(CloseRequested(1))
+  host.push_dialog_reply(true, "")
+  host.push_event(MenuSelected(id_menu_alert))
+  host.toggle(id_guard_close)
+  host.push_event(CloseRequested(0))
+  host.push_event(CloseRequested(0))
+  let app = CounterApp::new()
+  assert_eq(@core.run(host, app), Ok(()))
+  assert_eq(app.count.get(), 1)
+  assert_eq(host.title_of(0), Some("Luna Native - Active"))
+  assert_eq(host.clipboard_text(), "Hello, Luna!")
+  assert_eq(host.text_of(id_status), Some("Close cancelled"))
+  assert_eq(host.window_count(), 1)
+  assert_true(host.is_closed())
 }

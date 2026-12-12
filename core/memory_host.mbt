@@ -7,6 +7,7 @@ struct MemoryNode {
   children : Array[Int32]
   mut checked : Bool
   mut enabled : Bool
+  mut cursor : String
   mut sel_start : Int32
   mut sel_end : Int32
   mut scroll_x : Int32
@@ -14,10 +15,21 @@ struct MemoryNode {
 }
 
 ///|
+struct MemoryWindow {
+  mut title : String
+  mut width : Int32
+  mut height : Int32
+  mut scale : Int32
+  mut root : Int32
+  mut icon : Icon?
+  mut menus : Array[Menu]
+}
+
+///|
 enum Step {
   Deliver(Event)
-  Resize(Int32, Int32)
-  Rescale(Int32)
+  Resize(Int32, Int32, Int32)
+  Rescale(Int32, Int32)
   Toggle(Int32)
   Key(String, Int32)
   UserSelect(Int32, Int32, Int32)
@@ -25,34 +37,36 @@ enum Step {
   UserScroll(Int32, Int32, Int32)
   Compose(Int32, String)
   Type(Int32, String)
+  ChangeTheme(Theme)
 }
 
 ///|
 /// A headless in-memory host. It is the reference implementation of the
-/// protocol v1 contract: it enforces the same rules as the native hosts
+/// protocol contract: it enforces the same rules as the native hosts
 /// (positive unique IDs, known kinds, parent-first creation, container-only
-/// parents, no NUL text, recursive removal) and records everything it is
-/// given, so the same application can be tested on any machine and target,
-/// including JavaScript.
+/// parents, no NUL text, recursive removal, multi-window, menus, icons,
+/// cursors, clipboard, dialogs, theme) and records everything it is given, so
+/// the same application can be tested on any machine and target, including
+/// JavaScript.
 ///
-/// Events are scripted with `push_event` and `push_resize`; when the script
+/// Events are scripted with `push_event`, `push_resize`, etc.; when the script
 /// runs out, `next_event` reports `Closed`.
 pub struct MemoryHost {
   nodes : @hashmap.HashMap[Int32, MemoryNode]
+  windows : @hashmap.HashMap[Int32, MemoryWindow]
   script : Array[Step]
+  dialog_replies : Array[(Bool, String)]
   /// Every batch passed to `apply`, including a rejected one.
   batches : Array[Array[Patch]]
   /// Every frame list passed to `place`.
   placements : Array[Array[Frame]]
-  mut width : Int32
-  mut height : Int32
   mut closed : Bool
   mut reject_batch : Int32
   mut reject_placement : Int32
   mut version : Int32
-  mut root : Int32
-  mut scale : Int32
   mut focused : Int32
+  mut current_theme : Theme
+  mut clipboard : String
   /// How many times `measure` was called (to test measurement caching).
   mut measure_calls : Int32
 }
@@ -62,20 +76,30 @@ pub fn MemoryHost::new(
   width~ : Int32 = 360,
   height~ : Int32 = 240,
 ) -> MemoryHost {
-  {
-    nodes: @hashmap.HashMap([]),
-    script: [],
-    batches: [],
-    placements: [],
+  let windows : @hashmap.HashMap[Int32, MemoryWindow] = @hashmap.HashMap([])
+  windows[0] = {
+    title: "Luna Native",
     width,
     height,
+    scale: 100,
+    root: 0,
+    icon: None,
+    menus: [],
+  }
+  {
+    nodes: @hashmap.HashMap([]),
+    windows,
+    script: [],
+    dialog_replies: [],
+    batches: [],
+    placements: [],
     closed: false,
     reject_batch: 0,
     reject_placement: 0,
     version: protocol_version,
-    root: 0,
-    scale: 100,
     focused: 0,
+    current_theme: Light,
+    clipboard: "",
     measure_calls: 0,
   }
 }
@@ -87,13 +111,70 @@ pub fn MemoryHost::push_event(self : MemoryHost, event : Event) -> Unit {
 }
 
 ///|
-/// Queue a `Resized` event; the viewport changes when it is delivered.
+/// Queue a `Resized` event for the primary window (`0`); the viewport changes
+/// when it is delivered.
 pub fn MemoryHost::push_resize(
   self : MemoryHost,
   width : Int32,
   height : Int32,
 ) -> Unit {
-  self.script.push(Resize(width, height))
+  self.script.push(Resize(0, width, height))
+}
+
+///|
+/// Queue a `WindowResized(win_id)` (or `Resized` when `win_id == 0`).
+pub fn MemoryHost::push_window_resize(
+  self : MemoryHost,
+  win_id : Int32,
+  width : Int32,
+  height : Int32,
+) -> Unit {
+  self.script.push(Resize(win_id, width, height))
+}
+
+///|
+/// Queue a display-scale change (in percent) for the primary window.
+pub fn MemoryHost::push_scale(self : MemoryHost, percent : Int32) -> Unit {
+  self.script.push(Rescale(0, percent))
+}
+
+///|
+/// Queue a display-scale change (in percent) for `win_id`.
+pub fn MemoryHost::push_window_scale(
+  self : MemoryHost,
+  win_id : Int32,
+  percent : Int32,
+) -> Unit {
+  self.script.push(Rescale(win_id, percent))
+}
+
+///|
+/// Set the initial system theme before `run` starts.
+pub fn MemoryHost::set_theme(self : MemoryHost, theme : Theme) -> Unit {
+  self.current_theme = theme
+}
+
+///|
+/// Queue a live system theme change; `theme()` updates when delivered.
+pub fn MemoryHost::push_theme(self : MemoryHost, theme : Theme) -> Unit {
+  self.script.push(ChangeTheme(theme))
+}
+
+///|
+/// Pre-populate the clipboard text before `run` starts.
+pub fn MemoryHost::set_clipboard_text(self : MemoryHost, text : String) -> Unit {
+  self.clipboard = text
+}
+
+///|
+/// Queue the next dialog response `(ok, value)` returned when the app issues
+/// `OpenFileDialog`, `SaveFileDialog`, or `MessageDialog`.
+pub fn MemoryHost::push_dialog_reply(
+  self : MemoryHost,
+  ok : Bool,
+  value : String,
+) -> Unit {
+  self.dialog_replies.push((ok, value))
 }
 
 ///|
@@ -162,6 +243,11 @@ pub fn MemoryHost::enabled_of(self : MemoryHost, id : Int32) -> Bool? {
 }
 
 ///|
+pub fn MemoryHost::cursor_of(self : MemoryHost, id : Int32) -> String? {
+  self.nodes.get(id).map(fn(n) { n.cursor })
+}
+
+///|
 /// The element that holds keyboard focus (0 = none).
 pub fn MemoryHost::focused_id(self : MemoryHost) -> Int32 {
   self.focused
@@ -181,10 +267,34 @@ pub fn MemoryHost::scroll_of(self : MemoryHost, id : Int32) -> (Int32, Int32)? {
 }
 
 ///|
-/// Queue a display-scale change (in percent); it takes effect, and `Resized`
-/// is delivered, when the script reaches this step.
-pub fn MemoryHost::push_scale(self : MemoryHost, percent : Int32) -> Unit {
-  self.script.push(Rescale(percent))
+pub fn MemoryHost::window_count(self : MemoryHost) -> Int32 {
+  self.windows.length()
+}
+
+///|
+pub fn MemoryHost::title_of(self : MemoryHost, win_id : Int32) -> String? {
+  self.windows.get(win_id).map(fn(w) { w.title })
+}
+
+///|
+pub fn MemoryHost::icon_of(self : MemoryHost, win_id : Int32) -> Icon? {
+  match self.windows.get(win_id) {
+    Some(w) => w.icon
+    None => None
+  }
+}
+
+///|
+pub fn MemoryHost::menus_of(
+  self : MemoryHost,
+  win_id : Int32,
+) -> Array[Menu]? {
+  self.windows.get(win_id).map(fn(w) { w.menus })
+}
+
+///|
+pub fn MemoryHost::clipboard_text(self : MemoryHost) -> String {
+  self.clipboard
 }
 
 ///|
@@ -251,11 +361,19 @@ pub fn MemoryHost::type_text(
 }
 
 ///|
-/// The mounted tree as indented text, one `kind#id "text"` line per node.
+/// The mounted primary window tree as indented text, one `kind#id "text"` line
+/// per node.
 pub fn MemoryHost::dump(self : MemoryHost) -> String {
+  self.dump_window(0)
+}
+
+///|
+/// The mounted tree of window `win_id` as indented text.
+pub fn MemoryHost::dump_window(self : MemoryHost, win_id : Int32) -> String {
   let out = StringBuilder()
-  if self.root != 0 {
-    self.dump_node(self.root, 0, out)
+  match self.windows.get(win_id) {
+    Some(w) if w.root != 0 => self.dump_node(w.root, 0, out)
+    _ => ()
   }
   out.to_string()
 }
@@ -297,8 +415,20 @@ fn MemoryHost::remove_subtree(self : MemoryHost, id : Int32) -> Unit {
       for c in n.children {
         self.remove_subtree(c)
       }
+      if self.focused == id {
+        self.focused = 0
+      }
       self.nodes.remove(id)
     }
+  }
+}
+
+///|
+fn MemoryHost::next_dialog_reply(self : MemoryHost) -> (Bool, String) {
+  if self.dialog_replies.length() > 0 {
+    self.dialog_replies.remove(0)
+  } else {
+    (false, "")
   }
 }
 
@@ -313,11 +443,17 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         text.contains("\u{0}") {
         return false
       }
-      if parent == 0 {
-        if self.root != 0 {
-          return false
+      if parent <= 0 {
+        let win_id = -parent
+        match self.windows.get(win_id) {
+          Some(w) => {
+            if w.root != 0 {
+              return false
+            }
+            w.root = id
+          }
+          None => return false
         }
-        self.root = id
       } else {
         match self.nodes.get(parent) {
           Some(p) if is_container(p.kind) => {
@@ -339,6 +475,7 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         children: [],
         checked: false,
         enabled: true,
+        cursor: "",
         sel_start: 0,
         sel_end: 0,
         scroll_x: 0,
@@ -422,12 +559,124 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         }
         _ => false
       }
+    SetCursor(id, cursor) =>
+      match self.nodes.get(id) {
+        Some(n) if is_known_cursor(cursor) => {
+          n.cursor = cursor
+          true
+        }
+        _ => false
+      }
+    OpenWindow(win_id, title, w, h) => {
+      if win_id <= 0 ||
+        self.windows.contains(win_id) ||
+        title.contains("\u{0}") ||
+        w < 0 ||
+        h < 0 {
+        return false
+      }
+      self.windows[win_id] = {
+        title,
+        width: if w > 0 { w } else { 360 },
+        height: if h > 0 { h } else { 240 },
+        scale: 100,
+        root: 0,
+        icon: None,
+        menus: [],
+      }
+      true
+    }
+    CloseWindow(win_id) =>
+      if win_id <= 0 {
+        false
+      } else {
+        match self.windows.get(win_id) {
+          None => false
+          Some(w) => {
+            if w.root != 0 {
+              self.remove_subtree(w.root)
+            }
+            self.windows.remove(win_id)
+            true
+          }
+        }
+      }
+    SetTitle(win_id, title) =>
+      if title.contains("\u{0}") {
+        false
+      } else {
+        match self.windows.get(win_id) {
+          Some(w) => {
+            w.title = title
+            true
+          }
+          None => false
+        }
+      }
+    SetIcon(win_id, width, height, rgba) =>
+      if width <= 0 || height <= 0 || rgba.length() != width * height * 4 {
+        false
+      } else {
+        match self.windows.get(win_id) {
+          Some(w) => {
+            w.icon = Some(Icon::new(width, height, rgba))
+            true
+          }
+          None => false
+        }
+      }
+    SetMenu(win_id, menus) =>
+      match self.windows.get(win_id) {
+        Some(w) => {
+          w.menus = menus
+          true
+        }
+        None => false
+      }
+    SetClipboard(text) =>
+      if text.contains("\u{0}") {
+        false
+      } else {
+        self.clipboard = text
+        true
+      }
+    ReadClipboard(tag) => {
+      self.script.insert(0, Deliver(ClipboardRead(tag, self.clipboard)))
+      true
+    }
+    OpenFileDialog(tag, title) =>
+      if title.contains("\u{0}") {
+        false
+      } else {
+        let (ok, val) = self.next_dialog_reply()
+        self.script.insert(0, Deliver(DialogResult(tag, ok, val)))
+        true
+      }
+    SaveFileDialog(tag, title, name) =>
+      if title.contains("\u{0}") || name.contains("\u{0}") {
+        false
+      } else {
+        let (ok, val) = self.next_dialog_reply()
+        self.script.insert(0, Deliver(DialogResult(tag, ok, val)))
+        true
+      }
+    MessageDialog(tag, title, msg, _) =>
+      if title.contains("\u{0}") || msg.contains("\u{0}") {
+        false
+      } else {
+        let (ok, _) = self.next_dialog_reply()
+        self.script.insert(0, Deliver(DialogResult(tag, ok, "")))
+        true
+      }
     Remove(id) =>
       match self.nodes.get(id) {
         None => false
         Some(n) => {
-          if n.parent == 0 {
-            self.root = 0
+          if n.parent <= 0 {
+            match self.windows.get(-n.parent) {
+              Some(w) => w.root = 0
+              None => ()
+            }
           } else {
             match self.nodes.get(n.parent) {
               Some(p) =>
@@ -466,14 +715,34 @@ pub impl Host for MemoryHost with fn next_event(self) {
   }
   match self.script.remove(0) {
     Deliver(event) => event
-    Resize(w, h) => {
-      self.width = w
-      self.height = h
-      Resized
+    Resize(win_id, w, h) => {
+      match self.windows.get(win_id) {
+        Some(win) => {
+          win.width = w
+          win.height = h
+        }
+        None => ()
+      }
+      if win_id == 0 {
+        Resized
+      } else {
+        WindowResized(win_id)
+      }
     }
-    Rescale(percent) => {
-      self.scale = percent
-      Resized
+    Rescale(win_id, percent) => {
+      match self.windows.get(win_id) {
+        Some(win) => win.scale = percent
+        None => ()
+      }
+      if win_id == 0 {
+        Resized
+      } else {
+        WindowResized(win_id)
+      }
+    }
+    ChangeTheme(theme) => {
+      self.current_theme = theme
+      ThemeChanged(theme)
     }
     Type(id, text) => {
       match self.nodes.get(id) {
@@ -530,7 +799,15 @@ pub impl Host for MemoryHost with fn next_event(self) {
 
 ///|
 pub impl Host for MemoryHost with fn viewport(self) {
-  (self.width, self.height)
+  Host::window_viewport(self, 0)
+}
+
+///|
+pub impl Host for MemoryHost with fn window_viewport(self, win_id) {
+  match self.windows.get(win_id) {
+    Some(w) => (w.width, w.height)
+    None => (0, 0)
+  }
 }
 
 ///|
@@ -563,7 +840,20 @@ pub impl Host for MemoryHost with fn protocol_version(self) {
 
 ///|
 pub impl Host for MemoryHost with fn scale_percent(self) {
-  self.scale
+  Host::window_scale_percent(self, 0)
+}
+
+///|
+pub impl Host for MemoryHost with fn window_scale_percent(self, win_id) {
+  match self.windows.get(win_id) {
+    Some(w) => w.scale
+    None => 100
+  }
+}
+
+///|
+pub impl Host for MemoryHost with fn theme(self) {
+  self.current_theme
 }
 
 ///|

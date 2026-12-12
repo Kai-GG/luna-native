@@ -18,6 +18,17 @@ pub(all) enum Patch {
   Focus(Int32)
   SetSelection(Int32, Int32, Int32)
   ScrollTo(Int32, Int32, Int32)
+  SetCursor(Int32, String)
+  OpenWindow(Int32, String, Int32, Int32)
+  CloseWindow(Int32)
+  SetTitle(Int32, String)
+  SetIcon(Int32, Int32, Int32, Bytes)
+  SetMenu(Int32, Array[Menu])
+  SetClipboard(String)
+  ReadClipboard(Int32)
+  OpenFileDialog(Int32, String)
+  SaveFileDialog(Int32, String, String)
+  MessageDialog(Int32, String, String, Bool)
 }
 
 ///|
@@ -36,17 +47,26 @@ fn mount(
   if !node.enabled {
     out.push(SetEnabled(node.id, false))
   }
+  if node.cursor != "" {
+    out.push(SetCursor(node.id, node.cursor))
+  }
   for i = 0; i < node.children.length(); i = i + 1 {
     mount(node.children[i], node.id, i, out)
   }
 }
 
 ///|
-/// The batch that mounts a whole tree into an empty window.
-pub fn initial(root : Element) -> Array[Patch] {
+/// The batch that mounts a whole tree into window `win_id` (`0` = primary).
+pub fn initial_window(win_id : Int32, root : Element) -> Array[Patch] {
   let out = []
-  mount(root, 0, 0, out)
+  mount(root, window_parent(win_id), 0, out)
   out
+}
+
+///|
+/// The batch that mounts a whole tree into an empty primary window.
+pub fn initial(root : Element) -> Array[Patch] {
+  initial_window(0, root)
 }
 
 ///|
@@ -69,6 +89,9 @@ fn diff_node(
   }
   if old.enabled != next.enabled {
     out.push(SetEnabled(next.id, next.enabled))
+  }
+  if old.cursor != next.cursor {
+    out.push(SetCursor(next.id, next.cursor))
   }
   let old_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
   for c in old.children {
@@ -114,22 +137,32 @@ fn diff_node(
 }
 
 ///|
-/// The batch that turns the mounted tree `old` into `next`. Elements are
-/// matched by ID and kind. A changed text becomes `SetText`; new elements are
-/// created, vanished ones removed, and a node whose kind changed, or whose
-/// siblings were reordered, is removed and mounted again. All removals come
-/// first, so an ID that moves to another parent is never mounted twice.
-pub fn update(old : Element, next : Element) -> Array[Patch] {
+/// The batch that turns the mounted tree `old` into `next` in window `win_id`.
+pub fn update_window(
+  win_id : Int32,
+  old : Element,
+  next : Element,
+) -> Array[Patch] {
   let removes = []
   let out = []
   if same_node(old, next) {
     diff_node(old, next, removes, out)
   } else {
     removes.push(Remove(old.id))
-    mount(next, 0, 0, out)
+    mount(next, window_parent(win_id), 0, out)
   }
   removes.append(out)
   removes
+}
+
+///|
+/// The batch that turns the mounted tree `old` into `next`. Elements are
+/// matched by ID and kind. A changed text becomes `SetText`; new elements are
+/// created, vanished ones removed, and a node whose kind changed, or whose
+/// siblings were reordered, is removed and mounted again. All removals come
+/// first, so an ID that moves to another parent is never mounted twice.
+pub fn update(old : Element, next : Element) -> Array[Patch] {
+  update_window(0, old, next)
 }
 
 ///|

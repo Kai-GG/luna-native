@@ -105,6 +105,79 @@ test "GTK mounts, receives a native click, and applies MoonBit update" {
   // removing a scroll container destroys the widgets inside it too
   assert_eq(host_remove(12), 0)
   assert_false(apply([SetText(13, "gone")]))
+  // Desktop integration: title, RGBA icon, menus, cursor, clipboard, multi-window, theme
+  assert_true(apply([SetTitle(0, "Luna Updated")]))
+  let title_b = @utf8.encode("Luna Updated")
+  assert_eq(host_title_is(0, title_b, title_b.length()), 1)
+  let rgba = Bytes::make(16, b'\x80')
+  assert_true(apply([SetIcon(0, 2, 2, rgba)]))
+  assert_eq(host_has_icon(0), 1)
+  assert_true(
+    apply([
+      SetMenu(0, [
+        @core.menu("Actions", [
+          @core.menu_item(101, "Reset", shortcut="r"),
+          @core.menu_separator(),
+          @core.menu_item(102, "Disabled", enabled=false),
+        ]),
+      ]),
+    ]),
+  )
+  assert_true(apply([SetCursor(10, @core.cursor_pointer), SetCursor(10, "")]))
+  assert_false(apply([SetCursor(10, "unknown")]))
+  assert_true(apply([SetClipboard("Luna clip 🌙"), ReadClipboard(42)]))
+  // Drain any activation/resize events before checking ClipboardRead
+  let mut got_clip = false
+  for _i = 0; _i < 10; _i = _i + 1 {
+    match next_event() {
+      @core.ClipboardRead(42, "Luna clip 🌙") => {
+        got_clip = true
+        break
+      }
+      _ => ()
+    }
+  }
+  assert_true(got_clip)
+  assert_true(
+    apply([
+      OpenWindow(1, "Secondary", 280, 180),
+      Create(50, -1, 0, "column", ""),
+      Create(51, 50, 0, "button", "In Window 1"),
+      SetTitle(1, "Secondary Renamed"),
+    ]),
+  )
+  let sub_title = @utf8.encode("Secondary Renamed")
+  assert_eq(host_title_is(1, sub_title, sub_title.length()), 1)
+  assert_true(
+    @core.Host::place(host, [p(50, 0, 0, 280, 180), p(51, 0, 0, 120, 30)]),
+  )
+  assert_eq(host_click(51), 0)
+  let mut got_sub_click = false
+  for _i = 0; _i < 10; _i = _i + 1 {
+    match next_event() {
+      @core.Pressed(51) => {
+        got_sub_click = true
+        break
+      }
+      _ => ()
+    }
+  }
+  assert_true(got_sub_click)
+  assert_true(apply([CloseWindow(1)]))
+  assert_false(apply([SetText(51, "closed")]))
+  // Dynamic theme notification via GtkSettings
+  assert_eq(host_set_prefer_dark(1), 0)
+  let mut got_dark = false
+  for _i = 0; _i < 10; _i = _i + 1 {
+    match next_event() {
+      @core.ThemeChanged(@core.Dark) => {
+        got_dark = true
+        break
+      }
+      _ => ()
+    }
+  }
+  assert_true(got_dark)
   assert_eq(host_remove(1), 0)
   host_close_window()
   assert_eq(next_event(), @core.Closed)
@@ -133,6 +206,16 @@ extern "C" fn host_close_window() -> Unit = "luna_gtk_test_close_window"
 ///|
 #borrow(text)
 extern "C" fn host_edit(id : Int32, text : Bytes, len : Int32) -> Int32 = "luna_gtk_test_edit"
+
+///|
+#borrow(text)
+extern "C" fn host_title_is(win_id : Int32, text : Bytes, len : Int32) -> Int32 = "luna_gtk_test_title_is"
+
+///|
+extern "C" fn host_has_icon(win_id : Int32) -> Int32 = "luna_gtk_test_has_icon"
+
+///|
+extern "C" fn host_set_prefer_dark(dark : Int32) -> Int32 = "luna_gtk_test_set_prefer_dark"
 
 ///|
 /// The tree of a counter with a label (ID 2) and a button (ID 3).

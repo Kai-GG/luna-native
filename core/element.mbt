@@ -48,6 +48,7 @@ pub(all) struct Element {
   style : Style
   checked : Bool
   enabled : Bool
+  cursor : String
 }
 
 ///|
@@ -56,6 +57,7 @@ pub fn column(
   id : Int32,
   children : Array[Element],
   style~ : Style = Style::new(),
+  cursor~ : String = "",
 ) -> Element {
   {
     id,
@@ -65,6 +67,7 @@ pub fn column(
     style,
     checked: false,
     enabled: true,
+    cursor,
   }
 }
 
@@ -74,6 +77,7 @@ pub fn row(
   id : Int32,
   children : Array[Element],
   style~ : Style = Style::new(),
+  cursor~ : String = "",
 ) -> Element {
   {
     id,
@@ -83,6 +87,7 @@ pub fn row(
     style,
     checked: false,
     enabled: true,
+    cursor,
   }
 }
 
@@ -93,6 +98,7 @@ pub fn scroll(
   id : Int32,
   children : Array[Element],
   style~ : Style = Style::new(),
+  cursor~ : String = "",
 ) -> Element {
   {
     id,
@@ -102,6 +108,7 @@ pub fn scroll(
     style,
     checked: false,
     enabled: true,
+    cursor,
   }
 }
 
@@ -112,8 +119,18 @@ pub fn label(
   text : String,
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
+  cursor~ : String = "",
 ) -> Element {
-  { id, kind: kind_label, text, children: [], style, checked: false, enabled, }
+  {
+    id,
+    kind: kind_label,
+    text,
+    children: [],
+    style,
+    checked: false,
+    enabled,
+    cursor,
+  }
 }
 
 ///|
@@ -123,8 +140,18 @@ pub fn button(
   text : String,
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
+  cursor~ : String = "",
 ) -> Element {
-  { id, kind: kind_button, text, children: [], style, checked: false, enabled, }
+  {
+    id,
+    kind: kind_button,
+    text,
+    children: [],
+    style,
+    checked: false,
+    enabled,
+    cursor,
+  }
 }
 
 ///|
@@ -134,8 +161,18 @@ pub fn input(
   text : String,
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
+  cursor~ : String = "",
 ) -> Element {
-  { id, kind: kind_input, text, children: [], style, checked: false, enabled, }
+  {
+    id,
+    kind: kind_input,
+    text,
+    children: [],
+    style,
+    checked: false,
+    enabled,
+    cursor,
+  }
 }
 
 ///|
@@ -145,6 +182,7 @@ pub fn textarea(
   text : String,
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
+  cursor~ : String = "",
 ) -> Element {
   {
     id,
@@ -154,6 +192,7 @@ pub fn textarea(
     style,
     checked: false,
     enabled,
+    cursor,
   }
 }
 
@@ -165,8 +204,18 @@ pub fn checkbox(
   checked~ : Bool = false,
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
+  cursor~ : String = "",
 ) -> Element {
-  { id, kind: kind_checkbox, text, children: [], style, checked, enabled, }
+  {
+    id,
+    kind: kind_checkbox,
+    text,
+    children: [],
+    style,
+    checked,
+    enabled,
+    cursor,
+  }
 }
 
 ///|
@@ -177,8 +226,18 @@ pub fn toggle(
   checked~ : Bool = false,
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
+  cursor~ : String = "",
 ) -> Element {
-  { id, kind: kind_toggle, text, children: [], style, checked, enabled, }
+  {
+    id,
+    kind: kind_toggle,
+    text,
+    children: [],
+    style,
+    checked,
+    enabled,
+    cursor,
+  }
 }
 
 ///|
@@ -190,6 +249,11 @@ pub(all) enum TreeError {
   LeafHasChildren(Int32)
   TextHasNul(Int32)
   NegativeStyle(Int32)
+  UnknownCursor(Int32, String)
+  InvalidWindow(Int32, String)
+  DuplicateWindow(Int32)
+  InvalidIcon(Int32)
+  InvalidMenu(Int32, String)
 }
 
 ///|
@@ -261,6 +325,9 @@ fn validate_node(
   }
   if has_negative(node.style) {
     return Err(NegativeStyle(node.id))
+  }
+  if !is_known_cursor(node.cursor) {
+    return Err(UnknownCursor(node.id, node.cursor))
   }
   if node.text.contains("\u{0}") {
     return Err(TextHasNul(node.id))
@@ -348,5 +415,10 @@ pub fn describe_tree_error(error : TreeError) -> String {
     LeafHasChildren(id) => "element \{id} is not a container but has children"
     TextHasNul(id) => "element \{id} has NUL in its text"
     NegativeStyle(id) => "element \{id} has a negative size, padding or gap"
+    UnknownCursor(id, cursor) => "element \{id} has unknown cursor \{cursor}"
+    InvalidWindow(id, reason) => "window \{id} is invalid: \{reason}"
+    DuplicateWindow(id) => "window \{id} is declared twice"
+    InvalidIcon(id) => "window \{id} has an invalid RGBA icon"
+    InvalidMenu(id, reason) => "window \{id} has an invalid menu: \{reason}"
   }
 }

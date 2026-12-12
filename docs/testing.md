@@ -22,9 +22,9 @@
 
    | 平台 | 脚本 | 驱动方式 | 检查 |
    | --- | --- | --- | --- |
-   | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`tests/x11-close.py`（发送 `WM_DELETE_WINDOW`，因为 `xdotool windowclose` 会在 GTK 脚下销毁 X 窗口，触发 GDK 的致命 X 错误） | 点击两个按钮、键入、复选框与开关（禁用按钮不再响应）、Ctrl+R/Escape/Tab 与焦点移动、多行键入与回车、dead key 输入法组字、滚轮滚动、视口变化、关闭；轨迹中无回显；标签高度不为空；`GDK_SCALE=2` 时报告缩放 200 |
-   | macOS | `tests/macos-app.sh` | System Events（点击按钮、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击与 Unicode 键入） | 按钮的原生尺寸等于轨迹中的帧（辅助功能框架允许相差 ≤2 点）、一次 CGEvent 鼠标点击、ASCII 键入、CJK 与非 BMP 键入、`AXCheckBox` 点击（复选框与开关）、禁用状态、多行键入、Escape/Tab/Cmd+R、CGEvent 滚轮、缩放、关闭；轨迹 |
-   | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、**原生控件矩形与轨迹中的帧（按报告的缩放换算成物理像素）逐像素一致**（缩放前后；100% 与强制 150% 两遍）、GDI 测量高度不为空、复选框/开关状态与 `IsWindowEnabled`、`EM_REPLACESEL`（多行 EDIT 对 `WM_SETTEXT` 不发 `EN_CHANGE`）、投递的 Escape/Tab、`WM_VSCROLL` 使内容位移、轨迹 |
+   | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`tests/x11-close.py`（发送 `WM_DELETE_WINDOW`） | 点击按钮、键入、复选框与开关（禁用按钮不再响应）、Ctrl+R/Escape/Tab 与焦点移动、多行键入与回车、dead key 输入法组字、滚轮滚动、视口变化；**桌面集成**：原生菜单栏点击、剪贴板读写往返、次级窗口打开/交互/跨窗口改主标题/关闭、原生消息框确认与保存文件对话框取消、图标/光标补丁、关闭拦截（`cancel_close`）后再次关闭；`GDK_SCALE=2 GTK_THEME=Adwaita:dark` 下再跑一遍验证缩放 200 与深色主题 |
+   | macOS | `tests/macos-app.sh` | System Events（点击按钮/菜单栏项、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击、滚轮与 Unicode 键入） | 按钮原生尺寸与轨迹帧一致（≤2 点）、CGEvent 点击、ASCII/CJK/非 BMP 键入、复选框与开关、禁用状态、多行键入、Escape/Tab/Cmd+R、CGEvent 滚轮、缩放；**桌面集成**：原生 macOS 菜单栏点击、剪贴板读写、次级窗口打开/交互/改主窗口标题/关闭、`NSAlert` 弹窗确认、图标/光标/主题上报、关闭拦截后再次关闭 |
+   | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`EM_REPLACESEL`、`WM_COMMAND`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、原生控件矩形与轨迹帧逐像素一致（100% 与强制 150% 两遍）、复选框/开关/禁用/多行/Escape/Tab/`WM_VSCROLL`；**桌面集成**：`WM_GETICON` 图标与 `GetMenu` 菜单栏检查、菜单命令、剪贴板读写、次级窗口打开/交互/改主标题/关闭、`MessageBoxW` 弹窗确认、主题与光标上报、关闭拦截后再次关闭 |
    | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 点击按钮、向输入框键入 CJK 字符，核对原生控件与核心；CI 门禁 |
 
    旧的低层脚本（`gtk-input.sh`、`gtk-text.sh`、`windows-text.ps1`、`macos-text.sh`）

@@ -42,6 +42,10 @@ while [ "$i" -lt 150 ]; do
 done
 [ "$i" -lt 150 ] || { echo 'Window unavailable; check Accessibility permissions' >&2; cat "$log" >&2; exit 1; }
 script="tell application \"System Events\" to tell first process whose unix id is $pid"
+expect 'luna: theme '
+expect 'luna: patch set-icon window=0 size=16x16'
+expect 'luna: patch set-menu window=0 menus=1'
+expect 'luna: patch set-cursor id=3 cursor="pointer"'
 expect 'luna: patch create id=2 parent=1 index=0 kind=label text="Count: 0"'
 osascript -e "$script" -e 'set position of window 1 to {100, 100}' -e 'set size of window 1 to {600, 428}' -e 'end tell' >/dev/null
 expect 'luna: event resized'
@@ -57,8 +61,6 @@ while :; do
   set -- $(ax Reset); rpx=$1; rpy=$2; rw=$3; rh=$4
   set -- $(tf 3); ix=$1; iy=$2; tw=$3; th=$4
   set -- $(tf 7); rx=$1; ry=$2; rtw=$3; rth=$4
-  # AppKit reports a bezeled button's accessibility frame 1 point larger on
-  # each side than the frame the host set, so sizes may differ by up to 2.
   if near "$iw" "$tw" && near "$ih" "$th" && near "$rw" "$rtw" && near "$rh" "$rth" &&
      [ $((rpx - ipx)) -eq $((rx - ix)) ] && [ $((rpy - ipy)) -eq $((ry - iy)) ]; then break; fi
   i=$((i+1)); [ "$i" -lt 50 ] || { echo "FAILED: native buttons ($iw x $ih at $ipx,$ipy; $rw x $rh at $rpx,$rpy) differ from the trace ($tw x $th at $ix,$iy; $rtw x $rth at $rx,$ry)" >&2; cat "$log" >&2; exit 1; }
@@ -99,9 +101,6 @@ if grep -qF 'luna: patch set-text id=4' "$log"; then echo 'FAILED: the edit was 
 echo 'ok: edit not echoed back'
 
 echo '== widgets: checkbox, toggle, textarea, shortcuts, focus traversal, scrolling'
-# ui <role> <title> [applescript lines...]: run the lines for the first element
-# of that role (and title, unless empty) anywhere in window 1, bound to `e`; the
-# value of `res`, if the lines set it, is printed.
 ui() {
   role=$1; title=$2; shift 2
   cond="role of e is \"$role\""
@@ -112,9 +111,6 @@ ui() {
     -e 'if hit then exit repeat' -e 'end repeat' \
     -e 'if not hit then error "element not found"' -e 'res' -e 'end tell'
 }
-echo '-- accessibility tree (for the log)'
-osascript -e "$script" -e 'set els to entire contents of window 1' -e 'log "count: " & (count of els)' -e 'repeat with e in els' -e 'try' -e 'log (role of e) & " | " & (title of e) & " | " & (description of e)' -e 'on error m' -e 'log "err: " & m' -e 'end try' -e 'end repeat' -e 'end tell' 2>&1 || true
-osascript -e "$script" -e 'log (role of every UI element of window 1)' -e 'log (role of every UI element of scroll area 1 of window 1)' -e 'end tell' 2>&1 || true
 ui AXCheckBox Shout -e 'click e' >/dev/null
 expect 'luna: event toggled id=9 checked=true'
 expect 'luna: patch set-text id=5 text="HELLO, LUNA'
@@ -156,12 +152,57 @@ expect 'luna: event scrolled id=8'
 if grep -qF 'luna: patch scroll-to' "$log"; then echo 'FAILED: the scroll offset was echoed back' >&2; exit 1; fi
 echo 'ok: a CGEvent scroll wheel scrolled the container'
 
-echo '== close'
-osascript -e "$script" -e 'click (first button of window 1 whose subrole is "AXCloseButton")' -e 'end tell' >/dev/null
+echo '== desktop integration: native menu, clipboard, multi-window, title, alert dialog, close veto'
+osascript -e "$script" -e 'set frontmost to true' -e 'click menu item "Reset Counter" of menu "Actions" of menu bar item "Actions" of menu bar 1' -e 'end tell' >/dev/null
+expect 'luna: event menu-selected id=101'
+osascript -e "$script" -e 'set frontmost to true' -e 'click menu item "Copy & Read Clipboard" of menu "Actions" of menu bar item "Actions" of menu bar 1' -e 'end tell' >/dev/null
+expect 'luna: event menu-selected id=102'
+expect 'luna: patch set-clipboard text="HELLO, LUNA'
+expect 'luna: event clipboard-read tag=1 text="HELLO, LUNA'
+echo 'ok: native menu and clipboard round-trip'
+
+osascript -e "$script" -e 'set frontmost to true' -e 'click menu item "Toggle Inspector" of menu "Actions" of menu bar item "Actions" of menu bar 1' -e 'end tell' >/dev/null
+expect 'luna: patch open-window id=1 title="Luna Inspector" size=280x180'
+expect 'luna: frame id=22 '
+i=0
+while [ "$i" -lt 60 ]; do
+  if osascript -e "$script" -e 'get name of every window' -e 'end tell' 2>/dev/null | grep -q 'Luna Inspector'; then break; fi
+  i=$((i+1)); sleep 0.1
+done
+[ "$i" -lt 60 ] || { echo 'FAILED: secondary window did not appear' >&2; cat "$log" >&2; exit 1; }
+osascript -e "$script" -e 'click button "Increment from Inspector" of window "Luna Inspector"' -e 'end tell' >/dev/null
+expect 'luna: event pressed id=22'
+expect 'luna: patch set-text id=2 text="Count: 1"' 3
+osascript -e "$script" -e 'click button "Rename Main" of window "Luna Inspector"' -e 'end tell' >/dev/null
+expect 'luna: patch set-title window=0 title="Luna Native - Active"'
+osascript -e "$script" -e 'get name of every window' -e 'end tell' | grep -q 'Luna Native - Active' || { echo 'FAILED: main window title did not update' >&2; exit 1; }
+echo 'ok: secondary window updated shared count and renamed primary window'
+osascript -e "$script" -e 'click (first button of window "Luna Inspector" whose subrole is "AXCloseButton")' -e 'end tell' >/dev/null
+expect 'luna: event close-requested window=1'
+expect 'luna: patch close-window id=1'
+echo 'ok: secondary window closed cleanly'
+
+osascript -e "$script" -e 'set frontmost to true' -e 'click menu item "Show Alert" of menu "Actions" of menu bar item "Actions" of menu bar 1' -e 'end tell' >/dev/null
+expect 'luna: patch message-dialog tag=2'
+sleep 0.4
+osascript -e "$script" -e 'set frontmost to true' -e 'key code 36' -e 'end tell' >/dev/null
+expect 'luna: event dialog-result tag=2 ok=true value=""'
+echo 'ok: native NSAlert opened and accepted'
+
+echo '== close veto and clean close'
+ui AXCheckBox 'Confirm close' -e 'click e' >/dev/null
+expect 'luna: event toggled id=14 checked=true'
+osascript -e "$script" -e 'click (first button of window "Luna Native - Active" whose subrole is "AXCloseButton")' -e 'end tell' >/dev/null
+expect 'luna: event close-requested window=0' 1
+expect 'luna: patch set-text id=15 text="Close cancelled"'
+kill -0 "$pid" || { echo 'FAILED: process exited despite cancel_close' >&2; exit 1; }
+echo 'ok: first close was vetoed and window stayed open'
+osascript -e "$script" -e 'click (first button of window "Luna Native - Active" whose subrole is "AXCloseButton")' -e 'end tell' >/dev/null
 i=0
 while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do i=$((i+1)); sleep 0.1; done
 [ "$i" -lt 100 ] || { echo 'Close did not stop the process' >&2; exit 1; }
 wait "$pid"
 pid=
-expect 'luna: event closed'
+expect 'luna: event close-requested window=0' 2
+expect 'luna: close'
 echo 'macOS app end-to-end passed'

@@ -29,6 +29,7 @@ test "validation rejects each broken invariant" {
       style: Style::new(),
       checked: false,
       enabled: true,
+      cursor: "",
     }),
     Err(UnknownKind(1, "slider")),
   )
@@ -41,6 +42,7 @@ test "validation rejects each broken invariant" {
       style: Style::new(),
       checked: false,
       enabled: true,
+      cursor: "",
     }),
     Err(LeafHasChildren(1)),
   )

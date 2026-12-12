@@ -1,21 +1,23 @@
-# 宿主协议 v3（Host protocol v3）
+# 宿主协议 v4（Host protocol v4）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 3` (v2 added layout
+> desktop backend. Version `core.protocol_version = 4` (v2 added layout
 > styles, text measurement, display scale, incremental placement and the
-> `scroll` kind; v3 adds checkbox, toggle and textarea elements, focus,
-> selection, scroll and enabled state, and the key/focus/selection/scroll/
-> composition events; see CHANGELOG). A backend implements the `core.Host`
-> trait; below it, the three backends share one typed C shim ABI
-> (`luna_<os>_*`) and one MoonBit adapter (`desktop/common`). The reference
-> implementation of the contract is `core.MemoryHost`.
+> `scroll` kind; v3 added checkbox, toggle and textarea elements, focus,
+> selection, scroll and enabled state, and key/focus/selection/scroll/
+> composition events; v4 adds multiple windows, window title and RGBA icon,
+> native menus, cursors, clipboard, open/save/message dialogs, light/dark
+> theme and interceptable close/lifecycle events; see CHANGELOG). A backend
+> implements the `core.Host` trait; below it, the three backends share one
+> typed C shim ABI (`luna_<os>_*`) and one MoonBit adapter (`desktop/common`).
+> The reference implementation of the contract is `core.MemoryHost`.
 
 本文是共享核心 `core` 与平台后端之间唯一的接口。后端目录 `desktop/gtk`、
 `desktop/macos`、`desktop/windows` 只通过本协议与核心交互，互相不引用。
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **3**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **4**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -26,7 +28,7 @@
 
 ## 元素与 ID
 
-`Element { id, kind, text, children, style, checked, enabled }`（构造函数 `column/row/scroll/label/button/input/checkbox/toggle/textarea`）。
+`Element { id, kind, text, children, style, checked, enabled, cursor }`（构造函数 `column/row/scroll/label/button/input/checkbox/toggle/textarea`）。
 
 | kind | 角色 | 可有子节点 | `text` 含义 |
 | --- | --- | --- | --- |
@@ -39,9 +41,10 @@
 | `toggle` | 开关：各平台都是“可按下/弹起的切换按钮”（Win32 没有原生 switch；GTK 为 ToggleButton，AppKit 为 `NSButton` 的 on/off 类型） | 否 | 标签 |
 | `textarea` | 多行输入（换行为 `\n`，含滚动条） | 否 | 当前内容 |
 
-- `checked`（checkbox/toggle）与 `enabled`（除 `scroll` 与容器外的控件，默认 true）是元素字段，
-  由 `Create` 之后的 `SetChecked`/`SetEnabled` 补丁交付；`label` 的 `enabled` 无视觉效果。
-- `id` 由应用选择，为正整数，整棵树内唯一；`0` 保留给窗口（根的父节点）。
+- `checked`（checkbox/toggle）、`enabled`（除 `scroll` 与容器外的控件，默认 true）和 `cursor`（默认空串，支持 `pointer`/`text`/`wait`/`crosshair`/`not-allowed`/`ew-resize`/`ns-resize`）是元素字段，
+  由 `Create` 之后的 `SetChecked`/`SetEnabled`/`SetCursor` 补丁交付；`label` 的 `enabled` 无视觉效果。
+- `id` 由应用选择，为正整数，**跨所有打开的窗口**全局唯一；`parent <= 0` 保留给窗口根（`0` 为主窗口，`window_parent(win_id) = -win_id` 为次级窗口 `win_id`）。
+- 应用可通过 `App::windows() -> Array[Window]` 声明多个窗口（`Window { id, title, width, height, root, icon, menus }`）；默认实现把 `App::view()` 包装为主窗口 `0`。`core.validate_windows` 检查窗口、跨窗口元素 ID、RGBA 图标长度与菜单不变量。
 - 文本为 UTF-8/UTF-16 的 Unicode 文本，不得含 NUL（`\u{0}`）。
 - `style`：只给 `core.layout` 用，宿主看不到（宿主只收到帧）。见下节“视口、缩放、文本测量与布局”。
 - `core.validate` 检查以上不变量；`core.run` 每次提交前都会调用，
@@ -53,13 +56,24 @@
 
 | 指令 | 语义 |
 | --- | --- |
-| `Create(id, parent, index, kind, text)` | 挂载节点。父节点必须已存在且是容器（`parent = 0` 表示窗口，窗口只有一个根）；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。 |
+| `Create(id, parent, index, kind, text)` | 挂载节点。`parent <= 0` 表示窗口 `-parent` 的根节点（每个窗口只有一个根）；否则父节点必须已存在且是容器；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。 |
 | `SetText(id, text)` | 修改 `label`/`button`/`input`/`checkbox`/`toggle`/`textarea` 的文本。对输入类控件调用**不产生**事件。容器不可用。 |
 | `SetChecked(id, checked)` | 设置 checkbox/toggle 状态；**不产生** `Toggled`。 |
 | `SetEnabled(id, enabled)` | 启用/禁用控件；被禁用的控件不再产生事件。 |
 | `Focus(id)` | 把键盘焦点移到该控件（label 与容器不可聚焦）；宿主随后照常报告 `FocusChanged`。由 `Runtime::focus` 与 Tab 遍历产生。 |
 | `SetSelection(id, start, end)` | 选中 input/textarea 中 `start..end`（UTF-16 偏移，`start == end` 为光标）。由 `Runtime::select` 产生。 |
 | `ScrollTo(id, x, y)` | 把 `scroll` 容器滚动到逻辑像素偏移。由 `Runtime::scroll_to` 产生，不产生 `Scrolled`。 |
+| `SetCursor(id, cursor)` | 设置控件的光标形状（空串恢复默认）。 |
+| `OpenWindow(win_id, title, w, h)` | 打开次级窗口（`win_id > 0`；`w`/`h` 为逻辑像素，0 表示默认 360×240）。 |
+| `CloseWindow(win_id)` | 关闭次级窗口（`win_id > 0`），移除其全部节点并丢弃待交付事件。 |
+| `SetTitle(win_id, title)` | 更新窗口标题。 |
+| `SetIcon(win_id, w, h, rgba)` | 设置窗口 RGBA8888 图标（macOS 上为主窗口设置应用 Dock 图标）。 |
+| `SetMenu(win_id, menus)` | 设置原生菜单栏（macOS 上为主窗口设置应用主菜单栏）。 |
+| `SetClipboard(text)` | 写入 UTF-8 文本到系统剪贴板。由 `Runtime::set_clipboard` 产生。 |
+| `ReadClipboard(tag)` | 请求读取系统剪贴板；宿主随后以 `ClipboardRead(tag, text)` 回复。由 `Runtime::read_clipboard` 产生。 |
+| `OpenFileDialog(tag, title)` | 显示原生打开文件对话框；宿主以 `DialogResult(tag, ok, path)` 回复。 |
+| `SaveFileDialog(tag, title, default_name)` | 显示原生保存文件对话框；宿主以 `DialogResult(tag, ok, path)` 回复。 |
+| `MessageDialog(tag, title, message, confirm)` | 显示原生消息框（`confirm=false` 仅 OK，`true` 为 OK/Cancel）；宿主以 `DialogResult(tag, ok, "")` 回复。 |
 | `Remove(id)` | 递归卸载子树，并丢弃该子树尚未交付的事件；ID 之后可复用。 |
 
 - 批次**不是事务**：失败后宿主状态未定义，运行器关闭宿主并返回 `BatchRejected`。
@@ -84,6 +98,14 @@
 | `Scrolled(id, x, y)` | 用户滚动了 `scroll`，逻辑像素偏移；会被夹到合法范围。 |
 | `KeyPressed(key, mods)` | 供快捷键使用：`Tab`、`Escape`、`Enter`、`F1`..`F12`，以及带 Ctrl/Alt/Cmd(Super) 的任意按键（`key` 为小写字符）。`mods` 是 `mod_shift=1`、`mod_ctrl=2`、`mod_alt=4`、`mod_meta=8`、`mod_primary=16`（macOS 的 Cmd、其他系统的 Ctrl）的位集合。 |
 | `Composition(id, preedit)` | 输入法正在组字的文本（结束时为空串）；提交后才有 `TextChanged`。**仅 GTK、AppKit 报告；Win32 不报告。** |
+| `WindowResized(win_id)` | 次级窗口（`win_id > 0`）的视口或缩放变化；运行器重新布局该窗口。 |
+| `CloseRequested(win_id)` | 用户请求关闭窗口 `win_id`（点击关闭按钮 / `WM_DELETE_WINDOW` / `windowShouldClose:` / `WM_CLOSE`）。应用可在 `on_event` 中调用 `Runtime::cancel_close()` 拦截；否则运行器关闭该窗口（主窗口 0 结束运行，次级窗口发出 `CloseWindow`）。 |
+| `WindowClosed(win_id)` | 次级窗口 `win_id` 在未被拦截的情况下被运行器关闭后发给应用。 |
+| `Activated(win_id, active)` | 窗口 `win_id` 获得或失去系统激活状态；运行器据此决定 Tab 焦点遍历作用于哪个窗口。 |
+| `ThemeChanged(theme)` | 系统浅色/深色主题（`Light`/`Dark`）发生变化；运行器同步更新 `Runtime::theme()`。 |
+| `MenuSelected(item_id)` | 用户点击了原生菜单项 `item_id`。 |
+| `ClipboardRead(tag, text)` | 宿主对 `ReadClipboard(tag)` 的回复。 |
+| `DialogResult(tag, ok, value)` | 宿主对打开/保存/消息对话框的回复（取消时 `ok=false`，文件对话框确认时 `value` 为路径）。 |
 
 **Tab 与焦点遍历**：`Tab` 在核心里处理——宿主吞掉 Tab 键并只报告 `KeyPressed("Tab", mods)`，运行器按树顺序
 （`next_focus`，跳过禁用、`label` 与容器；Shift+Tab 反向）选出下一个可聚焦控件并发出 `Focus` 补丁，
@@ -98,10 +120,11 @@
 
 ## 视口、缩放、文本测量与布局
 
-- `viewport() -> (w, h)`：内容区**逻辑**像素。布局始终在逻辑像素中进行。
-- `scale_percent() -> Int32`：窗口当前的显示缩放百分比（100、125、150、200…，默认 100）。
+- `viewport() -> (w, h)` / `window_viewport(win_id) -> (w, h)`：内容区**逻辑**像素。布局始终在逻辑像素中进行。
+- `scale_percent() -> Int32` / `window_scale_percent(win_id) -> Int32`：窗口当前的显示缩放百分比（100、125、150、200…，默认 100）。
   GTK 与 AppKit 的工具包自己按比例绘制，宿主只需报告；Win32 不会，宿主自己把逻辑像素乘以该值。
-  缩放变化通过 `Resized` 通知；运行器此时丢弃测量缓存并**重新发送全部帧**。
+  缩放变化通过 `Resized`/`WindowResized` 通知；运行器此时丢弃该窗口的测量缓存并**重新发送该窗口全部帧**。
+- `theme() -> Theme`：系统当前的浅色/深色外观（默认 `Light`），启动时同步到 `Runtime::theme()`。
 - `measure(kind, text, max_width) -> (w, h)`：返回某类控件在至多 `max_width` 逻辑像素宽
   （0 = 不限）下对 `text` 的偏好尺寸，用平台自己的文本引擎（GTK 用 GTK/Pango，AppKit 用单元格度量，
   Win32 用 GDI `DrawText`；不是 DirectWrite）。只有 `label` 会换行；`input` 的文本不影响尺寸
@@ -123,7 +146,7 @@
 
 - 所有 `Host` 方法只在 UI 线程上被串行调用；应用事件处理器也跑在这个线程上。
   耗时处理会阻塞界面（核心没有独立引擎线程，见 `docs/architecture.md`）。
-- 每个进程目前只能打开一个宿主/窗口（后端用进程级全局状态）。
+- 每个进程目前只能打开一个宿主实例，但一个宿主可通过 `OpenWindow`/`CloseWindow` 管理多个窗口。
 - `close()` 释放原生资源，可重复调用。`core.run` 在任何返回路径上都会先关闭宿主。
 
 ## 原生垫片 ABI（三个后端共用）
@@ -133,14 +156,14 @@
 
 | 函数 | 说明 |
 | --- | --- |
-| `open() -> 0 或 -1` | 打开唯一窗口；缺少运行库/显示/不在对应系统上返回 -1。 |
-| `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。失败 -1。 |
+| `open() -> 0 或 -1` | 打开宿主与主窗口（window 0）；缺少运行库/显示/不在对应系统上返回 -1。 |
+| `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。`parent <= 0` 为窗口 `-parent` 的根。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `set(op, id, a, b, utf8, len)` | `op` 1 checked（a=0/1）、2 enabled、3 focus、4 selection（a=start，b=end，UTF-16）、5 scroll-to（a=x，b=y，逻辑像素）。失败 -1。 |
-| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放，2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字。 |
-| `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件：id；a/b 依事件而定（Toggled a=checked；焦点 a=gained；选区 a/b=起止；滚动 a/b=x/y；按键 a=mods）；文本事件（文本、按键名、组字）读取其字节。 |
-| `width()` / `height()` / `frame(id,x,y,w,h,cw,ch)` | 视口（逻辑像素）与摆放（逻辑像素；Win32 在内部换算）；`cw/ch` 是 `scroll` 的内容尺寸，其他控件传宽高。 |
-| `scale()` | 显示缩放百分比。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog。失败 -1。 |
+| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果。 |
+| `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
+| `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |
+| `frame(id,x,y,w,h,cw,ch)` | 摆放（逻辑像素；Win32 在内部按窗口缩放换算）；`cw/ch` 是 `scroll` 的内容尺寸，其他控件传宽高。 |
 | `measure(kind,utf8,len,max_width)` / `measure_height()` | 偏好宽度（逻辑像素，失败 -1）；随后读取高度。 |
 | `close()` | 释放。 |
 
@@ -158,7 +181,10 @@ C 垫片负责：UTF-8 ↔ 平台字符串、事件排队、本地控件的创�
 
 ## 自定义宿主迁移
 
-破坏性变化见 `CHANGELOG.md`。0.3（协议 v3）：`Patch` 与 `Event` 各增加变体（宿主的 `match` 需要补全），
+破坏性变化见 `CHANGELOG.md`。0.3（协议 v4）：`Element` 新增 `cursor` 字段；`Patch`、`Event` 与 `TreeError` 增加桌面集成变体；
+`Host` 新增带默认实现的 `window_viewport`/`window_scale_percent`/`theme`；`App` 新增带默认实现的 `windows()`；
+C 垫片 ABI 新增 `luna_<os>_metric(win_id, kind)` 并扩展 `set` opcode（6–16）与事件种类（10–15）；窗口关闭改为先发 `CloseRequested(win_id)`。
+0.3（协议 v3）：`Patch` 与 `Event` 各增加变体（宿主的 `match` 需要补全），
 C 垫片 ABI 改为类型化（`next()` 返回事件种类，`frame` 多两个内容尺寸参数，新增 `set`/`event_*`）；
 三个后端现在只实现 `desktop/common` 的 `Shim` trait，`Host` 由 `NativeHost[S]` 提供，入口是 `open_host()`。
 0.3（协议 v2）：`Element.size` 变为 `style`，`Frame` 增加内容尺寸，

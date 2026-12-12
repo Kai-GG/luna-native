@@ -1,10 +1,13 @@
 /* AppKit binding through the Objective-C runtime (no headers or SDK needed at
  * build time beyond libc).
  *
- * Exports the luna_macos_* shim ABI described in docs/host-protocol.md. Element
- * kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll, 7 checkbox,
- * 8 toggle, 9 textarea. Event kinds: 0 closed, 1 resized, 2 pressed, 3 text,
- * 4 toggled, 5 focus, 6 selection, 7 scrolled, 8 key, 9 composition. */
+ * Exports the luna_macos_* shim ABI v4 described in docs/host-protocol.md.
+ * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
+ * 7 checkbox, 8 toggle, 9 textarea.
+ * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
+ * 5 focus, 6 selection, 7 scrolled, 8 key, 9 composition, 10 close-requested,
+ * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
+ * 15 dialog-result. */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -20,8 +23,14 @@ typedef struct { double x,y; } Point;
 typedef struct { double width,height; } Size;
 typedef struct { Point origin; Size size; } Rect;
 typedef struct { unsigned long location,length; } Range;
+typedef struct Win {
+  int id;
+  Id window, content;
+  int width, height, resized;
+  struct Win *next;
+} Win;
 typedef struct Node {
-  int id,parent,kind,dead;
+  int id,parent,kind,win_id,cursor,dead;
   Id view;   /* placed with setFrame: (the scroll view for scroll and textarea) */
   Id inner;  /* scroll: the flipped document view; textarea: the NSTextView */
   Id host;   /* the view this node was added to */
@@ -30,15 +39,15 @@ typedef struct Node {
 } Node;
 typedef struct Event { int kind,id,a,b; char *text; struct Event *next; } Event;
 static void *appkit,*objc;
-static Id app,window,content,target,pool;
+static Id app,target,pool;
+static Win *wins;
 static Node *nodes;
 static Event *head,*tail;
-static int closed, suppress_change, focused_id;
+static int closed, suppress_change, focused_id, last_dark, observing_theme;
 static Event cur;
 static int class_registered;
 static Id probe_label,probe_button,probe_entry,probe_check,probe_toggle;
 static int measured_height;
-static int viewport_width=360, viewport_height=240, resized;
 static void *send_msg;
 #if defined(__x86_64__)
 static void *send_stret;
@@ -48,14 +57,21 @@ static Sel (*selector)(const char *);
 static Id (*allocate_class)(Id,const char *,size_t);
 static void (*register_class)(Id);
 static int (*add_method)(Id,Sel,void *,const char *);
-static Id *key_mode_ptr;
 
 #define M0(obj,name) ((Id (*)(Id,Sel))send_msg)(obj,selector(name))
 #define MV0(obj,name) ((void (*)(Id,Sel))send_msg)(obj,selector(name))
 #define MV1(obj,name,arg) ((void (*)(Id,Sel,Id))send_msg)(obj,selector(name),arg)
 #define MVL(obj,name,arg) ((void (*)(Id,Sel,long))send_msg)(obj,selector(name),(long)(arg))
 #define ML0(obj,name) ((long (*)(Id,Sel))send_msg)(obj,selector(name))
+static Win *find_win(int id) { for(Win *w=wins;w;w=w->next) if(w->id==id) return w; return NULL; }
+static Win *win_for_nswindow(Id nw) { for(Win *w=wins;w;w=w->next) if(w->window==nw) return w; return NULL; }
 static Node *find(int id) { for(Node *n=nodes;n;n=n->next) if(!n->dead && n->id==id) return n; return NULL; }
+static char *copy_cstr(const unsigned char *s,int len) {
+  if(len<0 || memchr(s,0,(size_t)len)) return NULL;
+  char *p=malloc((size_t)len+1); if(!p) return NULL;
+  if(len>0) memcpy(p,s,(size_t)len);
+  p[len]=0; return p;
+}
 static Id str(const unsigned char *s,int len) {
   if(len<0 || memchr(s,0,(size_t)len)) return NULL;
   Id cls=get_class("NSString");
@@ -79,12 +95,16 @@ static void enqueue(int kind,int id,int a,int b,const char *text) {
   if(text) { e->text=strdup(text); if(!e->text) { free(e); closed=1; return; } }
   e->kind=kind; e->id=id; e->a=a; e->b=b; if(tail) tail->next=e; else head=e; tail=e;
 }
+static int detect_dark_theme(void) {
+  if(!app) return 0;
+  Id eff=M0(app,"effectiveAppearance"); if(!eff) return 0;
+  const char *nm=utf8(M0(eff,"name"));
+  return (nm && strstr(nm,"Dark")!=NULL) ? 1 : 0;
+}
 static Node *node_for_view(Id v) {
   for(Node *n=nodes;n;n=n->next) if(!n->dead && (n->view==v || n->inner==v)) return n;
   return NULL;
 }
-/* The node a responder belongs to: a control, a textarea's NSTextView, or the
-   field editor that edits a text field (its delegate is the field). */
 static Node *node_for_responder(Id r) {
   if(!r) return NULL;
   Node *n=node_for_view(r);
@@ -93,8 +113,10 @@ static Node *node_for_responder(Id r) {
   return d ? node_for_view(d) : NULL;
 }
 static void poll_focus(void) {
-  if(!window) return;
-  Node *n=node_for_responder(M0(window,"firstResponder"));
+  Id kw=app ? M0(app,"keyWindow") : NULL;
+  if(!kw) { Win *w0=find_win(0); kw=w0 ? w0->window : NULL; }
+  if(!kw) return;
+  Node *n=node_for_responder(M0(kw,"firstResponder"));
   int id=n ? n->id : 0;
   if(id!=focused_id) {
     if(focused_id) enqueue(5,focused_id,0,0,NULL);
@@ -111,13 +133,15 @@ static void on_toggle(Id self,Sel sel,Id sender) {
   if(suppress_change) return;
   enqueue(4,(int)ML0(sender,"tag"),ML0(sender,"state")==1,0,NULL);
 }
+static void on_menu(Id self,Sel sel,Id sender) {
+  (void)self;(void)sel;
+  enqueue(13,(int)ML0(sender,"tag"),0,0,NULL);
+}
 static void report_text(Node *n,Id view_or_editor_text) {
   const char *text=utf8(view_or_editor_text);
   if(!text) { closed=1; return; }
   enqueue(3,n->id,0,0,text);
 }
-/* Text fields: controlTextDidChange:. While an input method holds marked text
-   the composition is reported instead, and the text only once it is committed. */
 static void on_change(Id self,Sel sel,Id note) {
   (void)self;(void)sel;
   if(suppress_change) return;
@@ -134,7 +158,6 @@ static void on_change(Id self,Sel sel,Id note) {
   if(n->composing) { n->composing=0; enqueue(9,n->id,0,0,""); }
   report_text(n,M0(view,"stringValue"));
 }
-/* Text areas: the NSTextView delegate's textDidChange:. */
 static void on_text_did_change(Id self,Sel sel,Id note) {
   (void)self;(void)sel;
   if(suppress_change) return;
@@ -169,63 +192,142 @@ static void on_scrolled(Id self,Sel sel,Id note) {
     return;
   }
 }
-static void on_close(Id self,Sel sel,Id note) { (void)self;(void)sel;(void)note; closed=1; }
-static void on_resize(Id self,Sel sel,Id note) {
-  (void)self;(void)sel;(void)note; if(!content) return;
-  Rect r=rect_of(content,"bounds");
-  int w=(int)r.size.width, h=(int)r.size.height;
-  if(w!=viewport_width || h!=viewport_height) { viewport_width=w; viewport_height=h; resized=1; }
+static signed char on_should_close(Id self,Sel sel,Id sender) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(sender);
+  if(w) enqueue(10,w->id,0,0,NULL);
+  return 0; /* defer closing to core */
 }
-static void on_backing(Id self,Sel sel,Id note) { (void)self;(void)sel;(void)note; resized=1; }
+static void on_close(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(note,"object"));
+  if(w && w->id==0) closed=1;
+}
+static void on_become_key(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(note,"object"));
+  if(w) enqueue(11,w->id,1,0,NULL);
+}
+static void on_resign_key(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(note,"object"));
+  if(w) enqueue(11,w->id,0,0,NULL);
+}
+static void on_resize(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(note,"object"));
+  if(!w || !w->content) return;
+  Rect r=rect_of(w->content,"bounds");
+  int ww=(int)r.size.width, hh=(int)r.size.height;
+  if(ww!=w->width || hh!=w->height) { w->width=ww; w->height=hh; w->resized=1; }
+}
+static void on_backing(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(note,"object"));
+  if(w) w->resized=1;
+}
+static void on_observe(Id self,Sel sel,Id key,Id obj,Id change,void *ctx) {
+  (void)self;(void)sel;(void)key;(void)obj;(void)change;(void)ctx;
+  int d=detect_dark_theme();
+  if(d!=last_dark) { last_dark=d; enqueue(12,0,d,0,NULL); }
+}
+static Id cursor_for(int code) {
+  Id cls=get_class("NSCursor");
+  switch(code) {
+  case 1: return M0(cls,"pointingHandCursor");
+  case 2: return M0(cls,"IBeamCursor");
+  case 4: return M0(cls,"crosshairCursor");
+  case 5: return M0(cls,"operationNotAllowedCursor");
+  case 6: return M0(cls,"resizeLeftRightCursor");
+  case 7: return M0(cls,"resizeUpDownCursor");
+  default: return M0(cls,"arrowCursor");
+  }
+}
 static signed char on_flipped(Id self,Sel sel) { (void)self;(void)sel; return 1; }
+static void on_reset_cursors(Id self,Sel sel) {
+  (void)sel;
+  for(Node *n=nodes;n;n=n->next) {
+    if(!n->dead && n->cursor>0 && n->host==self && n->view) {
+      Rect r=rect_of(n->view,"frame");
+      ((void (*)(Id,Sel,Rect,Id))send_msg)(self,selector("addCursorRect:cursor:"),r,cursor_for(n->cursor));
+    }
+  }
+}
+
+static Win *open_win(int id,const char *title,int w,int h) {
+  if(find_win(id)) return NULL;
+  int ww=w>0?w:360, hh=h>0?h:240;
+  Rect r={{100.0+(double)(id*30),100.0+(double)(id*30)},{(double)ww,(double)hh}};
+  Id nw=((Id (*)(Id,Sel,Rect,unsigned long,unsigned long,int))send_msg)(M0(get_class("NSWindow"),"alloc"),selector("initWithContentRect:styleMask:backing:defer:"),r,15UL,2UL,0);
+  if(!nw) return NULL;
+  ((void (*)(Id,Sel,int))send_msg)(nw,selector("setReleasedWhenClosed:"),0);
+  MV1(nw,"setDelegate:",target);
+  Rect cr={{0,0},{(double)ww,(double)hh}};
+  Id flipped=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaFlippedView"),"alloc"),selector("initWithFrame:"),cr);
+  if(!flipped) { MV0(nw,"release"); return NULL; }
+  MV1(nw,"setContentView:",flipped); MV0(flipped,"release");
+  Id content=M0(nw,"contentView");
+  MV1(nw,"setTitle:",cstr(title));
+  Win *entry=calloc(1,sizeof(*entry));
+  if(!entry) { MV1(nw,"setDelegate:",NULL); MV0(nw,"release"); return NULL; }
+  entry->id=id; entry->window=nw; entry->content=content;
+  entry->width=ww; entry->height=hh; entry->next=wins; wins=entry;
+  MV1(nw,"makeKeyAndOrderFront:",NULL);
+  return entry;
+}
+
 #define LOAD(dst,lib,name) do { *(void **)(&(dst))=dlsym(lib,name); if(!(dst)) goto fail; } while(0)
 int luna_macos_open(void) {
-  if(!pthread_main_np() || window || appkit) return -1;
-  objc=dlopen("/usr/lib/libobjc.A.dylib",RTLD_NOW|RTLD_LOCAL);
-  appkit=dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",RTLD_NOW|RTLD_LOCAL);
-  if(!objc || !appkit) goto fail;
-  LOAD(send_msg,objc,"objc_msgSend"); LOAD(get_class,objc,"objc_getClass"); LOAD(selector,objc,"sel_registerName");
+  if(!pthread_main_np() || wins) return -1;
+  if(!appkit) {
+    objc=dlopen("/usr/lib/libobjc.A.dylib",RTLD_NOW|RTLD_LOCAL);
+    appkit=dlopen("/System/Library/Frameworks/AppKit.framework/AppKit",RTLD_NOW|RTLD_LOCAL);
+    if(!objc || !appkit) goto fail;
+    LOAD(send_msg,objc,"objc_msgSend"); LOAD(get_class,objc,"objc_getClass"); LOAD(selector,objc,"sel_registerName");
 #if defined(__x86_64__)
-  LOAD(send_stret,objc,"objc_msgSend_stret");
+    LOAD(send_stret,objc,"objc_msgSend_stret");
 #endif
-  LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod");
+    LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod");
+  }
   pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
-  Id cls=allocate_class(get_class("NSObject"),"LunaNativeTarget",0); if(!cls) goto fail;
-  if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") || !add_method(cls,selector("lunaToggle:"),(void *)on_toggle,"v@:@") ||
-     !add_method(cls,selector("controlTextDidChange:"),(void *)on_change,"v@:@") || !add_method(cls,selector("textDidChange:"),(void *)on_text_did_change,"v@:@") ||
-     !add_method(cls,selector("lunaSelection:"),(void *)on_selection,"v@:@") || !add_method(cls,selector("lunaScrolled:"),(void *)on_scrolled,"v@:@") ||
-     !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@") || !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@") ||
-     !add_method(cls,selector("windowDidChangeBackingProperties:"),(void *)on_backing,"v@:@")) goto fail;
-  register_class(cls); class_registered=1; target=M0(M0(cls,"alloc"),"init");
-  Id flipped_cls=allocate_class(get_class("NSView"),"LunaFlippedView",0); if(!flipped_cls) goto fail;
-  if(!add_method(flipped_cls,selector("isFlipped"),(void *)on_flipped,"c@:")) goto fail;
-  register_class(flipped_cls);
+  if(!class_registered) {
+    Id cls=allocate_class(get_class("NSObject"),"LunaNativeTarget",0); if(!cls) goto fail;
+    if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") ||
+       !add_method(cls,selector("lunaToggle:"),(void *)on_toggle,"v@:@") ||
+       !add_method(cls,selector("lunaMenu:"),(void *)on_menu,"v@:@") ||
+       !add_method(cls,selector("controlTextDidChange:"),(void *)on_change,"v@:@") ||
+       !add_method(cls,selector("textDidChange:"),(void *)on_text_did_change,"v@:@") ||
+       !add_method(cls,selector("lunaSelection:"),(void *)on_selection,"v@:@") ||
+       !add_method(cls,selector("lunaScrolled:"),(void *)on_scrolled,"v@:@") ||
+       !add_method(cls,selector("windowShouldClose:"),(void *)on_should_close,"c@:@") ||
+       !add_method(cls,selector("windowWillClose:"),(void *)on_close,"v@:@") ||
+       !add_method(cls,selector("windowDidBecomeKey:"),(void *)on_become_key,"v@:@") ||
+       !add_method(cls,selector("windowDidResignKey:"),(void *)on_resign_key,"v@:@") ||
+       !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@") ||
+       !add_method(cls,selector("windowDidChangeBackingProperties:"),(void *)on_backing,"v@:@") ||
+       !add_method(cls,selector("observeValueForKeyPath:ofObject:change:context:"),(void *)on_observe,"v@:@@@*")) goto fail;
+    register_class(cls);
+    Id flipped_cls=allocate_class(get_class("NSView"),"LunaFlippedView",0); if(!flipped_cls) goto fail;
+    if(!add_method(flipped_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
+       !add_method(flipped_cls,selector("resetCursorRects"),(void *)on_reset_cursors,"v@:")) goto fail;
+    register_class(flipped_cls);
+    class_registered=1;
+  }
+  target=M0(M0(get_class("LunaNativeTarget"),"alloc"),"init");
   app=M0(get_class("NSApplication"),"sharedApplication");
   ((int (*)(Id,Sel,long))send_msg)(app,selector("setActivationPolicy:"),0);
   MV0(app,"finishLaunching");
-  /* Focus can move without an input event (Accessibility, programmatic): a
-     periodic event wakes the loop so the host notices and reports it. */
   ((void (*)(Id,Sel,double,double))send_msg)(get_class("NSEvent"),selector("startPeriodicEventsAfterDelay:withPeriod:"),0.1,0.1);
-  Rect r={{100,100},{360,240}};
-  window=((Id (*)(Id,Sel,Rect,unsigned long,unsigned long,int))send_msg)(M0(get_class("NSWindow"),"alloc"),selector("initWithContentRect:styleMask:backing:defer:"),r,15UL,2UL,0);
-  if(!window) goto fail;
-  ((void (*)(Id,Sel,int))send_msg)(window,selector("setReleasedWhenClosed:"),0);
-  MV1(window,"setDelegate:",target);
-  /* A flipped content view puts the origin at the top left, like every other host. */
-  Rect cr={{0,0},{360,240}};
-  Id flipped=((Id (*)(Id,Sel,Rect))send_msg)(M0(flipped_cls,"alloc"),selector("initWithFrame:"),cr);
-  if(!flipped) goto fail;
-  MV1(window,"setContentView:",flipped); MV0(flipped,"release");
-  content=M0(window,"contentView");
-  Id title=cstr("Luna Native"); MV1(window,"setTitle:",title);
+  if(!open_win(0,"Luna Native",360,240)) goto fail;
   { Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter");
     Id *sel_name=(Id *)dlsym(appkit,"NSTextViewDidChangeSelectionNotification");
     if(sel_name && *sel_name) ((void (*)(Id,Sel,Id,Sel,Id,Id))send_msg)(nc,selector("addObserver:selector:name:object:"),target,selector("lunaSelection:"),*sel_name,NULL); }
-  MV1(window,"makeKeyAndOrderFront:",NULL);
+  last_dark=detect_dark_theme();
+  ((void (*)(Id,Sel,Id,Id,unsigned long,void *))send_msg)(app,selector("addObserver:forKeyPath:options:context:"),target,cstr("effectiveAppearance"),0UL,NULL);
+  observing_theme=1;
   ((void (*)(Id,Sel,int))send_msg)(app,selector("activateIgnoringOtherApps:"),1);
   closed=0; return 0;
 fail:
-  if(window) { MV0(window,"release"); window=NULL; }
   if(target) { MV0(target,"release"); target=NULL; }
   if(pool) { MV0(pool,"drain"); pool=NULL; }
   if(!class_registered) {
@@ -235,17 +337,26 @@ fail:
   }
   return -1;
 }
-/* The view children of `p` are added to: the nearest scroll container's document view, else the window's. */
-static Id host_view(Node *p) {
+
+static Id host_view(Node *p,int win_id) {
   while(p) { if(p->kind==6) return p->inner; p=find(p->parent); }
-  return content;
+  Win *w=find_win(win_id);
+  return w ? w->content : NULL;
 }
 int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
-  if(!window || id<=0 || index<0 || find(id) || kind<1 || kind>9) return -1;
-  Node *p=parent?find(parent):NULL;
-  if((parent && (!p || (p->kind!=1 && p->kind!=4 && p->kind!=6))) || (!parent && nodes)) return -1;
-  int count=0; for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) count++;
-  if(parent && index!=count) return -1;
+  if(!wins || id<=0 || index<0 || find(id) || kind<1 || kind>9) return -1;
+  Node *p=NULL; int win_id=0;
+  if(parent<=0) {
+    win_id=-parent;
+    if(!find_win(win_id)) return -1;
+    for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) return -1;
+  } else {
+    p=find(parent);
+    if(!p || (p->kind!=1 && p->kind!=4 && p->kind!=6)) return -1;
+    win_id=p->win_id;
+    int count=0; for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) count++;
+    if(index!=count) return -1;
+  }
   Id s=str(text,len); if(!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if(!n) return -1;
   Id view=NULL, inner=NULL; int owned=0;
@@ -268,8 +379,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   }
   if(kind==6) {
     view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSScrollView"),"alloc"),selector("initWithFrame:"),tiny);
-    Id flipped_cls=get_class("LunaFlippedView");
-    inner=((Id (*)(Id,Sel,Rect))send_msg)(M0(flipped_cls,"alloc"),selector("initWithFrame:"),tiny);
+    inner=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaFlippedView"),"alloc"),selector("initWithFrame:"),tiny);
     if(view && inner) {
       owned=1;
       MVL(view,"setHasVerticalScroller:",1); MVL(view,"setHasHorizontalScroller:",0); MVL(view,"setAutohidesScrollers:",1);
@@ -298,7 +408,8 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
     }
   }
   if((kind!=1 && kind!=4) && !view) { free(n); return -1; }
-  n->id=id;n->parent=parent;n->kind=kind;n->view=view;n->inner=inner;n->host=host_view(p);n->next=nodes;nodes=n;
+  n->id=id;n->parent=parent;n->kind=kind;n->win_id=win_id;n->view=view;n->inner=inner;
+  n->host=host_view(p,win_id);n->next=nodes;nodes=n;
   if(view) { MV1(n->host,"addSubview:",view); if(owned) MV0(view,"release"); }
   return 0;
 }
@@ -310,42 +421,209 @@ int luna_macos_text(int id,const unsigned char *text,int len) {
   else MV1(n->view,(n->kind==3 || n->kind==7 || n->kind==8) ? "setTitle:" : "setStringValue:",s);
   suppress_change=0; return 0;
 }
-/* op 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to */
-int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
-  (void)text;(void)len;
-  Node *n=find(id); if(!n || !n->view) return -1;
-  switch(op) {
-  case 1:
-    if(n->kind!=7 && n->kind!=8) return -1;
-    suppress_change=1; MVL(n->view,"setState:",a?1:0); suppress_change=0; return 0;
-  case 2:
-    if(n->kind==6) return -1;
-    if(n->kind==9) { MVL(n->inner,"setEditable:",a?1:0); MVL(n->inner,"setSelectable:",a?1:0); }
-    else MVL(n->view,"setEnabled:",a?1:0);
-    return 0;
-  case 3:
-    if(n->kind==2 || n->kind==6) return -1;
-    MV1(window,"makeFirstResponder:",n->kind==9 ? n->inner : n->view);
-    poll_focus(); return 0;
-  case 4: {
-    Range r; r.location=(unsigned long)(a<b?a:b); r.length=(unsigned long)(a<b?b-a:a-b);
-    if(n->kind==9) { ((void (*)(Id,Sel,Range))send_msg)(n->inner,selector("setSelectedRange:"),r); return 0; }
-    if(n->kind==5) {
-      Id editor=M0(n->view,"currentEditor");
-      if(!editor) { MV1(window,"makeFirstResponder:",n->view); poll_focus(); editor=M0(n->view,"currentEditor"); }
-      if(!editor) return -1;
-      ((void (*)(Id,Sel,Range))send_msg)(editor,selector("setSelectedRange:"),r); return 0;
+
+static int apply_menu(const unsigned char *data,int len) {
+  Id main_menu=M0(M0(get_class("NSMenu"),"alloc"),"init");
+  if(!main_menu) return -1;
+  /* AppKit always reserves index 0 of mainMenu for the application menu. */
+  Id app_item=M0(M0(get_class("NSMenuItem"),"alloc"),"init");
+  Id app_sub=((Id (*)(Id,Sel,Id))send_msg)(M0(get_class("NSMenu"),"alloc"),selector("initWithTitle:"),cstr("Luna Native"));
+  MV1(app_item,"setSubmenu:",app_sub); MV1(main_menu,"addItem:",app_item);
+  MV0(app_sub,"release"); MV0(app_item,"release");
+  if(len>0) {
+    char *buf=copy_cstr(data,len); if(!buf) { MV0(main_menu,"release"); return -1; }
+    Id cur_sub=NULL;
+    char *p=buf;
+    while(*p) {
+      char *nl=strchr(p,'\n'); if(nl) *nl=0;
+      if(p[0]=='M' && p[1]=='\t') {
+        Id top=M0(M0(get_class("NSMenuItem"),"alloc"),"init");
+        cur_sub=((Id (*)(Id,Sel,Id))send_msg)(M0(get_class("NSMenu"),"alloc"),selector("initWithTitle:"),cstr(p+2));
+        MVL(cur_sub,"setAutoenablesItems:",0);
+        MV1(top,"setSubmenu:",cur_sub); MV1(main_menu,"addItem:",top);
+        MV0(cur_sub,"release"); MV0(top,"release");
+      } else if(p[0]=='S' && cur_sub) {
+        MV1(cur_sub,"addItem:",M0(get_class("NSMenuItem"),"separatorItem"));
+      } else if(p[0]=='I' && p[1]=='\t' && cur_sub) {
+        char *t1=strchr(p+2,'\t');
+        char *t2=t1 ? strchr(t1+1,'\t') : NULL;
+        char *t3=t2 ? strchr(t2+1,'\t') : NULL;
+        if(t1 && t2 && t3) {
+          *t1=0; *t2=0; *t3=0;
+          int item_id=atoi(p+2);
+          int en=atoi(t1+1);
+          const char *sc=t2+1;
+          const char *lbl=t3+1;
+          Id mi=((Id (*)(Id,Sel,Id,Sel,Id))send_msg)(M0(get_class("NSMenuItem"),"alloc"),selector("initWithTitle:action:keyEquivalent:"),cstr(lbl),selector("lunaMenu:"),cstr(sc));
+          MV1(mi,"setTarget:",target); MVL(mi,"setTag:",item_id); MVL(mi,"setEnabled:",en?1:0);
+          MV1(cur_sub,"addItem:",mi); MV0(mi,"release");
+        }
+      }
+      if(!nl) break;
+      p=nl+1;
     }
-    return -1; }
-  case 5: {
-    if(n->kind!=6) return -1;
-    Id clip=M0(n->view,"contentView");
-    Point pt={(double)a,(double)b};
-    ((void (*)(Id,Sel,Point))send_msg)(clip,selector("scrollToPoint:"),pt);
-    MV1(n->view,"reflectScrolledClipView:",clip); return 0; }
+    free(buf);
+  }
+  MV1(app,"setMainMenu:",main_menu); MV0(main_menu,"release");
+  return 0;
+}
+
+static void remove_nodes_for_window(int win_id) {
+  Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter");
+  for(Node *n=nodes;n;n=n->next) if(!n->dead && n->win_id==win_id) n->dead=1;
+  Event **e=&head; tail=NULL;
+  while(*e) {
+    Event *v=*e; int drop=0;
+    if((v->kind==1 || v->kind==10 || v->kind==11) && v->id==win_id) drop=1;
+    else if(v->kind>=2 && v->kind<=9 && v->id) {
+      for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { drop=1; break; }
+    }
+    if(drop) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; }
+  }
+  for(Node *n=nodes;n;n=n->next) {
+    if(!n->dead || !n->view) continue;
+    if(n->id==focused_id) focused_id=0;
+    if(n->kind==5) MV1(n->view,"setDelegate:",NULL);
+    if(n->kind==9) MV1(n->inner,"setDelegate:",NULL);
+    if(n->kind==6) ((void (*)(Id,Sel,Id,Id,Id))send_msg)(nc,selector("removeObserver:name:object:"),target,NULL,M0(n->view,"contentView"));
+  }
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
+}
+
+/* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
+ * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
+ * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message */
+int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
+  if(op>=1 && op<=6) {
+    Node *n=find(id); if(!n) return -1;
+    Win *w=find_win(n->win_id);
+    switch(op) {
+    case 1:
+      if(!n->view || (n->kind!=7 && n->kind!=8)) return -1;
+      suppress_change=1; MVL(n->view,"setState:",a?1:0); suppress_change=0; return 0;
+    case 2:
+      if(!n->view || n->kind==6) return -1;
+      if(n->kind==9) { MVL(n->inner,"setEditable:",a?1:0); MVL(n->inner,"setSelectable:",a?1:0); }
+      else MVL(n->view,"setEnabled:",a?1:0);
+      return 0;
+    case 3:
+      if(!n->view || !w || n->kind==2 || n->kind==6) return -1;
+      MV1(w->window,"makeFirstResponder:",n->kind==9 ? n->inner : n->view);
+      poll_focus(); return 0;
+    case 4: {
+      if(!n->view || !w) return -1;
+      Range r; r.location=(unsigned long)(a<b?a:b); r.length=(unsigned long)(a<b?b-a:a-b);
+      if(n->kind==9) { ((void (*)(Id,Sel,Range))send_msg)(n->inner,selector("setSelectedRange:"),r); return 0; }
+      if(n->kind==5) {
+        Id editor=M0(n->view,"currentEditor");
+        if(!editor) { MV1(w->window,"makeFirstResponder:",n->view); poll_focus(); editor=M0(n->view,"currentEditor"); }
+        if(!editor) return -1;
+        ((void (*)(Id,Sel,Range))send_msg)(editor,selector("setSelectedRange:"),r); return 0;
+      }
+      return -1; }
+    case 5: {
+      if(!n->view || n->kind!=6) return -1;
+      Id clip=M0(n->view,"contentView");
+      Point pt={(double)a,(double)b};
+      ((void (*)(Id,Sel,Point))send_msg)(clip,selector("scrollToPoint:"),pt);
+      MV1(n->view,"reflectScrolledClipView:",clip); return 0; }
+    case 6:
+      if(a<0 || a>7) return -1;
+      n->cursor=a;
+      if(w && n->host) MV1(w->window,"invalidateCursorRectsForView:",n->host);
+      return 0;
+    }
+  }
+  switch(op) {
+  case 7: { /* open-window */
+    if(id<=0) return -1;
+    char *t=copy_cstr(text,len); if(!t) return -1;
+    Win *w=open_win(id,t,a,b); free(t);
+    return w ? 0 : -1; }
+  case 8: { /* close-window */
+    if(id<=0) return -1;
+    Win **pp=&wins;
+    while(*pp && (*pp)->id!=id) pp=&(*pp)->next;
+    if(!*pp) return -1;
+    Win *w=*pp; *pp=w->next;
+    remove_nodes_for_window(id);
+    if(w->window) { MV1(w->window,"setDelegate:",NULL); MV0(w->window,"close"); MV0(w->window,"release"); }
+    free(w);
+    return 0; }
+  case 9: { /* set-title */
+    Win *w=find_win(id); if(!w || !w->window) return -1;
+    Id s=str(text,len); if(!s) return -1;
+    MV1(w->window,"setTitle:",s); return 0; }
+  case 10: { /* set-icon (raw RGBA -> app dock icon on macOS) */
+    if(!find_win(id) || a<=0 || b<=0 || len!=a*b*4) return -1;
+    if(id!=0) return 0;
+    typedef Id (*BmpInitFn)(Id,Sel,unsigned char **,long,long,long,long,signed char,signed char,Id,long,long);
+    Id *cs_ptr=(Id *)dlsym(appkit,"NSDeviceRGBColorSpace");
+    Id cs=(cs_ptr && *cs_ptr) ? *cs_ptr : cstr("NSDeviceRGBColorSpace");
+    Id rep=((BmpInitFn)send_msg)(M0(get_class("NSBitmapImageRep"),"alloc"),
+      selector("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"),
+      NULL,(long)a,(long)b,8L,4L,(signed char)1,(signed char)0,cs,(long)(a*4),32L);
+    if(!rep) return -1;
+    unsigned char *dst=((unsigned char *(*)(Id,Sel))send_msg)(rep,selector("bitmapData"));
+    if(dst) memcpy(dst,text,(size_t)len);
+    Size sz={(double)a,(double)b};
+    Id img=((Id (*)(Id,Sel,Size))send_msg)(M0(get_class("NSImage"),"alloc"),selector("initWithSize:"),sz);
+    if(!img) { MV0(rep,"release"); return -1; }
+    MV1(img,"addRepresentation:",rep); MV0(rep,"release");
+    MV1(app,"setApplicationIconImage:",img); MV0(img,"release");
+    return 0; }
+  case 11: { /* set-menu (macOS main menu bar on window 0) */
+    if(!find_win(id)) return -1;
+    if(id!=0) return 0;
+    return apply_menu(text,len); }
+  case 12: { /* set-clipboard */
+    Id s=str(text,len); if(!s) return -1;
+    Id pb=M0(get_class("NSPasteboard"),"generalPasteboard");
+    Id *pt=(Id *)dlsym(appkit,"NSPasteboardTypeString");
+    Id type=(pt && *pt) ? *pt : cstr("public.utf8-plain-text");
+    ML0(pb,"clearContents");
+    ((signed char (*)(Id,Sel,Id,Id))send_msg)(pb,selector("setString:forType:"),s,type);
+    return 0; }
+  case 13: { /* read-clipboard */
+    Id pb=M0(get_class("NSPasteboard"),"generalPasteboard");
+    Id *pt=(Id *)dlsym(appkit,"NSPasteboardTypeString");
+    Id type=(pt && *pt) ? *pt : cstr("public.utf8-plain-text");
+    Id s=((Id (*)(Id,Sel,Id))send_msg)(pb,selector("stringForType:"),type);
+    const char *t=utf8(s);
+    enqueue(14,id,0,0,t ? t : "");
+    return 0; }
+  case 14: { /* open-file-dialog */
+    Id t=str(text,len); if(!t) return -1;
+    Id panel=M0(get_class("NSOpenPanel"),"openPanel");
+    MV1(panel,"setTitle:",t); MVL(panel,"setCanChooseFiles:",1); MVL(panel,"setCanChooseDirectories:",0);
+    long r=ML0(panel,"runModal");
+    if(r==1) { Id url=M0(panel,"URL"); const char *p=utf8(url?M0(url,"path"):NULL); enqueue(15,id,p!=NULL,0,p?p:""); }
+    else enqueue(15,id,0,0,"");
+    return 0; }
+  case 15: { /* save-file-dialog: a=title_len */
+    if(a<0 || a>len) return -1;
+    Id t=str(text,a), nm=str(text+a,len-a); if(!t || !nm) return -1;
+    Id panel=M0(get_class("NSSavePanel"),"savePanel");
+    MV1(panel,"setTitle:",t);
+    if(len>a) MV1(panel,"setNameFieldStringValue:",nm);
+    long r=ML0(panel,"runModal");
+    if(r==1) { Id url=M0(panel,"URL"); const char *p=utf8(url?M0(url,"path"):NULL); enqueue(15,id,p!=NULL,0,p?p:""); }
+    else enqueue(15,id,0,0,"");
+    return 0; }
+  case 16: { /* message-dialog: a=confirm, b=title_len */
+    if(b<0 || b>len) return -1;
+    Id t=str(text,b), m=str(text+b,len-b); if(!t || !m) return -1;
+    Id alert=M0(M0(get_class("NSAlert"),"alloc"),"init");
+    MV1(alert,"setMessageText:",t); MV1(alert,"setInformativeText:",m);
+    ((Id (*)(Id,Sel,Id))send_msg)(alert,selector("addButtonWithTitle:"),cstr("OK"));
+    if(a) ((Id (*)(Id,Sel,Id))send_msg)(alert,selector("addButtonWithTitle:"),cstr("Cancel"));
+    long r=ML0(alert,"runModal"); MV0(alert,"release");
+    enqueue(15,id,r==1000 ? 1 : 0,0,"");
+    return 0; }
   }
   return -1;
 }
+
 static int has_removed_ancestor(Node *n) {
   for(Node *a=find(n->parent);a;a=find(a->parent)) if(a->dead && a->view) return 1;
   return 0;
@@ -355,9 +633,8 @@ int luna_macos_remove(int id) {
   if(!find(id)) return -1;
   for(Node *n=nodes;n;n=n->next) if(!n->dead && descendant(n,id)) n->dead=1;
   Event **e=&head; tail=NULL;
-  while(*e) { Event *v=*e; Node *n=NULL; if(v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }
+  while(*e) { Event *v=*e; Node *n=NULL; if(v->kind>=2 && v->kind<=9 && v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }
     if(n) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; } }
-  /* Views inside a removed scroll container go with it; detach the rest first. */
   Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter");
   for(Node *n=nodes;n;n=n->next) {
     if(!n->dead || !n->view) continue;
@@ -401,15 +678,19 @@ static int key_event(Id event) {
   enqueue(8,0,mods,0,name);
   return swallow;
 }
+static Win *next_resized_win(void) {
+  for(Win *w=wins;w;w=w->next) if(w->resized) return w;
+  return NULL;
+}
 int luna_macos_next(void) {
   Id *mode=(Id *)dlsym(appkit,"NSDefaultRunLoopMode");
   if(!mode || !*mode) return 0;
-  while(!closed && !head && !resized) {
+  while(!closed && !head && !next_resized_win()) {
     Id date=M0(get_class("NSDate"),"distantFuture");
     Id event=((Id (*)(Id,Sel,unsigned long,Id,Id,int))send_msg)(app,selector("nextEventMatchingMask:untilDate:inMode:dequeue:"),~0UL,date,*mode,1);
     if(event) {
       int swallow=0;
-      if(ML0(event,"type")==10) swallow=key_event(event); /* NSEventTypeKeyDown */
+      if(ML0(event,"type")==10) swallow=key_event(event);
       if(!swallow) MV1(app,"sendEvent:",event);
     }
     poll_focus();
@@ -418,7 +699,10 @@ int luna_macos_next(void) {
   }
   free(cur.text); memset(&cur,0,sizeof cur);
   if(closed) return 0;
-  if(!head) { resized=0; cur.kind=1; return 1; }
+  if(!head) {
+    Win *w=next_resized_win();
+    w->resized=0; cur.kind=1; cur.id=w->id; return 1;
+  }
   Event *e=head; head=e->next; if(!head) tail=NULL;
   cur=*e; cur.next=NULL; free(e); return cur.kind;
 }
@@ -427,18 +711,24 @@ int luna_macos_event_a(void) { return cur.a; }
 int luna_macos_event_b(void) { return cur.b; }
 int luna_macos_event_text_len(void) { return cur.text ? (int)strlen(cur.text) : 0; }
 int luna_macos_event_text_byte(int index) { return (unsigned char)cur.text[index]; }
-int luna_macos_scale(void) {
-  if(!window) return 100;
-  double f=((double (*)(Id,Sel))send_msg)(window,selector("backingScaleFactor"));
-  int p=(int)(f*100.0+0.5);
-  return p>0?p:100;
+int luna_macos_metric(int win_id,int kind) {
+  if(kind==3) return detect_dark_theme();
+  Win *w=find_win(win_id);
+  if(!w) return kind==2 ? 100 : 0;
+  if(kind==0) return w->width;
+  if(kind==1) return w->height;
+  if(kind==2) {
+    if(!w->window) return 100;
+    double f=((double (*)(Id,Sel))send_msg)(w->window,selector("backingScaleFactor"));
+    int p=(int)(f*100.0+0.5);
+    return p>0?p:100;
+  }
+  return 0;
 }
+int luna_macos_scale(void) { return luna_macos_metric(0,2); }
 static int ceil_px(double v) { int i=(int)v; return v>(double)i ? i+1 : i; }
-/* Preferred size from AppKit's own cell metrics (CoreText underneath): label 2,
-   button 3, input 5, checkbox 7, toggle 8. Returns the width (-1: use the
-   fallback); luna_macos_measure_height() the height. */
 int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width) {
-  if(!window || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
+  if(!wins || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
   Id s=str(text,len); if(!s) return -1;
   Id *slot=kind==2?&probe_label:kind==3?&probe_button:kind==7?&probe_check:kind==8?&probe_toggle:&probe_entry;
   if(!*slot) {
@@ -463,13 +753,17 @@ int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width)
   return kind==5 ? 160 : ceil_px(sz.width);
 }
 int luna_macos_measure_height(void) { return measured_height; }
-int luna_macos_width(void) { return viewport_width; }
-int luna_macos_height(void) { return viewport_height; }
+int luna_macos_width(void) { return luna_macos_metric(0,0); }
+int luna_macos_height(void) { return luna_macos_metric(0,1); }
 int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   Node *n=find(id); if(!n || w<0 || h<0) return -1;
   if(n->view) {
     Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r);
     if(n->kind==6) { Rect d={{0,0},{cw,ch}}; ((void (*)(Id,Sel,Rect))send_msg)(n->inner,selector("setFrame:"),d); }
+    if(n->cursor>0) {
+      Win *win=find_win(n->win_id);
+      if(win && win->window && n->host) MV1(win->window,"invalidateCursorRectsForView:",n->host);
+    }
   }
   return 0;
 }
@@ -478,9 +772,18 @@ void luna_macos_close(void) {
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
   probe_label=probe_button=probe_entry=probe_check=probe_toggle=NULL;
+  focused_id=0;
   if(appkit) MV0(get_class("NSEvent"),"stopPeriodicEvents");
+  if(observing_theme && app && target) {
+    ((void (*)(Id,Sel,Id,Id))send_msg)(app,selector("removeObserver:forKeyPath:"),target,cstr("effectiveAppearance"));
+    observing_theme=0;
+  }
   if(target) { Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter"); MV1(nc,"removeObserver:",target); }
-  if(window) { MV1(window,"setDelegate:",NULL); MV0(window,"close"); MV0(window,"release"); window=NULL; }
+  while(wins) {
+    Win *w=wins; wins=w->next;
+    if(w->window) { MV1(w->window,"setDelegate:",NULL); MV0(w->window,"close"); MV0(w->window,"release"); }
+    free(w);
+  }
   if(target) { MV0(target,"release"); target=NULL; }
   if(pool) { MV0(pool,"drain"); pool=NULL; }
   /* Objective-C classes are process-global; retain loaded libraries. */
@@ -499,6 +802,7 @@ int luna_macos_remove(int id) { (void)id;return -1; }
 int luna_macos_next(void) { return 0; }
 void luna_macos_close(void) {}
 int luna_macos_scale(void) { return 100; }
+int luna_macos_metric(int win_id,int kind) { (void)win_id; return kind==2 ? 100 : 0; }
 int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width) { (void)kind;(void)text;(void)len;(void)max_width;return -1; }
 int luna_macos_measure_height(void) { return 0; }
 int luna_macos_width(void) { return 0; }

@@ -16,6 +16,13 @@ fn quote(text : String) -> String {
   out.to_string()
 }
 
+fn theme_name(theme : Theme) -> String {
+  match theme {
+    Light => "light"
+    Dark => "dark"
+  }
+}
+
 ///|
 /// A stable one-line rendering of a patch, used by `TracingHost`:
 /// `create id=2 parent=1 index=0 kind=label text="Count: 0"`,
@@ -32,6 +39,21 @@ pub fn format_patch(patch : Patch) -> String {
     SetSelection(id, start, end) =>
       "set-selection id=\{id} start=\{start} end=\{end}"
     ScrollTo(id, x, y) => "scroll-to id=\{id} x=\{x} y=\{y}"
+    SetCursor(id, cursor) => "set-cursor id=\{id} cursor=\{quote(cursor)}"
+    OpenWindow(id, title, w, h) =>
+      "open-window id=\{id} title=\{quote(title)} size=\{w}x\{h}"
+    CloseWindow(id) => "close-window id=\{id}"
+    SetTitle(id, title) => "set-title window=\{id} title=\{quote(title)}"
+    SetIcon(id, w, h, _) => "set-icon window=\{id} size=\{w}x\{h}"
+    SetMenu(id, menus) => "set-menu window=\{id} menus=\{menus.length()}"
+    SetClipboard(text) => "set-clipboard text=\{quote(text)}"
+    ReadClipboard(tag) => "read-clipboard tag=\{tag}"
+    OpenFileDialog(tag, title) =>
+      "open-file-dialog tag=\{tag} title=\{quote(title)}"
+    SaveFileDialog(tag, title, name) =>
+      "save-file-dialog tag=\{tag} title=\{quote(title)} name=\{quote(name)}"
+    MessageDialog(tag, title, message, confirm) =>
+      "message-dialog tag=\{tag} title=\{quote(title)} message=\{quote(message)} confirm=\{confirm}"
   }
 }
 
@@ -52,6 +74,15 @@ pub fn format_event(event : Event) -> String {
     Scrolled(id, x, y) => "scrolled id=\{id} x=\{x} y=\{y}"
     KeyPressed(key, mods) => "key-pressed key=\{quote(key)} mods=\{mods}"
     Composition(id, preedit) => "composition id=\{id} text=\{quote(preedit)}"
+    WindowResized(win) => "window-resized window=\{win}"
+    CloseRequested(win) => "close-requested window=\{win}"
+    WindowClosed(win) => "window-closed window=\{win}"
+    Activated(win, active) => "activated window=\{win} active=\{active}"
+    ThemeChanged(theme) => "theme-changed theme=\{theme_name(theme)}"
+    MenuSelected(id) => "menu-selected id=\{id}"
+    ClipboardRead(tag, text) => "clipboard-read tag=\{tag} text=\{quote(text)}"
+    DialogResult(tag, ok, value) =>
+      "dialog-result tag=\{tag} ok=\{ok} value=\{quote(value)}"
   }
 }
 
@@ -138,4 +169,39 @@ pub impl[H : Host] Host for TracingHost[H] with fn measure(
   max_width,
 ) {
   self.inner.measure(kind, text, max_width)
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn window_viewport(
+  self,
+  win_id,
+) {
+  let (w, h) = self.inner.window_viewport(win_id)
+  if win_id == 0 {
+    (self.log)("luna: viewport \{w}x\{h}")
+  } else {
+    (self.log)("luna: window-viewport window=\{win_id} \{w}x\{h}")
+  }
+  (w, h)
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn window_scale_percent(
+  self,
+  win_id,
+) {
+  let s = self.inner.window_scale_percent(win_id)
+  if win_id == 0 {
+    (self.log)("luna: scale \{s}")
+  } else {
+    (self.log)("luna: window-scale window=\{win_id} \{s}")
+  }
+  s
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn theme(self) {
+  let t = self.inner.theme()
+  (self.log)("luna: theme \{theme_name(t)}")
+  t
 }

@@ -31,6 +31,23 @@ pub(all) enum Event {
   Scrolled(Int32, Int32, Int32)
   KeyPressed(String, Int32)
   Composition(Int32, String)
+  /// A secondary window (`win_id > 0`) resized or changed display scale.
+  WindowResized(Int32)
+  /// The user asked to close window `win_id` (titlebar close button / WM close).
+  /// Call `Runtime::cancel_close()` in `on_event` to keep it open.
+  CloseRequested(Int32)
+  /// A secondary window (`win_id > 0`) closed after an uncancelled request.
+  WindowClosed(Int32)
+  /// Window `win_id` became active (`true`) or inactive (`false`).
+  Activated(Int32, Bool)
+  /// The system Light/Dark appearance changed.
+  ThemeChanged(Theme)
+  /// The user activated menu item `item_id`.
+  MenuSelected(Int32)
+  /// Response to `Runtime::read_clipboard(tag)`.
+  ClipboardRead(Int32, String)
+  /// Response to a file or message dialog: `(tag, accepted, path_or_empty)`.
+  DialogResult(Int32, Bool, String)
 }
 
 ///|
