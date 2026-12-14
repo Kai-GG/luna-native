@@ -32,8 +32,8 @@ pub async fn file_round_trip(text : String) -> String {
 /// Serve `body` on a loopback port in `group`, fetch it with the HTTP client
 /// and return the response text. Needs no network access beyond 127.0.0.1.
 pub async fn loopback_http(group : @async.TaskGroup, body : String) -> String {
+  // `run_forever` closes the server itself when it is cancelled with the group.
   let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
-  defer server.close()
   let port = server.local_addr().port
   group.spawn_bg(no_wait=true, async fn() {
     server.run_forever(async fn(_request, conn) {
