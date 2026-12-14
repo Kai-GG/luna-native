@@ -42,8 +42,8 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 147/147, incl. real async I/O and cancellation)
-moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (138/138; async tasks compile on native only)
+moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 148/148, incl. real async I/O and cancellation)
+moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (139/139; async tasks compile on native only)
 moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
@@ -51,7 +51,7 @@ moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (71/71; same 71/71 on JS)
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (72/72; same 72/72 on JS)
 moon run cmd/tsx_todo --target native          # todo app compiled from TSX (Linux; cmd/tsx_todo_macos, cmd/tsx_todo_windows)
 ```
 

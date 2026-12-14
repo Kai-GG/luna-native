@@ -45,8 +45,8 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面，147/147；含真实的异步 I/O 与取消用例）
-moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（138/138；异步任务部分只在 native 编译）
+moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面，148/148；含真实的异步 I/O 与取消用例）
+moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（139/139；异步任务部分只在 native 编译）
 moon test taffy --target native                # 纯 MoonBit Taffy 布局测试（6,604/6,604 非 float Gentest 夹具）
 moon test taffy --target js                    # 同一批 Taffy 夹具在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
@@ -54,7 +54,7 @@ moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例 + 编译夹具（71/71；JS 目标同样 71/71）
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例 + 编译夹具（72/72；JS 目标同样 72/72）
 moon run cmd/tsx_todo --target native          # 由 TSX 编译出的待办应用（Linux；cmd/tsx_todo_macos、cmd/tsx_todo_windows）
 ```
 

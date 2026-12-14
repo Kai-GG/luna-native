@@ -3,7 +3,7 @@
 三层测试，由下到上：
 
 1. **核心与示例单元测试（无界面，native 与 JS 两个目标）**
-   `moon test core examples/counter examples/async_io --target native`（90 个）和 `--target js`（86 个；`examples/async_io` 的异步任务测试只在 native 编译）。
+   `moon test core examples/counter examples/async_io --target native`（148 个）和 `--target js`（139 个；`examples/async_io` 的异步任务测试只在 native 编译）。
    注意 `moon test core examples` 只会测试 `core`：`examples` 不是包，必须写 `examples/<包名>`。覆盖：补丁与 diff
    （含重排、换父节点、kind 变化、`SetChecked`/`SetEnabled`）、树校验、布局（固定尺寸与夹逼、`scroll`）、信号与“一事件一提交”、
    Tab 焦点遍历（跳过禁用控件）、`Runtime` 的 `focus/select/scroll_to` 命令、
@@ -26,17 +26,17 @@
      释放所有者时取消且迟到结果被丢弃。
    - `taffy/rounding_incremental_test.mbt`：随机编辑序列下增量取整与整树取整逐节点相同。
    - 迁移后的 `examples/counter`、`examples/async_io` 沿用原有端到端脚本和轨迹断言。
-1d. **TSX 编译器（native 与 JS，无需显示；`moon test tsx examples/tsx_todo tests/tsx_fixtures`，两个目标上合计各 71 个）**
+1d. **TSX 编译器（native 与 JS，无需显示；`moon test tsx examples/tsx_todo tests/tsx_fixtures`，两个目标上合计各 72 个）**
    - `tsx/*_wbtest.mbt`（52 个）：lexer（字符串/模板/数字/ASI、行列以字符计）、parser（JSX 空白与实体、属性、片段、顶层项）、
      翻译器（TS → MoonBit 的表达式与类型）、样式降级表（flex/大小/间距/定位/Grid 轨道与放置、响应式拆分为静态骨架 + `bind_style`、错误信息）、
      **诊断的精确 `file:line:col`**（标签不匹配/未闭合、未知元素/prop/样式属性、非法值、`Show`/`For` 结构、缺少 `return`、未结束的字符串/模板、
      表达式里的 JSX、未调用的 setter、重复 `id`、缺少必需 prop、递归组件、根不是 `Window`）、codegen 黄金输出（静态 vs 响应式、`Show`/`For`、组件组合、ID 不相交、`--package` 别名）与 CLI（参数、退出路径、输出文件名）。
-   - `examples/tsx_todo/app_wbtest.mbt`（11 个）与 `tests/tsx_fixtures/gallery_wbtest.mbt`（8 个）：编译器的输出被真实地 `moon check`/`moon test`，
+   - `examples/tsx_todo/app_wbtest.mbt`（12 个，含“行只追加”的批次回放）与 `tests/tsx_fixtures/gallery_wbtest.mbt`（8 个）：编译器的输出被真实地 `moon check`/`moon test`，
      在 `MemoryHost` 上无界面运行；断言 `Session::stats`：`view_evals == 1`、`full_commits == 0`，更新只出现在 `binding_*` 里。
    - CI 另外运行 `luna-tsx --check` 证明提交的 `.gen.mbt` 与编译器输出逐字节相同，并以 `sh tests/tsx-warnings.sh` 保证 TSX 相关包在 native 与 JS 上零警告。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
-   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 212 个）。
+   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 285 个）。
    `desktop/gtk/loop_wbtest.mbt` 用真实的 GTK/GLib 循环验证 `ExternalEventLoop` 契约：`poll(Some(0))` 不阻塞、`Some(t)` 约等待 `t` ms、
    `wakeup` 先于 `poll(None)`（含 `loop_init` 之前）不丢失、外部线程（`luna_gtk_test_wake_later`）唤醒阻塞中的 `poll(None)`/`poll(Some(t))`、
    大量并发唤醒不卡死、原生队列事件让 `poll` 返回 1 且 `try_next` 不阻塞；以及真实的异步 I/O 与 GUI 并发：定时器在处理点击时触发、
@@ -82,7 +82,7 @@ MoonBit 通过官方安装脚本安装（取当前最新版；每个作业打印
 ```sh
 moon test core examples/counter examples/async_io --target native
 moon test core examples/counter examples/async_io --target js
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + 示例 + 编译夹具（71 个）
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + 示例 + 编译夹具（72 个）
 moon test tsx examples/tsx_todo tests/tsx_fixtures --target js
 moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx
 moon build cmd/tsx_todo --target native && xvfb-run -a sh tests/gtk-tsx.sh

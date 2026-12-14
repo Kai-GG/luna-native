@@ -195,6 +195,70 @@ test "for_each: reordering remounts rows but keeps their scopes alive" {
 }
 
 ///|
+/// The Win32 and AppKit backends create children by appending: a `Create`
+/// under a parent must have `index == current child count`. Replay the
+/// container's direct-child patches of a batch against that rule.
+fn assert_append_only(
+  batch : Array[Patch],
+  row_ids : Array[Int32],
+  parent : Int32,
+) -> Unit raise {
+  let mut count = row_ids.length()
+  let direct : @hashset.HashSet[Int32] = @hashset.HashSet(row_ids)
+  for p in batch {
+    match p {
+      Remove(id) =>
+        if direct.contains(id) {
+          direct.remove(id)
+          count -= 1
+        }
+      Create(id, par, index, _, _) =>
+        if par == parent {
+          assert_eq(index, count)
+          count += 1
+          direct.insert(id)
+        }
+      _ => ()
+    }
+  }
+}
+
+///|
+test "for_each: inserting in front of mounted rows only ever appends" {
+  let (session, app, host) = start_todos(3)
+  let mw = session.mounted.get(0).unwrap()
+  let before = mw.win.root.children[1].children.map(fn(c) { c.id })
+  let list = app.items.get().copy()
+  // a new row first, one in the middle, one at the end
+  let next = [
+    { id: 10, text: "front" },
+    list[0],
+    { id: 11, text: "middle" },
+    list[1],
+    list[2],
+    { id: 12, text: "end" },
+  ]
+  app.items.set(next)
+  assert_eq(session.flush(), Ok(true))
+  let batch = host.batches[host.batches.length() - 1]
+  assert_append_only(batch, before, 3)
+  // rows still carry their scopes and text, in the new order
+  let container = session.mounted.get(0).unwrap().win.root.children[1]
+  assert_eq(container.children.length(), 6)
+  assert_eq(container.children[0].children[0].text, "front")
+  assert_eq(container.children[1].children[0].text, "todo 0")
+  assert_eq(app.log, [])
+  // an append at the end still creates only the new row
+  let batches = host.batches.length()
+  let longer = next.copy()
+  longer.push({ id: 13, text: "last" })
+  app.items.set(longer)
+  assert_eq(session.flush(), Ok(true))
+  assert_eq(creates_of(host.batches[batches]), 3)
+  assert_eq(host.batches[batches].length(), 3)
+}
+
+///|
 test "for_each: removing everything disposes every row; session end too" {
   let (session, app, _) = start_todos(5)
   app.items.set([])

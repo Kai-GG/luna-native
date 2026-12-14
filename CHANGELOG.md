@@ -87,12 +87,16 @@ ship. Migration from v3 on `main` (custom hosts and apps):
   - New example `examples/tsx_todo` (`app.luna.tsx` → committed `app.gen.mbt`) with launchers `cmd/tsx_todo`,
     `cmd/tsx_todo_macos`, `cmd/tsx_todo_windows`; headless tests prove through `Session::stats` that updates are incremental
     (`view_evals == 1`, `full_commits == 0`). `tests/tsx_fixtures` compiles a broad TSX gallery with `moon check`/`moon test`.
-  - Tests: `tsx` 52, `examples/tsx_todo` 11, `tests/tsx_fixtures` 8 (71 on native and 71 on JS); core + examples 147 native /
-    138 JS, taffy 41 / 41, 283 in the full native run under Xvfb. New GUI end-to-end scripts `tests/gtk-tsx.sh`,
+  - Tests: `tsx` 52, `examples/tsx_todo` 12, `tests/tsx_fixtures` 8 (72 on native and 72 on JS); core + examples 148 native /
+    139 JS, taffy 41 / 41, 285 in the full native run under Xvfb. New GUI end-to-end scripts `tests/gtk-tsx.sh`,
     `tests/macos-tsx.sh`, `tests/windows-tsx.ps1`; CI also runs `luna-tsx --check`, the TSX tests on native and JS and
     `tests/tsx-warnings.sh` (zero warnings in the new packages on both targets).
   - `tests/layering.sh`: `tsx` imports no Luna package, `cmd/luna-tsx` imports `tsx` only (it is exempt from the "exactly one
     backend" rule of `cmd/*`), `tests/tsx_fixtures` imports `core` only.
+  - Fix found by the Windows/macOS end-to-end runs: the Win32 and AppKit shims only accept appending `Create`s (`index == child
+    count`), but `diff_node` created a new child at its position even in front of kept siblings (e.g. a keyed `<For>` list whose
+    filter brings rows back). `diff_node` now remounts the kept siblings after the first inserted child, so every `Create` is an
+    append on all hosts; covered by a `core` test and a `tsx_todo` test that replays the batches against the append-only rule.
   - Docs: new `docs/tsx-dsl.md`; `docs/architecture.md`, `docs/testing.md`, `README.md` and `README.en.md` updated.
   - Limits (see `docs/tsx-dsl.md`): JSX only in `return`, `<For>` render functions and `fallback`; `<Show>`/`<For>` bodies are
     a single element; no `id=` inside them; window titles are static; no colours/fonts (core `Style` has none); `number` maps

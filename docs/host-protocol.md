@@ -56,7 +56,7 @@
 
 | 指令 | 语义 |
 | --- | --- |
-| `Create(id, parent, index, kind, text)` | 挂载节点。`parent <= 0` 表示窗口 `-parent` 的根节点（每个窗口只有一个根）；否则父节点必须已存在且是容器；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。 |
+| `Create(id, parent, index, kind, text)` | 挂载节点。`parent <= 0` 表示窗口 `-parent` 的根节点（每个窗口只有一个根）；否则父节点必须已存在且是容器；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。**Win32 与 AppKit 垫片只接受追加（`index` 必须等于父节点当前子节点数）**，GTK 与 `MemoryHost` 接受任意位置；核心的 diff 因此只产生追加式 `Create`：在仍挂载的兄弟之前插入新节点时，其后的兄弟会先 `Remove` 再重新挂载（协议没有“移动节点”）。 |
 | `SetText(id, text)` | 修改 `label`/`button`/`input`/`checkbox`/`toggle`/`textarea` 的文本。对输入类控件调用**不产生**事件。容器不可用。 |
 | `SetChecked(id, checked)` | 设置 checkbox/toggle 状态；**不产生** `Toggled`。 |
 | `SetEnabled(id, enabled)` | 启用/禁用控件；被禁用的控件不再产生事件。 |

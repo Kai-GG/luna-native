@@ -267,6 +267,48 @@ test "filters re-key the list without recreating surviving rows" {
 }
 
 ///|
+/// Win32 and AppKit create children by appending only (`index` equals the
+/// parent's current child count). Replay every batch after the first mount
+/// against that rule for the row container.
+fn assert_rows_append_only(host : @core.MemoryHost, from : Int32) -> Unit raise {
+  let mut count = 0
+  let rows : Array[Int32] = []
+  for i in 0..<host.batches.length() {
+    for p in host.batches[i] {
+      match p {
+        Remove(id) =>
+          if rows.contains(id) {
+            rows.retain(fn(r) { r != id })
+            count -= 1
+          }
+        Create(id, 25, index, _, _) => {
+          if i >= from {
+            assert_eq(index, count)
+          }
+          rows.push(id)
+          count += 1
+        }
+        _ => ()
+      }
+    }
+  }
+}
+
+///|
+test "re-adding rows after a filter only ever appends to the list" {
+  let (session, host) = start()
+  let n = host.batches.length()
+  step(session, host, Pressed(21)) // Open: the done row leaves
+  step(session, host, Pressed(20)) // All: it comes back in front of the others
+  assert_eq(row_texts(host).length(), 3)
+  assert_rows_append_only(host, n)
+  step(session, host, Pressed(22)) // Done
+  step(session, host, Pressed(20)) // All
+  assert_rows_append_only(host, n)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
 test "deleting a row disposes its reactive scope" {
   let (session, host) = start()
   assert_eq(host.text_of(27), Some("Rows disposed: 0"))
