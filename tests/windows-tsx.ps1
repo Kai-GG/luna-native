@@ -10,6 +10,9 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class LunaTsx {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+  public static int Top(IntPtr h) { Rect r; GetWindowRect(h, out r); return r.Top; }
   public delegate bool EnumProc(IntPtr h, IntPtr state);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr state);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder b, int max);
@@ -70,6 +73,10 @@ try {
   function Find-Button([string]$Text, [int]$Skip = 0) {
     @(Controls | Where-Object { [LunaTsx]::ClassName($_) -eq 'Button' -and [LunaTsx]::Text($_) -eq $Text }) | Select-Object -Skip $Skip -First 1
   }
+  # The Delete button of the topmost row (child enumeration follows z-order, not list order).
+  function Top-Delete {
+    @(Controls | Where-Object { [LunaTsx]::ClassName($_) -eq 'Button' -and [LunaTsx]::Text($_) -eq 'Delete' }) | Sort-Object { [LunaTsx]::Top($_) } | Select-Object -First 1
+  }
   function Click([IntPtr]$h) { [void][LunaTsx]::SendMessage($h,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero) } # BM_CLICK
   $edit = Controls | Where-Object { [LunaTsx]::ClassName($_) -eq 'Edit' } | Select-Object -First 1
   $add = Find-Button 'Add'
@@ -100,8 +107,10 @@ try {
   Expect-Log 'luna: patch set-text id=20 text="All"'
   Wait-Condition { Find-Button 'All' } 'The All button text did not update'
   Click (Find-Button 'All')
-  Wait-Condition { Find-Button 'Delete' } 'No Delete button after the filter change'
-  Click (Find-Button 'Delete')
+  Wait-Condition { @(Controls | Where-Object { [LunaTsx]::ClassName($_) -eq 'Button' -and [LunaTsx]::Text($_) -eq 'Delete' }).Count -eq 4 } 'The rows did not come back after the filter change'
+  Expect-Log 'luna: frame id=1073741842 '
+  Start-Sleep -Milliseconds 300
+  Click (Top-Delete)
   Expect-Log 'todos: total=3 open=2 done=1' 2
   [void][LunaTsx]::PostMessage($window,0x0111,[IntPtr]1,[IntPtr]::Zero) # WM_COMMAND menu id 1 (Clear completed)
   Expect-Log 'luna: event menu-selected id=1'
