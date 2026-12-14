@@ -1,0 +1,350 @@
+///|
+/// The id of the first node of `kind` whose text is `text` in the dump.
+fn find_node(host : @core.MemoryHost, kind : String, text : String) -> Int32? {
+  for line in host.dump().split("\n") {
+    let l = line.trim(chars=" ").to_owned()
+    let prefix = "\{kind}#"
+    if l.has_prefix(prefix) && l.contains(" \"\{text}\"") {
+      let rest = l[prefix.length():].to_owned()
+      let mut n = 0
+      for c in rest {
+        if c >= '0' && c <= '9' {
+          n = n * 10 + (c.to_int() - '0'.to_int())
+        } else {
+          break
+        }
+      }
+      return Some(n)
+    }
+  }
+  None
+}
+
+///|
+fn node_id(host : @core.MemoryHost, kind : String, text : String) -> Int32 {
+  match find_node(host, kind, text) {
+    Some(id) => id
+    None => abort("no \{kind} \"\{text}\" in:\n\{host.dump()}")
+  }
+}
+
+///|
+fn start() -> (@core.Session[@core.MemoryHost, TodoApp], @core.MemoryHost) {
+  let host = @core.MemoryHost::new(width=460, height=560)
+  let session = match @core.Session::start(host, TodoApp::new()) {
+    Ok(s) => s
+    Err(e) => abort("start failed: \{@core.describe_run_error(e)}")
+  }
+  (session, host)
+}
+
+///|
+fn step(
+  session : @core.Session[@core.MemoryHost, TodoApp],
+  host : @core.MemoryHost,
+  event : @core.Event,
+) -> Unit {
+  host.push_event(event)
+  match session.pump() {
+    Ok(_) => ()
+    Err(e) => abort("pump failed: \{@core.describe_run_error(e)}")
+  }
+}
+
+///|
+fn pump(session : @core.Session[@core.MemoryHost, TodoApp]) -> Unit {
+  match session.pump() {
+    Ok(_) => ()
+    Err(e) => abort("pump failed: \{@core.describe_run_error(e)}")
+  }
+}
+
+///|
+fn patches_since(host : @core.MemoryHost, n : Int) -> Array[String] {
+  let out : Array[String] = []
+  for i in n..<host.batches.length() {
+    for p in host.batches[i] {
+      out.push(@core.format_patch(p))
+    }
+  }
+  out
+}
+
+///|
+fn row_texts(host : @core.MemoryHost) -> Array[String] {
+  // Titles of the list rows, in order (the checkboxes under the scroll area).
+  let out : Array[String] = []
+  let mut in_list = false
+  for line in host.dump().split("\n") {
+    let l = line.trim(chars=" ").to_owned()
+    if l.has_prefix("scroll#") {
+      in_list = true
+    } else if l.has_prefix("row#") && !in_list {
+      continue
+    } else if l.has_prefix("checkbox#") && in_list {
+      let a = l.find("\"")
+      let b = l.rev_find("\"")
+      match (a, b) {
+        (Some(i), Some(j)) if j > i => out.push(l[i + 1:j].to_owned())
+        _ => ()
+      }
+    } else if l.has_prefix("row#") && in_list && l.length() > 0 {
+      continue
+    } else if l.has_prefix("label#") && in_list {
+      in_list = false
+    }
+  }
+  out
+}
+
+///|
+test "the skeleton and the first bindings mount the todo list" {
+  let (session, host) = start()
+  inspect(
+    host.dump(),
+    content=(
+      #|column#3
+      #|  label#4 "Todos"
+      #|  column#5
+      #|    column#6
+      #|      label#7 "3"
+      #|      label#8 "Total"
+      #|    column#9
+      #|      label#10 "2"
+      #|      label#11 "Open"
+      #|    column#12
+      #|      label#13 "1"
+      #|      label#14 "Done"
+      #|  label#15 "[###-------]"
+      #|  row#16
+      #|    input#17
+      #|    button#18 "Add" (disabled)
+      #|  row#19
+      #|    button#20 "* All" (disabled)
+      #|    button#21 "Open"
+      #|    button#22 "Done"
+      #|  column#23
+      #|  scroll#24
+      #|    column#25
+      #|      row#1073741824
+      #|        checkbox#1073741825 "Write the TSX compiler" [x]
+      #|        button#1073741826 "Delete"
+      #|      row#1073741827
+      #|        checkbox#1073741828 "Compile it to MoonBit"
+      #|        button#1073741829 "Delete"
+      #|      row#1073741830
+      #|        checkbox#1073741831 "Ship fine-grained bindings"
+      #|        button#1073741832 "Delete"
+      #|  row#26
+      #|    label#27 "Rows disposed: 0"
+      #|    column#28
+      #|      button#1073741833 "Clear 1 done"
+      #|
+    ),
+  )
+  // The window title and menu come from the TSX attributes.
+  assert_eq(host.title_of(0), Some("Luna TSX Todos"))
+  assert_eq(host.menus_of(0).unwrap().length(), 1)
+  // One evaluation of the static skeleton, then bindings only.
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "named ids, Taffy grid and flexbox layout come from the style objects" {
+  let (_, host) = start()
+  assert_eq(id_root, 3)
+  assert_eq(id_stats, 5)
+  assert_eq(id_add, 18)
+  assert_eq(id_rows, 25)
+  assert_eq(id_menu_clear, 1)
+  // The stats grid has three equal 1fr columns inside the 12px padding.
+  let f6 = host.frame_of(6).unwrap()
+  let f9 = host.frame_of(9).unwrap()
+  let f12 = host.frame_of(12).unwrap()
+  assert_eq(f6.x, 12)
+  assert_true(f9.x > f6.x && f12.x > f9.x)
+  assert_eq(f6.width, f9.width)
+  assert_eq(f9.width, f12.width)
+  // The grid is 460 - 2 * 12 wide with two 8px gaps.
+  assert_eq(f6.width * 3 + 16 >= 435 && f6.width * 3 + 16 <= 436, true)
+  // flexGrow makes the draft input take the width the Add button leaves.
+  let input = host.frame_of(id_draft).unwrap()
+  let add = host.frame_of(id_add).unwrap()
+  assert_eq(input.x + input.width + 8, add.x)
+  assert_eq(add.x + add.width, 460 - 12)
+  // The three filter buttons (flexGrow: 1, 6px gaps) fill their row.
+  let fa = host.frame_of(20).unwrap()
+  let fo = host.frame_of(21).unwrap()
+  let fd = host.frame_of(22).unwrap()
+  assert_eq(fa.x, 12)
+  assert_eq(fa.x + fa.width + 6, fo.x)
+  assert_eq(fo.x + fo.width + 6, fd.x)
+  assert_eq(fd.x + fd.width, 460 - 12)
+}
+
+///|
+test "adding a task patches the new row and the counters only" {
+  let (session, host) = start()
+  let n = host.batches.length()
+  host.type_text(id_draft, "Buy milk")
+  pump(session)
+  // The Add button enables as soon as the draft is not blank.
+  assert_eq(patches_since(host, n), ["set-enabled id=18 enabled=true"])
+  let n = host.batches.length()
+  step(session, host, Pressed(id_add))
+  assert_eq(
+    patches_since(host, n),
+    [
+      "set-text id=10 text=\"3\"",
+      "set-text id=7 text=\"4\"",
+      "set-text id=15 text=\"[##--------]\"",
+      "create id=1073741834 parent=25 index=3 kind=row text=\"\"",
+      "create id=1073741835 parent=1073741834 index=0 kind=checkbox text=\"Buy milk\"",
+      "create id=1073741836 parent=1073741834 index=1 kind=button text=\"Delete\"",
+      "set-text id=17 text=\"\"",
+      "set-enabled id=18 enabled=false",
+    ],
+  )
+  assert_eq(row_texts(host).length(), 4)
+  assert_eq(host.text_of(7), Some("4"))
+  assert_eq(host.text_of(id_draft), Some(""))
+  // The whole interaction never evaluated the view or diffed the tree.
+  let st = session.stats()
+  assert_eq(st.view_evals, 1)
+  assert_eq(st.full_commits, 0)
+}
+
+///|
+test "a blank draft cannot be added" {
+  let (session, host) = start()
+  host.type_text(id_draft, "   ")
+  pump(session)
+  assert_eq(host.enabled_of(id_add), Some(false))
+  let before = host.dump()
+  step(session, host, Pressed(id_add))
+  assert_eq(host.dump(), before)
+}
+
+///|
+test "toggling a task patches its checkbox, its indent and the stats" {
+  let (session, host) = start()
+  let cb = node_id(host, "checkbox", "Compile it to MoonBit")
+  let x_before = host.frame_of(cb).unwrap().x
+  let n = host.batches.length()
+  host.toggle(cb)
+  pump(session)
+  let patches = patches_since(host, n)
+  // Done count, open count and the progress bar change; the other rows and
+  // the list container are untouched.
+  assert_true(patches.contains("set-text id=13 text=\"2\""))
+  assert_true(patches.contains("set-text id=10 text=\"1\""))
+  assert_true(patches.contains("set-text id=15 text=\"[######----]\""))
+  assert_true(!patches.any(fn(p) { p.contains("create") || p.contains("remove") }))
+  // The row's reactive padding (24px when done instead of 8) moved it.
+  let x_after = host.frame_of(cb).unwrap().x
+  assert_eq(x_after - x_before, 16)
+  let st = session.stats()
+  assert_eq(st.view_evals, 1)
+  assert_eq(st.full_commits, 0)
+}
+
+///|
+test "filters re-key the list without recreating surviving rows" {
+  let (session, host) = start()
+  let ship = node_id(host, "checkbox", "Ship fine-grained bindings")
+  step(session, host, Pressed(21)) // Open
+  assert_eq(
+    row_texts(host),
+    ["Compile it to MoonBit", "Ship fine-grained bindings"],
+  )
+  assert_eq(host.text_of(21), Some("* Open"))
+  assert_eq(host.enabled_of(21), Some(false))
+  assert_eq(host.text_of(20), Some("All"))
+  assert_eq(host.enabled_of(20), Some(true))
+  // The row that stayed visible is the same mounted node, not a copy.
+  assert_eq(node_id(host, "checkbox", "Ship fine-grained bindings"), ship)
+  step(session, host, Pressed(22)) // Done
+  assert_eq(row_texts(host), ["Write the TSX compiler"])
+  step(session, host, Pressed(20)) // All
+  assert_eq(row_texts(host).length(), 3)
+  assert_eq(session.stats().full_commits, 0)
+  assert_eq(session.stats().view_evals, 1)
+}
+
+///|
+test "deleting a row disposes its reactive scope" {
+  let (session, host) = start()
+  assert_eq(host.text_of(27), Some("Rows disposed: 0"))
+  let delete = node_id(host, "button", "Delete")
+  step(session, host, Pressed(delete))
+  assert_eq(
+    row_texts(host),
+    ["Compile it to MoonBit", "Ship fine-grained bindings"],
+  )
+  // onCleanup in TodoRow ran for the removed row (and only that one).
+  assert_eq(host.text_of(27), Some("Rows disposed: 1"))
+  assert_eq(host.text_of(7), Some("2"))
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "Show swaps the empty state and the clear button" {
+  let (session, host) = start()
+  // doneCount > 0: the clear button is shown, the fallback hint is not.
+  assert_true(find_node(host, "button", "Clear 1 done") is Some(_))
+  assert_true(find_node(host, "label", "Tick a task to complete it.") is None)
+  // Complete another task: the button's bound text follows.
+  host.toggle(node_id(host, "checkbox", "Ship fine-grained bindings"))
+  pump(session)
+  assert_true(find_node(host, "button", "Clear 2 done") is Some(_))
+  step(session, host, Pressed(node_id(host, "button", "Clear 2 done")))
+  assert_eq(row_texts(host), ["Compile it to MoonBit"])
+  assert_true(find_node(host, "button", "Clear 2 done") is None)
+  assert_true(find_node(host, "label", "Tick a task to complete it.") is Some(_))
+  assert_eq(host.text_of(27), Some("Rows disposed: 2"))
+  // Remove the last task: the empty-state label appears in its own region.
+  step(session, host, Pressed(node_id(host, "button", "Delete")))
+  assert_eq(row_texts(host).length(), 0)
+  assert_true(
+    find_node(host, "label", "Nothing to do yet. Add your first task above.") is Some(_),
+  )
+  assert_eq(host.text_of(7), Some("0"))
+  assert_eq(host.text_of(15), Some("[----------]"))
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "Escape clears the draft through the window key handler" {
+  let (session, host) = start()
+  host.type_text(id_draft, "half-typed")
+  pump(session)
+  assert_eq(host.enabled_of(id_add), Some(true))
+  host.press_key("Escape", 0)
+  pump(session)
+  assert_eq(host.text_of(id_draft), Some(""))
+  assert_eq(host.enabled_of(id_add), Some(false))
+}
+
+///|
+test "menu items run their handlers" {
+  let (session, host) = start()
+  step(session, host, MenuSelected(id_menu_clear))
+  assert_eq(
+    row_texts(host),
+    ["Compile it to MoonBit", "Ship fine-grained bindings"],
+  )
+  assert_true(!session.is_finished())
+  step(session, host, MenuSelected(id_menu_quit))
+  assert_true(session.is_finished())
+}
+
+///|
+test "the generated app reports no reactive errors" {
+  let (session, host) = start()
+  host.type_text(id_draft, "x")
+  step(session, host, Pressed(id_add))
+  step(session, host, Pressed(node_id(host, "button", "Delete")))
+  assert_eq(session.runtime().reactive_errors(), [])
+}

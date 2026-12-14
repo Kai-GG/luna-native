@@ -1,0 +1,50 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/tsx"
+
+// Values
+pub fn base_name(String) -> String
+
+pub fn compile(String, String, core_alias? : String) -> Result[Compiled, Array[Diagnostic]]
+
+pub fn generated_name(String) -> String
+
+pub fn help_text() -> String
+
+pub fn is_tsx_source(String) -> Bool
+
+pub fn output_path(String, String?, Bool) -> String
+
+pub fn parse_args(Array[String]) -> Result[CliOptions, String]
+
+pub let version : String
+
+// Errors
+
+// Types and methods
+pub(all) struct CliOptions {
+  inputs : Array[String]
+  out : String?
+  check : Bool
+  stdout : Bool
+  core_alias : String
+  help : Bool
+  show_version : Bool
+}
+
+pub(all) struct Compiled {
+  code : String
+  ids : Array[String]
+}
+
+#derive(Eq)
+pub(all) struct Diagnostic {
+  file : String
+  line : Int32
+  col : Int32
+  message : String
+}
+pub fn Diagnostic::to_string(Self) -> String
+
+// Type aliases
+
+// Traits
