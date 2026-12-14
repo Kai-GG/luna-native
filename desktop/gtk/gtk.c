@@ -13,6 +13,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <time.h>
 
 typedef void Widget;
 typedef struct { int x,y,width,height; } Allocation;
@@ -59,7 +62,6 @@ static const char *(*title_get)(Widget *);
 static int (*window_is_active)(Widget *);
 static void (*window_set_icon)(Widget *,void *);
 static void *(*window_get_icon)(Widget *);
-static int (*iteration)(int);
 static unsigned long (*signal_connect)(void *,const char *,void (*)(void),void *,void *,int);
 static void (*signal_disconnect)(void *,unsigned long);
 static void (*button_clicked)(Widget *);
@@ -342,7 +344,7 @@ int luna_gtk_open(void) {
     LOAD(lib,button_set,"gtk_button_set_label"); LOAD(lib,title_set,"gtk_window_set_title"); LOAD(lib,title_get,"gtk_window_get_title");
     LOAD(lib,window_size,"gtk_window_set_default_size"); LOAD(lib,window_is_active,"gtk_window_is_active");
     LOAD(lib,window_set_icon,"gtk_window_set_icon"); LOAD(lib,window_get_icon,"gtk_window_get_icon");
-    LOAD(lib,iteration,"gtk_main_iteration_do"); LOAD(gobj,signal_connect,"g_signal_connect_data"); LOAD(gobj,signal_disconnect,"g_signal_handler_disconnect");
+    LOAD(gobj,signal_connect,"g_signal_connect_data"); LOAD(gobj,signal_disconnect,"g_signal_handler_disconnect");
     LOAD(lib,button_clicked,"gtk_button_clicked");
     LOAD(lib,label_get,"gtk_label_get_text"); LOAD(lib,button_get,"gtk_button_get_label");
     LOAD(lib,get_allocation,"gtk_widget_get_allocation");
@@ -711,16 +713,113 @@ static Win *next_resized_win(void) {
   for (Win *w=wins; w; w=w->next) if (w->resized) return w;
   return NULL;
 }
-int luna_gtk_next(void) {
-  while (!closed && !head && !next_resized_win()) iteration(1);
+/* ---- Event loop integration (moonbitlang/core/async ExternalEventLoop) ----
+ *
+ * The UI stays on the OS main thread: `luna_gtk_poll` runs single passes of
+ * GLib's default main context, which is where GDK/GTK sources live, so the
+ * async scheduler (also on the main thread) can interleave them with its
+ * own work. Any other thread may call `luna_gtk_wakeup`; it touches no
+ * MoonBit state, only the mutex-protected flag below and
+ * g_main_context_wakeup (thread-safe), so a wakeup that lands while poll is
+ * not waiting is remembered and the next poll returns immediately. */
+static void *(*main_ctx_default)(void);
+static int (*main_ctx_iteration)(void *, int);
+static void (*main_ctx_wakeup)(void *);
+static unsigned (*timeout_add)(unsigned, int (*)(void *), void *);
+static int (*source_remove)(unsigned);
+static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
+static int wake_pending;
+static void *wake_ctx;
+static int timeout_fired;
+static int load_loop_symbols(void) {
+  if (main_ctx_default && main_ctx_iteration && main_ctx_wakeup && timeout_add && source_remove) return 0;
+  if (!glib) glib=dlopen("libglib-2.0.so.0",RTLD_NOW|RTLD_LOCAL);
+  if (!glib) return -1;
+  *(void **)(&main_ctx_default)=dlsym(glib,"g_main_context_default");
+  *(void **)(&main_ctx_iteration)=dlsym(glib,"g_main_context_iteration");
+  *(void **)(&main_ctx_wakeup)=dlsym(glib,"g_main_context_wakeup");
+  *(void **)(&timeout_add)=dlsym(glib,"g_timeout_add");
+  *(void **)(&source_remove)=dlsym(glib,"g_source_remove");
+  if (!main_ctx_default || !main_ctx_iteration || !main_ctx_wakeup || !timeout_add || !source_remove) return -1;
+  return 0;
+}
+static int take_wake(void) {
+  pthread_mutex_lock(&wake_lock);
+  int w=wake_pending; wake_pending=0;
+  pthread_mutex_unlock(&wake_lock);
+  return w;
+}
+int luna_gtk_loop_init(void) {
+  if (load_loop_symbols()!=0) return -1;
+  void *ctx=main_ctx_default();
+  pthread_mutex_lock(&wake_lock);
+  wake_ctx=ctx;
+  pthread_mutex_unlock(&wake_lock);
+  return 0;
+}
+void luna_gtk_loop_terminate(void) {
+  pthread_mutex_lock(&wake_lock);
+  wake_ctx=NULL; wake_pending=0;
+  pthread_mutex_unlock(&wake_lock);
+}
+/* Callable from any thread. Must not touch MoonBit memory. */
+void luna_gtk_wakeup(void) {
+  pthread_mutex_lock(&wake_lock);
+  wake_pending=1;
+  void *ctx=wake_ctx;
+  pthread_mutex_unlock(&wake_lock);
+  if (ctx && main_ctx_wakeup) main_ctx_wakeup(ctx);
+}
+static int ready_now(void) { return closed || head || next_resized_win(); }
+static int on_poll_timeout(void *data) { (void)data; timeout_fired=1; return 0; }
+static void drain_context(void *ctx) {
+  for (int i=0; i<256 && !closed && main_ctx_iteration(ctx,0); i++) {}
+}
+int luna_gtk_poll(int timeout_ms) {
+  if (load_loop_symbols()!=0) return -1;
+  void *ctx=main_ctx_default();
+  pthread_mutex_lock(&wake_lock);
+  if (!wake_ctx) wake_ctx=ctx; /* arm foreign wakeups even if loop_init was skipped */
+  pthread_mutex_unlock(&wake_lock);
+  int woken=take_wake();
+  if (ready_now()) return 1;
+  if (timeout_ms==0 || woken) { drain_context(ctx); return ready_now() ? 1 : 0; }
+  unsigned id=0; timeout_fired=0;
+  if (timeout_ms>0) id=timeout_add((unsigned)timeout_ms,on_poll_timeout,NULL);
+  main_ctx_iteration(ctx,1); /* one blocking pass: returns on any source or wakeup */
+  drain_context(ctx);
+  if (id && !timeout_fired) source_remove(id);
+  /* Forget the flag of the wakeup that just woke us. One that races with this
+   * line is not lost: g_main_context_wakeup keeps its own pending state until
+   * the next iteration, which then returns immediately. */
+  take_wake();
+  return ready_now() ? 1 : 0;
+}
+static int pop_event(void) {
   free(cur.text); memset(&cur,0,sizeof cur);
   if (closed) return 0;
   if (!head) {
     Win *w=next_resized_win();
+    if (!w) return -1;
     w->resized=0; cur.kind=1; cur.id=w->id; return 1;
   }
   Event *e=head; head=e->next; if (!head) tail=NULL;
   cur=*e; cur.next=NULL; free(e); return cur.kind;
+}
+int luna_gtk_try_next(void) { return ready_now() ? pop_event() : -1; }
+int luna_gtk_next(void) {
+  while (!ready_now()) { if (luna_gtk_poll(-1)<0) closed=1; }
+  return pop_event();
+}
+/* Test support: wake the loop from a foreign thread after `delay_ms`. */
+static void *wake_later(void *arg) {
+  struct timespec ts; long ms=(long)(intptr_t)arg;
+  ts.tv_sec=ms/1000; ts.tv_nsec=(ms%1000)*1000000L; nanosleep(&ts,NULL);
+  luna_gtk_wakeup(); return NULL;
+}
+int luna_gtk_test_wake_later(int delay_ms) {
+  pthread_t t; if (pthread_create(&t,NULL,wake_later,(void *)(intptr_t)delay_ms)!=0) return -1;
+  pthread_detach(t); return 0;
 }
 int luna_gtk_event_id(void) { return cur.id; }
 int luna_gtk_event_a(void) { return cur.a; }

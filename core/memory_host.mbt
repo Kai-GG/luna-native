@@ -709,6 +709,15 @@ pub impl Host for MemoryHost with fn apply(self, patches) {
 }
 
 ///|
+pub impl Host for MemoryHost with fn try_next_event(self) {
+  if self.script.length() == 0 {
+    None
+  } else {
+    Some(Host::next_event(self))
+  }
+}
+
+///|
 pub impl Host for MemoryHost with fn next_event(self) {
   if self.script.length() == 0 {
     return Closed

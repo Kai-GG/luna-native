@@ -33,11 +33,5 @@ pub fn[H : @core.Host] launch(
 
 ///|
 fn describe(error : @core.RunError) -> String {
-  match error {
-    ProtocolMismatch(v) =>
-      "host speaks protocol \{v}, core speaks \{@core.protocol_version}"
-    InvalidTree(e) => "invalid element tree: \{@core.describe_tree_error(e)}"
-    BatchRejected => "the host rejected a patch batch"
-    PlacementRejected => "the host rejected frame placement"
-  }
+  @core.describe_run_error(error)
 }

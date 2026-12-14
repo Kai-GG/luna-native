@@ -34,6 +34,8 @@ pub let cursor_text : String
 
 pub let cursor_wait : String
 
+pub fn describe_run_error(RunError) -> String
+
 pub fn describe_tree_error(TreeError) -> String
 
 pub fn dim_auto() -> @taffy.Dimension
@@ -354,6 +356,7 @@ pub struct Runtime {
   mut current_theme : Theme
   mut close_cancelled : Bool
   mut quit_requested : Bool
+  // private fields
 }
 pub fn Runtime::cancel_close(Self) -> Unit
 pub fn Runtime::commit_count(Self) -> Int32
@@ -362,15 +365,28 @@ pub fn Runtime::focus(Self, Int32) -> Unit
 pub fn Runtime::is_dirty(Self) -> Bool
 pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
 pub fn Runtime::new() -> Self
+pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
 pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
 pub fn Runtime::quit(Self) -> Unit
 pub fn Runtime::read_clipboard(Self, Int32) -> Unit
+pub fn Runtime::request_commit(Self) -> Unit
 pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
 pub fn Runtime::take_commands(Self) -> Array[Patch]
 pub fn Runtime::theme(Self) -> Theme
+
+pub struct Session[H, A] {
+  // private fields
+}
+pub fn[H : Host, A] Session::finish(Self[H, A]) -> Unit
+pub fn[H : Host, A : App] Session::flush(Self[H, A]) -> Result[Bool, RunError]
+pub fn[H : Host, A : App] Session::handle_event(Self[H, A], Event) -> Result[Bool, RunError]
+pub fn[H, A] Session::is_finished(Self[H, A]) -> Bool
+pub fn[H : Host, A : App] Session::pump(Self[H, A]) -> Result[Bool, RunError]
+pub fn[H, A] Session::runtime(Self[H, A]) -> Runtime
+pub fn[H : Host, A : App] Session::start(H, A) -> Result[Self[H, A], RunError]
 
 pub struct Signal[T] {
   runtime : Runtime
@@ -555,6 +571,7 @@ pub(open) trait App {
 pub(open) trait Host {
   fn apply(Self, Array[Patch]) -> Bool
   fn next_event(Self) -> Event
+  fn try_next_event(Self) -> Event? = _
   fn viewport(Self) -> (Int32, Int32)
   fn place(Self, Array[Frame]) -> Bool
   fn close(Self) -> Unit

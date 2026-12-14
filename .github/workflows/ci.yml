@@ -29,9 +29,9 @@ jobs:
       - name: Toolchain version
         run: moon version
       - name: Core and example tests (native)
-        run: moon test core examples --target native
+        run: moon test core examples/counter examples/async_io --target native
       - name: Core and example tests (JavaScript)
-        run: moon test core examples --target js
+        run: moon test core examples/counter examples/async_io --target js
       - name: Taffy layout tests (native)
         run: moon test taffy --target native
       - name: Taffy layout tests (JavaScript)
@@ -41,6 +41,7 @@ jobs:
       - name: Build every backend and test tool
         run: |
           moon build cmd/counter cmd/counter_windows cmd/counter_macos --target native
+          moon build cmd/async_io cmd/async_io_windows cmd/async_io_macos --target native
           moon build tests/gtk_input tests/gtk_text --target native
       - name: Package layering
         run: sh tests/layering.sh
@@ -48,6 +49,10 @@ jobs:
         run: sh tests/platform-stubs.sh
       - name: Sample app end-to-end (xdotool mouse, keyboard, resize, close)
         run: timeout 120s xvfb-run -a sh tests/gtk-app.sh
+      - name: Async I/O sample self-test (timer, file, loopback HTTP on the GTK loop)
+        run: NO_AT_BRIDGE=1 timeout 120s xvfb-run -a _build/native/debug/build/cmd/async_io/async_io.exe --selftest
+      - name: Async I/O sample end-to-end (xdotool key press while tasks run)
+        run: timeout 120s xvfb-run -a sh tests/gtk-async.sh
       - name: GTK host keyboard, mouse and text end-to-end (xdotool)
         run: |
           timeout 60s xvfb-run -a sh tests/gtk-text.sh
@@ -66,16 +71,21 @@ jobs:
       - name: Toolchain version
         run: moon version
       - name: Core and example tests (native)
-        run: moon test core examples --target native
+        run: moon test core examples/counter examples/async_io --target native
       - name: Taffy layout tests (native)
         run: moon test taffy --target native
       - name: Build AppKit sample app and text test app
         run: |
           moon build cmd/counter_macos --target native
+          moon build cmd/async_io_macos --target native
           moon build tests/text_macos --target native
       - name: Sample app UI test (System Events + CGEvent)
         run: |
           LUNA_KEEP_LOG="$RUNNER_TEMP/macos-trace.log" sh tests/macos-app.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
+      - name: Async I/O sample self-test (timer, file, loopback HTTP on the AppKit loop)
+        run: perl -e 'alarm 90; exec @ARGV' "$(pwd)/_build/native/debug/build/cmd/async_io_macos/async_io_macos.exe" --selftest
+      - name: Async I/O sample UI test (System Events click while tasks run)
+        run: sh tests/macos-async.sh "$(pwd)/_build/native/debug/build/cmd/async_io_macos/async_io_macos.exe"
       - name: Package macOS arm64 .app bundle and verify
         run: |
           sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
@@ -120,9 +130,14 @@ jobs:
       - name: Toolchain version
         shell: pwsh
         run: moon version
-      - name: Core and example tests (native)
+      - name: Core and counter example tests (native)
         shell: pwsh
-        run: moon test core examples --target native
+        timeout-minutes: 10
+        run: moon test core examples/counter --target native
+      - name: Async I/O example tests (native)
+        shell: pwsh
+        timeout-minutes: 10
+        run: moon test examples/async_io --target native
       - name: Taffy layout tests (native)
         shell: pwsh
         run: moon test taffy --target native
@@ -130,7 +145,20 @@ jobs:
         shell: pwsh
         run: |
           moon build cmd/counter_windows --target native
+          moon build cmd/async_io_windows --target native
           moon build tests/text_windows --target native
+      - name: Async I/O sample self-test (timer, file, loopback HTTP on the Win32 loop)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path .\_build\native\debug\build\cmd\async_io_windows\async_io_windows.exe).Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -PassThru -NoNewWindow -RedirectStandardOutput selftest.out -RedirectStandardError selftest.err
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Get-Content selftest.out, selftest.err; throw 'async self-test timed out' }
+          Get-Content selftest.out, selftest.err
+          if ($p.ExitCode -ne 0) { throw "async self-test failed with exit code $($p.ExitCode)" }
+          if (-not (Select-String -Path selftest.out -Pattern 'luna-async: selftest passed' -Quiet)) { throw 'self-test did not pass' }
+      - name: Async I/O sample UI test (BM_CLICK while tasks run)
+        shell: pwsh
+        run: ./tests/windows-async.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\async_io_windows\async_io_windows.exe).Path
       - name: Sample app end-to-end (window messages, native frames, trace)
         shell: pwsh
         run: ./tests/windows-app.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path

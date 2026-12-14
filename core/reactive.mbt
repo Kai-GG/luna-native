@@ -10,6 +10,9 @@ pub struct Runtime {
   mut current_theme : Theme
   mut close_cancelled : Bool
   mut quit_requested : Bool
+  /// Called (on the UI thread) when the runtime turns dirty or a command is
+  /// queued; used by async runners to wake their commit loop. See `on_wake`.
+  priv mut wake_hook : (() -> Unit)?
 }
 
 ///|
@@ -21,13 +24,58 @@ pub fn Runtime::new() -> Runtime {
     current_theme: Light,
     close_cancelled: false,
     quit_requested: false,
+    wake_hook: None,
   }
+}
+
+///|
+/// Install the hook that is called whenever work for the commit loop becomes
+/// pending: a signal changed (clean -> dirty), a `Runtime` command was
+/// queued, or `request_commit` / `quit` was called. The hook runs
+/// synchronously on the UI thread, inside whatever code made the change
+/// (an event handler, or an async task running on the main thread), so it
+/// must be cheap and must not re-enter the runner; the async desktop runner
+/// uses it to wake its wait. `None` removes the hook. This is also the hook
+/// Stage 2 reactive flushes and resources use to schedule a commit.
+pub fn Runtime::on_wake(self : Runtime, hook : (() -> Unit)?) -> Unit {
+  self.wake_hook = hook
+}
+
+///|
+fn Runtime::wake(self : Runtime) -> Unit {
+  match self.wake_hook {
+    Some(hook) => hook()
+    None => ()
+  }
+}
+
+///|
+fn Runtime::queue_command(self : Runtime, patch : Patch) -> Unit {
+  self.commands.push(patch)
+  self.wake()
+}
+
+///|
+fn Runtime::mark_dirty(self : Runtime) -> Unit {
+  let was_dirty = self.dirty
+  self.dirty = true
+  if !was_dirty {
+    self.wake()
+  }
+}
+
+///|
+/// Ask the runner for a commit (re-evaluate `view`, diff, apply) even though
+/// no signal changed, from any code running on the UI thread, such as an
+/// async task that mutated state held outside a `Signal`.
+pub fn Runtime::request_commit(self : Runtime) -> Unit {
+  self.mark_dirty()
 }
 
 ///|
 /// Ask the host to move keyboard focus to `id` after the next commit.
 pub fn Runtime::focus(self : Runtime, id : Int32) -> Unit {
-  self.commands.push(Focus(id))
+  self.queue_command(Focus(id))
 }
 
 ///|
@@ -39,7 +87,7 @@ pub fn Runtime::select(
   start : Int32,
   end : Int32,
 ) -> Unit {
-  self.commands.push(SetSelection(id, start, end))
+  self.queue_command(SetSelection(id, start, end))
 }
 
 ///|
@@ -50,20 +98,20 @@ pub fn Runtime::scroll_to(
   x : Int32,
   y : Int32,
 ) -> Unit {
-  self.commands.push(ScrollTo(id, x, y))
+  self.queue_command(ScrollTo(id, x, y))
 }
 
 ///|
 /// Write UTF-8 text to the system clipboard on the next commit.
 pub fn Runtime::set_clipboard(self : Runtime, text : String) -> Unit {
-  self.commands.push(SetClipboard(text))
+  self.queue_command(SetClipboard(text))
 }
 
 ///|
 /// Ask the host to read the system clipboard and reply with
 /// `ClipboardRead(tag, text)`.
 pub fn Runtime::read_clipboard(self : Runtime, tag : Int32) -> Unit {
-  self.commands.push(ReadClipboard(tag))
+  self.queue_command(ReadClipboard(tag))
 }
 
 ///|
@@ -74,7 +122,7 @@ pub fn Runtime::open_file_dialog(
   tag : Int32,
   title : String,
 ) -> Unit {
-  self.commands.push(OpenFileDialog(tag, title))
+  self.queue_command(OpenFileDialog(tag, title))
 }
 
 ///|
@@ -86,7 +134,7 @@ pub fn Runtime::save_file_dialog(
   title : String,
   default_name : String,
 ) -> Unit {
-  self.commands.push(SaveFileDialog(tag, title, default_name))
+  self.queue_command(SaveFileDialog(tag, title, default_name))
 }
 
 ///|
@@ -100,7 +148,7 @@ pub fn Runtime::message_dialog(
   message : String,
   confirm~ : Bool = false,
 ) -> Unit {
-  self.commands.push(MessageDialog(tag, title, message, confirm))
+  self.queue_command(MessageDialog(tag, title, message, confirm))
 }
 
 ///|
@@ -113,6 +161,7 @@ pub fn Runtime::cancel_close(self : Runtime) -> Unit {
 /// Ask `run` to exit cleanly after the current turn.
 pub fn Runtime::quit(self : Runtime) -> Unit {
   self.quit_requested = true
+  self.wake()
 }
 
 ///|
@@ -126,7 +175,7 @@ pub fn Runtime::theme(self : Runtime) -> Theme {
 fn Runtime::set_theme_value(self : Runtime, theme : Theme) -> Unit {
   if self.current_theme != theme {
     self.current_theme = theme
-    self.dirty = true
+    self.mark_dirty()
   }
 }
 
@@ -192,7 +241,7 @@ pub fn[T] Signal::get(self : Signal[T]) -> T {
 pub fn[T : Eq] Signal::set(self : Signal[T], value : T) -> Unit {
   if self.value != value {
     self.value = value
-    self.runtime.dirty = true
+    self.runtime.mark_dirty()
   }
 }
 

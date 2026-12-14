@@ -143,7 +143,11 @@
 ## 线程与生命周期
 
 - 所有 `Host` 方法只在 UI 线程上被串行调用；应用事件处理器也跑在这个线程上。
-  耗时处理会阻塞界面（核心没有独立引擎线程，见 `docs/architecture.md`）。
+  耗时的 CPU 处理会阻塞界面（核心没有独立引擎线程，见 `docs/architecture.md`）。
+- **唯一的例外是 `luna_<os>_wakeup()`**：它可以从任意线程调用（`core/async` 的 I/O 等待线程），只操作垫片内部的
+  线程安全状态，不触碰 MoonBit 内存。其余每个垫片函数仍然只能在 UI 线程调用。
+- 异步模式：`core.Session` 不阻塞地驱动同一个 `Host`（`try_next_event` 取尽已有事件）；谁来等待由外部事件循环决定
+  （`docs/architecture.md` 第 5.2 节）。同步的 `core.run` 与 `next_event` 保持不变。
 - 每个进程目前只能打开一个宿主实例，但一个宿主可通过 `OpenWindow`/`CloseWindow` 管理多个窗口。
 - `close()` 释放原生资源，可重复调用。`core.run` 在任何返回路径上都会先关闭宿主。
 
@@ -164,9 +168,16 @@
 | `frame(id,x,y,w,h,cw,ch)` | 摆放（逻辑像素；Win32 在内部按窗口缩放换算）；`cw/ch` 是 `scroll` 的内容尺寸，其他控件传宽高。 |
 | `measure(kind,utf8,len,max_width)` / `measure_height()` | 偏好宽度（逻辑像素，失败 -1）；随后读取高度。 |
 | `close()` | 释放。 |
+| `poll(timeout_ms) -> int` | **异步轮询扩展（加性，协议版本与既有 ABI 不变）。** 单步泵本地事件循环：`0` 绝不阻塞，负数一直等到有事件或 `wakeup`，正数最多等这么多毫秒；返回 1 表示 `try_next` 有事件可取，0 表示没有，负数表示失败。唤醒（`wakeup`）发生在 `poll` 之前也会使下一次 `poll` 立即返回。 |
+| `try_next() -> int` | 不阻塞地取下一个事件（返回种类，载荷用 `event_*` 读取），没有则 -1。`next()` 就是 `while (!ready) poll(-1)` 再 `try_next()`。 |
+| `wakeup()` | **可从任意线程调用**，不触碰 MoonBit 内存。使阻塞中的 `poll` 返回；未在 `poll` 中时让下一次 `poll` 立即返回（不丢唤醒）。 |
+| `loop_init() -> 0 或 -1` / `loop_terminate()` | 建立 / 释放唤醒原语（Linux：GLib 主上下文；macOS：唤醒状态；Windows：`HWND_MESSAGE` 隐藏窗口）。在 UI 线程上调用；`loop_init` 可早于 `open()`。 |
 
 C 垫片负责：UTF-8 ↔ 平台字符串、事件排队、本地控件的创建与销毁、绝对定位。
 它不含任何应用或布局逻辑。
+
+MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` 新增带默认实现（`None`）的 `try_next_event`；
+每个后端提供 `ExternalEventLoop` 实现（`GtkLoop`、`MacLoop`、`WinLoop`）与 `run_app`。
 
 ## 参考宿主与测试用宿主
 
@@ -179,6 +190,9 @@ C 垫片负责：UTF-8 ↔ 平台字符串、事件排队、本地控件的创�
 
 ## 自定义宿主迁移
 
+0.3（异步 I/O，协议版本仍为 4）：`Host::try_next_event`、`Shim::poll`/`try_next` 带默认实现，现有自定义宿主与垫片无需改动即可编译；
+需要异步模式的宿主实现 `try_next_event`（`MemoryHost` 已实现）。C 垫片新增 `poll`/`try_next`/`wakeup`/`loop_init`/`loop_terminate`
+（不改变既有函数）。`core.run` 的行为不变，但其实现现在是 `core.Session` 之上的薄层。
 破坏性变化见 `CHANGELOG.md`。0.3（协议 v4）：`Element` 新增 `cursor` 字段；`Patch`、`Event` 与 `TreeError` 增加桌面集成变体；
 `Host` 新增带默认实现的 `window_viewport`/`window_scale_percent`/`theme`；`App` 新增带默认实现的 `windows()`；
 C 垫片 ABI 新增 `luna_<os>_metric(win_id, kind)` 并扩展 `set` opcode（6–16）与事件种类（10–15）；窗口关闭改为先发 `CloseRequested(win_id)`。

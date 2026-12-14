@@ -10,6 +10,37 @@ ship. Migration from v3 on `main` (custom hosts and apps):
 
 - `core.protocol_version` is **4** (unchanged by Taffy integration: `Frame`,
   `Patch`, `Event`, and the C shim ABI v4 stay wire-compatible).
+- **Non-blocking async I/O on the desktop via `moonbitlang/core/async`'s `ExternalEventLoop`** (additive; protocol stays 4):
+  - Each backend now exports a single-step native event pump and registers it with `@async.set_external_event_loop`, so
+    `@async.sleep`, `@async/fs`, `@async/http` (incl. a local loopback server), `@async/socket`, WebSocket and child processes
+    run on the **OS main thread** next to window events (UI, Taffy layout and all MoonBit code stay single-threaded):
+    - C shim ABI additions `luna_<os>_poll(timeout_ms)` / `try_next()` / `wakeup()` (callable from any thread, no MoonBit
+      state touched, never loses a wakeup) / `loop_init()` / `loop_terminate()`. GTK: GLib default main context iteration with a
+      temporary timeout source and `g_main_context_wakeup`; AppKit: `nextEventMatchingMask` + `sendEvent:` + `updateWindows` and an
+      application-defined `NSEvent` wakeup; Win32: `PeekMessageW` + `MsgWaitForMultipleObjectsEx(MWMO_INPUTAVAILABLE)` and a hidden
+      `HWND_MESSAGE` wake window. The blocking `luna_<os>_next()` is now layered on `poll(-1)`.
+    - MoonBit: `GtkLoop` / `MacLoop` / `WinLoop` implement `ExternalEventLoop`; `run_app(app, tasks?)` per backend and
+      `desktop/common.run_async(host, app, signal, tasks?)` run the app as an async task inside a `TaskGroup`; remaining tasks are
+      cancelled (their `defer` blocks run) when the last window closes, `Runtime::quit()` is called or a task fails.
+    - `moon.pkg` needs no experimental flag with the current toolchain (0.1.20261126); `desktop/*` now import
+      `moonbitlang/core/async` (native only). `core` and `taffy` stay platform-independent and testable on `native` and `js`.
+  - `core`: new `Session` (`start`/`handle_event`/`flush`/`pump`/`finish`/`is_finished`/`runtime`), the stepwise form of `run`
+    (`run` is now a thin loop over it, behaviour unchanged); `Runtime::on_wake(hook)` / `Runtime::request_commit()` so any code on
+    the UI thread (an async task, later Stage 2 reactive flushes and resources) can wake the runner; `Host::try_next_event`
+    (default `None`; implemented by `NativeHost` and `MemoryHost`); `describe_run_error`.
+  - `desktop/common`: `Shim::poll` / `try_next` (defaults: unsupported), `NativeHost::try_next_typed_event`, `LoopSignal`,
+    `run_async`, `LoopError`, `HostUnavailable`.
+  - New sample `examples/async_io` (+ `cmd/async_io`, `cmd/async_io_macos`, `cmd/async_io_windows`): a timer, an `@fs` round
+    trip and a loopback `@http` request next to a live window; `--selftest` / `--selftest-click` for CI. New scripts
+    `tests/gtk-async.sh`, `tests/macos-async.sh`, `tests/windows-async.ps1`; CI runs them on all three platforms.
+  - Tests: `Session`/wake-hook tests (native + JS), `run_async` tests with `MemoryHost`, GTK contract tests (`poll(Some(0))`,
+    timed wait, foreign-thread wakeup while blocked and before `poll`, queued events) and real async I/O concurrent with GUI events.
+  - CI note: `moon test core examples` only ever tested `core` (`examples` is not a package); CI now lists `examples/counter` and
+    `examples/async_io` explicitly.
+  - Caveats: async tasks pause while a native modal dialog runs its own loop; CPU-bound handlers still block the UI; one external
+    loop per process; on Linux and macOS HTTPS goes through OpenSSL loaded dynamically by `core/async/tls` (Windows uses
+    Schannel), so a standalone macOS `.app` that makes HTTPS requests must bundle `libssl`/`libcrypto` (or use a future optional
+    native HTTP bridge).
 - **Pure MoonBit Taffy layout engine (`taffy/` + `core/` integration)**:
   - Added standalone pure MoonBit `taffy/` package implementing CSS Block,
     Flexbox (including multi-line `flex-wrap`), CSS Grid (explicit/implicit

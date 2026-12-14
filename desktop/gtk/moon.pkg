@@ -1,14 +1,19 @@
 import {
+  "luna-native/luna/core",
   "luna-native/luna/desktop/common",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/external_loop_integration",
 }
 
 import {
-  "luna-native/luna/core",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/socket",
   "moonbitlang/core/encoding/utf8",
 } for "wbtest"
 
 options(
   "native-stub": [ "gtk.c" ],
   supported_targets: "native",
-  link: { "native": { "cc-link-flags": "-ldl" } },
+  link: { "native": { "cc-link-flags": "-ldl -lpthread" } },
 )

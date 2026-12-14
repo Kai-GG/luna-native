@@ -22,7 +22,7 @@
 ## 架构一览
 
 ```
-cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
+cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
       └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 事件 · Host 协议 v4
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
@@ -42,18 +42,43 @@ cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适�
 安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
 
 ```sh
-moon test core examples --target native        # 核心与示例测试（无界面，67/67）
-moon test core examples --target js            # 同一批测试在 JS 目标上
+moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面，90/90；含真实的异步 I/O 用例）
+moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（86/86；异步任务部分只在 native 编译）
 moon test taffy --target native                # 纯 MoonBit Taffy 布局测试（6,604/6,604 非 float Gentest 夹具）
 moon test taffy --target js                    # 同一批 Taffy 夹具在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
 moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
+moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
 ```
 
 示例应用：计数器（加一、重置）、一个文本输入框（输入名字后显示问候语）、原生菜单栏（Actions）、16×16 RGBA 窗口图标、浅色/深色主题感知、剪贴板读写、原生弹窗（消息框与文件对话框）、可打开的次级 Inspector 窗口与可拦截的关闭确认，以及一个可滚动的设置区（“Shout”复选框、“Lock counter”开关、多行笔记、3 列 CSS Grid 操作按钮栏与 Ctrl/Cmd+R、Esc、Tab 快捷键）。加 `--trace`
 参数会把核心与后端之间的每个批次、帧和事件打印成稳定的 `luna: ...` 行。
+
+### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
+
+UI、Taffy 布局和全部 MoonBit 代码仍在 OS 主线程；每个后端实现 `moonbitlang/core/async` 的 `ExternalEventLoop`
+（单步 `poll(timeout)`、线程安全的 `wakeup()`、`terminate()`），所以 `@async.sleep`、`@async/fs`、`@async/http`、`@async/socket`
+等与窗口事件在同一个主线程上交错运行，界面不会冻结：
+
+```moonbit
+async fn main {
+  let app = MyApp::new()
+  let result = @gtk.run_app(app, tasks=async fn(group) { // macOS：@macos.run_app，Windows：@windows.run_app
+    group.spawn_bg(no_wait=true, async fn() {
+      let (_, body) = @http.get("http://127.0.0.1:8080/")
+      app.reply.set(body.text()) // 设置信号 → 运行器被唤醒 → 下一轮提交并增量重新布局
+    })
+  })
+  ...
+}
+```
+
+应用结束（最后一个窗口关闭或 `Runtime::quit()`）时，任务组里仍在运行的任务会被结构化并发取消。
+可运行示例见 `examples/async_io`，设计与第 2 阶段接入点见 [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)。
+**HTTPS 打包注意：** Windows 用 Schannel；Linux 与 macOS 通过 `core/async/tls` 动态加载 OpenSSL，所以发 HTTPS 请求的独立 macOS `.app`
+需要随包附带 `libssl`/`libcrypto`（或日后提供可选的原生 HTTP 桥接），详见该文档。
 
 ```moonbit
 pub impl @core.App for CounterApp with on_event(self, event) {
@@ -109,7 +134,8 @@ pub impl @core.App for CounterApp with on_event(self, event) {
   布局由纯 MoonBit `taffy/` 引擎驱动，支持 CSS Block、Flexbox（含多行换行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、绝对/固定/相对定位、`margin`/`border`/`padding`/`gap`、`aspect-ratio` 与 `display: None`（6,604/6,604 非 float 上游 Gentest 夹具通过）；标签按平台文本引擎度量换行；尚无字体/颜色等文本样式。
 - 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，版本号 `core.protocol_version` 保持为 4。
 - 视图更新策略：经基准测试（集成 Taffy 后 503 节点全提交 298 µs、504 节点 CSS Grid 323 µs、1,003 节点 634 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)），当前保持纯函数 `view` + 影子树 diff + 持久 `TaffyTree` 缓存。
-- 所有宿主调用都在平台 UI 线程上串行发生；应用处理器也在该线程，长处理会卡界面。
+- 所有宿主调用都在平台 UI 线程上串行发生；应用处理器与异步任务也在该线程（协作式调度）：异步 I/O 不会卡界面，CPU 密集的处理仍会。
+  原生模态对话框期间异步任务暂停。异步运行器与外部事件循环见 [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)。
 - 没有无障碍 API、系统托盘/通知、正式分发签名或安装器；完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 
