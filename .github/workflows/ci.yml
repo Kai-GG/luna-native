@@ -130,9 +130,14 @@ jobs:
       - name: Toolchain version
         shell: pwsh
         run: moon version
-      - name: Core and example tests (native)
+      - name: Core and counter example tests (native)
         shell: pwsh
-        run: moon test core examples/counter examples/async_io --target native
+        timeout-minutes: 10
+        run: moon test core examples/counter --target native
+      - name: Async I/O example tests (native)
+        shell: pwsh
+        timeout-minutes: 10
+        run: moon test examples/async_io --target native
       - name: Taffy layout tests (native)
         shell: pwsh
         run: moon test taffy --target native

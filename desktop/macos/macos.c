@@ -734,12 +734,16 @@ static void renew_pool(void) {
   if(pool) MV0(pool,"drain");
   pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
 }
+/* poll must keep working after luna_macos_close drained the pool: the async
+ * scheduler still waits for cancelled tasks to wind up after the host closed. */
 int luna_macos_poll(int timeout_ms) {
-  if(!app || !appkit || !pool) return -1;
+  if(!app || !appkit) return -1;
   Id *mode=(Id *)dlsym(appkit,"NSDefaultRunLoopMode");
   if(!mode || !*mode) return -1;
   int woken=take_wake();
   if(ready_now()) return 1;
+  int own_pool=!pool;
+  if(own_pool) pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
   Id date_cls=get_class("NSDate");
   Id date;
   if(timeout_ms==0 || woken) date=M0(date_cls,"distantPast");
@@ -761,7 +765,7 @@ int luna_macos_poll(int timeout_ms) {
   }
   if(handled) MV0(app,"updateWindows");
   poll_focus();
-  renew_pool();
+  if(own_pool) { MV0(pool,"drain"); pool=NULL; } else renew_pool();
   take_wake(); /* the flag of the wakeup that just woke us; its event was drained above */
   return ready_now() ? 1 : 0;
 }
