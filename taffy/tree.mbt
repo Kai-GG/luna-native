@@ -15,6 +15,15 @@ pub struct TaffyTree {
   priv alive : Array[Bool]
   priv free_list : Array[Int32]
   priv mut use_rounding : Bool
+  /// Incremental rounding: `final_layouts[n]` is valid for the cumulative
+  /// parent offset `(round_px[n], round_py[n])` if `round_valid[n]`, and a
+  /// subtree whose root is valid and not `sub_dirty` (no node in it had its
+  /// unrounded layout, children or hoisted list change since) is skipped by
+  /// `round_layout_inner`, so a relayout costs the changed paths, not the tree.
+  priv round_valid : Array[Bool]
+  priv sub_dirty : Array[Bool]
+  priv round_px : Array[Double]
+  priv round_py : Array[Double]
 }
 
 ///|
@@ -31,17 +40,45 @@ pub fn TaffyTree::new() -> TaffyTree {
     alive: [],
     free_list: [],
     use_rounding: true,
+    round_valid: [],
+    sub_dirty: [],
+    round_px: [],
+    round_py: [],
+  }
+}
+
+///|
+/// Forget every rounded layout so the next `compute_layout` rounds the whole
+/// tree again.
+fn TaffyTree::invalidate_rounding(self : TaffyTree) -> Unit {
+  for i = 0; i < self.round_valid.length(); i = i + 1 {
+    self.round_valid[i] = false
+    self.sub_dirty[i] = true
+  }
+}
+
+///|
+/// `node`'s own rounded layout, or a descendant's, may differ now: mark the
+/// path to the root so the next rounding pass revisits it.
+fn TaffyTree::mark_layout_changed(self : TaffyTree, node : NodeId) -> Unit {
+  self.round_valid[node.id] = false
+  let mut cur : NodeId? = Some(node)
+  while cur is Some(n) {
+    self.sub_dirty[n.id] = true
+    cur = self.parents[n.id]
   }
 }
 
 ///|
 pub fn TaffyTree::enable_rounding(self : TaffyTree) -> Unit {
   self.use_rounding = true
+  self.invalidate_rounding()
 }
 
 ///|
 pub fn TaffyTree::disable_rounding(self : TaffyTree) -> Unit {
   self.use_rounding = false
+  self.invalidate_rounding()
 }
 
 ///|
@@ -57,6 +94,10 @@ pub fn TaffyTree::new_leaf(self : TaffyTree, style : Style) -> NodeId {
       self.hoisted_children[idx] = []
       self.detailed_grid_info[idx] = None
       self.alive[idx] = true
+      self.round_valid[idx] = false
+      self.sub_dirty[idx] = true
+      self.round_px[idx] = 0.0
+      self.round_py[idx] = 0.0
       { id: idx, }
     }
     None => {
@@ -70,6 +111,10 @@ pub fn TaffyTree::new_leaf(self : TaffyTree, style : Style) -> NodeId {
       self.hoisted_children.push([])
       self.detailed_grid_info.push(None)
       self.alive.push(true)
+      self.round_valid.push(false)
+      self.sub_dirty.push(true)
+      self.round_px.push(0.0)
+      self.round_py.push(0.0)
       { id: idx, }
     }
   }
@@ -98,6 +143,7 @@ pub fn TaffyTree::add_child(
   self.parents[child.id] = Some(parent)
   self.children[parent.id].push(child)
   self.mark_dirty(parent)
+  self.mark_layout_changed(parent)
 }
 
 ///|
@@ -116,6 +162,7 @@ pub fn TaffyTree::set_children(
   }
   self.children[parent.id] = next
   self.mark_dirty(parent)
+  self.mark_layout_changed(parent)
 }
 
 ///|
@@ -136,6 +183,7 @@ pub fn TaffyTree::remove_child(
     let _ = list.remove(idx)
     self.parents[child.id] = None
     self.mark_dirty(parent)
+    self.mark_layout_changed(parent)
   }
 }
 
@@ -145,6 +193,8 @@ pub fn TaffyTree::remove(self : TaffyTree, node : NodeId) -> Unit {
     Some(p) => self.remove_child(p, node)
     None => ()
   }
+  self.round_valid[node.id] = false
+  self.sub_dirty[node.id] = true
   for c in self.children[node.id] {
     self.parents[c.id] = None
   }
@@ -168,6 +218,10 @@ pub fn TaffyTree::clear(self : TaffyTree) -> Unit {
   self.detailed_grid_info.clear()
   self.alive.clear()
   self.free_list.clear()
+  self.round_valid.clear()
+  self.sub_dirty.clear()
+  self.round_px.clear()
+  self.round_py.clear()
 }
 
 ///|
@@ -184,6 +238,7 @@ pub fn TaffyTree::set_style(
   if self.styles[node.id] != style {
     self.styles[node.id] = style
     self.mark_dirty(node)
+    self.mark_layout_changed(node)
   }
 }
 
@@ -252,12 +307,18 @@ fn TaffyTree::set_unrounded_layout(
   node : NodeId,
   layout : Layout,
 ) -> Unit {
-  self.unrounded_layouts[node.id] = layout
+  if self.unrounded_layouts[node.id] != layout {
+    self.unrounded_layouts[node.id] = layout
+    self.mark_layout_changed(node)
+  }
 }
 
 ///|
 fn TaffyTree::clear_hoisted_children(self : TaffyTree, node : NodeId) -> Unit {
-  self.hoisted_children[node.id] = []
+  if !self.hoisted_children[node.id].is_empty() {
+    self.hoisted_children[node.id] = []
+    self.mark_layout_changed(node)
+  }
 }
 
 ///|
@@ -268,6 +329,9 @@ fn TaffyTree::add_hoisted_children(
 ) -> Unit {
   for h in hoisted {
     self.hoisted_children[node.id].push(h)
+  }
+  if !hoisted.is_empty() {
+    self.mark_layout_changed(node)
   }
 }
 
@@ -360,8 +424,15 @@ fn TaffyTree::compute_hidden_layout(
   node : NodeId,
 ) -> LayoutOutput {
   let _ = self.caches[node.id].clear()
-  self.unrounded_layouts[node.id] = Layout::with_order(0)
+  let hidden = Layout::with_order(0)
+  if self.unrounded_layouts[node.id] != hidden {
+    self.mark_layout_changed(node)
+  }
+  self.unrounded_layouts[node.id] = hidden
   self.final_layouts[node.id] = Layout::with_order(0)
+  if !self.hoisted_children[node.id].is_empty() {
+    self.mark_layout_changed(node)
+  }
   self.hoisted_children[node.id] = []
   self.detailed_grid_info[node.id] = None
   let kids = self.children[node.id]
@@ -710,6 +781,9 @@ fn TaffyTree::compute_in_flow_root_layout(
     border,
     margin,
   }
+  if self.unrounded_layouts[root.id] != layout {
+    self.mark_layout_changed(root)
+  }
   self.unrounded_layouts[root.id] = layout
   let cands = output.oof_candidates
   output.oof_candidates = []
@@ -733,6 +807,15 @@ fn TaffyTree::round_layout_inner(
   cumulative_x : Double,
   cumulative_y : Double,
 ) -> Unit {
+  let nid = node_id.id
+  if self.round_valid[nid] &&
+    !self.sub_dirty[nid] &&
+    self.round_px[nid] == cumulative_x &&
+    self.round_py[nid] == cumulative_y {
+    // Nothing under this node changed and it sits where it sat last time:
+    // its subtree's rounded layouts are still right.
+    return
+  }
   let u = self.unrounded_layouts[node_id.id]
   let parent_x = cumulative_x
   let parent_y = cumulative_y
@@ -796,4 +879,8 @@ fn TaffyTree::round_layout_inner(
   for i = 0; i < hoisted.length(); i = i + 1 {
     self.round_layout_inner(hoisted[i], cx, cy)
   }
+  self.round_valid[nid] = true
+  self.sub_dirty[nid] = false
+  self.round_px[nid] = cumulative_x
+  self.round_py[nid] = cumulative_y
 }

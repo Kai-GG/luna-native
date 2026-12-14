@@ -33,6 +33,9 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 
 - 应用写成 `App { runtime, view, on_event }`：状态放在 `Signal` 里，`view` 是纯函数；
   每个宿主事件至多触发一次视图求值、一次 diff、一个补丁批。
+- Solid 风格的细粒度响应式（`Signal` / `Memo` / `Effect` / `Owner` / `batch` / `Show` / `for_each` / `Resource`）：在 `App::setup`
+  里用 `bind_text`、`bind_style` 等把信号绑到已挂载的节点，更新只修补那一个节点并局部重排，不重建、不 diff 整棵树
+  （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
 - 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v4](docs/host-protocol.md) ·
   [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
@@ -42,8 +45,8 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面，90/90；含真实的异步 I/O 用例）
-moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（86/86；异步任务部分只在 native 编译）
+moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面，147/147；含真实的异步 I/O 与取消用例）
+moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（138/138；异步任务部分只在 native 编译）
 moon test taffy --target native                # 纯 MoonBit Taffy 布局测试（6,604/6,604 非 float Gentest 夹具）
 moon test taffy --target js                    # 同一批 Taffy 夹具在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
@@ -55,6 +58,30 @@ moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；mac
 
 示例应用：计数器（加一、重置）、一个文本输入框（输入名字后显示问候语）、原生菜单栏（Actions）、16×16 RGBA 窗口图标、浅色/深色主题感知、剪贴板读写、原生弹窗（消息框与文件对话框）、可打开的次级 Inspector 窗口与可拦截的关闭确认，以及一个可滚动的设置区（“Shout”复选框、“Lock counter”开关、多行笔记、3 列 CSS Grid 操作按钮栏与 Ctrl/Cmd+R、Esc、Tab 快捷键）。加 `--trace`
 参数会把核心与后端之间的每个批次、帧和事件打印成稳定的 `luna: ...` 行。
+
+### 细粒度响应式（Solid 风格）
+
+```moonbit
+pub impl @core.App for CounterApp with fn view(_) {
+  // 静态骨架：不读信号，稳定的元素 ID
+  column(1, [label(2, "Count: 0"), button(3, "+1")])
+}
+
+pub impl @core.App for CounterApp with fn setup(self) {
+  let rt = self.runtime
+  let parity = @core.Memo::new(rt, fn() { if self.count.get() % 2 == 0 { "even" } else { "odd" } })
+  rt.bind_text(2, fn() { "Count: \{self.count.get()} (\{parity.get()})" }) // 只修补节点 2
+  rt.bind_enabled(3, fn() { !self.lock.get() })
+}
+```
+
+- 图：`Signal`（`get`/`peek`/`set`/`update`）、惰性 `Memo`（菱形依赖只求值一次，值未变不向下游传播）、`Effect`、`Owner`
+  （`create_root`、`on_cleanup`，重跑或释放时先释放内层计算）、`batch`、`untrack`；环路被检测并报告，不会死循环。
+- 绑定：`bind_text`/`bind_style`/`bind_checked`/`bind_enabled`/`bind_cursor`/`bind_children`，`show`（条件）与 `for_each`（按 key 的列表，每项一个 `Owner`）。
+  读了信号的 `view` 仍照旧整树提交，两种方式可混用。
+- `Resource`：`create_resource`（可移植）与 `create_async_resource`（native，接 `core/async` 的 `TaskGroup`）：源信号变化或所属作用域释放时取消过期请求，
+  `loading`/`value`/`error` 是信号；全部在 UI 线程，经 `Runtime::on_wake` 合并刷新，`desktop/` 无需改动。
+- 设计、测量与取舍：[`docs/architecture.md` 第 5.3 节](docs/architecture.md#53-细粒度响应式图与增量-ui-绑定第-2-阶段)。
 
 ### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
 
@@ -76,7 +103,7 @@ async fn main {
 ```
 
 应用结束（最后一个窗口关闭或 `Runtime::quit()`）时，任务组里仍在运行的任务会被结构化并发取消。
-可运行示例见 `examples/async_io`，设计与第 2 阶段接入点见 [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)。
+可运行示例见 `examples/async_io`，设计见 [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)；`Runtime::create_async_resource` 在其上构建可取消的 `Resource`。
 **HTTPS 打包注意：** Windows 用 Schannel；Linux 与 macOS 通过 `core/async/tls` 动态加载 OpenSSL，所以发 HTTPS 请求的独立 macOS `.app`
 需要随包附带 `libssl`/`libcrypto`（或日后提供可选的原生 HTTP 桥接），详见该文档。
 

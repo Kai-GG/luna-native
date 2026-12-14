@@ -56,6 +56,8 @@ pub fn estimate_text(String, Int32) -> (Int32, Int32)
 
 pub fn event_from_id(Int32) -> Event
 
+pub let first_dynamic_id : Int32
+
 pub fn format_event(Event) -> String
 
 pub fn format_patch(Patch) -> String
@@ -191,6 +193,21 @@ pub fn with_text(Element, Int32, String) -> Element
 // Errors
 
 // Types and methods
+pub struct Completer[T] {
+  // private fields
+}
+pub fn[T] Completer::is_current(Self[T]) -> Bool
+pub fn[T] Completer::reject(Self[T], String) -> Unit
+pub fn[T : Eq] Completer::resolve(Self[T], T) -> Unit
+
+pub struct Effect {
+  // private fields
+}
+pub fn Effect::dispose(Self) -> Unit
+pub fn Effect::is_disposed(Self) -> Bool
+pub fn Effect::new(Runtime, () -> Unit) -> Self
+pub fn Effect::new_render(Runtime, () -> Unit) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Element {
   id : Int32
@@ -244,6 +261,15 @@ pub(all) struct Icon {
   rgba : Bytes
 }
 pub fn Icon::new(Int32, Int32, Bytes) -> Self
+
+pub struct Memo[T] {
+  // private fields
+}
+pub fn[T] Memo::dispose(Self[T]) -> Unit
+pub fn[T] Memo::get(Self[T]) -> T
+pub fn[T : Eq] Memo::new(Runtime, () -> T) -> Self[T]
+pub fn[T] Memo::new_with(Runtime, () -> T, (T, T) -> Bool) -> Self[T]
+pub fn[T] Memo::peek(Self[T]) -> T
 
 pub struct MemoryHost {
   nodes : @hashmap.HashMap[Int32, MemoryNode]
@@ -318,6 +344,13 @@ pub(all) struct MenuItem {
   enabled : Bool
 }
 
+pub struct Owner {
+  // private fields
+}
+pub fn Owner::dispose(Self) -> Unit
+pub fn Owner::is_disposed(Self) -> Bool
+pub fn[R] Owner::run(Self, () -> R) -> R
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -341,6 +374,16 @@ pub(all) enum Patch {
   MessageDialog(Int32, String, String, Bool)
 }
 
+pub struct Resource[T] {
+  // private fields
+}
+pub fn[T] Resource::cancelled_count(Self[T]) -> Int32
+pub fn[T] Resource::error(Self[T]) -> String?
+pub fn[T] Resource::loading(Self[T]) -> Bool
+pub fn[T] Resource::refetch(Self[T]) -> Unit
+pub fn[T] Resource::started_count(Self[T]) -> Int32
+pub fn[T] Resource::value(Self[T]) -> T?
+
 #derive(Eq, @debug.Debug)
 pub(all) enum RunError {
   ProtocolMismatch(Int32)
@@ -358,24 +401,49 @@ pub struct Runtime {
   mut quit_requested : Bool
   // private fields
 }
+pub fn[R] Runtime::batch(Self, () -> R) -> R
+pub fn Runtime::bind_checked(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_children(Self, Int32, () -> Array[Element]) -> Unit
+pub fn Runtime::bind_cursor(Self, Int32, () -> String) -> Unit
+pub fn Runtime::bind_enabled(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
+pub fn Runtime::bind_text(Self, Int32, () -> String) -> Unit
 pub fn Runtime::cancel_close(Self) -> Unit
+pub fn Runtime::clear_reactive_errors(Self) -> Unit
 pub fn Runtime::commit_count(Self) -> Int32
+pub fn Runtime::create_child_scope(Self) -> Owner
+pub fn Runtime::create_effect(Self, () -> Unit) -> Effect
+pub fn[T : Eq] Runtime::create_memo(Self, () -> T) -> Memo[T]
+pub fn Runtime::create_render_effect(Self, () -> Unit) -> Effect
+pub fn[S : Eq, T] Runtime::create_resource(Self, () -> S, (S, Completer[T]) -> () -> Unit) -> Resource[T]
+pub fn Runtime::create_root(Self, (() -> Unit) -> Unit) -> () -> Unit
+pub fn[R] Runtime::create_scope(Self, () -> R) -> (R, Owner)
+pub fn[T] Runtime::create_signal(Self, T) -> Signal[T]
 pub fn Runtime::finish_commit(Self) -> Unit
+pub fn Runtime::flush(Self) -> Unit
 pub fn Runtime::focus(Self, Int32) -> Unit
+pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(Self, Int32, () -> Array[T], (T) -> K, (() -> T) -> Element) -> Unit
+pub fn Runtime::has_pending_effects(Self) -> Bool
 pub fn Runtime::is_dirty(Self) -> Bool
 pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
 pub fn Runtime::new() -> Self
+pub fn Runtime::new_id(Self) -> Int32
+pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
 pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
+pub fn Runtime::owner(Self) -> Owner?
 pub fn Runtime::quit(Self) -> Unit
+pub fn Runtime::reactive_errors(Self) -> Array[String]
 pub fn Runtime::read_clipboard(Self, Int32) -> Unit
 pub fn Runtime::request_commit(Self) -> Unit
 pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
+pub fn Runtime::show(Self, Int32, () -> Bool, () -> Element, else_? : () -> Element) -> Unit
 pub fn Runtime::take_commands(Self) -> Array[Patch]
 pub fn Runtime::theme(Self) -> Theme
+pub fn[R] Runtime::untrack(Self, () -> R) -> R
 
 pub struct Session[H, A] {
   // private fields
@@ -387,13 +455,28 @@ pub fn[H, A] Session::is_finished(Self[H, A]) -> Bool
 pub fn[H : Host, A : App] Session::pump(Self[H, A]) -> Result[Bool, RunError]
 pub fn[H, A] Session::runtime(Self[H, A]) -> Runtime
 pub fn[H : Host, A : App] Session::start(H, A) -> Result[Self[H, A], RunError]
+pub fn[H, A] Session::stats(Self[H, A]) -> SessionStats
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SessionStats {
+  view_evals : Int32
+  full_commits : Int32
+  binding_commits : Int32
+  binding_patches : Int32
+  taffy_nodes_synced : Int32
+  measure_calls : Int32
+}
 
 pub struct Signal[T] {
   runtime : Runtime
   mut value : T
+  // private fields
 }
 pub fn[T] Signal::get(Self[T]) -> T
 pub fn[T] Signal::new(Runtime, T) -> Self[T]
+pub fn[T] Signal::notify(Self[T]) -> Unit
+pub fn[T] Signal::observer_count(Self[T]) -> Int32
+pub fn[T] Signal::peek(Self[T]) -> T
 pub fn[T : Eq] Signal::set(Self[T], T) -> Unit
 pub fn[T : Eq] Signal::update(Self[T], (T) -> T) -> Unit
 
@@ -566,6 +649,7 @@ pub(open) trait App {
   fn view(Self) -> Element
   fn on_event(Self, Event) -> Unit = _
   fn windows(Self) -> Array[Window] = _
+  fn setup(Self) -> Unit = _
 }
 
 pub(open) trait Host {
