@@ -4,6 +4,18 @@ import {
   "moonbitlang/core/hashset",
 }
 
+#cfg(target="native")
+import {
+  "moonbitlang/core/async",
+}
+
 import {
   "moonbitlang/core/bench",
 } for "wbtest"
+
+options(
+  targets: {
+    "resource_async.mbt": [ "native" ],
+    "resource_async_wbtest.mbt": [ "native" ],
+  },
+)

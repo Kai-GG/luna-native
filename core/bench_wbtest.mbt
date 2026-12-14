@@ -213,3 +213,176 @@ test "stage relayout (warm cache): 503 nodes" (it : @bench.T) {
 test "commit: grid 504 nodes (125x4)" (it : @bench.T) {
   bench_commit(it, fn(t) { build_grid_bench_tree(125, t) })
 }
+
+///|
+/// An app for the session-level before/after comparison. `bound == false`:
+/// the view reads the `tick` signal, so every update evaluates the view,
+/// validates and diffs the whole tree and relayouts (the pre-reactive path).
+/// `bound == true`: the view is static and one binding (`bind_text` or
+/// `bind_style` on label 2) carries the change, so an update touches that one
+/// node only. `style_mode` changes the label's width instead of its text.
+struct BenchApp {
+  runtime : Runtime
+  rows : Int32
+  tick : Signal[Int32]
+  bound : Bool
+  style_mode : Bool
+}
+
+///|
+fn BenchApp::new(rows : Int32, bound : Bool, style_mode : Bool) -> BenchApp {
+  let runtime = Runtime::new()
+  { runtime, rows, tick: Signal::new(runtime, 0), bound, style_mode }
+}
+
+///|
+fn BenchApp::label_style(tick : Int32) -> Style {
+  Style::wide(100 + tick % 50)
+}
+
+///|
+impl App for BenchApp with fn runtime(self) {
+  self.runtime
+}
+
+///|
+impl App for BenchApp with fn view(self) {
+  let tree = build_bench_tree(self.rows, 0)
+  if self.bound {
+    tree
+  } else if self.style_mode {
+    let t = self.tick.get()
+    column(1, [
+      label(2, "Count: 0", style=BenchApp::label_style(t)),
+      tree.children[1],
+    ], style=tree.style)
+  } else {
+    build_bench_tree(self.rows, self.tick.get())
+  }
+}
+
+///|
+impl App for BenchApp with fn setup(self) {
+  if self.bound {
+    if self.style_mode {
+      self.runtime.bind_style(2, fn() { BenchApp::label_style(self.tick.get()) })
+    } else {
+      self.runtime.bind_text(2, fn() { "Count: \{self.tick.get()}" })
+    }
+  }
+}
+
+///|
+fn bench_session(
+  it : @bench.T,
+  rows : Int32,
+  bound : Bool,
+  style_mode : Bool,
+) -> Unit raise {
+  let host = MemoryHost::new(width=800, height=600)
+  let app = BenchApp::new(rows, bound, style_mode)
+  let session = match Session::start(host, app) {
+    Ok(s) => s
+    Err(_) => panic()
+  }
+  let mut tick : Int32 = 0
+  it.bench(fn() {
+    tick = tick + 1
+    app.tick.set(tick)
+    it.keep(session.flush())
+  })
+  // Sanity: the two paths do the same amount of work per update.
+  let stats = session.stats()
+  if bound {
+    assert_eq(stats.view_evals, 1)
+  }
+}
+
+///|
+test "session text update, whole-tree rebuild+diff: 103 nodes" (it : @bench.T) {
+  bench_session(it, 20, false, false)
+}
+
+///|
+test "session text update, fine-grained binding: 103 nodes" (it : @bench.T) {
+  bench_session(it, 20, true, false)
+}
+
+///|
+test "session text update, whole-tree rebuild+diff: 503 nodes" (it : @bench.T) {
+  bench_session(it, 100, false, false)
+}
+
+///|
+test "session text update, fine-grained binding: 503 nodes" (it : @bench.T) {
+  bench_session(it, 100, true, false)
+}
+
+///|
+test "session text update, whole-tree rebuild+diff: 1003 nodes" (it : @bench.T) {
+  bench_session(it, 200, false, false)
+}
+
+///|
+test "session text update, fine-grained binding: 1003 nodes" (it : @bench.T) {
+  bench_session(it, 200, true, false)
+}
+
+///|
+test "session style update, whole-tree rebuild+diff: 103 nodes" (it : @bench.T) {
+  bench_session(it, 20, false, true)
+}
+
+///|
+test "session style update, fine-grained binding: 103 nodes" (it : @bench.T) {
+  bench_session(it, 20, true, true)
+}
+
+///|
+test "session style update, whole-tree rebuild+diff: 503 nodes" (it : @bench.T) {
+  bench_session(it, 100, false, true)
+}
+
+///|
+test "session style update, fine-grained binding: 503 nodes" (it : @bench.T) {
+  bench_session(it, 100, true, true)
+}
+
+///|
+test "session style update, whole-tree rebuild+diff: 1003 nodes" (it : @bench.T) {
+  bench_session(it, 200, false, true)
+}
+
+///|
+test "session style update, fine-grained binding: 1003 nodes" (it : @bench.T) {
+  bench_session(it, 200, true, true)
+}
+
+///|
+/// Reactive graph micro-benchmarks: one signal write that reaches a memo and
+/// `n` effects, and a diamond.
+fn bench_fanout(it : @bench.T, n : Int) -> Unit {
+  let rt = Runtime::new()
+  let s = Signal::new(rt, 0)
+  let m = Memo::new(rt, fn() { s.get() % 1000 })
+  let sink = Ref(0)
+  for _ in 0..<n {
+    let _ = Effect::new(rt, fn() { sink.val += m.get() })
+  }
+  let mut v = 0
+  it.bench(fn() {
+    v = v + 1
+    s.set(v)
+    it.keep(sink.val)
+  })
+}
+
+///|
+test "graph: one write, memo and 100 effects" (it : @bench.T) {
+  bench_fanout(it, 100)
+}
+
+///|
+test "graph: one write, memo and 1000 effects" (it : @bench.T) {
+  bench_fanout(it, 1000)
+}

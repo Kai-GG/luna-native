@@ -272,21 +272,46 @@ pub impl @core.App for CounterApp with fn runtime(self) {
 }
 
 ///|
-pub impl @core.App for CounterApp with fn view(self) {
-  let st = if self.status.get() == "" {
-    "Theme: \{theme_label(self.runtime.theme())}"
-  } else {
-    self.status.get()
-  }
-  view_of(
-    self.count.get(),
-    self.name.get(),
-    shout=self.shout.get(),
-    lock=self.lock.get(),
-    notes=self.notes.get(),
-    guard_close=self.guard_close.get(),
-    status=st,
-  )
+/// The element skeleton: structure, IDs and the static properties. Everything
+/// that changes with state (texts, checked and enabled states) is carried by
+/// the bindings declared in `setup`, so this function reads no signal and a
+/// state change never evaluates it again, diffs a tree or re-syncs Taffy: the
+/// bindings patch exactly the nodes they are bound to.
+pub impl @core.App for CounterApp with fn view(_) {
+  view_of(0, "")
+}
+
+///|
+/// Solid-style fine-grained wiring of the model to the mounted nodes.
+pub impl @core.App for CounterApp with fn setup(self) {
+  let rt = self.runtime
+  let greeting = @core.Memo::new(rt, fn() {
+    greeting_for(self.name.get(), self.shout.get())
+  })
+  let status = @core.Memo::new(rt, fn() {
+    let st = self.status.get()
+    if st == "" {
+      "Theme: \{theme_label(rt.theme())}"
+    } else {
+      st
+    }
+  })
+  rt.bind_text(id_count, fn() { "Count: \{self.count.get()}" })
+  rt.bind_text(id_name, fn() { self.name.get() })
+  rt.bind_text(id_greeting, fn() { greeting.get() })
+  rt.bind_checked(id_shout, fn() { self.shout.get() })
+  rt.bind_checked(id_lock, fn() { self.lock.get() })
+  rt.bind_enabled(id_increment, fn() { !self.lock.get() })
+  rt.bind_text(id_notes, fn() { self.notes.get() })
+  rt.bind_text(id_notes_length, fn() {
+    "Notes length: \{self.notes.get().length()}"
+  })
+  rt.bind_checked(id_guard_close, fn() { self.guard_close.get() })
+  rt.bind_text(id_status, fn() { status.get() })
+  // The Inspector window (when it is open) shows the same count.
+  rt.bind_text(id_sub_info, fn() {
+    "Inspector count: \{self.count.get()} (\{theme_label(rt.theme())})"
+  })
 }
 
 ///|
@@ -324,7 +349,7 @@ pub impl @core.App for CounterApp with fn windows(self) {
           [
             @core.label(
               id_sub_info,
-              "Inspector count: \{self.count.get()} (\{theme_label(self.runtime.theme())})",
+              "Inspector count: 0 (light)",
             ),
             @core.button(
               id_sub_increment,
