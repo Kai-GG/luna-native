@@ -113,6 +113,7 @@ xdotool mousemove --window "$win" $(center 21) click 1
 expect 'Open filter pressed' 'luna: event pressed id=21'
 expect 'Open button becomes the active filter' 'luna: patch set-enabled id=21 enabled=false'
 expect 'All button re-enabled' 'luna: patch set-enabled id=20 enabled=true'
+expect 'All button loses its active marker' 'luna: patch set-text id=20 text="All"'
 xdotool mousemove --window "$win" $(center 20) click 1
 expect 'All filter pressed' 'luna: event pressed id=20'
 

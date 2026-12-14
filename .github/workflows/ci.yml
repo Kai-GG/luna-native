@@ -40,10 +40,8 @@ jobs:
         run: moon test tsx examples/tsx_todo tests/tsx_fixtures --target native
       - name: TSX compiler, TSX example and compiled-fixture tests (JavaScript)
         run: moon test tsx examples/tsx_todo tests/tsx_fixtures --target js
-      - name: Warning-free check of the TSX packages (deny warnings)
-        run: |
-          moon check -d tsx examples/tsx_todo tests/tsx_fixtures cmd/luna-tsx --target native
-          moon check -d tsx examples/tsx_todo tests/tsx_fixtures --target js
+      - name: Warning-free check of the TSX packages
+        run: sh tests/tsx-warnings.sh
       - name: Generated MoonBit is up to date (luna-tsx --check)
         run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx
       - name: All tests (native, GTK white-box under Xvfb)

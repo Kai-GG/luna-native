@@ -52,7 +52,8 @@ try {
     $window = $proc.MainWindowHandle
   } while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
   if ($window -eq [IntPtr]::Zero) { throw 'No window in this desktop session' }
-  if ([LunaTsx]::Text($window) -ne 'Luna TSX Todos') { throw 'Unexpected window title' }
+  # The host creates the window with its default title; the app's title arrives as a set-title patch.
+  Wait-Condition { [LunaTsx]::Text($window) -eq 'Luna TSX Todos' } 'Unexpected window title'
   # The window exists before the first batch is applied: wait for the last frame.
   Wait-Condition { (Log-Text).Contains('luna: frame id=1073741833 ') } 'The first mount did not complete'
   Expect-Log 'todos: total=3 open=2 done=1'
@@ -96,7 +97,9 @@ try {
   Click (Find-Button 'Open')
   Expect-Log 'luna: event pressed id=21'
   Expect-Log 'luna: patch set-enabled id=21 enabled=false'
-  Click (Find-Button '* All')
+  Expect-Log 'luna: patch set-text id=20 text="All"'
+  Wait-Condition { Find-Button 'All' } 'The All button text did not update'
+  Click (Find-Button 'All')
   Wait-Condition { Find-Button 'Delete' } 'No Delete button after the filter change'
   Click (Find-Button 'Delete')
   Expect-Log 'todos: total=3 open=2 done=1' 2

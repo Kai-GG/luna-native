@@ -83,7 +83,8 @@ expect 'todos: total=4 open=2 done=2'
 osascript -e "$script" -e 'click button "Open" of window 1' -e 'end tell' >/dev/null
 expect 'luna: event pressed id=21'
 expect 'luna: patch set-enabled id=21 enabled=false'
-ui AXButton '* All' -e 'click e' >/dev/null
+expect 'luna: patch set-text id=20 text="All"'
+ui AXButton All -e 'click e' >/dev/null
 expect 'luna: event pressed id=20'
 ui AXButton Delete -e 'click e' >/dev/null
 expect 'todos: total=3 open=2 done=1' 2

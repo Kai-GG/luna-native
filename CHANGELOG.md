@@ -90,7 +90,7 @@ ship. Migration from v3 on `main` (custom hosts and apps):
   - Tests: `tsx` 52, `examples/tsx_todo` 11, `tests/tsx_fixtures` 8 (71 on native and 71 on JS); core + examples 147 native /
     138 JS, taffy 41 / 41, 283 in the full native run under Xvfb. New GUI end-to-end scripts `tests/gtk-tsx.sh`,
     `tests/macos-tsx.sh`, `tests/windows-tsx.ps1`; CI also runs `luna-tsx --check`, the TSX tests on native and JS and
-    `moon check -d` on the new packages.
+    `tests/tsx-warnings.sh` (zero warnings in the new packages on both targets).
   - `tests/layering.sh`: `tsx` imports no Luna package, `cmd/luna-tsx` imports `tsx` only (it is exempt from the "exactly one
     backend" rule of `cmd/*`), `tests/tsx_fixtures` imports `core` only.
   - Docs: new `docs/tsx-dsl.md`; `docs/architecture.md`, `docs/testing.md`, `README.md` and `README.en.md` updated.

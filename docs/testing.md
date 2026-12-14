@@ -33,7 +33,7 @@
      表达式里的 JSX、未调用的 setter、重复 `id`、缺少必需 prop、递归组件、根不是 `Window`）、codegen 黄金输出（静态 vs 响应式、`Show`/`For`、组件组合、ID 不相交、`--package` 别名）与 CLI（参数、退出路径、输出文件名）。
    - `examples/tsx_todo/app_wbtest.mbt`（11 个）与 `tests/tsx_fixtures/gallery_wbtest.mbt`（8 个）：编译器的输出被真实地 `moon check`/`moon test`，
      在 `MemoryHost` 上无界面运行；断言 `Session::stats`：`view_evals == 1`、`full_commits == 0`，更新只出现在 `binding_*` 里。
-   - CI 另外运行 `luna-tsx --check` 证明提交的 `.gen.mbt` 与编译器输出逐字节相同，并以 `moon check -d` 保证零警告。
+   - CI 另外运行 `luna-tsx --check` 证明提交的 `.gen.mbt` 与编译器输出逐字节相同，并以 `sh tests/tsx-warnings.sh` 保证 TSX 相关包在 native 与 JS 上零警告。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
    Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 212 个）。
