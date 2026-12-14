@@ -5,8 +5,14 @@
 /// target; `examples/async_tasks` holds the actual async I/O and
 /// `cmd/async_io*` runs both on a desktop with `run_app`.
 ///
+/// The view is a static skeleton; the `Signal`s the async tasks and events
+/// write are wired to the mounted labels with fine-grained bindings
+/// (`setup`), so a finished task updates exactly one label and never
+/// re-evaluates the view or diffs the tree. A `core.Resource` driven by the
+/// timer shows cancellation of a stale async request (`tasks.mbt`).
+///
 /// Element IDs: 1 root column, 2 title, 3 timer label, 4 file label,
-/// 5 http label, 6 button, 7 clicks label, 8 status label.
+/// 5 http label, 6 button, 7 clicks label, 8 status label, 9 lookup label.
 pub let id_ticks : Int32 = 3
 
 ///|
@@ -25,6 +31,9 @@ pub let id_clicks : Int32 = 7
 pub let id_status : Int32 = 8
 
 ///|
+pub let id_lookup : Int32 = 9
+
+///|
 pub struct AsyncApp {
   priv runtime : @core.Runtime
   priv ticks : @core.Signal[Int32]
@@ -32,6 +41,9 @@ pub struct AsyncApp {
   priv http : @core.Signal[String]
   priv clicks : @core.Signal[Int32]
   priv status : @core.Signal[String]
+  /// The app's reactive scope (set in `setup`): later-created effects and
+  /// resources belong to it and end with the session.
+  priv scope : Ref[@core.Owner?]
 }
 
 ///|
@@ -44,6 +56,7 @@ pub fn AsyncApp::new() -> AsyncApp {
     http: @core.Signal::new(runtime, "waiting..."),
     clicks: @core.Signal::new(runtime, 0),
     status: @core.Signal::new(runtime, "starting"),
+    scope: Ref(None),
   }
 }
 
@@ -53,20 +66,48 @@ pub impl @core.App for AsyncApp with fn runtime(self) {
 }
 
 ///|
-pub impl @core.App for AsyncApp with fn view(self) {
+pub impl @core.App for AsyncApp with fn view(_) {
   @core.column(
     1,
     [
       @core.label(2, "Async I/O: the window never freezes"),
-      @core.label(id_ticks, "Timer ticks: \{self.ticks.get()}"),
-      @core.label(id_file, "File: \{self.file.get()}"),
-      @core.label(id_http, "HTTP (loopback): \{self.http.get()}"),
+      @core.label(id_ticks, "Timer ticks: 0"),
+      @core.label(id_file, "File: waiting..."),
+      @core.label(id_http, "HTTP (loopback): waiting..."),
       @core.button(id_button, "Click me while it loads"),
-      @core.label(id_clicks, "Clicks: \{self.clicks.get()}"),
-      @core.label(id_status, "Status: \{self.status.get()}"),
+      @core.label(id_clicks, "Clicks: 0"),
+      @core.label(id_status, "Status: starting"),
+      @core.label(id_lookup, "Lookup: idle"),
     ],
     style={ ..@core.Style::new(), gap: @core.gap_all(8.0), },
   )
+}
+
+///|
+pub impl @core.App for AsyncApp with fn setup(self) {
+  let rt = self.runtime
+  self.scope.val = rt.owner()
+  rt.bind_text(id_ticks, fn() { "Timer ticks: \{self.ticks.get()}" })
+  rt.bind_text(id_file, fn() { "File: \{self.file.get()}" })
+  rt.bind_text(id_http, fn() { "HTTP (loopback): \{self.http.get()}" })
+  rt.bind_text(id_clicks, fn() { "Clicks: \{self.clicks.get()}" })
+  rt.bind_text(id_status, fn() { "Status: \{self.status.get()}" })
+}
+
+///|
+/// The timer tick that drives the lookup resource: it changes every two ticks.
+pub fn AsyncApp::lookup_key(self : AsyncApp) -> Int32 {
+  self.ticks.get() / 2
+}
+
+///|
+/// Run `f` as part of the app's reactive scope (effects, memos, bindings and
+/// resources created inside end with the session); `None` before `setup`.
+pub fn[R] AsyncApp::in_scope(self : AsyncApp, f : () -> R) -> R? {
+  match self.scope.val {
+    Some(owner) => Some(owner.run(f))
+    None => None
+  }
 }
 
 ///|
@@ -97,6 +138,12 @@ pub fn AsyncApp::set_http(self : AsyncApp, text : String) -> Unit {
 ///|
 pub fn AsyncApp::set_status(self : AsyncApp, text : String) -> Unit {
   self.status.set(text)
+}
+
+///|
+/// The app's runtime (for resources created by the tasks).
+pub fn AsyncApp::runtime_of(self : AsyncApp) -> @core.Runtime {
+  self.runtime
 }
 
 ///|

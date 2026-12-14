@@ -81,6 +81,10 @@ fn diff_node(
   removes : Array[Patch],
   out : Array[Patch],
 ) -> Unit {
+  if physical_equal(old, next) {
+    // The same element object: nothing below it changed.
+    return
+  }
   if old.text != next.text {
     out.push(SetText(next.id, next.text))
   }

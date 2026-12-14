@@ -15,6 +15,17 @@ pub(open) trait App {
   /// All open windows (`id == 0` is the primary window). Defaults to a single
   /// `"Luna Native"` window showing `view()`.
   fn windows(Self) -> Array[Window] = _
+  /// Called once when a `Session` starts, inside a reactive root scope, before
+  /// the first view: declare memos, effects and UI bindings here
+  /// (`Runtime::bind_text`, `bind_style`, `show`, `for_each`, resources).
+  /// Their scope is disposed when the session ends, which stops the effects,
+  /// runs the `on_cleanup` callbacks and cancels resource requests.
+  fn setup(Self) -> Unit = _
+}
+
+///|
+impl App with fn setup(_) {
+  ()
 }
 
 ///|
@@ -98,6 +109,7 @@ fn[H : Host] Placer::relayout_window(
   host : H,
   win_id : Int32,
   root : Element,
+  targeted~ : Bool = false,
 ) -> Bool {
   let scale = if win_id == 0 {
     host.scale_percent()
@@ -119,11 +131,7 @@ fn[H : Host] Placer::relayout_window(
   } else {
     host.window_viewport(win_id)
   }
-  let frames = self.session.compute(root, width, height, fn(
-    kind,
-    text,
-    max_width,
-  ) {
+  let measure = fn(kind, text, max_width) {
     // Text that fits on one line measures the same at any width that holds
     // it, so a resize reuses the unconstrained measurement.
     let (nw, nh) = self.measure_cached(host, kind, text, 0)
@@ -133,19 +141,37 @@ fn[H : Host] Placer::relayout_window(
     } else {
       self.measure_cached(host, kind, text, max_width)
     }
-  })
+  }
+  let frames = if targeted {
+    self.session.compute_cached(root, width, height, measure)
+  } else {
+    self.session.compute(root, width, height, measure)
+  }
   let changed : Array[Frame] = []
-  let next : @hashmap.HashMap[Int32, Frame] = @hashmap.HashMap([])
   for f in frames {
-    next[f.id] = f
     match self.frames.get(f.id) {
       Some(old) if old == f => ()
-      _ => changed.push(f)
+      _ => {
+        changed.push(f)
+        self.frames[f.id] = f
+      }
     }
   }
-  self.frames.clear()
-  for id, f in next {
-    self.frames[id] = f
+  if self.frames.length() != frames.length() {
+    // Nodes vanished: forget their frames.
+    let live : @hashset.HashSet[Int32] = @hashset.HashSet([])
+    for f in frames {
+      live.insert(f.id)
+    }
+    let gone : Array[Int32] = []
+    for id, _ in self.frames {
+      if !live.contains(id) {
+        gone.push(id)
+      }
+    }
+    for id in gone {
+      self.frames.remove(id)
+    }
   }
   changed.length() == 0 || host.place(changed)
 }
@@ -154,6 +180,21 @@ fn[H : Host] Placer::relayout_window(
 priv struct MountedWindow {
   mut win : Window
   placer : Placer
+  /// element ID -> parent ID (0 for the root): where a bound node sits, so a
+  /// binding update finds and path-copies it without walking the tree. Rebuilt
+  /// lazily after the structure changed.
+  index : @hashmap.HashMap[Int32, Int32]
+  mut index_valid : Bool
+}
+
+///|
+fn MountedWindow::new(win : Window) -> MountedWindow {
+  {
+    win,
+    placer: Placer::new(),
+    index: @hashmap.HashMap([]),
+    index_valid: false,
+  }
 }
 
 ///|
@@ -239,7 +280,7 @@ fn commit_windows(
           creates.push(SetMenu(nw.id, nw.menus))
         }
         creates.append(initial_window(nw.id, nw.root))
-        mounted[nw.id] = { win: nw, placer: Placer::new(), }
+        mounted[nw.id] = MountedWindow::new(nw)
         relayout_ids.push(nw.id)
       }
       Some(mw) => {
@@ -270,6 +311,7 @@ fn commit_windows(
           relayout_ids.push(nw.id)
         }
         mw.win = nw
+        mw.index_valid = false
       }
     }
   }
@@ -299,6 +341,11 @@ pub struct Session[H, A] {
   priv mut focused : Int32
   priv mut active_window : Int32
   priv mut finished : Bool
+  priv mut scope : Owner?
+  priv mut views : Int32
+  priv mut full_commits : Int32
+  priv mut binding_commits : Int32
+  priv mut binding_patches : Int32
 }
 
 ///|
@@ -314,9 +361,25 @@ pub fn[H : Host, A : App] Session::start(
   }
   let runtime = app.runtime()
   runtime.current_theme = host.theme()
-  let initial_windows = app.windows()
+  match runtime.reactive.theme_signal {
+    Some(sig) => sig.set(runtime.current_theme)
+    None => ()
+  }
+  // Declare bindings and effects first (they run at once, immediately), then
+  // switch the runtime to session mode: from here on effects are flushed by
+  // the session right before each commit.
+  let (_, scope) = runtime.create_scope(fn() { app.setup() })
+  runtime.reactive.deferred = true
+  let bail = fn(e : RunError) {
+    scope.dispose()
+    runtime.reactive.deferred = false
+    runtime.reactive.view_node = None
+    abort_with(host, e)
+  }
+  let raw_windows = runtime.track_view(fn() { app.windows() })
+  let initial_windows = runtime.overlay_windows(raw_windows)
   match validate_windows(initial_windows) {
-    Err(e) => return abort_with(host, InvalidTree(e))
+    Err(e) => return bail(InvalidTree(e))
     Ok(_) => ()
   }
   let init_patches : Array[Patch] = []
@@ -335,21 +398,25 @@ pub fn[H : Host, A : App] Session::start(
       init_patches.push(SetMenu(w.id, w.menus))
     }
     init_patches.append(initial_window(w.id, w.root))
-    mounted[w.id] = { win: w, placer: Placer::new(), }
+    mounted[w.id] = MountedWindow::new(w)
   }
   if !host.apply(init_patches) {
-    return abort_with(host, BatchRejected)
+    return bail(BatchRejected)
   }
   for w in initial_windows {
     match mounted.get(w.id) {
       Some(mw) =>
         if !mw.placer.relayout_window(host, w.id, mw.win.root) {
-          return abort_with(host, PlacementRejected)
+          return bail(PlacementRejected)
         }
       None => ()
     }
   }
+  // The mounted tree already carries every bound value.
+  ignore(runtime.take_ui_dirty())
+  runtime.reactive.view_stale = false
   runtime.finish_commit()
+  runtime.settle()
   let session : Session[H, A] = {
     host,
     app,
@@ -358,10 +425,15 @@ pub fn[H : Host, A : App] Session::start(
     focused: 0,
     active_window: 0,
     finished: false,
+    scope: Some(scope),
+    views: 1,
+    full_commits: 0,
+    binding_commits: 0,
+    binding_patches: 0,
   }
   let startup = runtime.take_commands()
   if startup.length() > 0 && !host.apply(startup) {
-    return abort_with(host, BatchRejected)
+    return bail(BatchRejected)
   }
   if runtime.take_quit() {
     session.finish()
@@ -387,13 +459,140 @@ pub fn[H : Host, A] Session::finish(self : Session[H, A]) -> Unit {
   if !self.finished {
     self.finished = true
     self.host.close()
+    // End the app's reactive scope: effects stop, cleanups run and resource
+    // requests are cancelled.
+    match self.scope {
+      Some(scope) => {
+        self.scope = None
+        scope.dispose()
+      }
+      None => ()
+    }
+    self.runtime.reactive.deferred = false
+    self.runtime.reactive.view_node = None
   }
 }
 
 ///|
-/// Apply whatever changed outside an event handler: if the runtime is dirty
-/// the window trees are validated, diffed and applied as one batch together
-/// with queued `Runtime` commands, changed frames are placed, and a pending
+fn[H : Host, A, T] Session::fail(
+  self : Session[H, A],
+  error : RunError,
+) -> Result[T, RunError] {
+  self.finish()
+  Err(error)
+}
+
+///|
+/// What the session did so far; see `SessionStats`.
+pub fn[H, A] Session::stats(self : Session[H, A]) -> SessionStats {
+  let mut synced = 0
+  let mut measured = 0
+  for _, mw in self.mounted {
+    synced = synced + mw.placer.session.synced_nodes
+    measured = measured + mw.placer.measure_calls
+  }
+  {
+    view_evals: self.views,
+    full_commits: self.full_commits,
+    binding_commits: self.binding_commits,
+    binding_patches: self.binding_patches,
+    taffy_nodes_synced: synced,
+    measure_calls: measured,
+  }
+}
+
+///|
+/// Run the reactive flush, then turn whatever changed into patches: effects
+/// and bindings first (`Runtime::flush`), then either a whole-tree commit (the
+/// view read a signal that changed, or `request_commit`) or, when only bound
+/// values changed, a targeted update of those mounted nodes that never
+/// evaluates the view. Loops while the commit itself caused more work.
+fn[H, A : App] Session::commit(
+  self : Session[H, A],
+) -> Result[Committed, RunError] {
+  let rt = self.runtime
+  let r = rt.reactive
+  let out = Committed::new()
+  let mut rounds = 0
+  while rt.is_dirty() && rounds < 8 {
+    rounds = rounds + 1
+    rt.dirty = false
+    if !r.view_stale && !rt.has_ui_dirty() && !rt.has_pending_effects() {
+      // Dirty with no recorded cause (a runner or test set the flag
+      // directly): the safe reading is "re-evaluate the view".
+      r.view_stale = true
+    }
+    rt.flush()
+    if r.view_stale {
+      r.view_stale = false
+      let raw = rt.track_view(fn() { self.app.windows() })
+      self.views = self.views + 1
+      let next_windows = rt.overlay_windows(raw)
+      match validate_windows(next_windows) {
+        Err(e) => return Err(InvalidTree(e))
+        Ok(_) => ()
+      }
+      // The whole-tree diff below covers every bound value.
+      ignore(rt.take_ui_dirty())
+      let (diff_patches, dirty_wins) = commit_windows(
+        self.mounted,
+        next_windows,
+      )
+      out.patches.append(diff_patches)
+      for w in dirty_wins {
+        out.want_layout(w, false)
+      }
+      self.full_commits = self.full_commits + 1
+    } else if rt.has_ui_dirty() {
+      let before = out.patches.length()
+      match self.commit_bindings(rt.take_ui_dirty(), out) {
+        Err(e) => return Err(e)
+        Ok(_) => ()
+      }
+      self.binding_commits = self.binding_commits + 1
+      self.binding_patches = self.binding_patches +
+        out.patches.length() -
+        before
+    }
+    rt.settle()
+  }
+  if rounds > 0 {
+    rt.commits = rt.commits + 1
+  }
+  if rt.is_dirty() {
+    // Still more to do after the round limit: make sure the runner comes back.
+    rt.wake()
+  }
+  Ok(out)
+}
+
+///|
+fn[H : Host, A] Session::relayout(
+  self : Session[H, A],
+  relayouts : Array[Relayout],
+) -> Result[Unit, RunError] {
+  for rl in relayouts {
+    match self.mounted.get(rl.win_id) {
+      Some(mw) =>
+        if !mw.placer.relayout_window(
+            self.host,
+            rl.win_id,
+            mw.win.root,
+            targeted=rl.targeted,
+          ) {
+          return Err(PlacementRejected)
+        }
+      None => ()
+    }
+  }
+  Ok(())
+}
+
+///|
+/// Apply whatever changed outside an event handler: queued effects run, then
+/// the changed bindings (or, if the view depends on what changed, the window
+/// trees) are validated and applied as one batch together with queued
+/// `Runtime` commands, changed frames are placed, and a pending
 /// `Runtime::quit()` ends the session. Cheap when nothing is pending. Call it
 /// after code running on the UI thread (an async task, a timer) set signals.
 pub fn[H : Host, A : App] Session::flush(
@@ -404,35 +603,22 @@ pub fn[H : Host, A : App] Session::flush(
   }
   let host = self.host
   let runtime = self.runtime
-  let mut patches : Array[Patch] = []
-  let mut relayout_ids : Array[Int32] = []
-  if runtime.is_dirty() {
-    let next_windows = self.app.windows()
-    match validate_windows(next_windows) {
-      Err(e) => return abort_with(host, InvalidTree(e))
-      Ok(_) => ()
-    }
-    let (diff_patches, dirty_wins) = commit_windows(self.mounted, next_windows)
-    patches = diff_patches
-    relayout_ids = dirty_wins
-    runtime.finish_commit()
+  let out = match self.commit() {
+    Ok(o) => o
+    Err(e) => return self.fail(e)
   }
+  let patches = out.patches
   patches.append(runtime.take_commands())
   if patches.length() > 0 && !host.apply(patches) {
-    return abort_with(host, BatchRejected)
+    return self.fail(BatchRejected)
   }
   if runtime.take_quit() {
     self.finish()
     return Ok(false)
   }
-  for win_id in relayout_ids {
-    match self.mounted.get(win_id) {
-      Some(mw) =>
-        if !mw.placer.relayout_window(host, win_id, mw.win.root) {
-          return abort_with(host, PlacementRejected)
-        }
-      None => ()
-    }
+  match self.relayout(out.relayouts) {
+    Ok(_) => ()
+    Err(e) => return self.fail(e)
   }
   Ok(true)
 }
@@ -496,7 +682,7 @@ pub fn[H : Host, A : App] Session::handle_event(
       match mounted.get(0) {
         Some(mw) =>
           if !mw.placer.relayout_window(host, 0, mw.win.root) {
-            return abort_with(host, PlacementRejected)
+            return self.fail(PlacementRejected)
           }
         None => ()
       }
@@ -504,7 +690,7 @@ pub fn[H : Host, A : App] Session::handle_event(
       match mounted.get(win_id) {
         Some(mw) =>
           if !mw.placer.relayout_window(host, win_id, mw.win.root) {
-            return abort_with(host, PlacementRejected)
+            return self.fail(PlacementRejected)
           }
         None => ()
       }
@@ -552,19 +738,11 @@ pub fn[H : Host, A : App] Session::handle_event(
       ignore(runtime.take_cancel_close())
       app.on_event(event)
       let close_cancelled = runtime.take_cancel_close()
-      let mut patches : Array[Patch] = []
-      let mut relayout_ids : Array[Int32] = []
-      if runtime.is_dirty() {
-        let next_windows = app.windows()
-        match validate_windows(next_windows) {
-          Err(e) => return abort_with(host, InvalidTree(e))
-          Ok(_) => ()
-        }
-        let (diff_patches, dirty_wins) = commit_windows(mounted, next_windows)
-        patches = diff_patches
-        relayout_ids = dirty_wins
-        runtime.finish_commit()
+      let out = match self.commit() {
+        Ok(o) => o
+        Err(e) => return self.fail(e)
       }
+      let patches = out.patches
       patches.append(runtime.take_commands())
       // Tab and Shift+Tab move focus in tree order within the active window.
       match event {
@@ -616,20 +794,15 @@ pub fn[H : Host, A : App] Session::handle_event(
         _ => ()
       }
       if patches.length() > 0 && !host.apply(patches) {
-        return abort_with(host, BatchRejected)
+        return self.fail(BatchRejected)
       }
       if close_primary || runtime.take_quit() {
         self.finish()
         return Ok(false)
       }
-      for win_id in relayout_ids {
-        match mounted.get(win_id) {
-          Some(mw) =>
-            if !mw.placer.relayout_window(host, win_id, mw.win.root) {
-              return abort_with(host, PlacementRejected)
-            }
-          None => ()
-        }
+      match self.relayout(out.relayouts) {
+        Ok(_) => ()
+        Err(e) => return self.fail(e)
       }
       if closed_secondary != 0 {
         app.on_event(WindowClosed(closed_secondary))

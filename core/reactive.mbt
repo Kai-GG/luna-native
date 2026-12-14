@@ -13,6 +13,8 @@ pub struct Runtime {
   /// Called (on the UI thread) when the runtime turns dirty or a command is
   /// queued; used by async runners to wake their commit loop. See `on_wake`.
   priv mut wake_hook : (() -> Unit)?
+  /// The Solid-style dependency graph state (see `graph.mbt`).
+  priv reactive : ReactiveState
 }
 
 ///|
@@ -25,6 +27,7 @@ pub fn Runtime::new() -> Runtime {
     close_cancelled: false,
     quit_requested: false,
     wake_hook: None,
+    reactive: ReactiveState::new(),
   }
 }
 
@@ -69,6 +72,7 @@ fn Runtime::mark_dirty(self : Runtime) -> Unit {
 /// no signal changed, from any code running on the UI thread, such as an
 /// async task that mutated state held outside a `Signal`.
 pub fn Runtime::request_commit(self : Runtime) -> Unit {
+  self.reactive.view_stale = true
   self.mark_dirty()
 }
 
@@ -168,14 +172,27 @@ pub fn Runtime::quit(self : Runtime) -> Unit {
 /// The system appearance reported by the host (updated at startup and on
 /// `ThemeChanged`).
 pub fn Runtime::theme(self : Runtime) -> Theme {
-  self.current_theme
+  // Reading the theme inside a memo, effect or binding subscribes it, so a
+  // `ThemeChanged` re-runs exactly those.
+  match self.reactive.theme_signal {
+    Some(sig) => sig.get()
+    None => {
+      let sig = Signal::new(self, self.current_theme)
+      self.reactive.theme_signal = Some(sig)
+      sig.get()
+    }
+  }
 }
 
 ///|
 fn Runtime::set_theme_value(self : Runtime, theme : Theme) -> Unit {
   if self.current_theme != theme {
     self.current_theme = theme
-    self.mark_dirty()
+    match self.reactive.theme_signal {
+      Some(sig) => sig.set(theme)
+      None => ()
+    }
+    self.request_commit()
   }
 }
 
@@ -218,34 +235,4 @@ pub fn Runtime::commit_count(self : Runtime) -> Int32 {
 pub fn Runtime::finish_commit(self : Runtime) -> Unit {
   self.dirty = false
   self.commits = self.commits + 1
-}
-
-///|
-/// A mutable reactive cell. Setting an equal value is not a change.
-pub struct Signal[T] {
-  runtime : Runtime
-  mut value : T
-}
-
-///|
-pub fn[T] Signal::new(runtime : Runtime, value : T) -> Signal[T] {
-  { runtime, value, }
-}
-
-///|
-pub fn[T] Signal::get(self : Signal[T]) -> T {
-  self.value
-}
-
-///|
-pub fn[T : Eq] Signal::set(self : Signal[T], value : T) -> Unit {
-  if self.value != value {
-    self.value = value
-    self.runtime.mark_dirty()
-  }
-}
-
-///|
-pub fn[T : Eq] Signal::update(self : Signal[T], f : (T) -> T) -> Unit {
-  self.set(f(self.value))
 }

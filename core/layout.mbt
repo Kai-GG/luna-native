@@ -64,11 +64,27 @@ priv struct TaffySession {
   entries : @hashmap.HashMap[Int32, LayoutNodeEntry]
   leaf_meta : Array[LeafMeta]
   mut gen : Int32
+  /// Taffy IDs of the mounted tree in preorder, as of the last full sync or
+  /// the last targeted structure change; lets `compute_cached` skip the walk
+  /// over the element tree that `compute` does.
+  mut preorder : Array[@taffy.NodeId]
+  mut preorder_valid : Bool
+  /// Element nodes visited by `sync_node` (diagnostics and tests: a targeted
+  /// binding update must not move this).
+  mut synced_nodes : Int32
 }
 
 ///|
 fn TaffySession::new() -> TaffySession {
-  { tree: @taffy.TaffyTree::new(), entries: @hashmap.HashMap([]), leaf_meta: [], gen: 0, }
+  {
+    tree: @taffy.TaffyTree::new(),
+    entries: @hashmap.HashMap([]),
+    leaf_meta: [],
+    gen: 0,
+    preorder: [],
+    preorder_valid: false,
+    synced_nodes: 0,
+  }
 }
 
 ///|
@@ -77,6 +93,8 @@ fn TaffySession::invalidate_all(self : TaffySession) -> Unit {
   self.entries.clear()
   self.leaf_meta.clear()
   self.gen = 0
+  self.preorder = []
+  self.preorder_valid = false
 }
 
 ///|
@@ -120,6 +138,7 @@ fn TaffySession::sync_node(
   root_vp : (Int32, Int32)?,
   preorder_nids : Array[@taffy.NodeId],
 ) -> @taffy.NodeId {
+  self.synced_nodes = self.synced_nodes + 1
   let slot = preorder_nids.length()
   preorder_nids.push(@taffy.NodeId::new(0))
   let n_children = node.children.length()
@@ -333,17 +352,8 @@ fn collect_frames(
   }
   for child in node.children {
     collect_frames(
-      tree,
-      preorder_nids,
-      cursor,
-      child,
-      child_px,
-      child_py,
-      next_abs_x,
-      next_abs_y,
-      next_fixed_x,
-      next_fixed_y,
-      out,
+      tree, preorder_nids, cursor, child, child_px, child_py, next_abs_x, next_abs_y,
+      next_fixed_x, next_fixed_y, out,
     )
   }
 }
@@ -364,6 +374,8 @@ fn TaffySession::compute(
   )
   let root_nid = self.sync_node(root, false, Some((w, h)), preorder_nids)
   let visited = preorder_nids.length()
+  self.preorder = preorder_nids
+  self.preorder_valid = true
   if visited != self.entries.length() {
     let stale : Array[(Int32, @taffy.NodeId)] = []
     for eid, entry in self.entries {
@@ -377,6 +389,19 @@ fn TaffySession::compute(
       self.entries.remove(eid)
     }
   }
+  self.layout_frames(root, root_nid, w, h, visited, measure)
+}
+
+///|
+fn TaffySession::layout_frames(
+  self : TaffySession,
+  root : Element,
+  root_nid : @taffy.NodeId,
+  w : Int32,
+  h : Int32,
+  visited : Int32,
+  measure : (String, String, Int32) -> (Int32, Int32),
+) -> Array[Frame] {
   let avail : @taffy.Size[@taffy.AvailableSpace] = {
     width: Definite(w.to_double()),
     height: Definite(h.to_double()),
@@ -391,8 +416,189 @@ fn TaffySession::compute(
   })
   let out : Array[Frame] = Array(capacity=visited)
   let cursor : Ref[Int32] = { val: 0, }
-  collect_frames(self.tree, preorder_nids, cursor, root, 0, 0, 0, 0, 0, 0, out)
+  collect_frames(self.tree, self.preorder, cursor, root, 0, 0, 0, 0, 0, 0, out)
   out
+}
+
+///|
+fn fill_preorder(
+  session : TaffySession,
+  node : Element,
+  out : Array[@taffy.NodeId],
+) -> Bool {
+  match session.entries.get(node.id) {
+    Some(e) => out.push(e.taffy_id)
+    None => return false
+  }
+  for c in node.children {
+    if !fill_preorder(session, c, out) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// The layout of a tree whose Taffy nodes were already updated in place
+/// (`set_node_text`, `set_node_style`, `sync_children`) to match `root`: no
+/// walk over the element tree to diff it, only Taffy's own dirty-path
+/// relayout. Falls back to `compute` when the session does not know the tree.
+fn TaffySession::compute_cached(
+  self : TaffySession,
+  root : Element,
+  width : Int32,
+  height : Int32,
+  measure : (String, String, Int32) -> (Int32, Int32),
+) -> Array[Frame] {
+  if !self.preorder_valid {
+    let order : Array[@taffy.NodeId] = Array(
+      capacity=if self.entries.length() > 0 {
+        self.entries.length()
+      } else {
+        16
+      },
+    )
+    if self.entries.length() == 0 || !fill_preorder(self, root, order) {
+      return self.compute(root, width, height, measure)
+    }
+    self.preorder = order
+    self.preorder_valid = true
+  }
+  let w = non_negative(width)
+  let h = non_negative(height)
+  self.layout_frames(
+    root,
+    self.preorder[0],
+    w,
+    h,
+    self.preorder.length(),
+    measure,
+  )
+}
+
+///|
+/// Update the text of one node in place. Returns whether the node's size may
+/// have changed (so a relayout is needed): a label, button, checkbox or toggle
+/// is measured by its text, an input or textarea is not.
+fn TaffySession::set_node_text(
+  self : TaffySession,
+  id : Int32,
+  text : String,
+) -> Bool {
+  match self.entries.get(id) {
+    None => true
+    Some(e) =>
+      if e.text == text {
+        false
+      } else {
+        e.text = text
+        self.set_meta(e.taffy_id, e.kind, text)
+        if is_container(e.kind) ||
+          e.kind == kind_input ||
+          e.kind == kind_textarea {
+          false
+        } else {
+          self.tree.mark_dirty(e.taffy_id)
+          true
+        }
+      }
+  }
+}
+
+///|
+/// Update the style of one node in place; `true` if Taffy has to relayout.
+fn TaffySession::set_node_style(
+  self : TaffySession,
+  id : Int32,
+  style : Style,
+) -> Bool {
+  match self.entries.get(id) {
+    None => true
+    Some(e) =>
+      if physical_equal(e.style, style) || e.style == style {
+        false
+      } else {
+        e.style = style
+        self.tree.set_style(
+          e.taffy_id,
+          style.to_taffy(e.kind, e.in_scroll, e.root_vp),
+        )
+        true
+      }
+  }
+}
+
+///|
+fn TaffySession::remove_subtree(self : TaffySession, node : Element) -> Unit {
+  for c in node.children {
+    self.remove_subtree(c)
+  }
+  match self.entries.get(node.id) {
+    Some(e) => {
+      self.tree.remove(e.taffy_id)
+      self.entries.remove(node.id)
+    }
+    None => ()
+  }
+}
+
+///|
+fn contains_physical(
+  ids : @hashmap.HashMap[Int32, Element],
+  e : Element,
+) -> Bool {
+  match ids.get(e.id) {
+    Some(o) => physical_equal(o, e)
+    None => false
+  }
+}
+
+///|
+/// Re-sync the children of one mounted container: old children that are not
+/// kept (the same element object) lose their Taffy nodes, new ones are synced
+/// as subtrees, kept ones are not visited at all, and the container's child
+/// list is replaced if it differs.
+fn TaffySession::sync_children(
+  self : TaffySession,
+  parent : Element,
+  new_kids : Array[Element],
+) -> Unit {
+  let new_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
+  for c in new_kids {
+    new_by_id[c.id] = c
+  }
+  let old_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
+  for c in parent.children {
+    old_by_id[c.id] = c
+    if !contains_physical(new_by_id, c) {
+      self.remove_subtree(c)
+    }
+  }
+  let in_scroll = parent.kind == kind_scroll && parent.style.display == Flex
+  let scratch : Array[@taffy.NodeId] = []
+  let nids : Array[@taffy.NodeId] = Array(capacity=new_kids.length())
+  let eids : Array[Int32] = Array(capacity=new_kids.length())
+  for c in new_kids {
+    let nid = if contains_physical(old_by_id, c) {
+      match self.entries.get(c.id) {
+        Some(e) => e.taffy_id
+        None => self.sync_node(c, in_scroll, None, scratch)
+      }
+    } else {
+      self.sync_node(c, in_scroll, None, scratch)
+    }
+    nids.push(nid)
+    eids.push(c.id)
+  }
+  match self.entries.get(parent.id) {
+    Some(pe) =>
+      if !same_id_array(pe.child_ids, eids) {
+        pe.child_ids = eids
+        self.tree.set_children(pe.taffy_id, nids)
+      }
+    None => ()
+  }
+  self.preorder_valid = false
 }
 
 ///|

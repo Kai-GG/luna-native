@@ -9,6 +9,12 @@
 > platform-independent core produces one batch of mutations per turn and a thin
 > native backend applies it and sends events back. This document says what we
 > took from them, what we deliberately did not, and why.
+>
+> Since Stage 2 the core also has a Solid-style fine-grained reactive graph
+> (`Signal`, `Memo`, `Effect`, `Owner`, `batch`/`untrack`, `Show`/`for_each`,
+> `Resource`) whose bindings patch single mounted nodes and relayout through the
+> persistent Taffy tree without evaluating the view or diffing the tree; see
+> section 5.3 for the design and the measured before/after numbers.
 
 Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端、Web、终端为目标。
 
@@ -82,7 +88,7 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 
 | 没有借鉴 | 他们的做法 | 我们的取舍与理由 |
 | --- | --- | --- |
-| 细粒度响应式图 | Solid 风格：组件只运行一次，绑定追踪依赖，只重跑绑定 | 我们的视图是对信号的纯函数，每次提交整体求值再 diff。**已做基准测量（见第 5.1 节）**：集成完整 Taffy 后，1,003 个原生控件的整树提交仍仅需 **0.634 ms**（60 Hz 帧预算的 3.8%），因此当前保持纯函数视图，后续阶段再按需评估细粒度依赖图。 |
+| 细粒度响应式图 | Solid 风格：组件只运行一次，绑定追踪依赖，只重跑绑定 | **第 2 阶段已实现（见第 5.3 节）**：`Signal`/`Memo`/`Effect`/`Owner` 依赖图加上绑定 API（`bind_text`、`bind_style` 等），绑定变化只修补对应的已挂载节点并经持久 `TaffyTree` 局部重排，不求值视图、不做整树 diff。纯函数 `view` 仍然可用且行为不变（读了信号的视图仍整树提交）；两种方式可在同一应用里混用。 |
 | 独立引擎线程 / 邮箱 | 应用逻辑在引擎线程，主线程“从不等待 JS”，动画和滚动不被忙碌的逻辑冻结 | 本仓库是单线程运行循环：处理器就在 UI 线程上执行。MoonBit native 的线程方案超出当前范围；代价是耗时处理器会卡界面，已在协议文档中写明。 |
 | 引擎侧文本测量与排版 | 经平台 `TextEngine` 在引擎线程排版，主线程只绘制 | 部分借鉴：核心通过 `Host::measure` 向平台文本引擎询问偏好尺寸（GTK/Pango、AppKit 单元格度量、Win32 GDI），按内容与宽度缓存，布局在核心里完成。**不同**：文本仍由原生控件自己绘制，测量发生在 UI 线程，没有 CoreText/DirectWrite 的富文本排版。 |
 | 自绘与渲染管线、动画时钟、样式/Tailwind/主题、虚拟化列表与滚动 | NSH 的核心职责之一 | 不在范围内。我们只有一小组原生控件词汇。 |
@@ -218,7 +224,7 @@ async fn main {
 - 示例：`examples/async_io`（模型/视图只依赖 `core`；`tasks.mbt` 只在 native 目标编译：定时器、`@fs` 文件往返、
   127.0.0.1 上的 `@http` 服务端 + 客户端）与 `cmd/async_io*`；`--selftest` 自动运行并断言，`--selftest-click` 还要求按钮被点过。
 
-**第 2 阶段（细粒度响应式与 `create_resource`）的接入点。** 不需要再改 `desktop/` 垫片：
+**第 2 阶段（细粒度响应式与 `create_resource`）的接入点（已在第 5.3 节实现）。** 不需要再改 `desktop/` 垫片：
 
 1. 反应式刷新调度：把 `Owner` 的 flush 排进 `Runtime::on_wake` 钩子（已有，UI 线程、同步）；`Session::flush()` 之前先跑 flush。
 2. 异步资源：`create_resource` 的 fetcher 就是 `run_app(tasks=…)` 里的任务；用 `group.spawn(…)` 得到的 `Task` 或 `Owner` 的清理钩子取消；
@@ -237,9 +243,70 @@ async fn main {
   纯 HTTP、本机回环、文件、定时器、子进程不受影响。CI 的异步用例只用 127.0.0.1 回环，不访问外网。这一点**没有**在没有 OpenSSL 的干净 macOS 上验证。
 - 一个进程只能注册一个外部事件循环；`core/async` 的 `ExternalEventLoop` 目前只在 native 目标可用（不支持 wasm）。
 
+### 5.3 细粒度响应式图与增量 UI 绑定（第 2 阶段）
+
+第 5.1 节的测量显示整树提交本身并不慢，但它的开销与树的大小成正比：改一个标签也要重建、校验、diff 整棵树。第 2 阶段在 `core` 里加入 Solid 风格的细粒度依赖图，
+并让它直接驱动已挂载的节点与持久 `TaffyTree`。图本身是纯 MoonBit、单线程、零依赖（`core/graph.mbt`，同样在 `native` 与 `js` 目标上无界面测试）；`taffy` 仍在 `core` 之下且零依赖，`desktop/*` 没有任何改动，`tests/layering.sh` 照常通过。
+
+**依赖图（`core/graph.mbt`）。**
+
+| 概念 | API | 语义 |
+| --- | --- | --- |
+| 信号 | `Signal::new` / `get` / `peek` / `set` / `update` / `notify` | `get` 订阅当前计算；`peek` 与 `Runtime::untrack` 不订阅；`set` 用 `Eq` 短路相等写入；`notify` 在 `==` 看不见变化（就地修改）时强制通知 |
+| 记忆 | `Memo::new` / `get` / `peek`（`Memo::new_with` 自定义相等） | 惰性求值、缓存；自己也是数据源；值未变则不向下游传播 |
+| 副作用 | `Effect::new` / `Effect::new_render` | 自动追踪；渲染副作用先于普通副作用执行（绑定属于渲染副作用） |
+| 作用域 | `Runtime::create_root`（返回释放函数）、`create_scope`、`create_child_scope`、`Owner::run` / `dispose`、`on_cleanup` | 每个计算与 root 拥有其内部创建的计算、作用域与清理回调；重跑或释放时先释放它们，因此不会留下过期订阅 |
+| 批处理 | `Runtime::batch` / `Runtime::flush` | 一批写入合并成一次无毛刺的刷新；批内读 `Memo` 永不过期 |
+| 条件与列表 | `Runtime::show`、`Runtime::for_each`（按 key，每项一个 `Owner`） | 离开的分支或行连同其副作用、绑定、清理回调、异步任务一起释放；重排保留各行作用域 |
+| 异步资源 | `Runtime::create_resource`（可移植状态机）、`create_async_resource`（仅 native，接 `core/async`） | 见下文 |
+
+传播采用 clean / check / dirty 三色：写入把直接订阅者标为 dirty、更下游标为 check，副作用只入队一次；check 节点先把它的 memo 源更新到最新，只有某个源**真的变了**才重跑。
+所以菱形依赖 `A -> B, C -> D` 中 `D` 每次更新至多求值一次，也不会看到 `B` 与 `C` 不同步的中间状态；条件分支里的依赖每次重跑后重新收集，没走的分支会被取消订阅。
+环路不会死循环：一个副作用在同一次刷新里重跑超过 100 次会被停止并把错误记入 `Runtime::reactive_errors`（刷新继续）；互相依赖的 memo 报告环路并保留上一次的值。
+
+**绑定与增量提交（`core/bindings.mbt`、`core/commit.mbt`）。** `Runtime::bind_text` / `bind_style` / `bind_checked` / `bind_enabled` / `bind_cursor` / `bind_children` 把某个已挂载元素 ID 的属性绑到一个读信号的函数上。
+`App::setup`（新增，默认空实现）在第一次挂载后运行一次，应用在其中声明绑定；绑定属于调用时的 `Owner`，随它结束。每个事件、`Runtime::on_wake` 唤醒或异步任务完成后，`Session` 的一轮提交是：
+
+1. `Runtime::flush`：运行排队的副作用，绑定把新值写进该节点的覆盖层并登记“脏节点”；
+2. 如果视图读过变化的信号（或调用了 `request_commit`），走原来的整树路径（求值、校验、diff、同步 Taffy）——行为与之前完全一致；
+3. 否则只走**增量路径** `Session::commit_bindings`：对每个脏节点只发一个 `SetText` / `SetChecked` / `SetEnabled` / `SetCursor` 补丁，样式变化只对该节点调用 `TaffyTree::set_style`，随后在持久 `TaffyTree` 里只重排被标脏的祖先路径，再只把几何真的变了的节点的帧交给宿主。视图不求值、不 diff、不遍历未变兄弟节点。
+
+`Session::stats()` 返回 `SessionStats`（`view_evals`、`full_commits`、`binding_commits`、`binding_patches`、`taffy_nodes_synced`、`measure_calls`），测试用它证明一次绑定更新只出现在 `binding_*` 计数里。
+受控输入的用户编辑照旧被记录而不回显；绑定值在其后发生的整树提交里依然保留，diff 仍是最小的；无效的绑定值与无效的树一样被拒绝。
+为配合这条路径，`TaffyTree` 的取整阶段变为增量的：每个节点记录上次取整时的累计偏移，且其子树内没有任何节点的未取整布局、子节点或悬浮子节点列表变化时，整棵子树被跳过
+（`taffy/rounding_incremental_test.mbt` 对随机编辑序列验证“增量取整 == 整树取整”）。
+
+**异步资源与取消。** `Runtime::create_resource(source, fetcher)` 在某个 `Owner` 里创建 `Resource[T]`：`value()` / `loading()` / `error()` 是普通信号，所以绑定读它们就能细粒度更新界面。
+`source` 变化（新值与旧值 `Eq` 不等）时，上一个请求的取消函数被调用，迟到的结果被丢弃（`Completer` 带代号，过期的 `resolve`/`reject` 什么也不做）；所属作用域被释放时（`Show` 分支或 `for_each` 行离开、会话结束）同样取消。
+这个状态机是可移植的纯 MoonBit，在 `native` 与 `js` 上都有确定性测试。仅 native 的 `Runtime::create_async_resource(group, source, fetcher)` 把它接到 `moonbitlang/core/async`：
+抓取函数作为 `TaskGroup` 里的任务运行，取消即 `Task::cancel`（`defer` 块会执行）。任务运行在 UI 线程上，结果直接写信号，信号写入经 `Runtime::on_wake` 唤醒运行器，整个过程没有锁，也不需要改动 `desktop/` 垫片。
+
+**迁移。** 旧 API 全部保留：`Signal::new/get/set`、`view` 里读信号、`Runtime::request_commit` 的行为不变，旧测试无需改动。`Runtime::create_signal`、`create_memo`、`create_effect` 等是 `Runtime` 上的等价入口。
+`examples/counter` 与 `examples/async_io` 已迁移：`view` 变成静态骨架（不读信号），状态通过 `setup` 里的绑定、`Memo` 与（`async_io` 里的）由定时器驱动、可被取消的 `Resource` 显示；三个平台的端到端脚本断言同一组轨迹行，无需改脚本。
+
+**测量。** 与第 5.1 节同一台机器（Linux x86-64，Intel Core i5-13500H，MoonBit `0.1.20261126`），`moon bench core --target native --release`（以及 `--target js --release`），
+更新一个标签的文本或宽度，对比“读信号的 `view`：整树重建 + 校验 + diff + 重排”与“`bind_text` / `bind_style`：只改一个节点”（`MemoryHost`，一次 `signal.set` + `Session::flush`）：
+
+| 场景 | 节点数 | Native 整树 → 细粒度 | JS 整树 → 细粒度 |
+| --- | ---: | ---: | ---: |
+| 文本更新 | 103 | 45.42 µs → **8.48 µs**（5.4×） | 52.39 µs → **10.81 µs**（4.8×） |
+| 文本更新 | 503 | 218.54 µs → **18.64 µs**（11.7×） | 254.99 µs → **29.79 µs**（8.6×） |
+| 文本更新 | 1,003 | 456.68 µs → **32.59 µs**（14.0×） | 526.44 µs → **54.23 µs**（9.7×） |
+| 样式（宽度）更新 | 103 | 38.97 µs → **9.14 µs**（4.3×） | 48.30 µs → **11.06 µs**（4.4×） |
+| 样式（宽度）更新 | 503 | 191.85 µs → **18.87 µs**（10.2×） | 230.19 µs → **29.78 µs**（7.7×） |
+| 样式（宽度）更新 | 1,003 | 396.25 µs → **33.25 µs**（11.9×） | 509.00 µs → **52.78 µs**（9.6×） |
+
+图本身的开销：一次写入经一个 `Memo` 通知 100 个副作用 4.24 µs（JS 4.66 µs），1,000 个副作用 40.09 µs（JS 52.22 µs）。
+
+**如实记录。** 细粒度路径**不是**常数时间：1,003 节点下仍比 103 节点慢约 4 倍，因为被标脏的祖先在重排时仍要访问它们（命中缓存的）子节点，宽而浅的树（本基准的 200 行）受影响最明显。
+这些数字是单机 `MemoryHost` 微基准，不含宿主应用补丁的时间，也没有在 macOS / Windows 真机上复跑。`Show`/`for_each` 引起的结构变化仍同步被修改的子树（只发新增/删除的节点，`for_each` 重排会重新挂载行但保留它们的作用域，因为协议没有“移动节点”）。
+
+**第 3 阶段（TSX → MoonBit DSL 编译器）的交接点。** 编译器只需要生成 `App::view`（静态元素骨架，每个元素一个稳定 ID）加 `App::setup`（`bind_*`、`show`、`for_each`、`create_resource` 调用）；
+动态子树用 `bind_children` / `show` / `for_each`，它们要求区域根元素有稳定 ID，且区域内不能复用已挂载的 ID（违规会被拒绝并通过 `reactive_errors` 报告）。
+
 ## 6. 已知缺口与未决问题
 
-- 没有细粒度依赖追踪；当前整树提交在 1,003 节点下为 0.634 ms（见第 5.1 节），计划在下一阶段评估与演进。
+- 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排会重新挂载行（协议没有“移动节点”）；绑定的行/分支内不能嵌套复用已挂载的 ID。
 - 没有独立的引擎线程；CPU 密集的处理器会阻塞 UI（异步 I/O 不会，见第 5.2 节）。
 - 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float`、行内富文本流与文本样式（字体、字号、颜色）；
   文本测量仍发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。

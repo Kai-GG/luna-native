@@ -27,6 +27,10 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 
 - An app is `App { runtime, view, on_event }`: state lives in `Signal`s and `view` is a pure function;
   every host event causes at most one view evaluation, one diff and one patch batch.
+- Solid-style fine-grained reactivity (`Signal` / `Memo` / `Effect` / `Owner` / `batch` / `Show` / `for_each` / `Resource`): in
+  `App::setup`, `bind_text`, `bind_style` and friends wire signals to mounted nodes, so an update patches that one node and
+  relayouts locally without rebuilding or diffing the tree (1,003 nodes: whole tree 457 µs → fine-grained 33 µs, native
+  `--release`). See "Fine-grained reactivity" below.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
 - Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v4](docs/host-protocol.md) ·
@@ -38,8 +42,8 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 90/90, incl. real async I/O)
-moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (86/86; async tasks compile on native only)
+moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 147/147, incl. real async I/O and cancellation)
+moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (138/138; async tasks compile on native only)
 moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
@@ -52,6 +56,46 @@ moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/as
 The sample app has a counter (increment, reset), a text input (typing a name shows a greeting), a native menu bar ("Actions"), a 16×16 RGBA window icon, light/dark theme reporting, clipboard copy/read, native alert/file dialogs, a secondary Inspector window, an interceptable close guard, and a scrolling settings area ("Shout" checkbox, "Lock counter" toggle, multi-line notes, a 3-column CSS Grid action bar, and Ctrl/Cmd+R, Esc, Tab shortcuts).
 The `--trace` argument prints every batch, frame and event exchanged between the core and the backend as stable
 `luna: ...` lines.
+
+### Fine-grained reactivity (Solid style)
+
+```moonbit
+pub impl @core.App for CounterApp with fn view(_) {
+  // static skeleton: reads no signal, stable element IDs
+  column(1, [label(2, "Count: 0"), button(3, "+1")])
+}
+
+pub impl @core.App for CounterApp with fn setup(self) {
+  let rt = self.runtime
+  let parity = @core.Memo::new(rt, fn() { if self.count.get() % 2 == 0 { "even" } else { "odd" } })
+  rt.bind_text(2, fn() { "Count: \{self.count.get()} (\{parity.get()})" }) // patches node 2 only
+  rt.bind_enabled(3, fn() { !self.lock.get() })
+}
+```
+
+- Graph: `Signal` (`get`/`peek`/`set`/`update`), lazy `Memo` (a diamond evaluates its join once; an unchanged value does not
+  propagate), `Effect`, `Owner` (`create_root`, `on_cleanup`; re-running or disposing disposes the nested computations first),
+  `batch`, `untrack`; cycles are detected and reported instead of looping.
+- Bindings: `bind_text`/`bind_style`/`bind_checked`/`bind_enabled`/`bind_cursor`/`bind_children`, plus `show` (conditional) and
+  `for_each` (keyed list, one `Owner` per row). A `view` that reads a signal still commits the whole tree as before; the two
+  styles mix freely.
+- `Resource`: `create_resource` (portable) and `create_async_resource` (native, on `core/async`'s `TaskGroup`): a stale request
+  is cancelled when the source signal changes or the owning scope is disposed; `loading`/`value`/`error` are signals. It all
+  runs on the UI thread and flushes through `Runtime::on_wake`, with no `desktop/` change.
+- Design, measurements and caveats: [`docs/architecture.md` section 5.3](docs/architecture.md#53-细粒度响应式图与增量-ui-绑定第-2-阶段)
+  (in Chinese). Whole-tree rebuild + diff vs. a single bound node (Linux x86-64, i5-13500H, `moon bench core --release`):
+
+  | Update | Nodes | Native whole tree → fine-grained | JS whole tree → fine-grained |
+  | --- | ---: | ---: | ---: |
+  | text | 103 | 45.42 µs → 8.48 µs | 52.39 µs → 10.81 µs |
+  | text | 503 | 218.54 µs → 18.64 µs | 254.99 µs → 29.79 µs |
+  | text | 1,003 | 456.68 µs → 32.59 µs | 526.44 µs → 54.23 µs |
+  | style | 103 | 38.97 µs → 9.14 µs | 48.30 µs → 11.06 µs |
+  | style | 503 | 191.85 µs → 18.87 µs | 230.19 µs → 29.78 µs |
+  | style | 1,003 | 396.25 µs → 33.25 µs | 509.00 µs → 52.78 µs |
+
+  The fine-grained path still grows with tree width (dirty ancestors visit their cached children); these are `MemoryHost`
+  micro-benchmarks, not re-run on macOS or Windows hardware.
 
 ### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
 
@@ -74,7 +118,7 @@ async fn main {
 
 When the app ends (last window closed or `Runtime::quit()`), tasks still running in the group are cancelled by structured
 concurrency. See `examples/async_io` for a runnable sample and [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)
-for the design, per-platform notes and the Stage 2 (fine-grained reactivity / `create_resource`) hooks.
+for the design and per-platform notes; `Runtime::create_async_resource` builds the cancellable `Resource` on top of it.
 **HTTPS packaging caveat:** Windows uses Schannel; on Linux and macOS `core/async/tls` loads OpenSSL dynamically, so a standalone
 macOS `.app` that makes HTTPS requests must bundle `libssl`/`libcrypto` (or, in the future, use an optional native HTTP bridge).
 Plain HTTP, loopback, files, timers and child processes are unaffected; CI only uses `127.0.0.1`, never the internet.

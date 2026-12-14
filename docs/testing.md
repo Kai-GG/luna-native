@@ -16,9 +16,19 @@
      宿主事件由 `LoopSignal` 通知；应用结束/出错时取消任务；启动即退出）。无需显示。
    - `examples/async_io`（native）：`@fs` 文件往返、127.0.0.1 上的 `@http` 服务端与客户端（CI 不访问外网）、定时器被取消后 `defer` 运行、
      `selftest` 任务驱动 `Session` 直到退出。
+1c. **细粒度响应式（native 与 JS，无需显示）**
+   - `core/graph_wbtest.mbt`：`Signal`/`Memo`/`Effect`/`batch`/`untrack`/`peek`、菱形依赖单次求值与相等短路、动态依赖切换、
+     `Owner` 嵌套释放与 `on_cleanup` 顺序、环路与重入（有界、不死循环）、宽扇出/深链压力与干净拆除。
+   - `core/bindings_wbtest.mbt` / `core/dynamic_wbtest.mbt`：在 `MemoryHost`/`TracingHost` 上证明 1,000 节点树里改一个绑定文本只产生一个 `SetText`
+     （`Session::stats()` 里 `view_evals`/`full_commits`/`taffy_nodes_synced` 不动），样式绑定经 Taffy 局部重排，同一事件内多次写入合并，
+     相互抵消的写入什么也不发，增量后的布局等于从零布局；`show`/`for_each` 的挂载、卸载、重排、重复 key、非法区域，以及会话结束时释放全部作用域。
+   - `core/resource_wbtest.mbt`（可移植）与 `core/resource_async_wbtest.mbt`（native，真实 `core/async` 任务）：快速换源时取消过期请求，
+     释放所有者时取消且迟到结果被丢弃。
+   - `taffy/rounding_incremental_test.mbt`：随机编辑序列下增量取整与整树取整逐节点相同。
+   - 迁移后的 `examples/counter`、`examples/async_io` 沿用原有端到端脚本和轨迹断言。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
-   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 154 个）。
+   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 212 个）。
    `desktop/gtk/loop_wbtest.mbt` 用真实的 GTK/GLib 循环验证 `ExternalEventLoop` 契约：`poll(Some(0))` 不阻塞、`Some(t)` 约等待 `t` ms、
    `wakeup` 先于 `poll(None)`（含 `loop_init` 之前）不丢失、外部线程（`luna_gtk_test_wake_later`）唤醒阻塞中的 `poll(None)`/`poll(Some(t))`、
    大量并发唤醒不卡死、原生队列事件让 `poll` 返回 1 且 `try_next` 不阻塞；以及真实的异步 I/O 与 GUI 并发：定时器在处理点击时触发、
@@ -61,7 +71,8 @@ MoonBit 通过官方安装脚本安装（取当前最新版；每个作业打印
 ```sh
 moon test core examples/counter examples/async_io --target native
 moon test core examples/counter examples/async_io --target js
-moon bench core --target native --release                      # 视图更新开销基准（见 docs/architecture.md 5.1）
+moon bench core --target native --release                      # 视图更新开销与细粒度更新基准（见 docs/architecture.md 5.1、5.3）
+moon bench core --target js --release
 NO_AT_BRIDGE=1 xvfb-run -a moon test --target native           # 含 GTK 白盒测试
 moon build cmd/counter --target native && xvfb-run -a sh tests/gtk-app.sh
 sh tests/layering.sh

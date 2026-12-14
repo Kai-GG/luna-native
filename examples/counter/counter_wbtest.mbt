@@ -135,3 +135,41 @@ test "sample app exercises menus, clipboard, dialogs, secondary window and close
   assert_eq(host.window_count(), 1)
   assert_true(host.is_closed())
 }
+
+///|
+test "state changes patch the bound nodes without re-evaluating the view" {
+  let host = @core.MemoryHost::new(width=300, height=200)
+  let app = CounterApp::new()
+  let session = match @core.Session::start(host, app) {
+    Ok(s) => s
+    Err(_) => panic()
+  }
+  host.push_event(Pressed(id_increment))
+  host.type_text(id_name, "Luna")
+  host.push_event(Toggled(id_lock, true))
+  host.push_event(Toggled(id_shout, true))
+  assert_eq(session.pump(), Ok(true))
+  assert_eq(host.text_of(id_count), Some("Count: 1"))
+  assert_eq(host.text_of(id_greeting), Some("HELLO, LUNA!"))
+  assert_eq(host.enabled_of(id_increment), Some(false))
+  // Every one of those events was a targeted binding commit.
+  let stats = session.stats()
+  assert_eq(stats.view_evals, 1)
+  assert_eq(stats.full_commits, 0)
+  assert_true(stats.binding_commits >= 3)
+  assert_eq(host.batches[1], [SetText(id_count, "Count: 1")])
+  // Opening the Inspector changes the window set: that is the one thing the
+  // (tracked) view still decides, and it then shows the bound count.
+  host.push_event(Pressed(id_inspector))
+  assert_eq(session.pump(), Ok(true))
+  assert_eq(session.stats().view_evals, 2)
+  assert_eq(
+    host.text_of(id_sub_info),
+    Some("Inspector count: 1 (light)"),
+  )
+  host.push_event(Pressed(id_sub_increment))
+  assert_eq(session.pump(), Ok(true))
+  assert_eq(host.text_of(id_sub_info), Some("Inspector count: 2 (light)"))
+  assert_eq(host.text_of(id_count), Some("Count: 2"))
+  assert_eq(session.stats().view_evals, 2)
+}

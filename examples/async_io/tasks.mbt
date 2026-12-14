@@ -51,6 +51,42 @@ pub async fn loopback_http(group : @async.TaskGroup, body : String) -> String {
 }
 
 ///|
+/// The lookup the resource performs for `key`: a slow request that takes
+/// `delay_ms`, so the key changing while it runs cancels it.
+pub async fn lookup_fetch(key : Int32, delay_ms : Int) -> String {
+  @async.sleep(delay_ms)
+  "answer-\{key}"
+}
+
+///|
+/// Create the lookup resource in the app's scope: it re-runs whenever the
+/// timer-derived key changes, cancels the request still in flight, and shows
+/// `loading` / `value` / `error` and the number of cancelled requests in label
+/// `id_lookup` through one binding. Returns the resource.
+pub fn AsyncApp::start_lookup(
+  self : AsyncApp,
+  group : @async.TaskGroup,
+  delay_ms~ : Int = 600,
+) -> @core.Resource[String]? {
+  let rt = self.runtime_of()
+  self.in_scope(fn() {
+    let key = @core.Memo::new(rt, fn() { self.lookup_key() })
+    let res = rt.create_async_resource(group, fn() { key.get() }, async fn(k) {
+      lookup_fetch(k, delay_ms)
+    })
+    rt.bind_text(id_lookup, fn() {
+      let state = match (res.error(), res.value()) {
+        (Some(e), _) => "failed (\{e})"
+        (None, Some(v)) => if res.loading() { "loading, last \{v}" } else { v }
+        (None, None) => "loading"
+      }
+      "Lookup: \{state}, cancelled \{res.cancelled_count()}"
+    })
+    res
+  })
+}
+
+///|
 /// The app's background work, for `run_app(app, tasks=...)`: a timer that
 /// runs until the app ends, a file round trip and a loopback HTTP request.
 /// Each reports through the app's signals; none of them blocks the window.
@@ -75,6 +111,7 @@ pub fn AsyncApp::tasks(
       }
     }
     self.set_status("running")
+    ignore(self.start_lookup(group))
     group.spawn_bg(no_wait=true, async fn() {
       self.tick_forever(100, n => {
         ticked.val = n

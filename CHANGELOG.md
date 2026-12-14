@@ -41,6 +41,33 @@ ship. Migration from v3 on `main` (custom hosts and apps):
     loop per process; on Linux and macOS HTTPS goes through OpenSSL loaded dynamically by `core/async/tls` (Windows uses
     Schannel), so a standalone macOS `.app` that makes HTTPS requests must bundle `libssl`/`libcrypto` (or use a future optional
     native HTTP bridge).
+- **Solid-style fine-grained reactivity and incremental UI bindings (Stage 2; additive, protocol stays 4)**:
+  - `core`: a pure MoonBit reactive graph (no new dependencies, native and JS): `Signal` (`get`/`peek`/`set`/`update`/`notify`),
+    lazy `Memo` (diamond-safe, equality short-circuit), `Effect` / render effects, `Owner` scopes (`Runtime::create_root`,
+    `create_scope`, `create_child_scope`, `on_cleanup`; re-running or disposing a computation disposes what it created),
+    `Runtime::batch` / `untrack` / `flush`, bounded handling of cycles and re-entrant writes (`Runtime::reactive_errors`).
+  - Bindings on mounted nodes: `Runtime::bind_text` / `bind_style` / `bind_checked` / `bind_enabled` / `bind_cursor` /
+    `bind_children`, `Runtime::show` and keyed `Runtime::for_each` (one `Owner` per row). New `App::setup` (default: nothing)
+    runs once after the first mount. `Session` applies bound changes straight to the mounted nodes (one patch per changed
+    property, `TaffyTree::set_style` on the node, relayout of the dirty path only) without evaluating the view or diffing; a view
+    that reads a changed signal still commits the whole tree exactly as before. `Session::stats()` / `SessionStats` expose what
+    the commit path did.
+  - `Resource[T]`: `Runtime::create_resource` (portable state machine; `loading`/`value`/`error` signals; stale request
+    cancelled when the source changes or the owner is disposed) and native-only `Runtime::create_async_resource(group, ...)`
+    over `moonbitlang/core/async` (`Task::cancel`). All on the UI thread through `Runtime::on_wake`; no `desktop/` change.
+  - `taffy`: incremental rounding (`TaffyTree` skips subtrees whose unrounded layout and offset did not change), verified
+    against full rounding on random edit sequences. Public API unchanged.
+  - `diff_node` returns early for the physically same element object.
+  - `examples/counter` and `examples/async_io` use bindings, a `Memo` and (async_io) a cancellable timer-driven `Resource`; their
+    views are static skeletons. The E2E scripts are unchanged and pass.
+  - Measured (Linux x86-64, i5-13500H, `moon bench core --release`), one text update, whole-tree rebuild+diff → one binding:
+    103 nodes 45.42 → 8.48 µs, 503 nodes 218.54 → 18.64 µs, 1,003 nodes 456.68 → 32.59 µs (native); 52.39 → 10.81,
+    254.99 → 29.79, 526.44 → 54.23 µs (JS). Style updates: 38.97 → 9.14, 191.85 → 18.87, 396.25 → 33.25 µs (native). Details and
+    caveats in `docs/architecture.md` section 5.3.
+  - Tests: core + examples 147 native / 138 JS, taffy 41 native / 41 JS, 212 in the full native run.
+  - Migration: nothing breaks. Existing apps keep reading signals in `view`; to adopt bindings, make `view` a static skeleton and
+    move state-dependent properties into `setup`. A dynamic region (`bind_children`/`show`/`for_each`) needs a stable root ID
+    and must not reuse an ID that is already mounted elsewhere.
 - **Pure MoonBit Taffy layout engine (`taffy/` + `core/` integration)**:
   - Added standalone pure MoonBit `taffy/` package implementing CSS Block,
     Flexbox (including multi-line `flex-wrap`), CSS Grid (explicit/implicit
