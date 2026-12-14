@@ -134,17 +134,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: moon test core examples/counter --target native
-      - name: Async I/O example tests (native, one test at a time with a timeout)
+      - name: Async I/O example tests (native)
         shell: pwsh
-        timeout-minutes: 12
-        run: |
-          moon test examples/async_io/async_io_wbtest.mbt --target native
-          if ($LASTEXITCODE -ne 0) { throw 'async_io_wbtest failed' }
-          foreach ($i in 0..3) {
-            $p = Start-Process -FilePath moon -ArgumentList "test examples/async_io/tasks_wbtest.mbt -i $i --target native" -PassThru -NoNewWindow
-            if (-not $p.WaitForExit(120000)) { $p.Kill($true); throw "tasks_wbtest.mbt test $i timed out" }
-            if ($p.ExitCode -ne 0) { throw "tasks_wbtest.mbt test $i failed ($($p.ExitCode))" }
-          }
+        timeout-minutes: 10
+        run: moon test examples/async_io --target native
       - name: Taffy layout tests (native)
         shell: pwsh
         run: moon test taffy --target native
