@@ -1,5 +1,8 @@
 import {
+  "luna-native/luna/core",
   "luna-native/luna/desktop/common",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/external_loop_integration",
 }
 
 options(

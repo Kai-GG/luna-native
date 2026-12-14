@@ -37,6 +37,18 @@ pub(all) enum RunError {
 }
 
 ///|
+/// A one-line description of a run failure, for logs and exit messages.
+pub fn describe_run_error(error : RunError) -> String {
+  match error {
+    ProtocolMismatch(v) =>
+      "host speaks protocol \{v}, core speaks \{protocol_version}"
+    InvalidTree(e) => "invalid element tree: \{describe_tree_error(e)}"
+    BatchRejected => "the host rejected a patch batch"
+    PlacementRejected => "the host rejected frame placement"
+  }
+}
+
+///|
 /// Lays the mounted tree of one window out for the host and sends only the
 /// frames that changed. Text measurements are cached by kind, text and width
 /// (dropped when the display scale changes), because asking the host crosses
@@ -171,7 +183,7 @@ fn window_of_element(
 }
 
 ///|
-fn[H : Host] abort_run(host : H, error : RunError) -> Result[Unit, RunError] {
+fn[H : Host, T] abort_with(host : H, error : RunError) -> Result[T, RunError] {
   host.close()
   Err(error)
 }
@@ -266,26 +278,45 @@ fn commit_windows(
 }
 
 ///|
-/// Run `app` on `host` until the primary window closes or `Runtime::quit()` is
-/// called.
+/// A running application: the stepwise, non-blocking form of `run`.
 ///
-/// The runner checks the protocol version, syncs the initial system theme,
-/// mounts all initial windows, places them and then loops: a resize (or scale
-/// change) re-places that window; any other event goes to the app, and if that
-/// made its runtime dirty, the next window trees are validated, diffed and
-/// applied as a single batch (together with any `Runtime` commands) before
-/// changed frames are placed. `CloseRequested(win_id)` closes the window
-/// unless `app.on_event` calls `Runtime::cancel_close()`. The host is always
-/// closed before returning.
-pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
+/// `run` owns the thread until the app ends. A `Session` instead lets the
+/// caller own the loop, which is what an async runner needs: it feeds events
+/// with `handle_event` (or lets `pump` drain whatever the host already has),
+/// commits state changed outside an event with `flush`, and decides itself
+/// when to block. Everything is synchronous and runs on the UI thread; the
+/// type has no dependency on an async runtime, so it is testable headless
+/// with `MemoryHost` on every target.
+///
+/// Every method returns `Ok(true)` while the app keeps running, `Ok(false)`
+/// once it ended cleanly (the host is closed) and `Err` when the host
+/// rejected something (the host is closed as well).
+pub struct Session[H, A] {
+  priv host : H
+  priv app : A
+  priv runtime : Runtime
+  priv mounted : @hashmap.HashMap[Int32, MountedWindow]
+  priv mut focused : Int32
+  priv mut active_window : Int32
+  priv mut finished : Bool
+}
+
+///|
+/// Start `app` on `host`: check the protocol version, sync the system theme,
+/// mount and place all initial windows and run startup commands. If the app
+/// already requested `Runtime::quit()` the session is returned finished.
+pub fn[H : Host, A : App] Session::start(
+  host : H,
+  app : A,
+) -> Result[Session[H, A], RunError] {
   if host.protocol_version() != protocol_version {
-    return abort_run(host, ProtocolMismatch(host.protocol_version()))
+    return abort_with(host, ProtocolMismatch(host.protocol_version()))
   }
   let runtime = app.runtime()
   runtime.current_theme = host.theme()
   let initial_windows = app.windows()
   match validate_windows(initial_windows) {
-    Err(e) => return abort_run(host, InvalidTree(e))
+    Err(e) => return abort_with(host, InvalidTree(e))
     Ok(_) => ()
   }
   let init_patches : Array[Patch] = []
@@ -307,202 +338,336 @@ pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
     mounted[w.id] = { win: w, placer: Placer::new(), }
   }
   if !host.apply(init_patches) {
-    return abort_run(host, BatchRejected)
+    return abort_with(host, BatchRejected)
   }
   for w in initial_windows {
     match mounted.get(w.id) {
       Some(mw) =>
         if !mw.placer.relayout_window(host, w.id, mw.win.root) {
-          return abort_run(host, PlacementRejected)
+          return abort_with(host, PlacementRejected)
         }
       None => ()
     }
   }
   runtime.finish_commit()
-  let mut focused : Int32 = 0
-  let mut active_window : Int32 = 0
+  let session : Session[H, A] = {
+    host,
+    app,
+    runtime,
+    mounted,
+    focused: 0,
+    active_window: 0,
+    finished: false,
+  }
   let startup = runtime.take_commands()
   if startup.length() > 0 && !host.apply(startup) {
-    return abort_run(host, BatchRejected)
+    return abort_with(host, BatchRejected)
   }
   if runtime.take_quit() {
-    host.close()
-    return Ok(())
+    session.finish()
   }
-  while true {
-    let event = host.next_event()
-    match event {
-      Closed => break
-      Resized =>
-        match mounted.get(0) {
-          Some(mw) =>
-            if !mw.placer.relayout_window(host, 0, mw.win.root) {
-              return abort_run(host, PlacementRejected)
-            }
-          None => ()
+  Ok(session)
+}
+
+///|
+/// Whether the session ended (the host is closed).
+pub fn[H, A] Session::is_finished(self : Session[H, A]) -> Bool {
+  self.finished
+}
+
+///|
+/// The application's runtime, for wiring `Runtime::on_wake`.
+pub fn[H, A] Session::runtime(self : Session[H, A]) -> Runtime {
+  self.runtime
+}
+
+///|
+/// End the session and close the host (idempotent).
+pub fn[H : Host, A] Session::finish(self : Session[H, A]) -> Unit {
+  if !self.finished {
+    self.finished = true
+    self.host.close()
+  }
+}
+
+///|
+/// Apply whatever changed outside an event handler: if the runtime is dirty
+/// the window trees are validated, diffed and applied as one batch together
+/// with queued `Runtime` commands, changed frames are placed, and a pending
+/// `Runtime::quit()` ends the session. Cheap when nothing is pending. Call it
+/// after code running on the UI thread (an async task, a timer) set signals.
+pub fn[H : Host, A : App] Session::flush(
+  self : Session[H, A],
+) -> Result[Bool, RunError] {
+  if self.finished {
+    return Ok(false)
+  }
+  let host = self.host
+  let runtime = self.runtime
+  let mut patches : Array[Patch] = []
+  let mut relayout_ids : Array[Int32] = []
+  if runtime.is_dirty() {
+    let next_windows = self.app.windows()
+    match validate_windows(next_windows) {
+      Err(e) => return abort_with(host, InvalidTree(e))
+      Ok(_) => ()
+    }
+    let (diff_patches, dirty_wins) = commit_windows(self.mounted, next_windows)
+    patches = diff_patches
+    relayout_ids = dirty_wins
+    runtime.finish_commit()
+  }
+  patches.append(runtime.take_commands())
+  if patches.length() > 0 && !host.apply(patches) {
+    return abort_with(host, BatchRejected)
+  }
+  if runtime.take_quit() {
+    self.finish()
+    return Ok(false)
+  }
+  for win_id in relayout_ids {
+    match self.mounted.get(win_id) {
+      Some(mw) =>
+        if !mw.placer.relayout_window(host, win_id, mw.win.root) {
+          return abort_with(host, PlacementRejected)
         }
-      WindowResized(win_id) =>
-        match mounted.get(win_id) {
-          Some(mw) =>
-            if !mw.placer.relayout_window(host, win_id, mw.win.root) {
-              return abort_run(host, PlacementRejected)
-            }
-          None => ()
+      None => ()
+    }
+  }
+  Ok(true)
+}
+
+///|
+/// Drain every event the host already has (`Host::try_next_event`, never
+/// blocking), then `flush`, repeating while the flush's own batch produced
+/// more events. This is one turn of an async runner: when it returns
+/// `Ok(true)` nothing is pending and the caller may block.
+pub fn[H : Host, A : App] Session::pump(
+  self : Session[H, A],
+) -> Result[Bool, RunError] {
+  while !self.finished {
+    let mut handled = false
+    while !self.finished {
+      match self.host.try_next_event() {
+        Some(event) => {
+          handled = true
+          match self.handle_event(event) {
+            Ok(true) => ()
+            other => return other
+          }
         }
-      _ => {
-        // The host already shows what the user did; record it so it is not
-        // echoed back.
-        match event {
-          TextChanged(id, text) =>
-            match window_of_element(mounted, id) {
-              Some(win_id) =>
-                match mounted.get(win_id) {
-                  Some(mw) =>
-                    mw.win = { ..mw.win, root: with_text(mw.win.root, id, text), }
-                  None => ()
-                }
-              None => ()
-            }
-          Toggled(id, checked) =>
-            match window_of_element(mounted, id) {
-              Some(win_id) =>
-                match mounted.get(win_id) {
-                  Some(mw) =>
-                    mw.win = {
-                      ..mw.win,
-                      root: with_checked(mw.win.root, id, checked),
-                    }
-                  None => ()
-                }
-              None => ()
-            }
-          FocusChanged(id, gained) =>
-            if gained {
-              focused = id
-              match window_of_element(mounted, id) {
-                Some(win_id) => active_window = win_id
+        None => break
+      }
+    }
+    match self.flush() {
+      Ok(true) => ()
+      other => return other
+    }
+    // Applying a batch can make the toolkit report new events synchronously
+    // (focus, resize); drain those too so the caller may block afterwards.
+    if !handled {
+      break
+    }
+  }
+  Ok(!self.finished)
+}
+
+///|
+/// Handle one host event exactly as `run` does: record host-side state,
+/// call `App::on_event`, commit if the runtime is dirty, apply commands and
+/// resolve close requests.
+pub fn[H : Host, A : App] Session::handle_event(
+  self : Session[H, A],
+  event : Event,
+) -> Result[Bool, RunError] {
+  if self.finished {
+    return Ok(false)
+  }
+  let host = self.host
+  let app = self.app
+  let runtime = self.runtime
+  let mounted = self.mounted
+  match event {
+    Closed => {
+      self.finish()
+      return Ok(false)
+    }
+    Resized =>
+      match mounted.get(0) {
+        Some(mw) =>
+          if !mw.placer.relayout_window(host, 0, mw.win.root) {
+            return abort_with(host, PlacementRejected)
+          }
+        None => ()
+      }
+    WindowResized(win_id) =>
+      match mounted.get(win_id) {
+        Some(mw) =>
+          if !mw.placer.relayout_window(host, win_id, mw.win.root) {
+            return abort_with(host, PlacementRejected)
+          }
+        None => ()
+      }
+    _ => {
+      // The host already shows what the user did; record it so it is not
+      // echoed back.
+      match event {
+        TextChanged(id, text) =>
+          match window_of_element(mounted, id) {
+            Some(win_id) =>
+              match mounted.get(win_id) {
+                Some(mw) =>
+                  mw.win = { ..mw.win, root: with_text(mw.win.root, id, text), }
                 None => ()
-              }
-            } else if focused == id {
-              focused = 0
-            }
-          Activated(win_id, active) => if active { active_window = win_id }
-          ThemeChanged(theme) => runtime.set_theme_value(theme)
-          _ => ()
-        }
-        ignore(runtime.take_cancel_close())
-        app.on_event(event)
-        let close_cancelled = runtime.take_cancel_close()
-        let mut patches : Array[Patch] = []
-        let mut relayout_ids : Array[Int32] = []
-        if runtime.is_dirty() {
-          let next_windows = app.windows()
-          match validate_windows(next_windows) {
-            Err(e) => return abort_run(host, InvalidTree(e))
-            Ok(_) => ()
-          }
-          let (diff_patches, dirty_wins) = commit_windows(mounted, next_windows)
-          patches = diff_patches
-          relayout_ids = dirty_wins
-          runtime.finish_commit()
-        }
-        patches.append(runtime.take_commands())
-        // Tab and Shift+Tab move focus in tree order within the active window.
-        match event {
-          KeyPressed("Tab", mods) => {
-            let target_win = match mounted.get(active_window) {
-              Some(mw) => Some(mw)
-              None => mounted.get(0)
-            }
-            match target_win {
-              Some(mw) => {
-                let id = next_focus(mw.win.root, focused, (mods & mod_shift) != 0)
-                if id != 0 {
-                  patches.push(Focus(id))
-                }
-              }
-              None => ()
-            }
-          }
-          _ => ()
-        }
-        let mut close_primary = false
-        let mut closed_secondary : Int32 = 0
-        match event {
-          CloseRequested(win_id) =>
-            if !close_cancelled {
-              if win_id == 0 {
-                close_primary = true
-              } else if mounted.contains(win_id) {
-                patches.push(CloseWindow(win_id))
-                match mounted.get(win_id) {
-                  Some(mw) =>
-                    if focused != 0 && tree_contains(mw.win.root, focused) {
-                      focused = 0
-                    }
-                  None => ()
-                }
-                mounted.remove(win_id)
-                if active_window == win_id {
-                  active_window = 0
-                }
-                closed_secondary = win_id
-              }
-            }
-          _ => ()
-        }
-        if patches.length() > 0 && !host.apply(patches) {
-          return abort_run(host, BatchRejected)
-        }
-        if close_primary || runtime.take_quit() {
-          break
-        }
-        for win_id in relayout_ids {
-          match mounted.get(win_id) {
-            Some(mw) =>
-              if !mw.placer.relayout_window(host, win_id, mw.win.root) {
-                return abort_run(host, PlacementRejected)
               }
             None => ()
           }
-        }
-        if closed_secondary != 0 {
-          app.on_event(WindowClosed(closed_secondary))
-          let mut follow : Array[Patch] = []
-          let mut follow_relayout : Array[Int32] = []
-          if runtime.is_dirty() {
-            let next_windows = app.windows()
-            match validate_windows(next_windows) {
-              Err(e) => return abort_run(host, InvalidTree(e))
-              Ok(_) => ()
-            }
-            let (diff_patches, dirty_wins) = commit_windows(
-              mounted, next_windows,
-            )
-            follow = diff_patches
-            follow_relayout = dirty_wins
-            runtime.finish_commit()
+        Toggled(id, checked) =>
+          match window_of_element(mounted, id) {
+            Some(win_id) =>
+              match mounted.get(win_id) {
+                Some(mw) =>
+                  mw.win = {
+                    ..mw.win,
+                    root: with_checked(mw.win.root, id, checked),
+                  }
+                None => ()
+              }
+            None => ()
           }
-          follow.append(runtime.take_commands())
-          if follow.length() > 0 && !host.apply(follow) {
-            return abort_run(host, BatchRejected)
-          }
-          if runtime.take_quit() {
-            break
-          }
-          for win_id in follow_relayout {
-            match mounted.get(win_id) {
-              Some(mw) =>
-                if !mw.placer.relayout_window(host, win_id, mw.win.root) {
-                  return abort_run(host, PlacementRejected)
-                }
+        FocusChanged(id, gained) =>
+          if gained {
+            self.focused = id
+            match window_of_element(mounted, id) {
+              Some(win_id) => self.active_window = win_id
               None => ()
             }
+          } else if self.focused == id {
+            self.focused = 0
+          }
+        Activated(win_id, active) => if active { self.active_window = win_id }
+        ThemeChanged(theme) => runtime.set_theme_value(theme)
+        _ => ()
+      }
+      ignore(runtime.take_cancel_close())
+      app.on_event(event)
+      let close_cancelled = runtime.take_cancel_close()
+      let mut patches : Array[Patch] = []
+      let mut relayout_ids : Array[Int32] = []
+      if runtime.is_dirty() {
+        let next_windows = app.windows()
+        match validate_windows(next_windows) {
+          Err(e) => return abort_with(host, InvalidTree(e))
+          Ok(_) => ()
+        }
+        let (diff_patches, dirty_wins) = commit_windows(mounted, next_windows)
+        patches = diff_patches
+        relayout_ids = dirty_wins
+        runtime.finish_commit()
+      }
+      patches.append(runtime.take_commands())
+      // Tab and Shift+Tab move focus in tree order within the active window.
+      match event {
+        KeyPressed("Tab", mods) => {
+          let target_win = match mounted.get(self.active_window) {
+            Some(mw) => Some(mw)
+            None => mounted.get(0)
+          }
+          match target_win {
+            Some(mw) => {
+              let id = next_focus(
+                mw.win.root,
+                self.focused,
+                (mods & mod_shift) != 0,
+              )
+              if id != 0 {
+                patches.push(Focus(id))
+              }
+            }
+            None => ()
           }
         }
+        _ => ()
+      }
+      let mut close_primary = false
+      let mut closed_secondary : Int32 = 0
+      match event {
+        CloseRequested(win_id) =>
+          if !close_cancelled {
+            if win_id == 0 {
+              close_primary = true
+            } else if mounted.contains(win_id) {
+              patches.push(CloseWindow(win_id))
+              match mounted.get(win_id) {
+                Some(mw) =>
+                  if self.focused != 0 &&
+                    tree_contains(mw.win.root, self.focused) {
+                    self.focused = 0
+                  }
+                None => ()
+              }
+              mounted.remove(win_id)
+              if self.active_window == win_id {
+                self.active_window = 0
+              }
+              closed_secondary = win_id
+            }
+          }
+        _ => ()
+      }
+      if patches.length() > 0 && !host.apply(patches) {
+        return abort_with(host, BatchRejected)
+      }
+      if close_primary || runtime.take_quit() {
+        self.finish()
+        return Ok(false)
+      }
+      for win_id in relayout_ids {
+        match mounted.get(win_id) {
+          Some(mw) =>
+            if !mw.placer.relayout_window(host, win_id, mw.win.root) {
+              return abort_with(host, PlacementRejected)
+            }
+          None => ()
+        }
+      }
+      if closed_secondary != 0 {
+        app.on_event(WindowClosed(closed_secondary))
+        return self.flush()
       }
     }
   }
-  host.close()
+  Ok(true)
+}
+
+///|
+/// Run `app` on `host` until the primary window closes or `Runtime::quit()` is
+/// called.
+///
+/// The runner checks the protocol version, syncs the initial system theme,
+/// mounts all initial windows, places them and then loops: a resize (or scale
+/// change) re-places that window; any other event goes to the app, and if that
+/// made its runtime dirty, the next window trees are validated, diffed and
+/// applied as a single batch (together with any `Runtime` commands) before
+/// changed frames are placed. `CloseRequested(win_id)` closes the window
+/// unless `app.on_event` calls `Runtime::cancel_close()`. The host is always
+/// closed before returning.
+///
+/// `run` blocks the calling thread in `Host::next_event`. Apps that need
+/// async I/O run a `Session` from an async task instead (see
+/// `docs/architecture.md`, "Async I/O").
+pub fn[H : Host, A : App] run(host : H, app : A) -> Result[Unit, RunError] {
+  let session = match Session::start(host, app) {
+    Ok(session) => session
+    Err(e) => return Err(e)
+  }
+  while !session.is_finished() {
+    match session.handle_event(host.next_event()) {
+      Ok(true) => ()
+      Ok(false) => break
+      Err(e) => return Err(e)
+    }
+  }
+  session.finish()
   Ok(())
 }

@@ -45,6 +45,10 @@ static Node *nodes;
 static Event *head,*tail;
 static int closed, suppress_change, focused_id, last_dark, observing_theme;
 static Event cur;
+/* Foreign-thread wakeup state; see luna_macos_wakeup. Guarded by wake_lock. */
+static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
+static int wake_pending;
+static Id wake_app;     /* set while the loop is armed; guarded by wake_lock */
 static int class_registered;
 static Id probe_label,probe_button,probe_entry,probe_check,probe_toggle;
 static int measured_height;
@@ -326,7 +330,9 @@ int luna_macos_open(void) {
   ((void (*)(Id,Sel,Id,Id,unsigned long,void *))send_msg)(app,selector("addObserver:forKeyPath:options:context:"),target,cstr("effectiveAppearance"),0UL,NULL);
   observing_theme=1;
   ((void (*)(Id,Sel,int))send_msg)(app,selector("activateIgnoringOtherApps:"),1);
-  closed=0; return 0;
+  closed=0;
+  pthread_mutex_lock(&wake_lock); wake_app=app; pthread_mutex_unlock(&wake_lock);
+  return 0;
 fail:
   if(target) { MV0(target,"release"); target=NULL; }
   if(pool) { MV0(pool,"drain"); pool=NULL; }
@@ -682,29 +688,98 @@ static Win *next_resized_win(void) {
   for(Win *w=wins;w;w=w->next) if(w->resized) return w;
   return NULL;
 }
-int luna_macos_next(void) {
+/* ---- Event loop integration (moonbitlang/core/async ExternalEventLoop) ----
+ *
+ * The UI stays on the process main thread: `luna_macos_poll` is a single-step
+ * version of NSApplication's run loop (nextEventMatchingMask / sendEvent /
+ * updateWindows), so the async scheduler, which also runs on the main thread,
+ * can interleave AppKit work with its own. Any other thread may call
+ * `luna_macos_wakeup`: it sets a mutex-protected flag and posts an
+ * application-defined NSEvent (NSApplication postEvent:atStart: is
+ * thread-safe), which makes a blocked nextEventMatchingMask return; a wakeup
+ * that lands while poll is not waiting leaves that event in the queue and the
+ * flag set, so the next poll returns at once. It touches no MoonBit state. */
+static int take_wake(void) {
+  pthread_mutex_lock(&wake_lock);
+  int w=wake_pending; wake_pending=0;
+  pthread_mutex_unlock(&wake_lock);
+  return w;
+}
+int luna_macos_loop_init(void) {
+  if(!app) return 0; /* armed by luna_macos_open */
+  pthread_mutex_lock(&wake_lock); wake_app=app; pthread_mutex_unlock(&wake_lock);
+  return 0;
+}
+void luna_macos_loop_terminate(void) {
+  pthread_mutex_lock(&wake_lock); wake_app=NULL; wake_pending=0; pthread_mutex_unlock(&wake_lock);
+}
+/* Callable from any thread. Must not touch MoonBit memory. */
+void luna_macos_wakeup(void) {
+  pthread_mutex_lock(&wake_lock);
+  wake_pending=1;
+  Id a=wake_app;
+  pthread_mutex_unlock(&wake_lock);
+  if(!a) return;
+  Id wpool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
+  Point origin={0,0};
+  Id ev=((Id (*)(Id,Sel,unsigned long,Point,unsigned long,double,long,Id,short,long,long))send_msg)(
+    get_class("NSEvent"),
+    selector("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+    15UL /* NSEventTypeApplicationDefined */,origin,0UL,0.0,0L,NULL,(short)0,0L,0L);
+  if(ev) ((void (*)(Id,Sel,Id,int))send_msg)(a,selector("postEvent:atStart:"),ev,0);
+  MV0(wpool,"drain");
+}
+static int ready_now(void) { return closed || head || next_resized_win(); }
+static void renew_pool(void) {
+  if(pool) MV0(pool,"drain");
+  pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
+}
+int luna_macos_poll(int timeout_ms) {
+  if(!app || !appkit || !pool) return -1;
   Id *mode=(Id *)dlsym(appkit,"NSDefaultRunLoopMode");
-  if(!mode || !*mode) return 0;
-  while(!closed && !head && !next_resized_win()) {
-    Id date=M0(get_class("NSDate"),"distantFuture");
+  if(!mode || !*mode) return -1;
+  int woken=take_wake();
+  if(ready_now()) return 1;
+  Id date_cls=get_class("NSDate");
+  Id date;
+  if(timeout_ms==0 || woken) date=M0(date_cls,"distantPast");
+  else if(timeout_ms<0) date=M0(date_cls,"distantFuture");
+  else date=((Id (*)(Id,Sel,double))send_msg)(date_cls,selector("dateWithTimeIntervalSinceNow:"),(double)timeout_ms/1000.0);
+  int handled=0;
+  /* The first wait blocks until `date`; once something arrived keep draining
+   * the queue without blocking, so one poll handles a whole burst. */
+  while(!closed && handled<512) {
     Id event=((Id (*)(Id,Sel,unsigned long,Id,Id,int))send_msg)(app,selector("nextEventMatchingMask:untilDate:inMode:dequeue:"),~0UL,date,*mode,1);
-    if(event) {
+    if(!event) break;
+    handled++;
+    if(ML0(event,"type")!=15) { /* 15: our own wakeup event */
       int swallow=0;
       if(ML0(event,"type")==10) swallow=key_event(event);
       if(!swallow) MV1(app,"sendEvent:",event);
     }
-    poll_focus();
-    MV0(pool,"drain");
-    pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
+    date=M0(date_cls,"distantPast");
   }
+  if(handled) MV0(app,"updateWindows");
+  poll_focus();
+  renew_pool();
+  take_wake(); /* the flag of the wakeup that just woke us; its event was drained above */
+  return ready_now() ? 1 : 0;
+}
+static int pop_event(void) {
   free(cur.text); memset(&cur,0,sizeof cur);
   if(closed) return 0;
   if(!head) {
     Win *w=next_resized_win();
+    if(!w) return -1;
     w->resized=0; cur.kind=1; cur.id=w->id; return 1;
   }
   Event *e=head; head=e->next; if(!head) tail=NULL;
   cur=*e; cur.next=NULL; free(e); return cur.kind;
+}
+int luna_macos_try_next(void) { return ready_now() ? pop_event() : -1; }
+int luna_macos_next(void) {
+  while(!ready_now()) { if(luna_macos_poll(-1)<0) closed=1; }
+  return pop_event();
 }
 int luna_macos_event_id(void) { return cur.id; }
 int luna_macos_event_a(void) { return cur.a; }
@@ -800,6 +875,11 @@ int luna_macos_text(int id,const unsigned char *text,int len) { (void)id;(void)t
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) { (void)op;(void)id;(void)a;(void)b;(void)text;(void)len;return -1; }
 int luna_macos_remove(int id) { (void)id;return -1; }
 int luna_macos_next(void) { return 0; }
+int luna_macos_poll(int timeout_ms) { (void)timeout_ms; return -1; }
+int luna_macos_try_next(void) { return -1; }
+void luna_macos_wakeup(void) {}
+int luna_macos_loop_init(void) { return -1; }
+void luna_macos_loop_terminate(void) {}
 void luna_macos_close(void) {}
 int luna_macos_scale(void) { return 100; }
 int luna_macos_metric(int win_id,int kind) { (void)win_id; return kind==2 ? 100 : 0; }

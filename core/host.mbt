@@ -11,6 +11,10 @@ pub let protocol_version : Int32 = 4
 /// - `apply` executes one batch in order and returns false on the first
 ///   failure. A failed batch is not rolled back: the runner closes the host.
 /// - `next_event` blocks until an event is available.
+/// - `try_next_event` returns the next event only if one is already available
+///   and never blocks; the async runner (`Session::pump`) drains a host with
+///   it after the native loop woke up. The default is `None` (a host that
+///   cannot report readiness only supports the blocking `run`).
 /// - `viewport` is the content size in logical pixels.
 /// - `scale_percent` is the display scale factor of the window in percent
 ///   (100 = 1x, 150, 200 ...). Layout is always in logical pixels; a host
@@ -29,6 +33,7 @@ pub let protocol_version : Int32 = 4
 pub(open) trait Host {
   fn apply(Self, Array[Patch]) -> Bool
   fn next_event(Self) -> Event
+  fn try_next_event(Self) -> Event? = _
   fn viewport(Self) -> (Int32, Int32)
   fn place(Self, Array[Frame]) -> Bool
   fn close(Self) -> Unit
@@ -38,6 +43,11 @@ pub(open) trait Host {
   fn window_viewport(Self, Int32) -> (Int32, Int32) = _
   fn window_scale_percent(Self, Int32) -> Int32 = _
   fn theme(Self) -> Theme = _
+}
+
+///|
+impl Host with fn try_next_event(_) {
+  None
 }
 
 ///|

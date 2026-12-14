@@ -15,7 +15,7 @@ Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端�
 ## 1. 分层与依赖方向
 
 ```
- cmd/counter*            每个平台一个几行的启动器：打开宿主 → launch(host)
+ cmd/counter* cmd/async_io*   每个平台一个几行的启动器：打开宿主 → launch(host) / run_app(app)
      │        │
      │        └──────────► desktop/gtk | desktop/macos | desktop/windows
      ▼                         （C 垫片 + MoonBit 适配器，实现 core.Host）
@@ -38,6 +38,7 @@ Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端�
 - `examples/*`（应用）只 import `core`（`core` 重新导出全部样式类型）。同一份应用代码在三个桌面上运行。
 - `desktop/common` 只 import `core`；`desktop/<os>` 只 import `core` 与 `desktop/common`，互相不 import。每个后端自成目录：
   `xxx.c`（薄的原生垫片，导出统一的 `luna_<os>_*` ABI）、`xxx.mbt`（把垫片适配为 `core.Host`）。
+- `desktop/common` 与 `desktop/<os>` 另依赖 `moonbitlang/core/async`（只在 native 目标；`core` 与 `taffy` 不依赖，仍可在 JS 目标无界面测试）。
 - `cmd/*` 把一个应用和**恰好一个**后端接起来。MoonBit 没有按操作系统选择包的条件编译，
   所以每个平台有一个几行的启动器；不同之处只有“怎样打开宿主”。
 
@@ -141,10 +142,105 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 1. **完整 CSS 布局几乎零额外成本**：引入完整 Block + Flexbox + CSS Grid 后，1,003 个真实原生控件的整树提交仅增加 7.7%（**0.634 ms**，60 Hz 预算的 3.8%），504 节点 CSS Grid 也仅需 **0.323 ms**。
 2. **当前纯函数视图依然足够快**：503 节点下 `view + validate + update` 合计仅约 **108 µs**（占 60 Hz 帧预算 0.65%），仍小于单次 `relayout`（137 µs）；后续引入细粒度响应式依赖图时可与增量 Taffy 同步结合，进一步避免全树遍历。
 
+### 5.2 异步 I/O 与事件循环（`moonbitlang/core/async` 的 `ExternalEventLoop`）
+
+> English summary: UI state, Taffy layout and all MoonBit code stay on the OS main thread. A backend registers a
+> `moonbitlang/core/async` `ExternalEventLoop` (`@async.set_external_event_loop`): the async scheduler, also on the main
+> thread, calls the backend's single-step `poll(timeout)` whenever it would otherwise block, so timers, files, sockets,
+> HTTP and processes progress while the window stays live, and a foreign-thread-safe `wakeup()` lets the async I/O
+> thread interrupt a blocked `poll`. `core.Session` is the synchronous, stepwise form of `core.run` that the async
+> runner (`desktop/common.run_async`) drives.
+
+**线程模型。** 不引入第二个 UI 线程，也不把 UI 引擎搬到别的线程：UI 状态、Taffy 布局和所有 MoonBit 代码仍在 OS 主线程。
+`core/async` 在启用外部事件循环时，把它自己的“等待 I/O”部分放进一个专用后台线程；这个线程**只**等待，
+完成后通过后端的 `wakeup` 唤醒主线程；所有任务（`@async.sleep`、`@fs`、`@http`、`@socket`、子进程……）仍在主线程上协作式调度。
+
+```
+ 主线程                                              core/async 的 I/O 等待线程
+ ──────                                              ──────────────────────────
+ async 调度器：就绪任务都跑完了
+   └─ extloop.poll(timeout)  ◄── 本后端实现 ──────────  I/O 完成 ─► wakeup()（只碰 C 状态，不碰 MoonBit 内存）
+        单步泵 GTK / AppKit / Win32 事件
+        （GUI 事件入垫片队列；有事件则通知 LoopSignal）
+   ├─ 处理 core/async 自己的事件与定时器
+   └─ 唤醒 GUI 任务（run_async）：Session::pump → App::on_event → 提交一个补丁批
+```
+
+**`ExternalEventLoop` 契约在三个后端的实现**（C 垫片导出 `luna_<os>_poll` / `try_next` / `wakeup` / `loop_init` / `loop_terminate`）：
+
+| | Linux（GTK 3，`desktop/gtk/gtk.c`） | macOS（AppKit，`desktop/macos/macos.c`） | Windows（Win32，`desktop/windows/windows.c`） |
+| --- | --- | --- | --- |
+| `poll(Some(0))` | `g_main_context_iteration(ctx, FALSE)`，最多 256 轮，立即返回 | `nextEventMatchingMask:` 截止 `distantPast`，取尽队列后返回 | `PeekMessageW` 取尽队列，不等待 |
+| `poll(Some(t))` | 临时 `g_timeout_add` 源 + 一轮阻塞迭代，返回前移除（不泄漏） | 截止 `dateWithTimeIntervalSinceNow:` | `MsgWaitForMultipleObjectsEx(…, t, QS_ALLINPUT, MWMO_INPUTAVAILABLE)` |
+| `poll(None)` | 一轮阻塞的 `g_main_context_iteration(ctx, TRUE)` | 截止 `distantFuture` | `INFINITE` |
+| `wakeup()`（任意线程） | 互斥保护的待唤醒标志 + `g_main_context_wakeup(ctx)` | 标志 + 投递 `NSEventTypeApplicationDefined`（`postEvent:atStart:`，线程安全；调用线程自带 autorelease pool） | 互斥/`InterlockedExchange` 标志 + `PostMessageW` 到循环创建的隐藏 `HWND_MESSAGE` 窗口（先于任何应用窗口存在，最后一个窗口关闭后依然有效） |
+| 不丢唤醒 | 标志在进入等待前检查；GLib 的唤醒 eventfd 在两次迭代之间保持置位 | 未取出的唤醒事件留在队列里；标志使下一次 `poll` 以 `distantPast` 立即返回 | 未取出的消息留在队列里，`MWMO_INPUTAVAILABLE` 使下一次等待立即返回 |
+| `terminate()` | 清空唤醒状态 | 清空唤醒状态 | 销毁隐藏窗口 |
+
+`get_wakeup_callback_for_foreign_thread` 返回的 `FuncRef` 是 `() => host_wakeup()`：直接调用一个纯 C 函数，
+**不触碰 MoonBit 引用计数或运行时**（`core/async` 要求，因为它在 I/O 线程上被调用）。`terminate` 在 `async fn main` 返回、
+`core/async` 做完自己的清理之后才被调用，所以后端不要在 `main` 内部拆掉循环状态（`run_async` 只关闭宿主，不碰循环）。
+
+**同步入口保持兼容。** `luna_<os>_next()` 现在是 `while (!ready) poll(-1)` 再弹出一个事件，即同一个 `poll` 原语之上的薄层；
+`core.run`、`launch`、`cmd/counter*` 和既有端到端脚本不变（它们因此也在三个平台上覆盖了 `poll`）。
+
+**核心侧：`Session` 与唤醒钩子（`core`，无异步依赖，native 与 JS 均可无界面测试）。**
+
+- `Session::start(host, app)` / `handle_event(event)` / `flush()` / `pump()` / `finish()` 是 `core.run` 的逐步形式；
+  `run` 现在就是“`start`，循环 `handle_event(host.next_event())`，`finish`”。`pump()` 用 `Host::try_next_event`（永不阻塞）
+  取尽宿主已有的事件，再 `flush()`，直到没有新事件，所以返回 `Ok(true)` 时调用者可以安全地阻塞。
+- `Runtime::on_wake(hook)`：信号由干净变脏、命令入队、`quit()`、`request_commit()` 时同步调用（只在 UI 线程）。
+  异步任务只需 `signal.set(...)`；钩子唤醒运行器，运行器下一轮提交，所以**任意异步任务**都能触发重渲染与增量 Taffy 重新布局
+  （`Placer` 的持久 `TaffyTree` 只重算变化的子树）。`Runtime::request_commit()` 用于改了 `Signal` 之外的状态。
+- `Host::try_next_event` 是新增的带默认实现（`None`）的 trait 方法；`NativeHost` 与 `MemoryHost` 实现了它。
+
+**异步运行器（`desktop/common`、每个后端的 `run_app`）。**
+
+```moonbit
+async fn main {
+  let app = MyApp::new()
+  // 打开宿主，注册本后端的 ExternalEventLoop，然后把 app 当作一个异步任务运行：
+  let result = @gtk.run_app(app, tasks=async fn(group) {
+    group.spawn_bg(no_wait=true, async fn() {
+      @async.sleep(1000)               // 或 @fs / @http / @socket / 子进程 ……
+      app.status.set("done")           // 在主线程上；运行器被唤醒并提交
+    })
+  })
+  ...
+}
+```
+
+- `run_async(host, app, signal, tasks?)` 在 `with_task_group` 里跑 `Session::pump` 循环，睡在 `LoopSignal`（`Cond` + 标志）上；
+  `tasks` 在同一个任务组里启动，可以继续向 `group` 里派生任务。
+- **结构化并发取消**：应用结束（最后一个窗口关闭、`Runtime::quit()` 或出错）时运行器调用 `group.return_immediately()`，
+  所有仍在运行的任务被取消并运行它们的 `defer`；任务里抛出的错误在其他任务被取消后向上传播。
+- 必须在做任何异步工作**之前**注册外部循环（`run_app` 在 `async fn main` 里第一件事就做了）；一个进程只能注册一个外部循环。
+- 示例：`examples/async_io`（模型/视图只依赖 `core`；`tasks.mbt` 只在 native 目标编译：定时器、`@fs` 文件往返、
+  127.0.0.1 上的 `@http` 服务端 + 客户端）与 `cmd/async_io*`；`--selftest` 自动运行并断言，`--selftest-click` 还要求按钮被点过。
+
+**第 2 阶段（细粒度响应式与 `create_resource`）的接入点。** 不需要再改 `desktop/` 垫片：
+
+1. 反应式刷新调度：把 `Owner` 的 flush 排进 `Runtime::on_wake` 钩子（已有，UI 线程、同步）；`Session::flush()` 之前先跑 flush。
+2. 异步资源：`create_resource` 的 fetcher 就是 `run_app(tasks=…)` 里的任务；用 `group.spawn(…)` 得到的 `Task` 或 `Owner` 的清理钩子取消；
+   应用结束时已有的 `return_immediately` 会取消所有资源。
+3. 设置信号、读取 `Runtime::is_dirty()`、`Session` 的任意步骤都只在主线程发生，所以 Stage 2 的信号图不需要锁。
+
+**限制（如实记录）。**
+
+- CPU 密集的处理器和同步阻塞调用仍会卡住界面，因为任务与 UI 共用主线程（协作式）；长循环里用 `@async.pause()`。
+- 原生模态对话框（`gtk_dialog_run`、`NSAlert runModal`、`MessageBoxW`/文件对话框）在自己的嵌套循环里运行，期间 `poll` 不被调用，
+  异步任务暂停到对话框返回；GUI 事件仍被系统处理。
+- macOS 为了轮询键盘焦点保留了既有的 100 ms 周期性 `NSEvent`，所以空闲时 `poll(None)` 约每 100 ms 返回一次（返回后被 `core/async` 立即重新等待，没有行为影响）。
+- **TLS/OpenSSL 打包注意：** `core/async/http`、`websocket` 的 HTTPS/WSS 在 Windows 用 Schannel（系统自带），
+  在 Linux 与 macOS 通过 `core/async/tls` **动态加载 OpenSSL**（`libssl`/`libcrypto`）。因此独立分发的 macOS `.app`（`scripts/package-macos.sh`）
+  里的应用如果发 HTTPS 请求，需要随包附带 `libssl`/`libcrypto` 并让动态加载器找得到（或日后提供可选的原生 HTTP 桥接）；
+  纯 HTTP、本机回环、文件、定时器、子进程不受影响。CI 的异步用例只用 127.0.0.1 回环，不访问外网。这一点**没有**在没有 OpenSSL 的干净 macOS 上验证。
+- 一个进程只能注册一个外部事件循环；`core/async` 的 `ExternalEventLoop` 目前只在 native 目标可用（不支持 wasm）。
+
 ## 6. 已知缺口与未决问题
 
 - 没有细粒度依赖追踪；当前整树提交在 1,003 节点下为 0.634 ms（见第 5.1 节），计划在下一阶段评估与演进。
-- 没有独立的引擎线程；长处理器会阻塞 UI。
+- 没有独立的引擎线程；CPU 密集的处理器会阻塞 UI（异步 I/O 不会，见第 5.2 节）。
 - 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float`、行内富文本流与文本样式（字体、字号、颜色）；
   文本测量仍发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
 - DPI：布局在逻辑像素；Win32 已是 per-monitor DPI v2，GTK/AppKit 报告系统缩放。

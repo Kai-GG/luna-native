@@ -34,6 +34,25 @@ pub(open) trait Shim {
   fn measure(Self, Int32, Bytes, Int32, Int32) -> Int32
   fn measure_height(Self) -> Int32
   fn close(Self) -> Unit
+  /// Async polling extension (additive to ABI v4, see `docs/host-protocol.md`):
+  /// pump the native event loop once. Wait at most `timeout_ms` for native
+  /// events (`0` never blocks, negative waits until an event or `wakeup`),
+  /// process what is available and return 1 if `try_next` has an event ready,
+  /// 0 if not and a negative number on failure. Default: unsupported (-1).
+  fn poll(Self, Int32) -> Int32 = _
+  /// Pop the next event without blocking: its kind, as `next` returns it
+  /// (read the payload with the `event_*` accessors), or -1 if none is ready.
+  fn try_next(Self) -> Int32 = _
+}
+
+///|
+impl Shim with fn poll(_, _) {
+  -1
+}
+
+///|
+impl Shim with fn try_next(_) {
+  -1
 }
 
 ///|
@@ -116,7 +135,9 @@ fn encode_menus(menus : Array[@core.Menu]) -> String {
         out.write_string("S\n")
       } else {
         let en = if item.enabled { "1" } else { "0" }
-        out.write_string("I\t\{item.id}\t\{en}\t\{item.shortcut}\t\{item.label}\n")
+        out.write_string(
+          "I\t\{item.id}\t\{en}\t\{item.shortcut}\t\{item.label}\n",
+        )
       }
     }
   }
@@ -219,11 +240,10 @@ fn[S : Shim] NativeHost::event_text(self : NativeHost[S]) -> String {
 }
 
 ///|
-/// Block for the next event and convert it to a typed event.
-pub fn[S : Shim] NativeHost::next_typed_event(
+fn[S : Shim] NativeHost::decode_event(
   self : NativeHost[S],
+  kind : Int32,
 ) -> @core.Event {
-  let kind = self.shim.next()
   let id = self.shim.event_id()
   let a = self.shim.event_a()
   let b = self.shim.event_b()
@@ -248,6 +268,37 @@ pub fn[S : Shim] NativeHost::next_typed_event(
 }
 
 ///|
+/// Block for the next event and convert it to a typed event.
+pub fn[S : Shim] NativeHost::next_typed_event(
+  self : NativeHost[S],
+) -> @core.Event {
+  let kind = self.shim.next()
+  self.decode_event(kind)
+}
+
+///|
+/// The next event if the native queue already holds one; never blocks.
+pub fn[S : Shim] NativeHost::try_next_typed_event(
+  self : NativeHost[S],
+) -> @core.Event? {
+  let kind = self.shim.try_next()
+  if kind < 0 {
+    None
+  } else {
+    Some(self.decode_event(kind))
+  }
+}
+
+///|
+/// Pump the native event loop once (see `Shim::poll`).
+pub fn[S : Shim] NativeHost::poll_native(
+  self : NativeHost[S],
+  timeout_ms : Int32,
+) -> Int32 {
+  self.shim.poll(timeout_ms)
+}
+
+///|
 pub fn[S : Shim] NativeHost::close(self : NativeHost[S]) -> Unit {
   self.shim.close()
 }
@@ -260,6 +311,11 @@ pub impl[S : Shim] @core.Host for NativeHost[S] with fn apply(self, patches) {
 ///|
 pub impl[S : Shim] @core.Host for NativeHost[S] with fn next_event(self) {
   self.next_typed_event()
+}
+
+///|
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn try_next_event(self) {
+  self.try_next_typed_event()
 }
 
 ///|

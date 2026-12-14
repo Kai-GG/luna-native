@@ -1,0 +1,48 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/async_io"
+
+import {
+  "luna-native/luna/core",
+}
+
+// Values
+pub let expected_file_text : String
+
+pub let expected_http_text : String
+
+pub let id_button : Int32
+
+pub let id_clicks : Int32
+
+pub let id_file : Int32
+
+pub let id_http : Int32
+
+pub let id_status : Int32
+
+pub let id_ticks : Int32
+
+// Errors
+
+// Types and methods
+pub struct AsyncApp {
+  // private fields
+}
+pub fn AsyncApp::clicks(Self) -> Int32
+pub fn AsyncApp::file(Self) -> String
+pub fn AsyncApp::http(Self) -> String
+pub fn AsyncApp::new() -> Self
+pub fn AsyncApp::quit(Self) -> Unit
+pub fn AsyncApp::report(Self) -> String
+pub fn AsyncApp::selftest_passed(Self, require_click? : Bool) -> Bool
+pub fn AsyncApp::set_file(Self, String) -> Unit
+pub fn AsyncApp::set_http(Self, String) -> Unit
+pub fn AsyncApp::set_status(Self, String) -> Unit
+pub fn AsyncApp::set_ticks(Self, Int32) -> Unit
+pub fn AsyncApp::status(Self) -> String
+pub fn AsyncApp::ticks(Self) -> Int32
+pub impl @core.App for AsyncApp
+
+// Type aliases
+
+// Traits

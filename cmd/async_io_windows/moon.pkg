@@ -1,0 +1,11 @@
+import {
+  "luna-native/luna/examples/async_io" @demo,
+  "luna-native/luna/desktop/windows",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+)

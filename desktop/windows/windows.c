@@ -703,24 +703,94 @@ static Win *next_resized_win(void) {
   for(Win *w=wins;w;w=w->next) if(w->resized) return w;
   return NULL;
 }
-int luna_windows_next(void) {
-  MSG msg;
-  while(!closed && !head && !next_resized_win()) {
-    int rc=GetMessageW(&msg,NULL,0,0); if(rc<=0) { closed=1; break; }
-    int swallow=0;
-    if(msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN) swallow=key_event(&msg);
-    HWND dlg=msg.hwnd ? GetAncestor(msg.hwnd,GA_ROOT) : NULL;
-    if(!swallow && (!dlg || !IsDialogMessageW(dlg,&msg))) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-    poll_state();
+/* ---- Event loop integration (moonbitlang/core/async ExternalEventLoop) ----
+ *
+ * The UI stays on the thread that created the windows: `luna_windows_poll` is
+ * a single step of the Win32 message loop (PeekMessageW / MsgWaitForMultiple-
+ * ObjectsEx), so the async scheduler, which runs on the same thread, can
+ * interleave window messages with its own work. Any other thread may call
+ * `luna_windows_wakeup`: it sets an interlocked flag and posts a message to a
+ * hidden message-only window (HWND_MESSAGE) owned by the loop, which exists
+ * before the first application window and after the last one closed. A
+ * message posted while poll is not waiting stays in the queue and
+ * MWMO_INPUTAVAILABLE makes the next wait return at once. It touches no
+ * MoonBit state. */
+#define WM_LUNA_WAKE (WM_APP+1)
+static HWND wake_hwnd;
+static volatile LONG wake_pending;
+static LRESULT CALLBACK wake_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) { return DefWindowProcW(w,msg,wp,lp); }
+static int ensure_wake_window(void) {
+  if(wake_hwnd) return 0;
+  HINSTANCE instance=GetModuleHandleW(NULL);
+  WNDCLASSW wc={0}; wc.lpfnWndProc=wake_proc; wc.hInstance=instance; wc.lpszClassName=L"LunaNativeWake";
+  if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
+  HWND h=CreateWindowExW(0,L"LunaNativeWake",L"",0,0,0,0,0,HWND_MESSAGE,NULL,instance,NULL);
+  if(!h) return -1;
+  wake_hwnd=h;
+  return 0;
+}
+int luna_windows_loop_init(void) { return ensure_wake_window(); }
+void luna_windows_loop_terminate(void) {
+  HWND h=wake_hwnd; wake_hwnd=NULL;
+  InterlockedExchange(&wake_pending,0);
+  if(h) DestroyWindow(h);
+}
+/* Callable from any thread. Must not touch MoonBit memory. */
+void luna_windows_wakeup(void) {
+  InterlockedExchange(&wake_pending,1);
+  HWND h=wake_hwnd;
+  if(h) PostMessageW(h,WM_LUNA_WAKE,0,0);
+}
+static int ready_now(void) { return closed || head || next_resized_win(); }
+static void pump_message(MSG *msg) {
+  if(msg->hwnd && msg->hwnd==wake_hwnd) { DispatchMessageW(msg); return; }
+  int swallow=0;
+  if(msg->message==WM_KEYDOWN || msg->message==WM_SYSKEYDOWN) swallow=key_event(msg);
+  HWND dlg=msg->hwnd ? GetAncestor(msg->hwnd,GA_ROOT) : NULL;
+  if(!swallow && (!dlg || !IsDialogMessageW(dlg,msg))) { TranslateMessage(msg); DispatchMessageW(msg); }
+  poll_state();
+}
+/* Dispatch every queued message (bounded); returns how many were handled. */
+static int drain_messages(void) {
+  MSG msg; int handled=0;
+  while(!closed && handled<512 && PeekMessageW(&msg,NULL,0,0,PM_REMOVE)) {
+    if(msg.message==WM_QUIT) { closed=1; break; }
+    handled++; pump_message(&msg);
   }
+  return handled;
+}
+int luna_windows_poll(int timeout_ms) {
+  if(ensure_wake_window()!=0) return -1;
+  int woken=(int)InterlockedExchange(&wake_pending,0);
+  if(ready_now()) return 1;
+  int handled=drain_messages();
+  if(!handled && !woken && timeout_ms!=0 && !ready_now()) {
+    DWORD t=timeout_ms<0 ? INFINITE : (DWORD)timeout_ms;
+    DWORD rc=MsgWaitForMultipleObjectsEx(0,NULL,t,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+    if(rc==WAIT_FAILED) return -1;
+    drain_messages();
+  }
+  /* The flag of the wakeup that just woke us. One that races with this line
+   * is not lost: its message is still queued and MWMO_INPUTAVAILABLE returns
+   * for it on the next wait. */
+  InterlockedExchange(&wake_pending,0);
+  return ready_now() ? 1 : 0;
+}
+static int pop_event(void) {
   free(cur.text); memset(&cur,0,sizeof cur);
   if(closed) return 0;
   if(!head) {
     Win *w=next_resized_win();
+    if(!w) return -1;
     w->resized=0; cur.kind=1; cur.id=w->id; return 1;
   }
   Event *e=head; head=e->next; if(!head) tail=NULL;
   cur=*e; cur.next=NULL; free(e); return cur.kind;
+}
+int luna_windows_try_next(void) { return ready_now() ? pop_event() : -1; }
+int luna_windows_next(void) {
+  while(!ready_now()) { if(luna_windows_poll(-1)<0) closed=1; }
+  return pop_event();
 }
 int luna_windows_event_id(void) { return cur.id; }
 int luna_windows_event_a(void) { return cur.a; }
@@ -797,6 +867,11 @@ int luna_windows_text(int id,const unsigned char *text,int len) { (void)id;(void
 int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len) { (void)op;(void)id;(void)a;(void)b;(void)text;(void)len;return -1; }
 int luna_windows_remove(int id) { (void)id;return -1; }
 int luna_windows_next(void) { return 0; }
+int luna_windows_poll(int timeout_ms) { (void)timeout_ms; return -1; }
+int luna_windows_try_next(void) { return -1; }
+void luna_windows_wakeup(void) {}
+int luna_windows_loop_init(void) { return -1; }
+void luna_windows_loop_terminate(void) {}
 void luna_windows_close(void) {}
 int luna_windows_scale(void) { return 100; }
 int luna_windows_metric(int win_id,int kind) { (void)win_id; return kind==2 ? 100 : 0; }

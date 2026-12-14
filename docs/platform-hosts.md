@@ -128,6 +128,24 @@ the shared trait or the non-native fallback builds.
   - 原生文件对话框（`GtkFileChooserDialog` 保存取消）在 Linux CI 中端到端验证；macOS `NSOpenPanel`/`NSSavePanel` 与 Win32 `GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，自动化主要对原生消息框（`NSAlert`/`MessageBoxW`）做端到端弹窗与确认验证。
   - 光标视觉形状与 macOS Dock 图标外观依赖人眼/桌面合成器观察，自动化只验证补丁接收与原生句柄/状态（Linux `gtk_window_get_icon`、Windows `WM_GETICON`）。
 
+## 0.3：异步 I/O 事件循环（`ExternalEventLoop`，协议版本仍为 4）
+
+三个后端的原生事件泵都改成单步 `poll(timeout)`，供 `moonbitlang/core/async` 的调度器在主线程上调用；原来的阻塞 `next()` 现在是
+`while (!ready) poll(-1)` 的薄层。契约、每个平台的实现与限制见 [`architecture.md` 第 5.2 节](architecture.md)，ABI 见 [`host-protocol.md`](host-protocol.md)。
+
+- **GTK 3**：`g_main_context_default()` 上的 `g_main_context_iteration`（符号经 `dlsym` 取自 `libglib-2.0.so.0`，仍不需要 GTK 开发包）；
+  超时用一个一次性的 `g_timeout_add` 源（没触发则 `g_source_remove`，不泄漏）；`wakeup` 是互斥保护的标志加 `g_main_context_wakeup`。
+  白盒测试在 Xvfb 里验证了完整契约。
+- **AppKit**：`nextEventMatchingMask:untilDate:inMode:dequeue:` + `sendEvent:` + `updateWindows`，每轮重建 `NSAutoreleasePool`；
+  `wakeup` 在调用线程上建一个临时 autorelease pool，投递 `NSEventTypeApplicationDefined`（`postEvent:atStart:` 线程安全）。
+  `finishLaunching` 仍在 `open()` 中只调用一次。既有的 100 ms 周期性 `NSEvent` 仍用于焦点轮询。
+- **Win32**：`PeekMessageW` 取尽队列，需要等待时 `MsgWaitForMultipleObjectsEx(0, NULL, t, QS_ALLINPUT, MWMO_INPUTAVAILABLE)`；
+  `wakeup` 用 `InterlockedExchange` 标志加 `PostMessageW` 到 `HWND_MESSAGE` 隐藏窗口（`loop_init` 创建，`loop_terminate` 销毁），
+  因此在第一个应用窗口创建之前、最后一个窗口关闭之后都有效。
+- 验证范围：Linux 在本地与 CI 全部验证；macOS（arm64 runner）与 Windows 的 `poll`/`wakeup` 由 CI 上的 `--selftest`（跨线程唤醒）
+  与 UI 点击脚本（`tests/macos-async.sh`、`tests/windows-async.ps1`）以及原有端到端脚本（它们的 `next()` 现在经 `poll`）验证；
+  **没有**在真机上做过长时间运行、睡眠/唤醒、多显示器、模态对话框期间的异步任务等验证。
+
 ## 0.3 真机验证记录（2026-12-12，协议 v4）
 
 - **macOS 15.7.1 arm64（Build 24G231，Built-in Liquid Retina XDR 2x 显示屏，MoonBit `0.1.20261207`）**：

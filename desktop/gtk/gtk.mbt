@@ -95,6 +95,21 @@ extern "C" fn host_measure_height() -> Int32 = "luna_gtk_measure_height"
 extern "C" fn host_close() -> Unit = "luna_gtk_close"
 
 ///|
+extern "C" fn host_poll(timeout_ms : Int32) -> Int32 = "luna_gtk_poll"
+
+///|
+extern "C" fn host_try_next() -> Int32 = "luna_gtk_try_next"
+
+///|
+extern "C" fn host_wakeup() -> Unit = "luna_gtk_wakeup"
+
+///|
+extern "C" fn host_loop_init() -> Int32 = "luna_gtk_loop_init"
+
+///|
+extern "C" fn host_loop_terminate() -> Unit = "luna_gtk_loop_terminate"
+
+///|
 pub impl @common.Shim for GtkShim with fn open(_) {
   host_open() == 0
 }
@@ -198,7 +213,91 @@ pub impl @common.Shim for GtkShim with fn close(_) {
 }
 
 ///|
+pub impl @common.Shim for GtkShim with fn poll(_, timeout_ms) {
+  host_poll(timeout_ms)
+}
+
+///|
+pub impl @common.Shim for GtkShim with fn try_next(_) {
+  host_try_next()
+}
+
+///|
 /// Open the GTK window, or `None` if GTK or a display is unavailable.
 pub fn open_host() -> @common.NativeHost[GtkShim]? {
   @common.NativeHost::open(GtkShim)
+}
+
+///|
+/// The GTK `ExternalEventLoop` for `moonbitlang/core/async`.
+///
+/// `poll` runs single passes of GLib's default main context on the calling
+/// (main) thread, so GTK signal handlers, redraws and the async scheduler
+/// are interleaved without a second UI thread. Register it before any async
+/// work with `@async.set_external_event_loop`, or just use `run_app`.
+///
+/// - `poll(timeout=Some(0))` never blocks; `Some(t)` waits at most `t` ms
+///   and `None` waits until a GTK event or a wakeup.
+/// - the wakeup callback is a bare C function, safe from any thread; a
+///   wakeup that arrives while `poll` is not waiting makes the next `poll`
+///   return immediately.
+/// - `terminate` releases the wakeup state; it runs after `async fn main`.
+pub struct GtkLoop {
+  priv signal : @common.LoopSignal
+}
+
+///|
+/// Create the loop state. Raises `HostUnavailable` if GLib cannot be loaded.
+pub fn GtkLoop::new() -> GtkLoop raise {
+  if host_loop_init() != 0 {
+    raise @common.HostUnavailable("libglib-2.0.so.0 is not available")
+  }
+  { signal: @common.LoopSignal::new(), }
+}
+
+///|
+/// The signal `poll` raises when native events are ready; pass it to
+/// `@common.run_async`.
+pub fn GtkLoop::signal(self : GtkLoop) -> @common.LoopSignal {
+  self.signal
+}
+
+///|
+pub impl @external_loop_integration.ExternalEventLoop for GtkLoop with fn poll(
+  self,
+  timeout?,
+) {
+  self.signal.after_poll(host_poll(timeout.unwrap_or(-1)))
+}
+
+///|
+pub impl @external_loop_integration.ExternalEventLoop for GtkLoop with fn get_wakeup_callback_for_foreign_thread(
+  _self,
+) {
+  () => host_wakeup()
+}
+
+///|
+pub impl @external_loop_integration.ExternalEventLoop for GtkLoop with fn terminate(
+  _self,
+) {
+  host_loop_terminate()
+}
+
+///|
+/// Run `app` in a GTK window as an async task: open the host, register the
+/// GTK event loop with `moonbitlang/core/async` and drive the app until it
+/// ends (see `@common.run_async` for the `tasks` contract). Call it from
+/// `async fn main`, before any other async work.
+pub async fn[A : @core.App] run_app(
+  app : A,
+  tasks~ : async (@async.TaskGroup) -> Unit = fn(_) { () },
+) -> Result[Unit, @core.RunError] {
+  let event_loop = GtkLoop::new()
+  let host = match open_host() {
+    Some(host) => host
+    None => raise @common.HostUnavailable("GTK 3 or a display is unavailable")
+  }
+  @async.set_external_event_loop(event_loop)
+  @common.run_async(host, app, event_loop.signal(), tasks~)
 }

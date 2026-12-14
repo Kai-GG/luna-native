@@ -3,14 +3,27 @@
 三层测试，由下到上：
 
 1. **核心与示例单元测试（无界面，native 与 JS 两个目标）**
-   `moon test core examples --target native` 和 `--target js`。覆盖：补丁与 diff
+   `moon test core examples/counter examples/async_io --target native`（90 个）和 `--target js`（86 个；`examples/async_io` 的异步任务测试只在 native 编译）。
+   注意 `moon test core examples` 只会测试 `core`：`examples` 不是包，必须写 `examples/<包名>`。覆盖：补丁与 diff
    （含重排、换父节点、kind 变化、`SetChecked`/`SetEnabled`）、树校验、布局（固定尺寸与夹逼、`scroll`）、信号与“一事件一提交”、
    Tab 焦点遍历（跳过禁用控件）、`Runtime` 的 `focus/select/scroll_to` 命令、
    受控输入不回显、被拒绝批次/摆放/协议版本/非法树的错误路径、`MemoryHost` 的协议规则、
-   `TracingHost` 的输出格式，以及示例应用在 `MemoryHost` 上的完整交互（含 CJK 与非 BMP 文本）。
+   `TracingHost` 的输出格式，以及示例应用在 `MemoryHost` 上的完整交互（含 CJK 与非 BMP 文本）；
+   **异步运行器的核心部分**：`Session`（`start`/`handle_event`/`flush`/`pump`/`finish`，含任务在事件之间改信号、命令、`quit`、
+   主机拒绝、`Closed`）、`Runtime::on_wake` 的“干净→脏”触发次数、`MemoryHost::try_next_event`；`examples/async_io` 在 `MemoryHost` 上的完整异步流程。
+1b. **异步 I/O 与事件循环（native）**
+   - `desktop/common`：`LoopSignal`（先通知后等待不丢失、`clear`、`after_poll`）与 `run_async`（任务在无宿主事件时改信号 → 提交；
+     宿主事件由 `LoopSignal` 通知；应用结束/出错时取消任务；启动即退出）。无需显示。
+   - `examples/async_io`（native）：`@fs` 文件往返、127.0.0.1 上的 `@http` 服务端与客户端（CI 不访问外网）、定时器被取消后 `defer` 运行、
+     `selftest` 任务驱动 `Session` 直到退出。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
-   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`。
+   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 154 个）。
+   `desktop/gtk/loop_wbtest.mbt` 用真实的 GTK/GLib 循环验证 `ExternalEventLoop` 契约：`poll(Some(0))` 不阻塞、`Some(t)` 约等待 `t` ms、
+   `wakeup` 先于 `poll(None)`（含 `loop_init` 之前）不丢失、外部线程（`luna_gtk_test_wake_later`）唤醒阻塞中的 `poll(None)`/`poll(Some(t))`、
+   大量并发唤醒不卡死、原生队列事件让 `poll` 返回 1 且 `try_next` 不阻塞；以及真实的异步 I/O 与 GUI 并发：定时器在处理点击时触发、
+   `@fs` 更新 UI、127.0.0.1 `@http` 完成后更新 UI 且窗口可点击、应用退出/关闭窗口/任务出错时取消后台任务（`defer` 运行）、
+   200 个并发 1 ms 睡眠任务不饿死 GUI 事件。注意同一测试二进制里的所有 `async test` 共享一个异步事件循环，所以外部循环在 `fn init` 里注册一次。
 3. **端到端：同一个示例应用 + 原生输入 + 轨迹断言**
    应用以 `--trace` 启动，向 stdout 输出 `luna: ...` 行（见 `host-protocol.md`），
    脚本驱动真实窗口并同时检查原生控件状态与轨迹：
@@ -25,6 +38,10 @@
    | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`tests/x11-close.py`（发送 `WM_DELETE_WINDOW`） | 点击按钮、键入、复选框与开关（禁用按钮不再响应）、Ctrl+R/Escape/Tab 与焦点移动、多行键入与回车、dead key 输入法组字、滚轮滚动、视口变化；**桌面集成**：原生菜单栏点击、剪贴板读写往返、次级窗口打开/交互/跨窗口改主标题/关闭、原生消息框确认与保存文件对话框取消、图标/光标补丁、关闭拦截（`cancel_close`）后再次关闭；`GDK_SCALE=2 GTK_THEME=Adwaita:dark` 下再跑一遍验证缩放 200 与深色主题 |
    | macOS | `tests/macos-app.sh` | System Events（点击按钮/菜单栏项、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击、滚轮与 Unicode 键入） | 按钮原生尺寸与轨迹帧一致（≤2 点）、CGEvent 点击、ASCII/CJK/非 BMP 键入、复选框与开关、禁用状态、多行键入、Escape/Tab/Cmd+R、CGEvent 滚轮、缩放；**桌面集成**：原生 macOS 菜单栏点击、剪贴板读写、次级窗口打开/交互/改主窗口标题/关闭、`NSAlert` 弹窗确认、图标/光标/主题上报、关闭拦截后再次关闭 |
    | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`EM_REPLACESEL`、`WM_COMMAND`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、原生控件矩形与轨迹帧逐像素一致（100% 与强制 150% 两遍）、复选框/开关/禁用/多行/Escape/Tab/`WM_VSCROLL`；**桌面集成**：`WM_GETICON` 图标与 `GetMenu` 菜单栏检查、菜单命令、剪贴板读写、次级窗口打开/交互/改主标题/关闭、`MessageBoxW` 弹窗确认、主题与光标上报、关闭拦截后再次关闭 |
+   | Linux | `tests/gtk-async.sh` | xdotool 按键（Tab + 空格）；示例 `cmd/async_io --selftest-click` | 定时器、`@fs` 文件、本机 `@http` 的结果在窗口活着时抵达 UI，并且一次真实的 X11 按键在这些任务运行期间被处理（点击计数 ≥ 1），应用随后自行退出 |
+   | macOS | `tests/macos-async.sh` | System Events 点击按钮；`cmd/async_io_macos --selftest-click` | 同上，经 `nextEventMatchingMask` 单步泵与跨线程 `wakeup` |
+   | Windows | `tests/windows-async.ps1` | `BM_CLICK`；`cmd/async_io_windows --selftest-click` | 同上，经 `PeekMessageW`/`MsgWaitForMultipleObjectsEx` 与隐藏消息窗口的 `wakeup` |
+   | 三个平台 | `cmd/async_io* --selftest` | 无 UI 输入：应用自己等定时器 ≥ 3 次、文件与 HTTP 结果都到达后 `Runtime::quit()` | 打印 `luna-async: selftest passed`，失败退出码非 0；若 `wakeup` 丢失，进程会挂起并被 CI 超时杀死 |
    | Windows | `tests/windows-physical.ps1` | `SendInput`：真实鼠标点击与 Unicode 键击 | 点击按钮、向输入框键入 CJK 字符，核对原生控件与核心；CI 门禁 |
 
    旧的低层脚本（`gtk-input.sh`、`gtk-text.sh`、`windows-text.ps1`、`macos-text.sh`）
@@ -42,12 +59,13 @@ MoonBit 通过官方安装脚本安装（取当前最新版；每个作业打印
 ## 本地运行
 
 ```sh
-moon test core examples --target native
-moon test core examples --target js
+moon test core examples/counter examples/async_io --target native
+moon test core examples/counter examples/async_io --target js
 moon bench core --target native --release                      # 视图更新开销基准（见 docs/architecture.md 5.1）
 NO_AT_BRIDGE=1 xvfb-run -a moon test --target native           # 含 GTK 白盒测试
 moon build cmd/counter --target native && xvfb-run -a sh tests/gtk-app.sh
 sh tests/layering.sh
+moon build cmd/async_io --target native && xvfb-run -a sh tests/gtk-async.sh   # 异步 I/O 与窗口并发（Linux）
 ```
 
 Linux 的 dead key 输入法组字：脚本设置 `GTK_IM_MODULE=gtk-im-context-simple`，用 `xdotool key dead_acute` 再按 `a`。

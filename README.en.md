@@ -16,7 +16,7 @@ not borrowed, and why.
 ## Architecture at a glance
 
 ```
-cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
+cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
       └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · events · host protocol v4
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
@@ -38,19 +38,46 @@ cmd/counter*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples --target native        # core and example tests (no display, 67/67)
-moon test core examples --target js            # the same tests on the JS target
+moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 90/90, incl. real async I/O)
+moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (86/86; async tasks compile on native only)
 moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
 moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
+moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
 ```
 
 The sample app has a counter (increment, reset), a text input (typing a name shows a greeting), a native menu bar ("Actions"), a 16×16 RGBA window icon, light/dark theme reporting, clipboard copy/read, native alert/file dialogs, a secondary Inspector window, an interceptable close guard, and a scrolling settings area ("Shout" checkbox, "Lock counter" toggle, multi-line notes, a 3-column CSS Grid action bar, and Ctrl/Cmd+R, Esc, Tab shortcuts).
 The `--trace` argument prints every batch, frame and event exchanged between the core and the backend as stable
 `luna: ...` lines.
+
+### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
+
+UI state, Taffy layout and all MoonBit code stay on the OS main thread. Each backend implements `moonbitlang/core/async`'s
+`ExternalEventLoop` (single-step `poll(timeout)`, thread-safe `wakeup()`, `terminate()`), so `@async.sleep`, `@async/fs`,
+`@async/http`, `@async/socket` and friends interleave with window events on that one thread and the UI never freezes:
+
+```moonbit
+async fn main {
+  let app = MyApp::new()
+  let result = @gtk.run_app(app, tasks=async fn(group) { // @macos.run_app on macOS, @windows.run_app on Windows
+    group.spawn_bg(no_wait=true, async fn() {
+      let (_, body) = @http.get("http://127.0.0.1:8080/")
+      app.reply.set(body.text()) // set a signal -> the runner wakes -> next turn commits + incremental relayout
+    })
+  })
+  ...
+}
+```
+
+When the app ends (last window closed or `Runtime::quit()`), tasks still running in the group are cancelled by structured
+concurrency. See `examples/async_io` for a runnable sample and [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)
+for the design, per-platform notes and the Stage 2 (fine-grained reactivity / `create_resource`) hooks.
+**HTTPS packaging caveat:** Windows uses Schannel; on Linux and macOS `core/async/tls` loads OpenSSL dynamically, so a standalone
+macOS `.app` that makes HTTPS requests must bundle `libssl`/`libcrypto` (or, in the future, use an optional native HTTP bridge).
+Plain HTTP, loopback, files, timers and child processes are unaffected; CI only uses `127.0.0.1`, never the internet.
 
 ## Platform support status (honest record)
 
@@ -105,8 +132,8 @@ Notes:
   `634 µs` at 1,003 nodes; see
   [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)), the core currently keeps pure
   `view` evaluation plus id-keyed diffing and persistent per-window `TaffyTree` caching.
-- All host calls happen serially on the platform UI thread, and so do application handlers; a long handler freezes
-  the UI.
+- All host calls happen serially on the platform UI thread, and so do application handlers and async tasks (cooperative
+  scheduling): async I/O never freezes the UI, CPU-bound work still does, and tasks pause while a native modal dialog is open.
 - No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 
