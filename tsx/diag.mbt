@@ -4,8 +4,8 @@
 #derive(Eq)
 pub(all) struct Diagnostic {
   file : String
-  line : Int
-  col : Int
+  line : Int32
+  col : Int32
   message : String
 }
 
@@ -27,7 +27,7 @@ priv suberror SyntaxFail {
 priv struct Src {
   file : String
   chars : Array[Char]
-  line_starts : Array[Int]
+  line_starts : Array[Int32]
 }
 
 ///|
@@ -44,11 +44,11 @@ fn Src::new(file : String, text : String) -> Src {
       line_starts.push(i + 1)
     }
   }
-  { file, chars, line_starts }
+  { file, chars, line_starts, }
 }
 
 ///|
-fn Src::line_col(self : Src, off : Int) -> (Int, Int) {
+fn Src::line_col(self : Src, off : Int32) -> (Int32, Int32) {
   let mut lo = 0
   let mut hi = self.line_starts.length() - 1
   while lo < hi {
@@ -63,19 +63,22 @@ fn Src::line_col(self : Src, off : Int) -> (Int, Int) {
 }
 
 ///|
-fn Src::diag(self : Src, off : Int, message : String) -> Diagnostic {
+fn Src::diag(self : Src, off : Int32, message : String) -> Diagnostic {
   let (line, col) = self.line_col(off)
-  { file: self.file, line, col, message }
+  { file: self.file, line, col, message, }
 }
 
 ///|
-fn[T] Src::fail(self : Src, off : Int, message : String) -> T raise SyntaxFail {
+fn[T] Src::fail(
+  self : Src,
+  off : Int32,
+  message : String,
+) -> T raise SyntaxFail {
   raise Fail(self.diag(off, message))
 }
 
-
 ///|
 /// `s[start:end]` as a new string (code unit offsets).
-fn substr(s : String, start : Int, end : Int) -> String {
+fn substr(s : String, start : Int32, end : Int32) -> String {
   s[start:end].to_owned()
 }

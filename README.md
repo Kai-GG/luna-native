@@ -38,7 +38,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
 - 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v4](docs/host-protocol.md) ·
-  [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
+  [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 快速开始
 
@@ -54,6 +54,8 @@ moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例 + 编译夹具（71/71；JS 目标同样 71/71）
+moon run cmd/tsx_todo --target native          # 由 TSX 编译出的待办应用（Linux；cmd/tsx_todo_macos、cmd/tsx_todo_windows）
 ```
 
 示例应用：计数器（加一、重置）、一个文本输入框（输入名字后显示问候语）、原生菜单栏（Actions）、16×16 RGBA 窗口图标、浅色/深色主题感知、剪贴板读写、原生弹窗（消息框与文件对话框）、可打开的次级 Inspector 窗口与可拦截的关闭确认，以及一个可滚动的设置区（“Shout”复选框、“Lock counter”开关、多行笔记、3 列 CSS Grid 操作按钮栏与 Ctrl/Cmd+R、Esc、Tab 快捷键）。加 `--trace`
@@ -82,6 +84,33 @@ pub impl @core.App for CounterApp with fn setup(self) {
 - `Resource`：`create_resource`（可移植）与 `create_async_resource`（native，接 `core/async` 的 `TaskGroup`）：源信号变化或所属作用域释放时取消过期请求，
   `loading`/`value`/`error` 是信号；全部在 UI 线程，经 `Runtime::on_wake` 合并刷新，`desktop/` 无需改动。
 - 设计、测量与取舍：[`docs/architecture.md` 第 5.3 节](docs/architecture.md#53-细粒度响应式图与增量-ui-绑定第-2-阶段)。
+
+### TSX → MoonBit DSL 编译器（`luna-tsx`）
+
+纯 MoonBit 的编译期编译器（没有 JS/Node/Python/Rust 参与）：把 `.luna.tsx` 编译成普通 MoonBit，对应第 2 阶段的契约——静态 `App::view` 骨架（稳定 ID）、`App::setup` 里的细粒度绑定、
+`<Show>` → `Runtime::show`、`<For key>` → 按 key 的 `Runtime::for_each`（行内用 `new_id()` 分配的动态 ID），`style={{...}}` → Taffy `Style`（静态字面量或 `bind_style`）。
+
+```tsx
+export default function App() {
+  const [n, setN] = createSignal(0);
+  return (
+    <Window title="Counter">
+      <Column style={{ padding: 12, gap: 8 }}>
+        <Label>Count: {n()}</Label>
+        <Button onClick={() => setN(c => c + 1)}>Increment</Button>
+      </Column>
+    </Window>
+  );
+}
+```
+
+```sh
+moon run cmd/luna-tsx --target native -- examples/tsx_todo/app.luna.tsx          # 生成 app.gen.mbt
+moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx  # 过期则退出码 1（CI 使用）
+```
+
+错误是 `file:line:col: error: ...`。`examples/tsx_todo` 是完整的 TSX 桌面应用（状态、Memo、Effect、`batch`、`<Show>`、键控 `<For>`、网格、菜单、快捷键），它的无界面测试用 `Session::stats` 证明所有更新是增量的
+（`view_evals == 1`、`full_commits == 0`）。语法、样式属性表、CLI 与限制见 [`docs/tsx-dsl.md`](docs/tsx-dsl.md)。
 
 ### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
 
@@ -163,6 +192,7 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 - 视图更新策略：经基准测试（集成 Taffy 后 503 节点全提交 298 µs、504 节点 CSS Grid 323 µs、1,003 节点 634 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)），当前保持纯函数 `view` + 影子树 diff + 持久 `TaffyTree` 缓存。
 - 所有宿主调用都在平台 UI 线程上串行发生；应用处理器与异步任务也在该线程（协作式调度）：异步 I/O 不会卡界面，CPU 密集的处理仍会。
   原生模态对话框期间异步任务暂停。异步运行器与外部事件循环见 [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)。
+- TSX 编译器：JSX 只能出现在组件 `return`/`<For>` 渲染函数/`fallback` 里（不能在表达式里）；`<Show>`/`<For>` 体是单个元素；窗口标题静态；`core` 的 `Style` 还没有颜色/字体，所以 TSX 样式也没有；没有 source map。详见 [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制)。
 - 没有无障碍 API、系统托盘/通知、正式分发签名或安装器；完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 

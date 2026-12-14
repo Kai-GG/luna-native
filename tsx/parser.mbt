@@ -5,7 +5,7 @@ priv struct Parser {
 
 ///|
 fn Parser::new(src : Src) -> Parser {
-  { lx: Lexer::new(src, 0) }
+  { lx: Lexer::new(src, 0), }
 }
 
 ///|
@@ -14,15 +14,27 @@ fn Parser::src(self : Parser) -> Src {
 }
 
 ///|
-fn[T] Parser::fail(self : Parser, off : Int, message : String) -> T raise SyntaxFail {
+fn[T] Parser::fail(
+  self : Parser,
+  off : Int32,
+  message : String,
+) -> T raise SyntaxFail {
   self.lx.src.fail(off, message)
 }
 
 ///|
-fn Parser::expect(self : Parser, c : Char, what : String) -> Unit raise SyntaxFail {
+fn Parser::expect(
+  self : Parser,
+  c : Char,
+  what : String,
+) -> Unit raise SyntaxFail {
   self.lx.skip_ws()
   if self.lx.peek() != c {
-    let found = if self.lx.at_end() { "end of file" } else { "'\{self.lx.peek()}'" }
+    let found = if self.lx.at_end() {
+      "end of file"
+    } else {
+      "'\{self.lx.peek()}'"
+    }
     self.fail(self.lx.pos, "expected \{what}, found \{found}")
   }
   self.lx.pos = self.lx.pos + 1
@@ -89,7 +101,7 @@ fn decode_entity(name : String) -> String? {
           }
         }
         if ok && v > 0 && v <= 0x10FFFF && !(v >= 0xD800 && v <= 0xDFFF) {
-          Some((v).unsafe_to_char().to_string())
+          Some(v.unsafe_to_char().to_string())
         } else {
           None
         }
@@ -109,7 +121,11 @@ fn decode_entities(s : String) -> String {
   while i < cs.length() {
     if cs[i] == '&' {
       let mut j = i + 1
-      while j < cs.length() && j - i <= 10 && cs[j] != ';' && cs[j] != '&' && !is_space(cs[j]) {
+      while j < cs.length() &&
+            j - i <= 10 &&
+            cs[j] != ';' &&
+            cs[j] != '&' &&
+            !is_space(cs[j]) {
         j = j + 1
       }
       if j < cs.length() && cs[j] == ';' {
@@ -184,7 +200,7 @@ fn Parser::parse_element(self : Parser) -> ElementNode raise SyntaxFail {
   if lx.peek() == '>' {
     lx.pos = lx.pos + 1
     let children = self.parse_children("", open_off)
-    return { tag: "", tag_off: open_off, attrs: [], children }
+    return { tag: "", tag_off: open_off, attrs: [], children, }
   }
   let tag_off = lx.pos
   let tag = self.read_name(false)
@@ -201,7 +217,7 @@ fn Parser::parse_element(self : Parser) -> ElementNode raise SyntaxFail {
     if c == '/' {
       lx.pos = lx.pos + 1
       self.expect('>', "'>' after '/'")
-      return { tag, tag_off, attrs, children: [] }
+      return { tag, tag_off, attrs, children: [], }
     }
     if c == '>' {
       lx.pos = lx.pos + 1
@@ -238,32 +254,42 @@ fn Parser::parse_element(self : Parser) -> ElementNode raise SyntaxFail {
           }
           sb.write_char(ch)
         }
-        attrs.push({ name, off: aoff, value: Str(decode_entities(sb.to_string())) })
+        attrs.push({
+          name,
+          off: aoff,
+          value: Str(decode_entities(sb.to_string())),
+        })
       } else if vc == '{' {
         match self.parse_container() {
-          Some(Expr(toks, _)) => attrs.push({ name, off: aoff, value: Expr(toks) })
-          Some(Element(el)) => attrs.push({ name, off: aoff, value: Jsx(el) })
+          Some(Expr(toks, _)) =>
+            attrs.push({ name, off: aoff, value: Expr(toks), })
+          Some(Element(el)) => attrs.push({ name, off: aoff, value: Jsx(el), })
           Some(Render(_, _, off)) =>
-            self.fail(off, "a function returning JSX is only allowed as the child of <For>")
+            self.fail(
+              off, "a function returning JSX is only allowed as the child of <For>",
+            )
           Some(Text(_, off)) => self.fail(off, "unexpected text")
           None => self.fail(aoff, "attribute '\{name}' has an empty expression")
         }
       } else {
-        self.fail(lx.pos, "expected a string or {expression} for attribute '\{name}'")
+        self.fail(
+          lx.pos,
+          "expected a string or {expression} for attribute '\{name}'",
+        )
       }
     } else {
-      attrs.push({ name, off: aoff, value: Flag })
+      attrs.push({ name, off: aoff, value: Flag, })
     }
   }
   let children = self.parse_children(tag, open_off)
-  { tag, tag_off, attrs, children }
+  { tag, tag_off, attrs, children, }
 }
 
 ///|
 fn Parser::parse_children(
   self : Parser,
   tag : String,
-  open_off : Int,
+  open_off : Int32,
 ) -> Array[Node] raise SyntaxFail {
   let lx = self.lx
   let children : Array[Node] = []
@@ -445,7 +471,10 @@ fn Parser::parse_program(self : Parser) -> Array[TopItem] raise SyntaxFail {
         match p {
           Lit(s) => sb.write_string(s)
           Expr(_) =>
-            self.fail(tok.off, "${...} is not allowed in a top-level mbt`...` block")
+            self.fail(
+              tok.off,
+              "${...} is not allowed in a top-level mbt`...` block",
+            )
         }
       }
       items.push(Raw(sb.to_string()))
@@ -456,8 +485,7 @@ fn Parser::parse_program(self : Parser) -> Array[TopItem] raise SyntaxFail {
       )
     } else {
       self.fail(
-        start,
-        "unexpected top-level code; expected 'function', 'const', 'import' or mbt`...`",
+        start, "unexpected top-level code; expected 'function', 'const', 'import' or mbt`...`",
       )
     }
   }
@@ -469,7 +497,7 @@ fn Parser::parse_function(
   self : Parser,
   exported : Bool,
   is_default : Bool,
-  kw_off : Int,
+  kw_off : Int32,
 ) -> TopItem raise SyntaxFail {
   let lx = self.lx
   lx.skip_ws()
@@ -502,11 +530,13 @@ fn Parser::parse_function(
   let body_off = lx.pos
   self.expect('{', "'{' to start the function body")
   if is_upper(name[0].unsafe_to_char()) {
-    let comp = self.parse_component_body(name, name_off, is_default, params, body_off)
+    let comp = self.parse_component_body(
+      name, name_off, is_default, params, body_off,
+    )
     TopItem::Component(comp)
   } else {
     let body = lx.lex_until('}', body_off)
-    TopItem::Func({ name, exported, params, ret, body })
+    TopItem::Func({ name, exported, params, ret, body, })
   }
 }
 
@@ -514,10 +544,10 @@ fn Parser::parse_function(
 fn Parser::parse_component_body(
   self : Parser,
   name : String,
-  name_off : Int,
+  name_off : Int32,
   is_default : Bool,
   params : Array[Tok],
-  body_off : Int,
+  body_off : Int32,
 ) -> Component raise SyntaxFail {
   let lx = self.lx
   let stmts : Array[Array[Tok]] = []
@@ -558,10 +588,13 @@ fn Parser::parse_component_body(
       }
       lx.skip_ws()
       if lx.peek() != '}' {
-        self.fail(lx.pos, "unexpected code after the 'return' of component \{name}")
+        self.fail(
+          lx.pos,
+          "unexpected code after the 'return' of component \{name}",
+        )
       }
       lx.pos = lx.pos + 1
-      return { name, off: name_off, is_default, params, body: stmts, root }
+      return { name, off: name_off, is_default, params, body: stmts, root, }
     }
     let toks = lx.lex_stmt()
     if toks.length() > 0 {

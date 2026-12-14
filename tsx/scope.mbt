@@ -52,7 +52,7 @@ priv struct Scope {
 
 ///|
 fn Scope::new(parent : Scope?) -> Scope {
-  { vars: Map([]), parent }
+  { vars: Map([]), parent, }
 }
 
 ///|
@@ -68,8 +68,13 @@ fn Scope::lookup(self : Scope, name : String) -> Binding? {
 }
 
 ///|
-fn Scope::bind_name(self : Scope, name : String, kind : BKind, mbt : String) -> Unit {
-  self.vars[name] = { kind, mbt }
+fn Scope::bind_name(
+  self : Scope,
+  name : String,
+  kind : BKind,
+  mbt : String,
+) -> Unit {
+  self.vars[name] = { kind, mbt, }
 }
 
 ///|
@@ -90,13 +95,13 @@ priv struct Gen {
   mut reactive : Bool
   mut has_local : Bool
   /// Component instance counter (local names get `_N` suffixes).
-  mut inst : Int
+  mut inst : Int32
   /// Next static element ID.
-  mut next_id : Int
+  mut next_id : Int32
   /// Counter for the names of dynamic element IDs.
-  mut next_dyn : Int
+  mut next_dyn : Int32
   /// Named static IDs (`id="..."`), in order.
-  named : Array[(String, Int)]
+  named : Array[(String, Int32)]
   /// Components being inlined (recursion guard), with their use sites.
   stack : Array[String]
   /// Handler tables that the generated app needs.
@@ -128,7 +133,7 @@ fn Gen::new(src : Src, components : Map[String, Component]) -> Gen {
 }
 
 ///|
-fn Gen::err(self : Gen, off : Int, message : String) -> Unit {
+fn Gen::err(self : Gen, off : Int32, message : String) -> Unit {
   self.diags.push(self.src.diag(off, message))
 }
 
@@ -155,7 +160,11 @@ fn Gen::collect(self : Gen, f : () -> String) -> ExprOut {
   self.reactive = false
   self.has_local = false
   let text = f()
-  let out : ExprOut = { text, reactive: self.reactive, has_local: self.has_local }
+  let out : ExprOut = {
+    text,
+    reactive: self.reactive,
+    has_local: self.has_local,
+  }
   self.reactive = sr
   self.has_local = sl
   out

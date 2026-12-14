@@ -12,7 +12,7 @@ pub(all) struct CliOptions {
   check : Bool
   /// `--stdout`: print the generated code instead of writing a file.
   stdout : Bool
-  /// `--package`: pkg_alias of the `core` package in the target MoonBit package.
+  /// `--package`: alias of the `core` package in the target MoonBit package.
   core_alias : String
   help : Bool
   show_version : Bool
@@ -74,7 +74,9 @@ pub fn parse_args(args : Array[String]) -> Result[CliOptions, String] {
       if a == "--package" {
         pkg_alias = args[i]
         if !is_ident_name(pkg_alias) {
-          return Err("--package expects a package pkg_alias such as core, got \"\{pkg_alias}\"")
+          return Err(
+            "--package expects a package alias such as core, got \"\{pkg_alias}\"",
+          )
         }
       } else {
         out = Some(args[i])
@@ -84,7 +86,9 @@ pub fn parse_args(args : Array[String]) -> Result[CliOptions, String] {
     } else if a.has_prefix("--package=") {
       pkg_alias = substr(a, 10, a.length())
       if !is_ident_name(pkg_alias) {
-        return Err("--package expects a package pkg_alias such as core, got \"\{pkg_alias}\"")
+        return Err(
+          "--package expects a package alias such as core, got \"\{pkg_alias}\"",
+        )
       }
     } else if a.has_prefix("-") && a != "-" {
       return Err("unknown option \{a}")
@@ -104,11 +108,11 @@ pub fn parse_args(args : Array[String]) -> Result[CliOptions, String] {
       return Err("--stdout needs exactly one input file")
     }
   }
-  Ok({ inputs, out, check, stdout, core_alias: pkg_alias, help, show_version })
+  Ok({ inputs, out, check, stdout, core_alias: pkg_alias, help, show_version, })
 }
 
 ///|
-fn last_separator(path : String) -> Int {
+fn last_separator(path : String) -> Int32 {
   let mut idx = -1
   let mut i = 0
   for c in path {

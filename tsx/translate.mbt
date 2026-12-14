@@ -118,7 +118,7 @@ fn split_top(tts : ArrayView[TT], sep : String) -> Array[Array[TT]] {
 }
 
 ///|
-fn find_leaf(tts : ArrayView[TT], p : String) -> Int {
+fn find_leaf(tts : ArrayView[TT], p : String) -> Int32 {
   for i in 0..<tts.length() {
     if tts[i].is_leaf_punct(p) {
       return i
@@ -129,7 +129,7 @@ fn find_leaf(tts : ArrayView[TT], p : String) -> Int {
 
 ///|
 /// `a ? b : c` at the top level of `seg`: the indexes of `?` and its `:`.
-fn find_ternary(seg : ArrayView[TT]) -> (Int, Int)? {
+fn find_ternary(seg : ArrayView[TT]) -> (Int32, Int32)? {
   let q = find_leaf(seg, "?")
   if q < 0 {
     return None
@@ -192,8 +192,8 @@ fn dsl_call_target(name : String) -> String? {
 
 ///|
 let unsupported_words : Array[String] = [
-  "this", "new", "typeof", "void", "delete", "await", "async", "yield", "class", "switch",
-  "try", "catch", "throw", "var", "instanceof", "undefined",
+  "this", "new", "typeof", "void", "delete", "await", "async", "yield", "class",
+  "switch", "try", "catch", "throw", "var", "instanceof", "undefined",
 ]
 
 ///|
@@ -201,7 +201,12 @@ fn is_stmt_continuation(prev : TT, next : TT) -> Bool {
   let p = prev.last()
   let n = next.first()
   (p.kind == Punct && continuation_ops.contains(p.text) && !is_close(p)) ||
-  (n.kind == Punct && continuation_starts.contains(n.text) && !is_open(n) && n.text != ")") ||
+  (
+    n.kind == Punct &&
+    continuation_starts.contains(n.text) &&
+    !is_open(n) &&
+    n.text != ")"
+  ) ||
   n.is_ident("else")
 }
 
@@ -218,7 +223,9 @@ fn split_stmts(tts : Array[TT]) -> Array[Array[TT]] {
       cur = []
       continue
     }
-    if cur.length() > 0 && t.first().nl && !is_stmt_continuation(cur[cur.length() - 1], t) {
+    if cur.length() > 0 &&
+      t.first().nl &&
+      !is_stmt_continuation(cur[cur.length() - 1], t) {
       out.push(cur)
       cur = []
     }
@@ -243,7 +250,8 @@ fn Gen::tr_type(self : Gen, seg : ArrayView[TT]) -> String {
     let kept : Array[Array[TT]] = []
     let mut optional = false
     for p in parts {
-      if p.length() == 1 && (p[0].is_leaf_ident("null") || p[0].is_leaf_ident("undefined")) {
+      if p.length() == 1 &&
+        (p[0].is_leaf_ident("null") || p[0].is_leaf_ident("undefined")) {
         optional = true
       } else {
         kept.push(p)
@@ -253,7 +261,10 @@ fn Gen::tr_type(self : Gen, seg : ArrayView[TT]) -> String {
       return self.tr_type(kept[0][:]) + "?"
     }
     if kept.length() >= 1 {
-      self.err(seg[0].first().off, "union types are not supported; only 'T | null' maps to MoonBit 'T?'")
+      self.err(
+        seg[0].first().off,
+        "union types are not supported; only 'T | null' maps to MoonBit 'T?'",
+      )
     }
   }
   // function type: (a: A) => R
@@ -284,17 +295,22 @@ fn Gen::tr_type(self : Gen, seg : ArrayView[TT]) -> String {
           "float" | "double" => "Double"
           "bigint" | "int64" => "Int64"
           "void" => "Unit"
-          "Signal" | "Memo" | "Resource" | "Owner" | "Style" | "Element" | "Event" =>
-            "@core." + t.text
+          "Signal"
+          | "Memo"
+          | "Resource"
+          | "Owner"
+          | "Style"
+          | "Element"
+          | "Event" => "@core." + t.text
           n => n
         }
         // dotted names: Foo.Bar
         while i + 2 < seg.length() &&
-          seg[i + 1].is_leaf_punct(".") &&
-          (match seg[i + 2] {
-            Leaf(n) => n.kind == Ident
-            _ => false
-          }) {
+              seg[i + 1].is_leaf_punct(".") &&
+              (match seg[i + 2] {
+                Leaf(n) => n.kind == Ident
+                _ => false
+              }) {
           name = name + "." + seg[i + 2].first().text
           i = i + 2
         }
@@ -320,14 +336,16 @@ fn Gen::tr_type(self : Gen, seg : ArrayView[TT]) -> String {
             self.err(seg[i].first().off, "unclosed '<' in type")
             return sb.to_string()
           }
-          let args = split_top(seg[i + 2:end], ",").map(fn(a) { self.tr_type(a[:]) })
+          let args = split_top(seg[i + 2:end], ",").map(fn(a) {
+            self.tr_type(a[:])
+          })
           sb.write_string("[" + args.join(", ") + "]")
           i = end
         }
         // array suffix: T[]
         while i + 1 < seg.length() &&
-          seg[i + 1].is_group("[") &&
-          seg[i + 1].items().length() == 0 {
+              seg[i + 1].is_group("[") &&
+              seg[i + 1].items().length() == 0 {
           let inner = sb.to_string()
           sb.reset()
           sb.write_string("Array[" + inner + "]")
@@ -371,7 +389,10 @@ fn Gen::tr_seq(self : Gen, tts : ArrayView[TT], raw~ : Bool = false) -> String {
 
 ///|
 /// Parameters of an arrow function: names with optional MoonBit types.
-fn Gen::arrow_params(self : Gen, params : ArrayView[TT]) -> Array[(String, String?)] {
+fn Gen::arrow_params(
+  self : Gen,
+  params : ArrayView[TT],
+) -> Array[(String, String?)] {
   let out : Array[(String, String?)] = []
   let mut ps = params
   if ps.length() > 0 && ps[0].is_leaf_ident("async") {
@@ -393,7 +414,11 @@ fn Gen::arrow_params(self : Gen, params : ArrayView[TT]) -> Array[(String, Strin
             self.err(t.off, "unsupported function parameter")
           }
         }
-        other => self.err(other.first().off, "destructured parameters are not supported")
+        other =>
+          self.err(
+            other.first().off,
+            "destructured parameters are not supported",
+          )
       }
     }
   } else if ps.length() == 1 {
@@ -408,7 +433,12 @@ fn Gen::arrow_params(self : Gen, params : ArrayView[TT]) -> Array[(String, Strin
 }
 
 ///|
-fn Gen::tr_arrow(self : Gen, params : ArrayView[TT], body : ArrayView[TT], raw~ : Bool = false) -> String {
+fn Gen::tr_arrow(
+  self : Gen,
+  params : ArrayView[TT],
+  body : ArrayView[TT],
+  raw~ : Bool = false,
+) -> String {
   let is_async = params.length() > 0 && params[0].is_leaf_ident("async")
   let ps = self.arrow_params(params)
   let inner = Scope::new(Some(self.scope))
@@ -425,12 +455,22 @@ fn Gen::tr_arrow(self : Gen, params : ArrayView[TT], body : ArrayView[TT], raw~ 
     .join(", ")
   let text = self.with_scope(inner, fn() {
     if body.length() == 1 && body[0].is_group("{") {
-      "{\n" + self.tr_block(body[0].items()) + "\n}"
+      block_text(self.tr_block(body[0].items()))
     } else {
       "{ " + self.tr_item(body.to_owned(), raw~) + " }"
     }
   })
   (if is_async { "async fn(" } else { "fn(" }) + plist + ") " + text
+}
+
+///|
+/// `{ stmt }` for one line, a multi-line block otherwise.
+fn block_text(body : String) -> String {
+  if body.contains("\n") || body == "" {
+    "{\n" + body + "\n}"
+  } else {
+    "{ " + body + " }"
+  }
 }
 
 ///|
@@ -505,7 +545,8 @@ fn brace_is_block(prev : TT?) -> Bool {
     None => false
     Some(Group(_, _, c)) => c.text == ")" || c.text == "]"
     Some(Leaf(t)) =>
-      (t.kind == Ident && t.text != "return" && t.text != "in") || t.kind == Atom
+      (t.kind == Ident && t.text != "return" && t.text != "in") ||
+      t.kind == Atom
   }
 }
 
@@ -538,7 +579,7 @@ fn Gen::tr_flat(self : Gen, seg : ArrayView[TT], raw~ : Bool = false) -> String 
     match item {
       Leaf(t) =>
         match t.kind {
-          Ident => {
+          Ident =>
             if prev_dot {
               add(t, t.text)
             } else if t.text == "match" {
@@ -549,7 +590,6 @@ fn Gen::tr_flat(self : Gen, seg : ArrayView[TT], raw~ : Bool = false) -> String 
               add(t, text)
               i = i + used
             }
-          }
           Num => add(t, t.text)
           Str => add(t, mbt_string(t.text))
           Template =>
@@ -574,7 +614,10 @@ fn Gen::tr_flat(self : Gen, seg : ArrayView[TT], raw~ : Bool = false) -> String 
                   "."
                 }
                 "??" => {
-                  self.err(t.off, "'??' is not supported; use Option methods such as .unwrap_or(...)")
+                  self.err(
+                    t.off,
+                    "'??' is not supported; use Option methods such as .unwrap_or(...)",
+                  )
                   "||"
                 }
                 p => p
@@ -590,7 +633,7 @@ fn Gen::tr_flat(self : Gen, seg : ArrayView[TT], raw~ : Bool = false) -> String 
             if raw {
               "{" + self.tr_flat(items[:], raw=true) + "\n}"
             } else {
-              "{\n" + self.tr_block(items) + "\n}"
+              block_text(self.tr_block(items))
             }
           } else {
             self.tr_object(items)
@@ -641,7 +684,12 @@ fn Gen::tr_object(self : Gen, items : Array[TT]) -> String {
 ///|
 /// Translate the identifier at `seg[i]`; returns the text and how many
 /// further elements were consumed.
-fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, Int) {
+fn Gen::tr_ident(
+  self : Gen,
+  t : Tok,
+  seg : ArrayView[TT],
+  i : Int32,
+) -> (String, Int32) {
   let name = t.text
   let next : TT? = if i + 1 < seg.length() { Some(seg[i + 1]) } else { None }
   let empty_call = match next {
@@ -649,7 +697,7 @@ fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, 
     _ => false
   }
   match self.lookup(name) {
-    Some({ kind: Signal, mbt }) | Some({ kind: Memo, mbt }) => {
+    Some({ kind: Signal, mbt, }) | Some({ kind: Memo, mbt, }) => {
       self.reactive = true
       self.has_local = true
       if empty_call {
@@ -658,7 +706,7 @@ fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, 
         (mbt, 0)
       }
     }
-    Some({ kind: Resource, mbt }) => {
+    Some({ kind: Resource, mbt, }) => {
       self.reactive = true
       self.has_local = true
       if empty_call {
@@ -674,24 +722,30 @@ fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, 
           let is_fn = has_top_arrow(items[:]) ||
             (items.length() > 0 && items[0].is_leaf_ident("fn"))
           let args = self.tr_seq(items[:])
-          ((if is_fn { sig + ".update(" } else { sig + ".set(" }) + args + ")", 1)
+          (
+            (if is_fn { sig + ".update(" } else { sig + ".set(" }) + args + ")",
+            1,
+          )
         }
         _ => {
-          self.err(t.off, "setter '\{name}' must be called: \{name}(value) or \{name}(prev => next)")
+          self.err(
+            t.off,
+            "setter '\{name}' must be called: \{name}(value) or \{name}(prev => next)",
+          )
           (sig, 0)
         }
       }
     }
-    Some({ kind: Accessor, mbt }) => {
+    Some({ kind: Accessor, mbt, }) => {
       self.reactive = true
       self.has_local = true
       (mbt, 0)
     }
-    Some({ kind: Plain, mbt }) => {
+    Some({ kind: Plain, mbt, }) => {
       self.has_local = true
       (mbt, 0)
     }
-    Some({ kind: Shadow, mbt }) => (mbt, 0)
+    Some({ kind: Shadow, mbt, }) => (mbt, 0)
     Some({ kind: Prop(pv), .. }) => {
       if pv.reactive {
         self.reactive = true
@@ -703,9 +757,13 @@ fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, 
     }
     Some({ kind: Props(map, _), .. }) =>
       match (next, if i + 2 < seg.length() { Some(seg[i + 2]) } else { None }) {
-        (Some(dot), Some(Leaf(pn))) if dot.is_leaf_punct(".") && pn.kind == Ident =>
+        (Some(dot), Some(Leaf(pn))) if dot.is_leaf_punct(".") &&
+          pn.kind == Ident =>
           if pn.text == "children" {
-            self.err(pn.off, "'children' can only be used as the JSX child {props.children}")
+            self.err(
+              pn.off,
+              "'children' can only be used as the JSX child {props.children}",
+            )
             ("()", 2)
           } else {
             match map.get(pn.text) {
@@ -719,13 +777,19 @@ fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, 
                 (pv.text, 2)
               }
               None => {
-                self.err(pn.off, "prop '\{pn.text}' was not passed to this component")
+                self.err(
+                  pn.off,
+                  "prop '\{pn.text}' was not passed to this component",
+                )
                 ("()", 2)
               }
             }
           }
         _ => {
-          self.err(t.off, "'\{name}' (the props object) must be used as \{name}.<prop>")
+          self.err(
+            t.off,
+            "'\{name}' (the props object) must be used as \{name}.<prop>",
+          )
           ("()", 0)
         }
       }
@@ -734,7 +798,9 @@ fn Gen::tr_ident(self : Gen, t : Tok, seg : ArrayView[TT], i : Int) -> (String, 
       ("()", 0)
     }
     None =>
-      if name == "mbt" && i + 1 < seg.length() && (match seg[i + 1] {
+      if name == "mbt" &&
+        i + 1 < seg.length() &&
+        (match seg[i + 1] {
           Leaf(n) => n.kind == Template
           _ => false
         }) {
@@ -804,7 +870,7 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
         Leaf(n) if n.kind == Ident => {
           let colon = find_leaf(seg[:], ":")
           let ty = if colon == 2 && (eq < 0 || colon < eq) {
-            " : " + self.tr_type(seg[3:(if eq < 0 { seg.length() } else { eq })])
+            " : " + self.tr_type(seg[3:if eq < 0 { seg.length() } else { eq }])
           } else {
             ""
           }
@@ -818,7 +884,10 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
           "let \{if mutable { "mut " } else { "" }}\{mbt}\{ty} = \{value}"
         }
         other => {
-          self.err(other.first().off, "destructuring declarations are not supported here")
+          self.err(
+            other.first().off,
+            "destructuring declarations are not supported here",
+          )
           ""
         }
       }
@@ -873,14 +942,16 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
             // for (let i = 0; i < n; i++) -> for i = 0; i < n; i = i + 1
             let init = parts[0]
             let mut init_text = ""
-            if init.length() >= 4 && (init[0].is_leaf_ident("let") || init[0].is_leaf_ident("const")) {
+            if init.length() >= 4 &&
+              (init[0].is_leaf_ident("let") || init[0].is_leaf_ident("const")) {
               let eq = find_leaf(init[:], "=")
               match init[1] {
                 Leaf(n) if eq >= 0 => {
                   inner.bind_name(n.text, Shadow, n.text)
                   init_text = n.text + " = " + self.tr_item(init[eq + 1:])
                 }
-                _ => self.err(init[0].first().off, "unsupported 'for' initializer")
+                _ =>
+                  self.err(init[0].first().off, "unsupported 'for' initializer")
               }
             } else if init.length() > 0 {
               init_text = self.tr_item(init[:])
@@ -902,7 +973,10 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
             inner.bind_name(v, Shadow, v)
             "for \{v} in \{self.tr_item(items[3:])} \{self.tr_body(seg[2:])}"
           } else {
-            self.err(seg[0].first().off, "unsupported 'for' loop; use 'for (const x of xs)' or a counting loop")
+            self.err(
+              seg[0].first().off,
+              "unsupported 'for' loop; use 'for (const x of xs)' or a counting loop",
+            )
             ""
           }
         })
@@ -910,17 +984,18 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
         self.err(seg[0].first().off, "expected 'for (...)'")
         ""
       }
-    "return" => {
+    "return" =>
       if seg.length() == 1 {
         "return"
       } else {
         "return " + self.tr_item(seg[1:])
       }
-    }
     "function" =>
       if seg.length() >= 4 {
         match (seg[1], seg[2], seg[seg.length() - 1]) {
-          (Leaf(n), p, body) if n.kind == Ident && p.is_group("(") && body.is_group("{") => {
+          (Leaf(n), p, body) if n.kind == Ident &&
+            p.is_group("(") &&
+            body.is_group("{") => {
             let fname = n.text + self.suffix
             scope.bind_name(n.text, Plain, fname)
             let ps = self.arrow_params(seg[2:3])
@@ -948,7 +1023,8 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
         self.err(seg[0].first().off, "unsupported function declaration")
         ""
       }
-    "createEffect" | "createRenderEffect" | "createMemo" => "ignore(\{self.tr_item(seg[:])})"
+    "createEffect" | "createRenderEffect" | "createMemo" =>
+      "ignore(\{self.tr_item(seg[:])})"
     _ => self.tr_item(seg[:])
   }
 }

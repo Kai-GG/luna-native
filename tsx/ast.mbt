@@ -3,18 +3,18 @@
 priv enum Node {
   Element(ElementNode)
   /// Condensed, entity-decoded text (JSX whitespace rules).
-  Text(String, Int)
+  Text(String, Int32)
   /// `{expression}`
-  Expr(Array[Tok], Int)
+  Expr(Array[Tok], Int32)
   /// `{(item) => <Row />}`: parameters and the JSX body of a render function.
-  Render(Array[Tok], ElementNode, Int)
+  Render(Array[Tok], ElementNode, Int32)
 }
 
 ///|
 priv struct ElementNode {
   /// The tag name; `""` for a fragment `<>...</>`.
   tag : String
-  tag_off : Int
+  tag_off : Int32
   attrs : Array[Attr]
   children : Array[Node]
 }
@@ -22,7 +22,7 @@ priv struct ElementNode {
 ///|
 priv struct Attr {
   name : String
-  off : Int
+  off : Int32
   value : AttrValue
 }
 
@@ -39,7 +39,7 @@ priv enum AttrValue {
 ///|
 priv struct Component {
   name : String
-  off : Int
+  off : Int32
   is_default : Bool
   params : Array[Tok]
   /// Statements before the `return`, as raw tokens.

@@ -1,0 +1,59 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/tsx_todo"
+
+import {
+  "luna-native/luna/core",
+}
+
+// Values
+pub fn clean(String) -> String
+
+pub let id_add : Int32
+
+pub let id_clear_slot : Int32
+
+pub let id_draft : Int32
+
+pub let id_filters : Int32
+
+pub let id_list : Int32
+
+pub let id_menu_clear : Int32
+
+pub let id_menu_quit : Int32
+
+pub let id_progress : Int32
+
+pub let id_removed : Int32
+
+pub let id_root : Int32
+
+pub let id_rows : Int32
+
+pub let id_stats : Int32
+
+pub let id_title : Int32
+
+pub fn[H : @core.Host] launch(H, flush? : () -> Unit) -> Int32
+
+pub fn progress_bar(Int32, Int32) -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub struct Todo {
+  id : Int32
+  title : String
+  done : Bool
+}
+
+pub struct TodoApp {
+  // private fields
+}
+pub fn TodoApp::new() -> Self
+pub impl @core.App for TodoApp
+
+// Type aliases
+
+// Traits

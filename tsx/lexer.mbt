@@ -22,15 +22,15 @@ priv enum TPart {
 priv struct Tok {
   kind : TokKind
   text : String
-  off : Int
+  off : Int32
   nl : Bool
   sp : Bool
   parts : Array[TPart]
 }
 
 ///|
-fn Tok::new(kind : TokKind, text : String, off : Int) -> Tok {
-  { kind, text, off, nl: false, sp: false, parts: [] }
+fn Tok::new(kind : TokKind, text : String, off : Int32) -> Tok {
+  { kind, text, off, nl: false, sp: false, parts: [], }
 }
 
 ///|
@@ -76,7 +76,7 @@ fn is_space(c : Char) -> Bool {
 }
 
 ///|
-fn hex_value(c : Char) -> Int {
+fn hex_value(c : Char) -> Int32 {
   let n = c.to_int()
   if n >= '0'.to_int() && n <= '9'.to_int() {
     n - '0'.to_int()
@@ -104,7 +104,7 @@ let punct2 : Array[String] = [
 /// refuses JSX where it is not allowed (inside an expression).
 priv struct Lexer {
   src : Src
-  mut pos : Int
+  mut pos : Int32
   /// Whether the previous token can end an operand (so `<` is a comparison
   /// or a generic, never a JSX start).
   mut prev_operand : Bool
@@ -116,7 +116,7 @@ priv struct Lexer {
 }
 
 ///|
-fn Lexer::new(src : Src, pos : Int) -> Lexer {
+fn Lexer::new(src : Src, pos : Int32) -> Lexer {
   {
     src,
     pos,
@@ -138,7 +138,7 @@ fn Lexer::peek(self : Lexer) -> Char {
 }
 
 ///|
-fn Lexer::peek_at(self : Lexer, n : Int) -> Char {
+fn Lexer::peek_at(self : Lexer, n : Int32) -> Char {
   let i = self.pos + n
   if i < self.src.chars.length() {
     self.src.chars[i]
@@ -160,7 +160,11 @@ fn Lexer::looking_at(self : Lexer, s : String) -> Bool {
 }
 
 ///|
-fn[T] Lexer::fail(self : Lexer, off : Int, message : String) -> T raise SyntaxFail {
+fn[T] Lexer::fail(
+  self : Lexer,
+  off : Int32,
+  message : String,
+) -> T raise SyntaxFail {
   self.src.fail(off, message)
 }
 
@@ -225,10 +229,7 @@ fn Lexer::peek_word(self : Lexer) -> String {
 }
 
 ///|
-fn Lexer::lex_escape(
-  self : Lexer,
-  sb : StringBuilder,
-) -> Unit raise SyntaxFail {
+fn Lexer::lex_escape(self : Lexer, sb : StringBuilder) -> Unit raise SyntaxFail {
   // The backslash is already consumed.
   let start = self.pos - 1
   let c = self.peek()
@@ -269,7 +270,7 @@ fn Lexer::lex_escape(
         if n == 0 || v > 0x10FFFF {
           self.fail(start, "invalid \\u{...} escape in string")
         }
-        sb.write_char((v).unsafe_to_char())
+        sb.write_char(v.unsafe_to_char())
       } else {
         let mut v = 0
         for k in 0..<4 {
@@ -281,7 +282,10 @@ fn Lexer::lex_escape(
         }
         self.pos = self.pos + 4
         // Surrogate pairs (😀) are combined.
-        if v >= 0xD800 && v <= 0xDBFF && self.peek() == '\\' && self.peek_at(1) == 'u' {
+        if v >= 0xD800 &&
+          v <= 0xDBFF &&
+          self.peek() == '\\' &&
+          self.peek_at(1) == 'u' {
           let mut lo = 0
           let mut ok = true
           for k in 0..<4 {
@@ -299,7 +303,7 @@ fn Lexer::lex_escape(
         if v >= 0xD800 && v <= 0xDFFF {
           self.fail(start, "lone surrogate in string escape")
         }
-        sb.write_char((v).unsafe_to_char())
+        sb.write_char(v.unsafe_to_char())
       }
     _ => sb.write_char(c)
   }
@@ -330,7 +334,10 @@ fn Lexer::lex_string(self : Lexer) -> Tok raise SyntaxFail {
 }
 
 ///|
-fn Lexer::lex_template(self : Lexer, raw~ : Bool = false) -> Tok raise SyntaxFail {
+fn Lexer::lex_template(
+  self : Lexer,
+  raw~ : Bool = false,
+) -> Tok raise SyntaxFail {
   let start = self.pos
   self.pos = self.pos + 1
   let parts : Array[TPart] = []
@@ -399,9 +406,13 @@ fn Lexer::lex_number(self : Lexer) -> Tok {
     }
   }
   if (self.peek() == 'e' || self.peek() == 'E') &&
-    (is_digit(self.peek_at(1)) ||
-    ((self.peek_at(1) == '-' || self.peek_at(1) == '+') &&
-    is_digit(self.peek_at(2)))) {
+    (
+      is_digit(self.peek_at(1)) ||
+      (
+        (self.peek_at(1) == '-' || self.peek_at(1) == '+') &&
+        is_digit(self.peek_at(2))
+      )
+    ) {
     sb.write_char('e')
     self.pos = self.pos + 1
     if self.peek() == '-' || self.peek() == '+' {
@@ -454,8 +465,7 @@ fn Lexer::next_tok(self : Lexer) -> Tok raise SyntaxFail {
       let n = self.peek_at(1)
       if is_upper(n) || n == '>' {
         self.fail(
-          start,
-          "JSX is not supported inside expressions; use <Show> / <For> for conditional and repeated UI",
+          start, "JSX is not supported inside expressions; use <Show> / <For> for conditional and repeated UI",
         )
       }
     }
@@ -501,7 +511,7 @@ fn closer_of(open : Char) -> Char {
 fn Lexer::lex_until(
   self : Lexer,
   closer : Char,
-  open_off : Int,
+  open_off : Int32,
 ) -> Array[Tok] raise SyntaxFail {
   let out : Array[Tok] = []
   let stack : Array[Char] = []
@@ -548,9 +558,9 @@ fn closer_of_open(closer : Char) -> Char {
 
 ///|
 let continuation_ops : Array[String] = [
-  "=", "=>", ",", ".", "?", ":", "+", "-", "*", "/", "%", "&", "|", "&&", "||",
-  "??", "?.", "<", ">", "<=", ">=", "==", "!=", "===", "!==", "(", "[", "{", "...",
-  "**", "<<", "+=", "-=", "*=", "/=", "%=", "!",
+  "=", "=>", ",", ".", "?", ":", "+", "-", "*", "/", "%", "&", "|", "&&", "||", "??",
+  "?.", "<", ">", "<=", ">=", "==", "!=", "===", "!==", "(", "[", "{", "...", "**",
+  "<<", "+=", "-=", "*=", "/=", "%=", "!",
 ]
 
 ///|
@@ -588,8 +598,11 @@ fn Lexer::lex_stmt(self : Lexer) -> Array[Tok] raise SyntaxFail {
     let t = self.next_tok()
     if stack.is_empty() && nl && out.length() > 0 {
       let prev = out[out.length() - 1]
-      let prev_continues = prev.kind == Punct && continuation_ops.contains(prev.text)
-      let next_continues = (t.kind == Punct && continuation_starts.contains(t.text)) ||
+      let prev_continues = prev.kind == Punct &&
+        continuation_ops.contains(prev.text)
+      let next_continues = (
+          t.kind == Punct && continuation_starts.contains(t.text)
+        ) ||
         t.is_ident("else")
       if !prev_continues && !next_continues {
         self.pos = save

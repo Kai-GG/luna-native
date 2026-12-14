@@ -153,9 +153,7 @@ pub impl @core.App for TodoApp with fn setup(self) {
   let doneCount = rt.create_memo(fn() { todos.get().filter(fn(t) { t.done }).length() })
   let openCount = rt.create_memo(fn() { total.get() - doneCount.get() })
   let visible = rt.create_memo(fn() { todos.get().filter(fn(t) { filter.get() == 0 || (filter.get() == 1 && !t.done) || (filter.get() == 2 && t.done) }) })
-  ignore(rt.create_effect(fn() {
-    println("todos: total=\{total.get()} open=\{openCount.get()} done=\{doneCount.get()}")
-  }))
+  ignore(rt.create_effect(fn() { println("todos: total=\{total.get()} open=\{openCount.get()} done=\{doneCount.get()}") }))
   fn addTodo() {
     let title = clean(draft.get())
     if title != "" {

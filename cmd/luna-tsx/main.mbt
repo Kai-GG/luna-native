@@ -8,7 +8,7 @@ async fn eprint(s : String) -> Unit {
 
 ///|
 async fn write_to(out : @stdio.Output, s : String) -> Unit {
-  try out.write(@utf8.encode(s)) catch {
+  out.write(@utf8.encode(s)) catch {
     _ => ()
   }
 }
@@ -20,7 +20,7 @@ async fn print(s : String) -> Unit {
 
 ///|
 async fn read_input(path : String) -> String? {
-  try Some(@fs.read_text(path)) catch {
+  Some(@fs.read_text(path)) catch {
     e => {
       eprint("luna-tsx: cannot read \{path}: \{e}")
       None
@@ -40,13 +40,17 @@ async fn expand_inputs(inputs : Array[String]) -> Array[String]? {
       }
     }
     if is_dir {
-      let names = try @fs.readdir(input, sort=true) catch {
+      let names = @fs.readdir(input, sort=true) catch {
         e => {
           eprint("luna-tsx: cannot list \{input}: \{e}")
           return None
         }
       }
-      let base = if input.has_suffix("/") || input.has_suffix("\\") { input } else { input + "/" }
+      let base = if input.has_suffix("/") || input.has_suffix("\\") {
+        input
+      } else {
+        input + "/"
+      }
       for n in names {
         if @tsx.is_tsx_source(n) {
           files.push(base + n)
@@ -60,7 +64,7 @@ async fn expand_inputs(inputs : Array[String]) -> Array[String]? {
 }
 
 ///|
-async fn run(args : Array[String]) -> Int {
+async fn run(args : Array[String]) -> Int32 {
   let opts = match @tsx.parse_args(args) {
     Ok(o) => o
     Err(msg) => {
@@ -107,20 +111,24 @@ async fn run(args : Array[String]) -> Int {
         } else {
           let target = @tsx.output_path(file, opts.out, out_is_dir)
           if opts.check {
-            let existing = try Some(@fs.read_text(target)) catch { _ => None }
+            let existing = Some(@fs.read_text(target)) catch { _ => None }
             match existing {
               Some(old) if old == c.code => ()
               Some(_) => {
-                eprint("luna-tsx: \{target} is out of date; regenerate it with: luna-tsx \{file}")
+                eprint(
+                  "luna-tsx: \{target} is out of date; regenerate it with: luna-tsx \{file}",
+                )
                 status = 1
               }
               None => {
-                eprint("luna-tsx: \{target} is missing; generate it with: luna-tsx \{file}")
+                eprint(
+                  "luna-tsx: \{target} is missing; generate it with: luna-tsx \{file}",
+                )
                 status = 1
               }
             }
           } else {
-            try @fs.write_text(target, c.code) catch {
+            @fs.write_text(target, c.code) catch {
               e => {
                 eprint("luna-tsx: cannot write \{target}: \{e}")
                 return 2

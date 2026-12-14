@@ -171,11 +171,7 @@ fn lower_dim_text(kind : DimKind, s : String) -> String? {
     }
     return None
   }
-  let n = if t.has_suffix("px") {
-    substr(t, 0, t.length() - 2)
-  } else {
-    t
-  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
   if is_number_text(n) {
     Some(dim_fn(kind, "px").unwrap() + "(" + double_text(n) + ")")
   } else {
@@ -216,11 +212,7 @@ fn sv_literal_px(v : SV) -> String? {
     Num(n) => Some(double_text(n))
     Text(s) => {
       let t = trim_text(s)
-      let n = if t.has_suffix("px") {
-        substr(t, 0, t.length() - 2)
-      } else {
-        t
-      }
+      let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
       if is_number_text(n) {
         Some(double_text(n))
       } else {
@@ -236,13 +228,13 @@ fn sv_literal_px(v : SV) -> String? {
 priv struct Sides {
   kind : DimKind
   exprs : Array[String]
-  ranks : Array[Int]
+  ranks : Array[Int32]
   px : Array[String]
   dynamic : Array[Bool]
 }
 
 ///|
-fn Sides::new(kind : DimKind, n : Int) -> Sides {
+fn Sides::new(kind : DimKind, n : Int32) -> Sides {
   {
     kind,
     exprs: Array::make(n, ""),
@@ -253,7 +245,14 @@ fn Sides::new(kind : DimKind, n : Int) -> Sides {
 }
 
 ///|
-fn Sides::set(self : Sides, i : Int, rank : Int, expr : String, px : String, dynamic : Bool) -> Unit {
+fn Sides::set(
+  self : Sides,
+  i : Int32,
+  rank : Int32,
+  expr : String,
+  px : String,
+  dynamic : Bool,
+) -> Unit {
   if rank >= self.ranks[i] {
     self.exprs[i] = expr
     self.ranks[i] = rank
@@ -282,7 +281,7 @@ fn Sides::zero(self : Sides) -> String {
 }
 
 ///|
-fn Sides::get(self : Sides, i : Int) -> String {
+fn Sides::get(self : Sides, i : Int32) -> String {
   if self.ranks[i] >= 0 {
     self.exprs[i]
   } else {
@@ -446,7 +445,7 @@ fn items_expr(kw : String) -> String? {
 
 ///|
 /// Parse a grid track size to a `TrackSizingFunction` expression.
-fn Gen::parse_tsf(self : Gen, t : String, off : Int) -> String? {
+fn Gen::parse_tsf(self : Gen, t : String, off : Int32) -> String? {
   if t == "auto" {
     return Some("@core.TrackSizingFunction::auto()")
   }
@@ -470,11 +469,7 @@ fn Gen::parse_tsf(self : Gen, t : String, off : Int) -> String? {
       return Some("@core.TrackSizingFunction::new(\{p}, \{q})")
     }
   }
-  let n = if t.has_suffix("px") {
-    substr(t, 0, t.length() - 2)
-  } else {
-    t
-  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
   if is_number_text(n) {
     return Some("@core.TrackSizingFunction::length(\{double_text(n)})")
   }
@@ -482,8 +477,13 @@ fn Gen::parse_tsf(self : Gen, t : String, off : Int) -> String? {
     let inner = substr(t, 7, t.length() - 1)
     let args = split_commas(inner)
     if args.length() == 2 {
-      match (self.parse_track_min(trim_text(args[0])), self.parse_track_max(trim_text(args[1]))) {
-        (Some(a), Some(b)) => return Some("@core.TrackSizingFunction::new(\{a}, \{b})")
+      match
+        (
+          self.parse_track_min(trim_text(args[0])),
+          self.parse_track_max(trim_text(args[1])),
+        ) {
+        (Some(a), Some(b)) =>
+          return Some("@core.TrackSizingFunction::new(\{a}, \{b})")
         _ => ()
       }
     }
@@ -539,11 +539,7 @@ fn Gen::parse_track_min(self : Gen, t : String) -> String? {
       return Some("@core.MinTrackSizingFunction::Percent(\{double_text(n)})")
     }
   }
-  let n = if t.has_suffix("px") {
-    substr(t, 0, t.length() - 2)
-  } else {
-    t
-  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
   if is_number_text(n) {
     return Some("@core.MinTrackSizingFunction::Length(\{double_text(n)})")
   }
@@ -574,11 +570,7 @@ fn Gen::parse_track_max(self : Gen, t : String) -> String? {
       return Some("@core.MaxTrackSizingFunction::Percent(\{double_text(n)})")
     }
   }
-  let n = if t.has_suffix("px") {
-    substr(t, 0, t.length() - 2)
-  } else {
-    t
-  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
   if is_number_text(n) {
     return Some("@core.MaxTrackSizingFunction::Length(\{double_text(n)})")
   }
@@ -587,7 +579,7 @@ fn Gen::parse_track_max(self : Gen, t : String) -> String? {
 
 ///|
 /// Parse a `grid-template-*` string into an `Array[GridTemplateComponent]`.
-fn Gen::parse_template(self : Gen, s : String, off : Int) -> String? {
+fn Gen::parse_template(self : Gen, s : String, off : Int32) -> String? {
   let comps : Array[String] = []
   for w in split_words(s) {
     if w.has_prefix("repeat(") && w.has_suffix(")") {
@@ -623,22 +615,19 @@ fn Gen::parse_template(self : Gen, s : String, off : Int) -> String? {
         }
       }
       comps.push("@core.track_repeat(\{count_expr}, [\{tracks.join(", ")}])")
-    } else if w.has_suffix("fr") &&
-      is_number_text(substr(w, 0, w.length() - 2)) {
+    } else if w.has_suffix("fr") && is_number_text(substr(w, 0, w.length() - 2)) {
       comps.push("@core.track_fr(\{double_text(substr(w, 0, w.length() - 2))})")
     } else if w == "auto" {
       comps.push("@core.track_auto()")
     } else {
-      let n = if w.has_suffix("px") {
-        substr(w, 0, w.length() - 2)
-      } else {
-        w
-      }
+      let n = if w.has_suffix("px") { substr(w, 0, w.length() - 2) } else { w }
       if is_number_text(n) {
         comps.push("@core.track_px(\{double_text(n)})")
       } else if w.has_suffix("%") &&
         is_number_text(substr(w, 0, w.length() - 1)) {
-        comps.push("@core.track_pct(\{double_text(substr(w, 0, w.length() - 1))})")
+        comps.push(
+          "@core.track_pct(\{double_text(substr(w, 0, w.length() - 1))})",
+        )
       } else {
         match self.parse_tsf(w, off) {
           Some(e) => comps.push("@core.GridTemplateComponent::Single(\{e})")
@@ -654,7 +643,7 @@ fn Gen::parse_template(self : Gen, s : String, off : Int) -> String? {
 }
 
 ///|
-fn Gen::parse_auto_tracks(self : Gen, s : String, off : Int) -> String? {
+fn Gen::parse_auto_tracks(self : Gen, s : String, off : Int32) -> String? {
   let tracks : Array[String] = []
   for w in split_words(s) {
     match self.parse_tsf(w, off) {
@@ -669,7 +658,7 @@ fn Gen::parse_auto_tracks(self : Gen, s : String, off : Int) -> String? {
 }
 
 ///|
-fn Gen::parse_placement(self : Gen, s : String, off : Int) -> String? {
+fn Gen::parse_placement(self : Gen, s : String, off : Int32) -> String? {
   let t = trim_text(s)
   if t == "auto" {
     return Some("@core.GridPlacement::Auto")
@@ -683,14 +672,20 @@ fn Gen::parse_placement(self : Gen, s : String, off : Int) -> String? {
   if is_number_text(t) {
     return Some("@core.GridPlacement::Line(\{t})")
   }
-  self.err(off, "invalid grid line '\{t}': expected a number, 'span N' or 'auto'")
+  self.err(
+    off,
+    "invalid grid line '\{t}': expected a number, 'span N' or 'auto'",
+  )
   None
 }
 
 ///|
-fn Gen::lower_line(self : Gen, v : SV, off : Int) -> String? {
+fn Gen::lower_line(self : Gen, v : SV, off : Int32) -> String? {
   match v {
-    Num(n) => Some("{ start: @core.GridPlacement::Line(\{n}), end: @core.GridPlacement::Auto }")
+    Num(n) =>
+      Some(
+        "{ start: @core.GridPlacement::Line(\{n}), end: @core.GridPlacement::Auto }",
+      )
     Text(s) => {
       let parts = split_top_slash(s)
       if parts.length() == 1 {
@@ -699,7 +694,11 @@ fn Gen::lower_line(self : Gen, v : SV, off : Int) -> String? {
           None => None
         }
       } else if parts.length() == 2 {
-        match (self.parse_placement(parts[0], off), self.parse_placement(parts[1], off)) {
+        match
+          (
+            self.parse_placement(parts[0], off),
+            self.parse_placement(parts[1], off),
+          ) {
           (Some(a), Some(b)) => Some("{ start: \{a}, end: \{b} }")
           _ => None
         }
@@ -714,7 +713,9 @@ fn Gen::lower_line(self : Gen, v : SV, off : Int) -> String? {
         _ => None
       }
     _ => {
-      self.err(off, "grid placement must be a number or a string such as \"1 / 3\" or \"span 2\"")
+      self.err(
+        off, "grid placement must be a number or a string such as \"1 / 3\" or \"span 2\"",
+      )
       None
     }
   }
@@ -727,10 +728,16 @@ fn split_top_slash(s : String) -> Array[String] {
 
 ///|
 /// Parse `{ ... }` style entries into values.
-fn Gen::sv_of(self : Gen, seg : ArrayView[TT], off : Int) -> SV {
+fn Gen::sv_of(self : Gen, seg : ArrayView[TT], off : Int32) -> SV {
   if seg.length() == 0 {
     self.err(off, "missing value")
     return Text("")
+  }
+  if seg.length() == 1 && seg[0].is_group("{") {
+    self.err(
+      off, "style values cannot be objects; use padding: 8 or padding: \"4px 8px\", or paddingTop / paddingLeft ...",
+    )
+    return Num("0")
   }
   // -12
   if seg.length() == 2 && seg[0].is_leaf_punct("-") {
@@ -748,14 +755,17 @@ fn Gen::sv_of(self : Gen, seg : ArrayView[TT], off : Int) -> SV {
           Lit(s) => return Text(s)
           _ => ()
         }
-      Leaf(t) if t.is_ident("auto") && self.lookup("auto") is None => return Text("auto")
+      Leaf(t) if t.is_ident("auto") && self.lookup("auto") is None =>
+        return Text("auto")
       _ => ()
     }
   }
   // pct(expr) / px(expr)
   if seg.length() == 2 && seg[1].is_group("(") {
     match seg[0] {
-      Leaf(t) if t.kind == Ident && (t.text == "pct" || t.text == "px") && self.lookup(t.text) is None => {
+      Leaf(t) if t.kind == Ident &&
+        (t.text == "pct" || t.text == "px") &&
+        self.lookup(t.text) is None => {
         let out = self.collect(fn() { self.tr_seq(seg[1].items()[:]) })
         let d = self.needs_binding(out)
         return if t.text == "pct" { Pct(out.text, d) } else { Px(out.text, d) }
@@ -777,7 +787,6 @@ fn Gen::sv_of(self : Gen, seg : ArrayView[TT], off : Int) -> SV {
   }
 }
 
-
 ///|
 /// Apply `f` to the leaves of a (possibly conditional) value.
 fn Gen::map_sv(self : Gen, v : SV, f : (SV) -> String?) -> String? {
@@ -796,7 +805,7 @@ fn Gen::keyword(
   self : Gen,
   v : SV,
   key : String,
-  off : Int,
+  off : Int32,
   table : Array[(String, String)],
 ) -> String? {
   self.map_sv(v, fn(leaf) {
@@ -813,7 +822,10 @@ fn Gen::keyword(
           }
         }
       _ => {
-        self.err(off, "style property '\{key}' needs a string literal value (or a condition between literals)")
+        self.err(
+          off,
+          "style property '\{key}' needs a string literal value (or a condition between literals)",
+        )
         None
       }
     }
@@ -825,7 +837,7 @@ fn Gen::keyword_fn(
   self : Gen,
   v : SV,
   key : String,
-  off : Int,
+  off : Int32,
   lookup : (String) -> String?,
   expected : String,
 ) -> String? {
@@ -835,12 +847,18 @@ fn Gen::keyword_fn(
         match lookup(trim_text(s)) {
           Some(e) => Some(e)
           None => {
-            self.err(off, "invalid value \"\{s}\" for style property '\{key}'; expected one of \{expected}")
+            self.err(
+              off,
+              "invalid value \"\{s}\" for style property '\{key}'; expected one of \{expected}",
+            )
             None
           }
         }
       _ => {
-        self.err(off, "style property '\{key}' needs a string literal value (or a condition between literals)")
+        self.err(
+          off,
+          "style property '\{key}' needs a string literal value (or a condition between literals)",
+        )
         None
       }
     }
@@ -864,11 +882,11 @@ fn box_values(parts : Array[String]) -> Array[String]? {
 fn Gen::side_value(
   self : Gen,
   sides : Sides,
-  idx : Array[Int],
-  rank : Int,
+  idx : Array[Int32],
+  rank : Int32,
   v : SV,
   key : String,
-  off : Int,
+  off : Int32,
 ) -> Unit {
   // `idx` lists the sides this value applies to; strings may carry up to 4
   // CSS values when the property is a shorthand for all four sides.
@@ -890,7 +908,11 @@ fn Gen::side_value(
                   },
                   false,
                 )
-              None => self.err(off, "invalid length \"\{vals[k]}\" for style property '\{key}'")
+              None =>
+                self.err(
+                  off,
+                  "invalid length \"\{vals[k]}\" for style property '\{key}'",
+                )
             }
           }
         None => self.err(off, "style property '\{key}' takes 1 to 4 values")
@@ -907,7 +929,11 @@ fn Gen::side_value(
             sides.set(k, rank, e, px, sv_dynamic(v))
           }
         }
-        None => self.err(off, "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\" or \"auto\"")
+        None =>
+          self.err(
+            off,
+            "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\" or \"auto\"",
+          )
       }
   }
 }
@@ -917,23 +943,23 @@ fn Gen::side_value(
 fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
   let tree = build_tree(toks)
   let fields : Array[StyleField] = []
-  let out : StyleOut = { base: None, base_dynamic: false, fields }
+  let out : StyleOut = { base: None, base_dynamic: false, fields, }
   let set = fn(name : String, expr : String, dynamic : Bool) {
     for i in 0..<fields.length() {
       if fields[i].name == name {
-        fields[i] = { name, expr, dynamic }
+        fields[i] = { name, expr, dynamic, }
         return
       }
     }
-    fields.push({ name, expr, dynamic })
+    fields.push({ name, expr, dynamic, })
   }
   if !(tree.length() == 1 && tree[0].is_group("{")) {
     // style={someStyleExpression}
     let e = self.collect(fn() { self.tr_item(tree[:]) })
-    return { base: Some(e.text), base_dynamic: self.needs_binding(e), fields }
+    return { base: Some(e.text), base_dynamic: self.needs_binding(e), fields, }
   }
   let entries = split_top(tree[0].items()[:], ",")
-  let props : Array[(String, SV, Int)] = []
+  let props : Array[(String, SV, Int32)] = []
   let mut base : String? = None
   let mut base_dynamic = false
   for ent in entries {
@@ -995,7 +1021,15 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
             let w = split_words(t)
             if w.length() >= 1 && w.length() <= 3 && is_number_text(w[0]) {
               set("flex_grow", double_text(w[0]), false)
-              set("flex_shrink", if w.length() >= 2 && is_number_text(w[1]) { double_text(w[1]) } else { "1.0" }, false)
+              set(
+                "flex_shrink",
+                if w.length() >= 2 && is_number_text(w[1]) {
+                  double_text(w[1])
+                } else {
+                  "1.0"
+                },
+                false,
+              )
               let basis = if w.length() == 3 {
                 lower_dim_text(Dim, w[2])
               } else if w.length() == 2 && !is_number_text(w[1]) {
@@ -1008,7 +1042,10 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
                 None => self.err(off, "invalid flex basis in \"\{s}\"")
               }
             } else {
-              self.err(off, "invalid value \"\{s}\" for style property 'flex'; expected a number, \"none\", \"auto\" or \"grow shrink basis\"")
+              self.err(
+                off,
+                "invalid value \"\{s}\" for style property 'flex'; expected a number, \"none\", \"auto\" or \"grow shrink basis\"",
+              )
             }
           }
         }
@@ -1070,13 +1107,32 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
           None => ()
         }
       "justifyContent" | "alignContent" =>
-        match self.keyword_fn(v, key, off, content_expr, table_names(content_kws)) {
-          Some(e) => set(if key == "justifyContent" { "justify_content" } else { "align_content" }, e, dynamic)
+        match
+          self.keyword_fn(v, key, off, content_expr, table_names(content_kws)) {
+          Some(e) =>
+            set(
+              if key == "justifyContent" {
+                "justify_content"
+              } else {
+                "align_content"
+              },
+              e,
+              dynamic,
+            )
           None => ()
         }
       "alignItems" | "justifyItems" =>
         match self.keyword_fn(v, key, off, items_expr, table_names(items_kws)) {
-          Some(e) => set(if key == "alignItems" { "align_items" } else { "justify_items" }, e, dynamic)
+          Some(e) =>
+            set(
+              if key == "alignItems" {
+                "align_items"
+              } else {
+                "justify_items"
+              },
+              e,
+              dynamic,
+            )
           None => ()
         }
       "alignSelf" | "justifySelf" =>
@@ -1097,7 +1153,16 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
             },
             "\"auto\", " + table_names(items_kws),
           ) {
-          Some(e) => set(if key == "alignSelf" { "align_self" } else { "justify_self" }, e, dynamic)
+          Some(e) =>
+            set(
+              if key == "alignSelf" {
+                "align_self"
+              } else {
+                "justify_self"
+              },
+              e,
+              dynamic,
+            )
           None => ()
         }
       "overflow" | "overflowX" | "overflowY" =>
@@ -1116,8 +1181,30 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
         }
       "flexGrow" | "flexShrink" | "scrollbarWidth" =>
         match v {
-          Num(n) => set(if key == "flexGrow" { "flex_grow" } else if key == "flexShrink" { "flex_shrink" } else { "scrollbar_width" }, double_text(n), false)
-          Dyn(e, d) => set(if key == "flexGrow" { "flex_grow" } else if key == "flexShrink" { "flex_shrink" } else { "scrollbar_width" }, e, d)
+          Num(n) =>
+            set(
+              if key == "flexGrow" {
+                "flex_grow"
+              } else if key == "flexShrink" {
+                "flex_shrink"
+              } else {
+                "scrollbar_width"
+              },
+              double_text(n),
+              false,
+            )
+          Dyn(e, d) =>
+            set(
+              if key == "flexGrow" {
+                "flex_grow"
+              } else if key == "flexShrink" {
+                "flex_shrink"
+              } else {
+                "scrollbar_width"
+              },
+              e,
+              d,
+            )
           _ => self.err(off, "style property '\{key}' needs a number")
         }
       "aspectRatio" =>
@@ -1126,22 +1213,46 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
           Dyn(e, d) => set("aspect_ratio", "Some(\{e})", d)
           Text(s) => {
             let parts = split_top_slash(s)
-            if parts.length() == 2 && is_number_text(parts[0]) && is_number_text(parts[1]) {
-              set("aspect_ratio", "Some(\{double_text(parts[0])} / \{double_text(parts[1])})", false)
+            if parts.length() == 2 &&
+              is_number_text(parts[0]) &&
+              is_number_text(parts[1]) {
+              set(
+                "aspect_ratio",
+                "Some(\{double_text(parts[0])} / \{double_text(parts[1])})",
+                false,
+              )
             } else if parts.length() == 1 && is_number_text(parts[0]) {
               set("aspect_ratio", "Some(\{double_text(parts[0])})", false)
             } else if trim_text(s) == "auto" {
               set("aspect_ratio", "None", false)
             } else {
-              self.err(off, "invalid aspectRatio \"\{s}\"; expected a number or \"16 / 9\"")
+              self.err(
+                off,
+                "invalid aspectRatio \"\{s}\"; expected a number or \"16 / 9\"",
+              )
             }
           }
           _ => self.err(off, "invalid value for style property 'aspectRatio'")
         }
       "width" | "height" | "flexBasis" =>
         match lower_dim(Dim, v) {
-          Some(e) => set(if key == "width" { "width" } else if key == "height" { "height" } else { "flex_basis" }, e, dynamic)
-          None => self.err(off, "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\" or \"auto\"")
+          Some(e) =>
+            set(
+              if key == "width" {
+                "width"
+              } else if key == "height" {
+                "height"
+              } else {
+                "flex_basis"
+              },
+              e,
+              dynamic,
+            )
+          None =>
+            self.err(
+              off,
+              "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\" or \"auto\"",
+            )
         }
       "minWidth" | "minHeight" | "maxWidth" | "maxHeight" =>
         match lower_dim(Lpa, v) {
@@ -1156,18 +1267,26 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
               e,
               dynamic,
             )
-          None => self.err(off, "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\", \"none\" or \"auto\"")
+          None =>
+            self.err(
+              off,
+              "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\", \"none\" or \"auto\"",
+            )
         }
       "padding" => self.side_value(padding, [0, 1, 2, 3], 0, v, key, off)
-      "paddingX" | "paddingHorizontal" => self.side_value(padding, [1, 3], 1, v, key, off)
-      "paddingY" | "paddingVertical" => self.side_value(padding, [0, 2], 1, v, key, off)
+      "paddingX" | "paddingHorizontal" =>
+        self.side_value(padding, [1, 3], 1, v, key, off)
+      "paddingY" | "paddingVertical" =>
+        self.side_value(padding, [0, 2], 1, v, key, off)
       "paddingTop" => self.side_value(padding, [0], 2, v, key, off)
       "paddingRight" => self.side_value(padding, [1], 2, v, key, off)
       "paddingBottom" => self.side_value(padding, [2], 2, v, key, off)
       "paddingLeft" => self.side_value(padding, [3], 2, v, key, off)
       "margin" => self.side_value(margin, [0, 1, 2, 3], 0, v, key, off)
-      "marginX" | "marginHorizontal" => self.side_value(margin, [1, 3], 1, v, key, off)
-      "marginY" | "marginVertical" => self.side_value(margin, [0, 2], 1, v, key, off)
+      "marginX" | "marginHorizontal" =>
+        self.side_value(margin, [1, 3], 1, v, key, off)
+      "marginY" | "marginVertical" =>
+        self.side_value(margin, [0, 2], 1, v, key, off)
       "marginTop" => self.side_value(margin, [0], 2, v, key, off)
       "marginRight" => self.side_value(margin, [1], 2, v, key, off)
       "marginBottom" => self.side_value(margin, [2], 2, v, key, off)
@@ -1192,10 +1311,32 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
               let col = if w.length() == 2 { w[1] } else { w[0] }
               match (lower_dim_text(Lp, row), lower_dim_text(Lp, col)) {
                 (Some(r), Some(c)) => {
-                  gap.set(0, 0, r, match sv_literal_px(Text(row)) { Some(p) => p; None => "" }, false)
-                  gap.set(1, 0, c, match sv_literal_px(Text(col)) { Some(p) => p; None => "" }, false)
+                  gap.set(
+                    0,
+                    0,
+                    r,
+                    match sv_literal_px(Text(row)) {
+                      Some(p) => p
+                      None => ""
+                    },
+                    false,
+                  )
+                  gap.set(
+                    1,
+                    0,
+                    c,
+                    match sv_literal_px(Text(col)) {
+                      Some(p) => p
+                      None => ""
+                    },
+                    false,
+                  )
                 }
-                _ => self.err(off, "invalid value \"\{s}\" for style property 'gap'")
+                _ =>
+                  self.err(
+                    off,
+                    "invalid value \"\{s}\" for style property 'gap'",
+                  )
               }
             } else {
               self.err(off, "style property 'gap' takes 1 or 2 values")
@@ -1206,34 +1347,69 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
       "rowGap" => self.side_value(gap, [0], 1, v, key, off)
       "columnGap" => self.side_value(gap, [1], 1, v, key, off)
       "gridTemplateColumns" | "gridTemplateRows" =>
-        match self.map_sv(v, fn(leaf) {
-          match leaf {
-            Text(s) => self.parse_template(s, off)
-            _ => {
-              self.err(off, "style property '\{key}' needs a string literal such as \"1fr 2fr 100px\"")
-              None
+        match
+          self.map_sv(v, fn(leaf) {
+            match leaf {
+              Text(s) => self.parse_template(s, off)
+              _ => {
+                self.err(
+                  off,
+                  "style property '\{key}' needs a string literal such as \"1fr 2fr 100px\"",
+                )
+                None
+              }
             }
-          }
-        }) {
-          Some(e) => set(if key == "gridTemplateColumns" { "grid_template_columns" } else { "grid_template_rows" }, e, dynamic)
+          }) {
+          Some(e) =>
+            set(
+              if key == "gridTemplateColumns" {
+                "grid_template_columns"
+              } else {
+                "grid_template_rows"
+              },
+              e,
+              dynamic,
+            )
           None => ()
         }
       "gridAutoColumns" | "gridAutoRows" =>
-        match self.map_sv(v, fn(leaf) {
-          match leaf {
-            Text(s) => self.parse_auto_tracks(s, off)
-            _ => {
-              self.err(off, "style property '\{key}' needs a string literal such as \"minmax(40px, auto)\"")
-              None
+        match
+          self.map_sv(v, fn(leaf) {
+            match leaf {
+              Text(s) => self.parse_auto_tracks(s, off)
+              _ => {
+                self.err(
+                  off,
+                  "style property '\{key}' needs a string literal such as \"minmax(40px, auto)\"",
+                )
+                None
+              }
             }
-          }
-        }) {
-          Some(e) => set(if key == "gridAutoColumns" { "grid_auto_columns" } else { "grid_auto_rows" }, e, dynamic)
+          }) {
+          Some(e) =>
+            set(
+              if key == "gridAutoColumns" {
+                "grid_auto_columns"
+              } else {
+                "grid_auto_rows"
+              },
+              e,
+              dynamic,
+            )
           None => ()
         }
       "gridColumn" | "gridRow" =>
         match self.lower_line(v, off) {
-          Some(e) => set(if key == "gridColumn" { "grid_column" } else { "grid_row" }, e, dynamic)
+          Some(e) =>
+            set(
+              if key == "gridColumn" {
+                "grid_column"
+              } else {
+                "grid_row"
+              },
+              e,
+              dynamic,
+            )
           None => ()
         }
       _ => self.err(off, "unknown style property '\{key}'")
@@ -1255,9 +1431,17 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
     set("gap", gap.gap(), gap.any_dynamic())
   }
   if overflow[0] != "" || overflow[1] != "" {
-    let x = if overflow[0] != "" { overflow[0] } else { "@core.Overflow::Visible" }
-    let y = if overflow[1] != "" { overflow[1] } else { "@core.Overflow::Visible" }
+    let x = if overflow[0] != "" {
+      overflow[0]
+    } else {
+      "@core.Overflow::Visible"
+    }
+    let y = if overflow[1] != "" {
+      overflow[1]
+    } else {
+      "@core.Overflow::Visible"
+    }
     set("overflow", "{ x: \{x}, y: \{y} }", overflow_dyn[0] || overflow_dyn[1])
   }
-  { base, base_dynamic, fields: out.fields }
+  { base, base_dynamic, fields: out.fields, }
 }

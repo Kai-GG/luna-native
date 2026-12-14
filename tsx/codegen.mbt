@@ -9,9 +9,9 @@ let container_tags : Array[(String, String)] = [
 
 ///|
 let known_tags : Array[String] = [
-  "Window", "Menu", "MenuItem", "MenuSeparator", "Column", "Row", "Scroll", "Block", "Grid",
-  "Text", "Label", "Button", "Input", "Textarea", "Checkbox", "Toggle", "Switch", "Spacer",
-  "Show", "For", "Fragment",
+  "Window", "Menu", "MenuItem", "MenuSeparator", "Column", "Row", "Scroll", "Block",
+  "Grid", "Text", "Label", "Button", "Input", "Textarea", "Checkbox", "Toggle", "Switch",
+  "Spacer", "Show", "For", "Fragment",
 ]
 
 ///|
@@ -29,7 +29,8 @@ let cursor_names : Array[(String, String)] = [
 ///|
 fn html_hint(tag : String) -> String? {
   match tag {
-    "div" | "section" | "main" | "article" | "ul" | "ol" | "nav" => Some("Column")
+    "div" | "section" | "main" | "article" | "ul" | "ol" | "nav" =>
+      Some("Column")
     "span" | "p" | "label" | "h1" | "h2" | "h3" | "li" => Some("Text")
     "button" => Some("Button")
     "input" => Some("Input")
@@ -39,7 +40,7 @@ fn html_hint(tag : String) -> String? {
 }
 
 ///|
-fn Gen::alloc_static_id(self : Gen) -> Int {
+fn Gen::alloc_static_id(self : Gen) -> Int32 {
   let id = self.next_id
   self.next_id = id + 1
   id
@@ -57,11 +58,18 @@ fn find_attr(el : ElementNode, name : String) -> Attr? {
 
 ///|
 /// Report unknown and duplicate attributes of `<tag>`.
-fn Gen::check_attrs(self : Gen, el : ElementNode, allowed : Array[String]) -> Unit {
+fn Gen::check_attrs(
+  self : Gen,
+  el : ElementNode,
+  allowed : Array[String],
+) -> Unit {
   let seen : Array[String] = []
   for a in el.attrs {
     if !allowed.contains(a.name) {
-      self.err(a.off, "unknown prop '\{a.name}' on <\{el.tag}>; valid props: \{allowed.join(", ")}")
+      self.err(
+        a.off,
+        "unknown prop '\{a.name}' on <\{el.tag}>; valid props: \{allowed.join(", ")}",
+      )
     } else if seen.contains(a.name) {
       self.err(a.off, "duplicate prop '\{a.name}' on <\{el.tag}>")
     }
@@ -73,12 +81,12 @@ fn Gen::check_attrs(self : Gen, el : ElementNode, allowed : Array[String]) -> Un
 /// An attribute value as an expression.
 fn Gen::attr_out(self : Gen, a : Attr) -> ExprOut {
   match a.value {
-    Str(s) => { text: mbt_string(s), reactive: false, has_local: false }
-    Flag => { text: "true", reactive: false, has_local: false }
+    Str(s) => { text: mbt_string(s), reactive: false, has_local: false, }
+    Flag => { text: "true", reactive: false, has_local: false, }
     Expr(toks) => self.collect(fn() { self.tr_item(build_tree(toks)) })
     Jsx(_) => {
       self.err(a.off, "prop '\{a.name}' cannot be JSX here")
-      { text: "()", reactive: false, has_local: false }
+      { text: "()", reactive: false, has_local: false, }
     }
   }
 }
@@ -105,13 +113,17 @@ fn Gen::alloc_id(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   match named {
     Some({ value: Str(n), off, .. }) =>
       if !is_ident_name(n) {
-        self.err(off, "id \"\{n}\" must be a lowercase identifier (letters, digits, underscores)")
+        self.err(
+          off,
+          "id \"\{n}\" must be a lowercase identifier (letters, digits, underscores)",
+        )
       } else if self.named.any(fn(p) { p.0 == n }) {
         self.err(off, "duplicate id \"\{n}\"")
       } else {
         self.named.push((n, id))
       }
-    Some({ off, .. }) => self.err(off, "'id' must be a string literal, e.g. id=\"add_button\"")
+    Some({ off, .. }) =>
+      self.err(off, "'id' must be a string literal, e.g. id=\"add_button\"")
     None => ()
   }
   id.to_string()
@@ -137,7 +149,13 @@ fn is_ident_name(s : String) -> Bool {
 }
 
 ///|
-fn Gen::register(self : Gen, table : String, id : String, handler : String, sink : Array[String]) -> Unit {
+fn Gen::register(
+  self : Gen,
+  table : String,
+  id : String,
+  handler : String,
+  sink : Array[String],
+) -> Unit {
   self.uses[table] = true
   sink.push("self.\{table}[\{id}] = \{handler}")
   if self.in_dynamic {
@@ -147,7 +165,14 @@ fn Gen::register(self : Gen, table : String, id : String, handler : String, sink
 
 ///|
 /// Register the handler attribute `name` (if present) in `table`.
-fn Gen::handler(self : Gen, el : ElementNode, names : Array[String], table : String, id : String, sink : Array[String]) -> Unit {
+fn Gen::handler(
+  self : Gen,
+  el : ElementNode,
+  names : Array[String],
+  table : String,
+  id : String,
+  sink : Array[String],
+) -> Unit {
   for n in names {
     match find_attr(el, n) {
       Some(a) =>
@@ -155,7 +180,9 @@ fn Gen::handler(self : Gen, el : ElementNode, names : Array[String], table : Str
           Expr(_) => {
             let out = self.attr_out(a)
             // Handlers of one-argument events may ignore the argument.
-            let text = if (table == "text" || table == "toggle" || table == "focus") &&
+            let text = if (
+                table == "text" || table == "toggle" || table == "focus"
+              ) &&
               out.text.has_prefix("fn() ") {
               "fn(_) " + substr(out.text, 5, out.text.length())
             } else {
@@ -171,20 +198,30 @@ fn Gen::handler(self : Gen, el : ElementNode, names : Array[String], table : Str
 }
 
 ///|
-fn Gen::style_arg(self : Gen, el : ElementNode, id : String, args : Array[String], sink : Array[String], extra_grow~ : Bool = false) -> Unit {
+fn Gen::style_arg(
+  self : Gen,
+  el : ElementNode,
+  id : String,
+  args : Array[String],
+  sink : Array[String],
+  extra_grow~ : Bool = false,
+) -> Unit {
   let out : StyleOut = match find_attr(el, "style") {
     Some(a) =>
       match a.value {
         Expr(toks) => self.lower_style(toks)
         _ => {
-          self.err(a.off, "style must be an object: style={{ width: 100, padding: 8 }}")
-          { base: None, base_dynamic: false, fields: [] }
+          self.err(
+            a.off,
+            "style must be an object: style={{ width: 100, padding: 8 }}",
+          )
+          { base: None, base_dynamic: false, fields: [], }
         }
       }
-    None => { base: None, base_dynamic: false, fields: [] }
+    None => { base: None, base_dynamic: false, fields: [], }
   }
   if extra_grow && !out.fields.any(fn(f) { f.name == "flex_grow" }) {
-    out.fields.push({ name: "flex_grow", expr: "1.0", dynamic: false })
+    out.fields.push({ name: "flex_grow", expr: "1.0", dynamic: false, })
   }
   if out.base is None && out.fields.length() == 0 {
     return
@@ -201,7 +238,13 @@ fn Gen::style_arg(self : Gen, el : ElementNode, id : String, args : Array[String
 }
 
 ///|
-fn Gen::cursor_arg(self : Gen, el : ElementNode, id : String, args : Array[String], sink : Array[String]) -> Unit {
+fn Gen::cursor_arg(
+  self : Gen,
+  el : ElementNode,
+  id : String,
+  args : Array[String],
+  sink : Array[String],
+) -> Unit {
   match find_attr(el, "cursor") {
     None => ()
     Some(a) =>
@@ -228,7 +271,17 @@ fn Gen::cursor_arg(self : Gen, el : ElementNode, id : String, args : Array[Strin
 }
 
 ///|
-fn Gen::bool_arg(self : Gen, el : ElementNode, name : String, bind : String, arg : String, negate : Bool, id : String, args : Array[String], sink : Array[String]) -> Unit {
+fn Gen::bool_arg(
+  self : Gen,
+  el : ElementNode,
+  name : String,
+  bind : String,
+  arg : String,
+  negate : Bool,
+  id : String,
+  args : Array[String],
+  sink : Array[String],
+) -> Unit {
   match find_attr(el, name) {
     None => ()
     Some(a) => {
@@ -276,18 +329,33 @@ fn Gen::children_ref(self : Gen, toks : Array[Tok]) -> ChildrenVal? {
 }
 
 ///|
-fn Gen::text_parts(self : Gen, nodes : Array[Node], parts : Array[TextPart], tag : String) -> Unit {
+fn Gen::text_parts(
+  self : Gen,
+  nodes : Array[Node],
+  parts : Array[TextPart],
+  tag : String,
+) -> Unit {
   for n in nodes {
     match n {
       Text(s, _) => parts.push(Lit(s))
       Expr(toks, _) =>
         match self.children_ref(toks) {
           Some(ch) =>
-            self.with_scope(ch.scope, fn() { self.text_parts(ch.nodes, parts, tag) })
-          None => parts.push(Ex(self.collect(fn() { self.tr_item(build_tree(toks)) })))
+            self.with_scope(ch.scope, fn() {
+              self.text_parts(ch.nodes, parts, tag)
+            })
+          None =>
+            parts.push(
+              Ex(self.collect(fn() { self.tr_item(build_tree(toks)) })),
+            )
         }
-      Element(e) => self.err(e.tag_off, "<\{e.tag}> cannot be nested inside <\{tag}>, which only holds text")
-      Render(_, _, off) => self.err(off, "a render function is only allowed as the child of <For>")
+      Element(e) =>
+        self.err(
+          e.tag_off,
+          "<\{e.tag}> cannot be nested inside <\{tag}>, which only holds text",
+        )
+      Render(_, _, off) =>
+        self.err(off, "a render function is only allowed as the child of <For>")
     }
   }
 }
@@ -295,7 +363,12 @@ fn Gen::text_parts(self : Gen, nodes : Array[Node], parts : Array[TextPart], tag
 ///|
 /// Text content: the skeleton string and, when it depends on reactive state,
 /// the binding that keeps it up to date.
-fn Gen::text_content(self : Gen, el : ElementNode, id : String, sink : Array[String]) -> String {
+fn Gen::text_content(
+  self : Gen,
+  el : ElementNode,
+  id : String,
+  sink : Array[String],
+) -> String {
   let parts : Array[TextPart] = []
   self.text_parts(el.children, parts, el.tag)
   let mut dynamic = false
@@ -326,7 +399,10 @@ fn Gen::text_content(self : Gen, el : ElementNode, id : String, sink : Array[Str
 /// Splice an expression into a string literal under construction. A plain
 /// string literal is inlined instead of being interpolated.
 fn write_interpolated(sb : StringBuilder, text : String) -> Unit {
-  if text.length() >= 2 && text.has_prefix("\"") && text.has_suffix("\"") && is_simple_atom(text) {
+  if text.length() >= 2 &&
+    text.has_prefix("\"") &&
+    text.has_suffix("\"") &&
+    is_simple_atom(text) {
     sb.write_string(substr(text, 1, text.length() - 1))
   } else {
     sb.write_string("\\{")
@@ -336,7 +412,12 @@ fn write_interpolated(sb : StringBuilder, text : String) -> Unit {
 }
 
 ///|
-fn Gen::static_text(self : Gen, nodes : Array[Node], what : String, off : Int) -> String {
+fn Gen::static_text(
+  self : Gen,
+  nodes : Array[Node],
+  what : String,
+  off : Int32,
+) -> String {
   let parts : Array[TextPart] = []
   self.text_parts(nodes, parts, what)
   let sb = StringBuilder()
@@ -346,7 +427,10 @@ fn Gen::static_text(self : Gen, nodes : Array[Node], what : String, off : Int) -
       Lit(s) => sb.write_string(escape_mbt_string(s))
       Ex(out) => {
         if out.reactive || out.has_local {
-          self.err(off, "\{what} must not depend on reactive state or local values")
+          self.err(
+            off,
+            "\{what} must not depend on reactive state or local values",
+          )
         }
         write_interpolated(sb, out.text)
       }
@@ -366,11 +450,20 @@ fn is_blank_text(n : Node) -> Bool {
 
 ///|
 /// Generate child nodes into element expressions.
-fn Gen::gen_nodes(self : Gen, nodes : Array[Node], sink : Array[String]) -> Array[String] {
+fn Gen::gen_nodes(
+  self : Gen,
+  nodes : Array[Node],
+  sink : Array[String],
+) -> Array[String] {
   let out : Array[String] = []
   for n in nodes {
     match n {
-      Text(s, off) => if s != "" { self.err(off, "text is only allowed inside <Text>, <Button>, <Checkbox> and <Toggle>; wrap it in <Text>") }
+      Text(s, off) =>
+        if s != "" {
+          self.err(
+            off, "text is only allowed inside <Text>, <Button>, <Checkbox> and <Toggle>; wrap it in <Text>",
+          )
+        }
       Expr(toks, off) =>
         match self.children_ref(toks) {
           Some(ch) =>
@@ -379,9 +472,13 @@ fn Gen::gen_nodes(self : Gen, nodes : Array[Node], sink : Array[String]) -> Arra
                 out.push(e)
               }
             })
-          None => self.err(off, "expressions are only allowed inside text elements, or as {props.children}; use <Show> / <For> for conditional and repeated UI")
+          None =>
+            self.err(
+              off, "expressions are only allowed inside text elements, or as {props.children}; use <Show> / <For> for conditional and repeated UI",
+            )
         }
-      Render(_, _, off) => self.err(off, "a render function is only allowed as the child of <For>")
+      Render(_, _, off) =>
+        self.err(off, "a render function is only allowed as the child of <For>")
       Element(el) =>
         for e in self.gen_element(el, sink) {
           out.push(e)
@@ -394,14 +491,22 @@ fn Gen::gen_nodes(self : Gen, nodes : Array[Node], sink : Array[String]) -> Arra
 ///|
 /// A region that must produce exactly one element (the body of `<Show>`,
 /// a `<For>` row, a window root): the closure body text.
-fn Gen::gen_region(self : Gen, nodes : Array[Node], what : String, off : Int) -> String {
+fn Gen::gen_region(
+  self : Gen,
+  nodes : Array[Node],
+  what : String,
+  off : Int32,
+) -> String {
   let saved = self.in_dynamic
   self.in_dynamic = true
   let inner : Array[String] = []
   let exprs = self.gen_nodes(nodes, inner)
   self.in_dynamic = saved
   if exprs.length() != 1 {
-    self.err(off, "\{what} must contain exactly one element (found \{exprs.length()}); wrap them in a <Column> or <Row>")
+    self.err(
+      off,
+      "\{what} must contain exactly one element (found \{exprs.length()}); wrap them in a <Column> or <Row>",
+    )
     return "()"
   }
   inner.push(exprs[0])
@@ -415,7 +520,9 @@ fn Gen::container_kind(self : Gen, el : ElementNode) -> String {
       match table_lookup(container_tags.map(fn(p) { (p.1, p.1) }), k) {
         Some(c) => c
         None => {
-          self.err(off, "kind must be one of \"column\", \"row\", \"scroll\", \"block\", \"grid\"")
+          self.err(
+            off, "kind must be one of \"column\", \"row\", \"scroll\", \"block\", \"grid\"",
+          )
           "column"
         }
       }
@@ -440,7 +547,7 @@ fn Gen::gen_show(self : Gen, el : ElementNode, sink : Array[String]) -> String {
     Some(a) => self.attr_out(a)
     None => {
       self.err(el.tag_off, "<Show> needs a when={condition} prop")
-      { text: "false", reactive: false, has_local: false }
+      { text: "false", reactive: false, has_local: false, }
     }
   }
   if body.length() == 0 {
@@ -453,7 +560,10 @@ fn Gen::gen_show(self : Gen, el : ElementNode, sink : Array[String]) -> String {
         let fb_text = self.gen_region([Element(fb)], "fallback", fb.tag_off)
         call = call + ", else_=fn() {\n\{fb_text}\n}"
       }
-      Some({ off, .. }) => self.err(off, "fallback must be an element: fallback={<Text>Nothing here</Text>}")
+      Some({ off, .. }) =>
+        self.err(
+          off, "fallback must be an element: fallback={<Text>Nothing here</Text>}",
+        )
       None => ()
     }
     sink.push(call + ")")
@@ -462,7 +572,12 @@ fn Gen::gen_show(self : Gen, el : ElementNode, sink : Array[String]) -> String {
 }
 
 ///|
-fn container_expr(kind : String, id : String, children : Array[String], args : Array[String]) -> String {
+fn container_expr(
+  kind : String,
+  id : String,
+  children : Array[String],
+  args : Array[String],
+) -> String {
   let sb = StringBuilder()
   sb.write_string("@core.\{kind}(\{id}, [")
   if children.length() > 0 {
@@ -493,14 +608,17 @@ fn Gen::gen_for(self : Gen, el : ElementNode, sink : Array[String]) -> String {
     Some(a) => self.attr_out(a)
     None => {
       self.err(el.tag_off, "<For> needs an each={list} prop")
-      { text: "[]", reactive: false, has_local: false }
+      { text: "[]", reactive: false, has_local: false, }
     }
   }
   let key_out : ExprOut = match find_attr(el, "key") {
     Some(a) => self.attr_out(a)
     None => {
-      self.err(el.tag_off, "<For> needs a key={(item) => key} prop so rows keep their identity")
-      { text: "fn(x) { x }", reactive: false, has_local: false }
+      self.err(
+        el.tag_off,
+        "<For> needs a key={(item) => key} prop so rows keep their identity",
+      )
+      { text: "fn(x) { x }", reactive: false, has_local: false, }
     }
   }
   let body = el.children.filter(fn(n) { !is_blank_text(n) })
@@ -510,22 +628,35 @@ fn Gen::gen_for(self : Gen, el : ElementNode, sink : Array[String]) -> String {
       let psl = params.length()
       ignore(psl)
       if ps.length() != 1 {
-        self.err(off, "the <For> render function takes exactly one parameter: the item accessor, e.g. {(item) => <Row />}")
+        self.err(
+          off, "the <For> render function takes exactly one parameter: the item accessor, e.g. {(item) => <Row />}",
+        )
       } else {
         let inner = Scope::new(Some(self.scope))
         inner.bind_name(ps[0].0, Accessor, ps[0].0)
-        let row_text = self.with_scope(inner, fn() { self.gen_region([Element(row)], "a <For> row", row.tag_off) })
-        sink.push("rt.for_each(\{id}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{ps[0].0}) {\n\{row_text}\n})")
+        let row_text = self.with_scope(inner, fn() {
+          self.gen_region([Element(row)], "a <For> row", row.tag_off)
+        })
+        sink.push(
+          "rt.for_each(\{id}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{ps[0].0}) {\n\{row_text}\n})",
+        )
       }
     }
     _ =>
-      self.err(el.tag_off, "<For> needs exactly one child of the form {(item) => <Row ... />}")
+      self.err(
+        el.tag_off,
+        "<For> needs exactly one child of the form {(item) => <Row ... />}",
+      )
   }
   container_expr(kind, id, [], args)
 }
 
 ///|
-fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array[String] {
+fn Gen::gen_element(
+  self : Gen,
+  el : ElementNode,
+  sink : Array[String],
+) -> Array[String] {
   let tag = el.tag
   if tag == "" || tag == "Fragment" {
     if tag == "Fragment" {
@@ -539,7 +670,10 @@ fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array
   }
   match tag {
     "Window" | "Menu" | "MenuItem" | "MenuSeparator" => {
-      self.err(el.tag_off, "<\{tag}> is only allowed at the top of the root component (<Window> > <Menu> > <MenuItem>)")
+      self.err(
+        el.tag_off,
+        "<\{tag}> is only allowed at the top of the root component (<Window> > <Menu> > <MenuItem>)",
+      )
       []
     }
     "Show" => [self.gen_show(el, sink)]
@@ -577,19 +711,28 @@ fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array
       [leaf_expr("label", id, text, args)]
     }
     "Button" => {
-      self.check_attrs(el, ["id", "style", "cursor", "enabled", "disabled", "onClick"])
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "onClick",
+      ])
       let id = self.alloc_id(el, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      self.bool_arg(el, "enabled", "bind_enabled", "enabled", false, id, args, sink)
-      self.bool_arg(el, "disabled", "bind_enabled", "enabled", true, id, args, sink)
+      self.bool_arg(
+        el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
+      )
+      self.bool_arg(
+        el, "disabled", "bind_enabled", "enabled", true, id, args, sink,
+      )
       self.handler(el, ["onClick"], "press", id, sink)
       let text = self.text_content(el, id, sink)
       [leaf_expr("button", id, text, args)]
     }
     "Input" | "Textarea" => {
-      self.check_attrs(el, ["id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange", "onFocusChange"])
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange",
+        "onFocusChange",
+      ])
       if el.children.any(fn(n) { !is_blank_text(n) }) {
         self.err(el.tag_off, "<\{tag}> takes no children; use value={...}")
       }
@@ -597,8 +740,12 @@ fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      self.bool_arg(el, "enabled", "bind_enabled", "enabled", false, id, args, sink)
-      self.bool_arg(el, "disabled", "bind_enabled", "enabled", true, id, args, sink)
+      self.bool_arg(
+        el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
+      )
+      self.bool_arg(
+        el, "disabled", "bind_enabled", "enabled", true, id, args, sink,
+      )
       self.handler(el, ["onInput", "onChange"], "text", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
       let mut text = "\"\""
@@ -613,21 +760,52 @@ fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array
         }
         None => ()
       }
-      [leaf_expr(if tag == "Input" { "input" } else { "textarea" }, id, text, args)]
+      [
+        leaf_expr(
+          if tag == "Input" {
+            "input"
+          } else {
+            "textarea"
+          },
+          id,
+          text,
+          args,
+        ),
+      ]
     }
     "Checkbox" | "Toggle" | "Switch" => {
-      self.check_attrs(el, ["id", "style", "cursor", "enabled", "disabled", "checked", "onToggle", "onChange", "onFocusChange"])
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "checked", "onToggle", "onChange",
+        "onFocusChange",
+      ])
       let id = self.alloc_id(el, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      self.bool_arg(el, "enabled", "bind_enabled", "enabled", false, id, args, sink)
-      self.bool_arg(el, "disabled", "bind_enabled", "enabled", true, id, args, sink)
-      self.bool_arg(el, "checked", "bind_checked", "checked", false, id, args, sink)
+      self.bool_arg(
+        el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
+      )
+      self.bool_arg(
+        el, "disabled", "bind_enabled", "enabled", true, id, args, sink,
+      )
+      self.bool_arg(
+        el, "checked", "bind_checked", "checked", false, id, args, sink,
+      )
       self.handler(el, ["onToggle", "onChange"], "toggle", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
       let text = self.text_content(el, id, sink)
-      [leaf_expr(if tag == "Checkbox" { "checkbox" } else { "toggle" }, id, text, args)]
+      [
+        leaf_expr(
+          if tag == "Checkbox" {
+            "checkbox"
+          } else {
+            "toggle"
+          },
+          id,
+          text,
+          args,
+        ),
+      ]
     }
     _ => {
       let hint = match html_hint(tag) {
@@ -635,7 +813,11 @@ fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array
         None => ""
       }
       let comps = self.components.keys().collect()
-      let kind = if is_upper(tag[0].unsafe_to_char()) { "component or tag" } else { "tag" }
+      let kind = if is_upper(tag[0].unsafe_to_char()) {
+        "component or tag"
+      } else {
+        "tag"
+      }
       ignore(comps)
       self.err(
         el.tag_off,
@@ -647,7 +829,12 @@ fn Gen::gen_element(self : Gen, el : ElementNode, sink : Array[String]) -> Array
 }
 
 ///|
-fn leaf_expr(ctor : String, id : String, text : String, args : Array[String]) -> String {
+fn leaf_expr(
+  ctor : String,
+  id : String,
+  text : String,
+  args : Array[String],
+) -> String {
   let sb = StringBuilder()
   sb.write_string("@core.\{ctor}(\{id}, \{text}")
   for a in args {
@@ -689,9 +876,17 @@ fn is_simple_atom(s : String) -> Bool {
 ///|
 /// Inline a user component: props become substitutions, its body statements
 /// and element tree are generated in place with unique local names.
-fn Gen::gen_component(self : Gen, comp : Component, el : ElementNode, sink : Array[String]) -> Array[String] {
+fn Gen::gen_component(
+  self : Gen,
+  comp : Component,
+  el : ElementNode,
+  sink : Array[String],
+) -> Array[String] {
   if self.stack.contains(comp.name) {
-    self.err(el.tag_off, "component <\{comp.name}> uses itself; recursive components are not supported (use <For> for repeated structure)")
+    self.err(
+      el.tag_off,
+      "component <\{comp.name}> uses itself; recursive components are not supported (use <For> for repeated structure)",
+    )
     return []
   }
   self.inst = self.inst + 1
@@ -700,19 +895,35 @@ fn Gen::gen_component(self : Gen, comp : Component, el : ElementNode, sink : Arr
   let props : Map[String, PropVal] = Map([])
   for a in el.attrs {
     match a.value {
-      Jsx(_) => self.err(a.off, "JSX values are not supported as component props; use children")
+      Jsx(_) =>
+        self.err(
+          a.off,
+          "JSX values are not supported as component props; use children",
+        )
       _ => {
         let out = self.attr_out(a)
-        let text = if is_simple_atom(out.text) { out.text } else { "(" + out.text + ")" }
+        let text = if is_simple_atom(out.text) {
+          out.text
+        } else {
+          "(" + out.text + ")"
+        }
         if props.contains(a.name) {
           self.err(a.off, "duplicate prop '\{a.name}' on <\{comp.name}>")
         }
-        props[a.name] = { text, reactive: out.reactive, has_local: out.has_local }
+        props[a.name] = {
+          text,
+          reactive: out.reactive,
+          has_local: out.has_local,
+        }
       }
     }
   }
   let kids = el.children.filter(fn(n) { !is_blank_text(n) })
-  let children : ChildrenVal? = if kids.length() > 0 { Some({ nodes: el.children, scope: self.scope }) } else { None }
+  let children : ChildrenVal? = if kids.length() > 0 {
+    Some({ nodes: el.children, scope: self.scope, })
+  } else {
+    None
+  }
   let inner = Scope::new(None)
   // parameters
   let ptree = build_tree(comp.params)
@@ -729,8 +940,14 @@ fn Gen::gen_component(self : Gen, comp : Component, el : ElementNode, sink : Arr
               destructured.push(n.text)
               if n.text == "children" {
                 match children {
-                  Some(ch) => inner.bind_name("children", Children(ch), "children")
-                  None => inner.bind_name("children", Children({ nodes: [], scope: self.scope }), "children")
+                  Some(ch) =>
+                    inner.bind_name("children", Children(ch), "children")
+                  None =>
+                    inner.bind_name(
+                      "children",
+                      Children({ nodes: [], scope: self.scope, }),
+                      "children",
+                    )
                 }
               } else if props.contains(n.text) {
                 inner.bind_name(n.text, Prop(props[n.text]), n.text)
@@ -740,14 +957,30 @@ fn Gen::gen_component(self : Gen, comp : Component, el : ElementNode, sink : Arr
                 self.scope = Scope::new(None)
                 let d = self.collect(fn() { self.tr_item(seg[2:]) })
                 self.scope = saved
-                let text = if is_simple_atom(d.text) { d.text } else { "(" + d.text + ")" }
-                inner.bind_name(n.text, Prop({ text, reactive: false, has_local: false }), n.text)
+                let text = if is_simple_atom(d.text) {
+                  d.text
+                } else {
+                  "(" + d.text + ")"
+                }
+                inner.bind_name(
+                  n.text,
+                  Prop({ text, reactive: false, has_local: false, }),
+                  n.text,
+                )
               } else {
-                self.err(el.tag_off, "missing required prop '\{n.text}' for <\{comp.name}>")
-                inner.bind_name(n.text, Prop({ text: "()", reactive: false, has_local: false }), n.text)
+                self.err(
+                  el.tag_off,
+                  "missing required prop '\{n.text}' for <\{comp.name}>",
+                )
+                inner.bind_name(
+                  n.text,
+                  Prop({ text: "()", reactive: false, has_local: false, }),
+                  n.text,
+                )
               }
             }
-            other => self.err(other.first().off, "unsupported component parameter")
+            other =>
+              self.err(other.first().off, "unsupported component parameter")
           }
         }
         for a in el.attrs {
@@ -756,7 +989,8 @@ fn Gen::gen_component(self : Gen, comp : Component, el : ElementNode, sink : Arr
           }
         }
       }
-      Leaf(n) if n.kind == Ident => inner.bind_name(n.text, Props(props, children), n.text)
+      Leaf(n) if n.kind == Ident =>
+        inner.bind_name(n.text, Props(props, children), n.text)
       other => self.err(other.first().off, "unsupported component parameter")
     }
   }
@@ -775,7 +1009,7 @@ fn Gen::gen_component(self : Gen, comp : Component, el : ElementNode, sink : Arr
 }
 
 ///|
-fn find_generic_args(tts : ArrayView[TT], start : Int) -> (Int, Int) {
+fn find_generic_args(tts : ArrayView[TT], start : Int32) -> (Int32, Int32) {
   // tts[start] is the `<` leaf; returns (index of matching `>`, start)
   let mut depth = 0
   let mut j = start
@@ -817,7 +1051,11 @@ fn Gen::decl_stmt(self : Gen, toks : Array[Tok], sink : Array[String]) -> Unit {
       }
       let mut targs : String? = None
       let mut args_idx = 1
-      if (callee == "createSignal" || callee == "createMemo" || callee == "createResource") &&
+      if (
+          callee == "createSignal" ||
+          callee == "createMemo" ||
+          callee == "createResource"
+        ) &&
         rhs.length() > 1 &&
         rhs[1].is_leaf_punct("<") {
         let (end, _) = find_generic_args(rhs[:], 1)
@@ -828,23 +1066,41 @@ fn Gen::decl_stmt(self : Gen, toks : Array[Tok], sink : Array[String]) -> Unit {
         targs = Some(self.tr_type(rhs[2:end]))
         args_idx = end + 1
       }
-      let call_args : Array[TT] = if rhs.length() > args_idx && rhs[args_idx].is_group("(") {
+      let call_args : Array[TT] = if rhs.length() > args_idx &&
+        rhs[args_idx].is_group("(") {
         rhs[args_idx].items()
       } else {
         []
       }
       let is_call = rhs.length() == args_idx + 1 && rhs[args_idx].is_group("(")
       let scope = self.scope
-      if callee == "createSignal" && is_call && lhs.length() == 1 && lhs[0].is_group("[") {
-        let names = split_top(lhs[0].items()[:], ",").map(fn(s) { if s.length() == 1 { s[0].first().text } else { "" } })
-        if names.length() < 1 || names.length() > 2 || names.any(fn(n) { n == "" }) {
-          self.err(lhs[0].first().off, "expected const [value, setValue] = createSignal(...)")
+      if callee == "createSignal" &&
+        is_call &&
+        lhs.length() == 1 &&
+        lhs[0].is_group("[") {
+        let names = split_top(lhs[0].items()[:], ",").map(fn(s) {
+          if s.length() == 1 {
+            s[0].first().text
+          } else {
+            ""
+          }
+        })
+        if names.length() < 1 ||
+          names.length() > 2 ||
+          names.any(fn(n) { n == "" }) {
+          self.err(
+            lhs[0].first().off,
+            "expected const [value, setValue] = createSignal(...)",
+          )
           return
         }
         let mbt = names[0] + self.suffix
         let init = self.tr_seq(call_args[:])
         match targs {
-          Some(t) => sink.push("let \{mbt} : @core.Signal[\{t}] = rt.create_signal(\{init})")
+          Some(t) =>
+            sink.push(
+              "let \{mbt} : @core.Signal[\{t}] = rt.create_signal(\{init})",
+            )
           None => sink.push("let \{mbt} = rt.create_signal(\{init})")
         }
         scope.bind_name(names[0], Signal, mbt)
@@ -860,7 +1116,10 @@ fn Gen::decl_stmt(self : Gen, toks : Array[Tok], sink : Array[String]) -> Unit {
             if callee == "createMemo" && is_call {
               let f = self.tr_seq(call_args[:])
               match targs {
-                Some(t) => sink.push("let \{mbt} : @core.Memo[\{t}] = rt.create_memo(\{f})")
+                Some(t) =>
+                  sink.push(
+                    "let \{mbt} : @core.Memo[\{t}] = rt.create_memo(\{f})",
+                  )
                 None => sink.push("let \{mbt} = rt.create_memo(\{f})")
               }
               scope.bind_name(n.text, Memo, mbt)
@@ -869,13 +1128,18 @@ fn Gen::decl_stmt(self : Gen, toks : Array[Tok], sink : Array[String]) -> Unit {
             if callee == "createResource" && is_call {
               let f = self.tr_seq(call_args[:])
               match targs {
-                Some(t) => sink.push("let \{mbt} : @core.Resource[\{t}] = rt.create_resource(\{f})")
+                Some(t) =>
+                  sink.push(
+                    "let \{mbt} : @core.Resource[\{t}] = rt.create_resource(\{f})",
+                  )
                 None => sink.push("let \{mbt} = rt.create_resource(\{f})")
               }
               scope.bind_name(n.text, Resource, mbt)
               return
             }
-            if callee == "createAsyncResource" && rhs.length() == 2 && rhs[1].is_group("(") {
+            if callee == "createAsyncResource" &&
+              rhs.length() == 2 &&
+              rhs[1].is_group("(") {
               let f = self.tr_seq(rhs[1].items()[:])
               sink.push("let \{mbt} = rt.create_async_resource(\{f})")
               scope.bind_name(n.text, Resource, mbt)

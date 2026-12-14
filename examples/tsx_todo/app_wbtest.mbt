@@ -60,7 +60,7 @@ fn pump(session : @core.Session[@core.MemoryHost, TodoApp]) -> Unit {
 }
 
 ///|
-fn patches_since(host : @core.MemoryHost, n : Int) -> Array[String] {
+fn patches_since(host : @core.MemoryHost, n : Int32) -> Array[String] {
   let out : Array[String] = []
   for i in n..<host.batches.length() {
     for p in host.batches[i] {
@@ -193,19 +193,12 @@ test "adding a task patches the new row and the counters only" {
   assert_eq(patches_since(host, n), ["set-enabled id=18 enabled=true"])
   let n = host.batches.length()
   step(session, host, Pressed(id_add))
-  assert_eq(
-    patches_since(host, n),
-    [
-      "set-text id=10 text=\"3\"",
-      "set-text id=7 text=\"4\"",
-      "set-text id=15 text=\"[##--------]\"",
-      "create id=1073741834 parent=25 index=3 kind=row text=\"\"",
-      "create id=1073741835 parent=1073741834 index=0 kind=checkbox text=\"Buy milk\"",
-      "create id=1073741836 parent=1073741834 index=1 kind=button text=\"Delete\"",
-      "set-text id=17 text=\"\"",
-      "set-enabled id=18 enabled=false",
-    ],
-  )
+  assert_eq(patches_since(host, n), [
+    "set-text id=10 text=\"3\"", "set-text id=7 text=\"4\"", "set-text id=15 text=\"[##--------]\"",
+    "create id=1073741834 parent=25 index=3 kind=row text=\"\"", "create id=1073741835 parent=1073741834 index=0 kind=checkbox text=\"Buy milk\"",
+    "create id=1073741836 parent=1073741834 index=1 kind=button text=\"Delete\"",
+    "set-text id=17 text=\"\"", "set-enabled id=18 enabled=false",
+  ])
   assert_eq(row_texts(host).length(), 4)
   assert_eq(host.text_of(7), Some("4"))
   assert_eq(host.text_of(id_draft), Some(""))
@@ -240,7 +233,9 @@ test "toggling a task patches its checkbox, its indent and the stats" {
   assert_true(patches.contains("set-text id=13 text=\"2\""))
   assert_true(patches.contains("set-text id=10 text=\"1\""))
   assert_true(patches.contains("set-text id=15 text=\"[######----]\""))
-  assert_true(!patches.any(fn(p) { p.contains("create") || p.contains("remove") }))
+  assert_true(
+    !patches.any(fn(p) { p.contains("create") || p.contains("remove") }),
+  )
   // The row's reactive padding (24px when done instead of 8) moved it.
   let x_after = host.frame_of(cb).unwrap().x
   assert_eq(x_after - x_before, 16)
@@ -254,10 +249,9 @@ test "filters re-key the list without recreating surviving rows" {
   let (session, host) = start()
   let ship = node_id(host, "checkbox", "Ship fine-grained bindings")
   step(session, host, Pressed(21)) // Open
-  assert_eq(
-    row_texts(host),
-    ["Compile it to MoonBit", "Ship fine-grained bindings"],
-  )
+  assert_eq(row_texts(host), [
+    "Compile it to MoonBit", "Ship fine-grained bindings",
+  ])
   assert_eq(host.text_of(21), Some("* Open"))
   assert_eq(host.enabled_of(21), Some(false))
   assert_eq(host.text_of(20), Some("All"))
@@ -278,10 +272,9 @@ test "deleting a row disposes its reactive scope" {
   assert_eq(host.text_of(27), Some("Rows disposed: 0"))
   let delete = node_id(host, "button", "Delete")
   step(session, host, Pressed(delete))
-  assert_eq(
-    row_texts(host),
-    ["Compile it to MoonBit", "Ship fine-grained bindings"],
-  )
+  assert_eq(row_texts(host), [
+    "Compile it to MoonBit", "Ship fine-grained bindings",
+  ])
   // onCleanup in TodoRow ran for the removed row (and only that one).
   assert_eq(host.text_of(27), Some("Rows disposed: 1"))
   assert_eq(host.text_of(7), Some("2"))
@@ -301,13 +294,16 @@ test "Show swaps the empty state and the clear button" {
   step(session, host, Pressed(node_id(host, "button", "Clear 2 done")))
   assert_eq(row_texts(host), ["Compile it to MoonBit"])
   assert_true(find_node(host, "button", "Clear 2 done") is None)
-  assert_true(find_node(host, "label", "Tick a task to complete it.") is Some(_))
+  assert_true(
+    find_node(host, "label", "Tick a task to complete it.") is Some(_),
+  )
   assert_eq(host.text_of(27), Some("Rows disposed: 2"))
   // Remove the last task: the empty-state label appears in its own region.
   step(session, host, Pressed(node_id(host, "button", "Delete")))
   assert_eq(row_texts(host).length(), 0)
   assert_true(
-    find_node(host, "label", "Nothing to do yet. Add your first task above.") is Some(_),
+    find_node(host, "label", "Nothing to do yet. Add your first task above.")
+    is Some(_),
   )
   assert_eq(host.text_of(7), Some("0"))
   assert_eq(host.text_of(15), Some("[----------]"))
@@ -331,10 +327,9 @@ test "Escape clears the draft through the window key handler" {
 test "menu items run their handlers" {
   let (session, host) = start()
   step(session, host, MenuSelected(id_menu_clear))
-  assert_eq(
-    row_texts(host),
-    ["Compile it to MoonBit", "Ship fine-grained bindings"],
-  )
+  assert_eq(row_texts(host), [
+    "Compile it to MoonBit", "Ship fine-grained bindings",
+  ])
   assert_true(!session.is_finished())
   step(session, host, MenuSelected(id_menu_quit))
   assert_true(session.is_finished())

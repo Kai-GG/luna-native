@@ -68,6 +68,35 @@ ship. Migration from v3 on `main` (custom hosts and apps):
   - Migration: nothing breaks. Existing apps keep reading signals in `view`; to adopt bindings, make `view` a static skeleton and
     move state-dependent properties into `setup`. A dynamic region (`bind_children`/`show`/`for_each`) needs a stable root ID
     and must not reuse an ID that is already mounted elsewhere.
+- **TSX → MoonBit DSL compiler `luna-tsx` (Stage 3; additive, protocol stays 4, no `core`/`desktop` API change)**:
+  - New package `tsx/` (pure MoonBit, standard library only; lexer, parser, AST, analyzer, codegen, diagnostics, CLI argument
+    handling) and command `cmd/luna-tsx` (native only; imports `tsx` only). No JS, Node, Python or Rust at build or run time.
+  - Input is a `.luna.tsx` file: components (compile-time inlined, props with defaults, `children`), `createSignal` /
+    `createMemo` / `createEffect` / `createResource` / `batch` / `untrack` / `onCleanup`, `<Window>` (multi-window via
+    fragments, `<Menu>`/`<MenuItem>`, `onKeyDown`), layout containers, `Label`/`Button`/`Input`/`Textarea`/`Checkbox`/
+    `Toggle`/`Spacer`, `<Show>` and keyed `<For>`, and `mbt` blocks for plain MoonBit.
+  - Output follows the Stage 2 contract: static `App::view` skeleton with stable element ids (`id="name"` → `id_name`),
+    `App::setup` with `bind_text` / `bind_style` / `bind_enabled` / `bind_checked` / `bind_cursor`, `<Show>` → `Runtime::show`,
+    `<For key>` → keyed `Runtime::for_each` with a per-row `Owner` and `Runtime::new_id()` ids that cannot collide with the
+    static ones.
+  - `style={{...}}` lowers to Taffy `Style`: Flexbox (incl. the `flex` shorthand), sizes (px, `%`, `auto`), padding/margin/gap/
+    border/inset shorthands, positioning, overflow, CSS Grid templates (`fr`, `minmax`, `repeat`) and placements. Static values
+    become `Style` literals; reactive values produce a `bind_style` while the skeleton keeps the static part.
+  - CLI: `luna-tsx [--out PATH] [--check] [--stdout] [--package ALIAS] <files|dirs>`; deterministic header; diagnostics as
+    `file:line:col: error: message`; exit codes 0 (ok), 1 (compile errors or stale `--check`), 2 (usage or I/O).
+  - New example `examples/tsx_todo` (`app.luna.tsx` → committed `app.gen.mbt`) with launchers `cmd/tsx_todo`,
+    `cmd/tsx_todo_macos`, `cmd/tsx_todo_windows`; headless tests prove through `Session::stats` that updates are incremental
+    (`view_evals == 1`, `full_commits == 0`). `tests/tsx_fixtures` compiles a broad TSX gallery with `moon check`/`moon test`.
+  - Tests: `tsx` 52, `examples/tsx_todo` 11, `tests/tsx_fixtures` 8 (71 on native and 71 on JS); core + examples 147 native /
+    138 JS, taffy 41 / 41, 283 in the full native run under Xvfb. New GUI end-to-end scripts `tests/gtk-tsx.sh`,
+    `tests/macos-tsx.sh`, `tests/windows-tsx.ps1`; CI also runs `luna-tsx --check`, the TSX tests on native and JS and
+    `moon check -d` on the new packages.
+  - `tests/layering.sh`: `tsx` imports no Luna package, `cmd/luna-tsx` imports `tsx` only (it is exempt from the "exactly one
+    backend" rule of `cmd/*`), `tests/tsx_fixtures` imports `core` only.
+  - Docs: new `docs/tsx-dsl.md`; `docs/architecture.md`, `docs/testing.md`, `README.md` and `README.en.md` updated.
+  - Limits (see `docs/tsx-dsl.md`): JSX only in `return`, `<For>` render functions and `fallback`; `<Show>`/`<For>` bodies are
+    a single element; no `id=` inside them; window titles are static; no colours/fonts (core `Style` has none); `number` maps
+    to `Int`; no source maps. macOS x86-64 stays unsupported (MoonBit ships no toolchain for it).
 - **Pure MoonBit Taffy layout engine (`taffy/` + `core/` integration)**:
   - Added standalone pure MoonBit `taffy/` package implementing CSS Block,
     Flexbox (including multi-line `flex-wrap`), CSS Grid (explicit/implicit

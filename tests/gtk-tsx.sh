@@ -1,0 +1,159 @@
+#!/bin/sh
+# End-to-end check of the TSX todo example (examples/tsx_todo, compiled from
+# app.luna.tsx by luna-tsx) on GTK 3 with real X11 input from xdotool. Run
+# under xvfb-run or an existing X11 display:
+#   moon build cmd/tsx_todo --target native
+#   xvfb-run -a sh tests/gtk-tsx.sh
+# The app prints a `luna: ...` trace (--trace) plus its own `todos: ...` effect
+# line; the script asserts on both. The point of the test is that every UI
+# change arrives as small patches (set-text, create row, ...) and the static
+# skeleton is never re-created.
+set -eu
+exe="${1:-_build/native/debug/build/cmd/tsx_todo/tsx_todo.exe}"
+log="$(mktemp)"
+GTK_IM_MODULE=gtk-im-context-simple NO_AT_BRIDGE=1 "$exe" --trace > "$log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT HUP INT TERM
+
+step() { echo "== $*"; }
+expect() { # expect <description> <fixed string> [count]
+  want="${3:-1}"
+  i=0
+  while [ "$i" -lt 60 ]; do
+    got=$(grep -cF -- "$2" "$log" || true)
+    [ "$got" -ge "$want" ] && { echo "ok: $1"; return 0; }
+    i=$((i+1)); sleep 0.1
+  done
+  echo "FAILED: $1 (wanted $want x '$2')" >&2
+  cat "$log" >&2
+  exit 1
+}
+absent() { # absent <description> <fixed string>
+  if grep -qF -- "$2" "$log"; then echo "FAILED: $1" >&2; cat "$log" >&2; exit 1; fi
+  echo "ok: $1"
+}
+frame() { # frame <id>: "x y w h" of the last frame line for that id
+  grep -F "luna: frame id=$1 " "$log" | tail -n 1 | sed -E 's/.* x=(-?[0-9]+) y=(-?[0-9]+) w=([0-9]+) h=([0-9]+).*/\1 \2 \3 \4/'
+}
+viewport_h() {
+  grep -F "luna: viewport " "$log" | tail -n 1 | sed -E 's/.* viewport [0-9]+x([0-9]+).*/\1/'
+}
+menubar_px() { # height of the GtkMenuBar above the layout surface
+  wh=$(xwininfo -id "$win" | awk '/Height:/ {print $2}')
+  off=$(( wh - $(viewport_h) ))
+  [ "$off" -ge 0 ] && echo "$off" || echo 0
+}
+center() { # center <id>: X11 pixel center of an element
+  set -- $(frame "$1")
+  echo "$(( $1 + $3 / 2 )) $(( $2 + $4 / 2 + $(menubar_px) ))"
+}
+# inside <id>: center of an element inside the scroll area (id 24) at scroll
+# offset 0: frames of scroll children are relative to the scroll content.
+inside() {
+  set -- $(frame 24) $(frame "$1")
+  echo "$(( $1 + $5 + $7 / 2 )) $(( $2 + $6 + $8 / 2 + $(menubar_px) ))"
+}
+# row_of <title>: id of the (latest) row whose checkbox has that title.
+row_of() {
+  grep -F "kind=checkbox text=\"$1\"" "$log" | tail -n 1 | sed -E 's/.* parent=([0-9]+) .*/\1/'
+}
+# delete_of <row id>: id of the Delete button inside that row.
+delete_of() {
+  grep -E "luna: patch create id=[0-9]+ parent=$1 index=1 kind=button" "$log" | tail -n 1 | sed -E 's/.* id=([0-9]+) .*/\1/'
+}
+count() { grep -cF -- "$1" "$log" || true; }
+
+i=0
+while [ "$i" -lt 100 ]; do
+  win=$(xdotool search --name '^Luna TSX Todos$' 2>/dev/null | head -n 1 || true)
+  [ -n "$win" ] && break
+  i=$((i+1)); sleep 0.1
+done
+[ -n "${win:-}" ] || { echo 'window did not appear' >&2; cat "$log" >&2; exit 1; }
+xdotool windowfocus "$win" || true
+
+step 'mount'
+expect 'effect ran once at mount' 'todos: total=3 open=2 done=1'
+expect 'native menu bar applied' 'luna: patch set-menu window=0 menus=1'
+expect 'skeleton root mounted' 'luna: patch create id=3 parent=0 index=0 kind=column'
+expect 'title label mounted' 'luna: patch create id=4 parent=3 index=0 kind=label text="Todos"'
+expect 'progress bar mounted' 'luna: patch create id=15 parent=3 index=2 kind=label text="[###-------]"'
+expect 'draft input mounted' 'luna: patch create id=17 parent=16 index=0 kind=input'
+expect 'Add starts disabled (empty draft)' 'luna: patch set-enabled id=18 enabled=false'
+expect 'first keyed row got a dynamic id' 'luna: patch create id=1073741824 parent=25 index=0 kind=row'
+expect 'frames placed' 'luna: frame id=18 '
+absent 'no row-level duplicates' 'luna: patch create id=1073741834'
+# The host opens the main window at its own default size; make room for the
+# whole list so every element is on screen for real clicks.
+xdotool windowsize "$win" 460 700
+expect 'resize event' 'luna: event resized'
+expect 'frames follow the viewport width' 'luna: frame id=3 x=0 y=0 w=460 '
+
+step 'keyboard: type a todo, Add enables, click Add'
+xdotool mousemove --window "$win" $(center 17) click 1
+sleep 0.3
+xdotool type --delay 40 'Buy milk'
+expect 'typing reaches core' 'luna: event text-changed id=17 text="Buy milk"'
+expect 'Add enabled by the draft' 'luna: patch set-enabled id=18 enabled=true'
+xdotool mousemove --window "$win" $(center 18) click 1
+expect 'Add pressed' 'luna: event pressed id=18'
+expect 'effect saw the new list' 'todos: total=4 open=3 done=1'
+expect 'one new keyed row appended' 'luna: patch create id=1073741834 parent=25 index=3 kind=row'
+expect 'row checkbox carries the title' 'kind=checkbox text="Buy milk"'
+expect 'total stat updated in place' 'luna: patch set-text id=7 text="4"'
+expect 'open stat updated in place' 'luna: patch set-text id=10 text="3"'
+expect 'Add disabled again' 'luna: patch set-enabled id=18 enabled=false'
+
+step 'toggle a row and filter'
+xdotool mousemove --window "$win" $(inside 1073741828) click 1
+expect 'row toggled' 'luna: event toggled id=1073741828 checked=true'
+expect 'effect saw it' 'todos: total=4 open=2 done=2'
+expect 'done stat updated' 'luna: patch set-text id=13 text="2"'
+xdotool mousemove --window "$win" $(center 21) click 1
+expect 'Open filter pressed' 'luna: event pressed id=21'
+expect 'Open button becomes the active filter' 'luna: patch set-enabled id=21 enabled=false'
+expect 'All button re-enabled' 'luna: patch set-enabled id=20 enabled=true'
+xdotool mousemove --window "$win" $(center 20) click 1
+expect 'All filter pressed' 'luna: event pressed id=20'
+
+step 'delete a row, clear completed from the native menu'
+row=$(row_of 'Buy milk')
+del=$(delete_of "$row")
+[ -n "$row" ] && [ -n "$del" ] || { echo 'FAILED: could not find the Buy milk row' >&2; cat "$log" >&2; exit 1; }
+xdotool mousemove --window "$win" $(inside "$del") click 1
+expect 'Delete pressed' "luna: event pressed id=$del"
+expect 'effect saw the removal' 'todos: total=3 open=1 done=2'
+expect 'removed row destroyed' "luna: patch remove id=$row"
+mo=$(menubar_px)
+xdotool windowfocus --sync "$win" || true
+xdotool mousemove --window "$win" 24 $(( mo > 4 ? mo / 2 : 10 )) click 1
+sleep 0.2
+xdotool key Down
+sleep 0.08
+xdotool key Return
+expect 'menu item activated' 'luna: event menu-selected id=1'
+expect 'completed todos cleared' 'todos: total=1 open=1 done=0'
+
+step 'keyboard: Escape clears the draft'
+xdotool mousemove --window "$win" $(center 17) click 1
+sleep 0.2
+xdotool type --delay 40 'x'
+expect 'draft typed' 'luna: event text-changed id=17 text="x"'
+xdotool key Escape
+expect 'Escape reaches core' 'luna: event key-pressed key="Escape" mods=0'
+expect 'draft cleared' 'luna: patch set-text id=17 text=""'
+
+step 'the skeleton was built once'
+for id in 3 4 15 17 18 24; do
+  [ "$(count "luna: patch create id=$id ")" -eq 1 ] || { echo "FAILED: static element id=$id was created more than once" >&2; cat "$log" >&2; exit 1; }
+done
+echo 'ok: every static element was created exactly once'
+
+step 'clean close'
+python3 "$(dirname "$0")/x11-close.py" "$win"
+wait "$pid" || true
+trap - EXIT HUP INT TERM
+expect 'close requested' 'luna: event close-requested window=0'
+expect 'host closed' 'luna: close'
+rm -f "$log"
+echo 'GTK TSX app end-to-end passed'
