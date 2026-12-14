@@ -15,17 +15,23 @@
 > `Resource`) whose bindings patch single mounted nodes and relayout through the
 > persistent Taffy tree without evaluating the view or diffing the tree; see
 > section 5.3 for the design and the measured before/after numbers.
+>
+> Stage 3 adds `luna-tsx` (`tsx/` + `cmd/luna-tsx`), a pure MoonBit compile-time
+> compiler from a TSX-shaped DSL to the contract of section 5.3 (static
+> `view` skeleton + `setup` bindings, `Show`, keyed `For`). It sits beside the
+> core, not on top of it: it imports no Luna package and emits ordinary MoonBit
+> that imports `core`. See [`tsx-dsl.md`](tsx-dsl.md).
 
 Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端、Web、终端为目标。
 
 ## 1. 分层与依赖方向
 
 ```
- cmd/counter* cmd/async_io*   每个平台一个几行的启动器：打开宿主 → launch(host) / run_app(app)
+ cmd/counter* cmd/async_io* cmd/tsx_todo*   每个平台一个几行的启动器：打开宿主 → launch(host) / run_app(app)
      │        │
      │        └──────────► desktop/gtk | desktop/macos | desktop/windows
      ▼                         （C 垫片 + MoonBit 适配器，实现 core.Host）
- examples/counter                          │
+ examples/counter | async_io | tsx_todo   │
      │  （应用：只依赖 core）                ▼
      │                              desktop/common（Shim trait + NativeHost）
      │                                     │
@@ -35,6 +41,9 @@ Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端�
                         │
                         ▼
                       taffy（纯 MoonBit Block + Flexbox + CSS Grid 布局引擎，零平台/Luna 依赖）
+
+ 构建期（与上面的运行时分层正交）：
+ app.luna.tsx ──► cmd/luna-tsx ──► tsx（纯 MoonBit 编译器，只依赖标准库）──► app.gen.mbt（普通 MoonBit，import core）
 ```
 
 规则（`sh tests/layering.sh` 在 CI 中强制，相当于 NSGo 的 layering test）：
@@ -46,7 +55,9 @@ Luna Native **只面向桌面（Windows / macOS / Linux）**，不以移动端�
   `xxx.c`（薄的原生垫片，导出统一的 `luna_<os>_*` ABI）、`xxx.mbt`（把垫片适配为 `core.Host`）。
 - `desktop/common` 与 `desktop/<os>` 另依赖 `moonbitlang/core/async`（只在 native 目标；`core` 与 `taffy` 不依赖，仍可在 JS 目标无界面测试）。
 - `cmd/*` 把一个应用和**恰好一个**后端接起来。MoonBit 没有按操作系统选择包的条件编译，
-  所以每个平台有一个几行的启动器；不同之处只有“怎样打开宿主”。
+  所以每个平台有一个几行的启动器；不同之处只有“怎样打开宿主”。**例外是 `cmd/luna-tsx`**：它是编译器命令行，不是应用，只 import `tsx`，不 import 任何后端、`core` 或 `taffy`。
+- `tsx`（TSX → MoonBit 编译器）只依赖 MoonBit 标准库，不 import 任何 Luna 包：编译器生成 `core` 的调用，但自己不链接 `core`，也就不会因为 `core` 改动而无法编译。
+  `tests/tsx_fixtures`（被编译的夹具）与 `examples/tsx_todo` 一样只 import `core`。
 
 ## 2. 一次交互的数据流
 
@@ -304,9 +315,14 @@ async fn main {
 **第 3 阶段（TSX → MoonBit DSL 编译器）的交接点。** 编译器只需要生成 `App::view`（静态元素骨架，每个元素一个稳定 ID）加 `App::setup`（`bind_*`、`show`、`for_each`、`create_resource` 调用）；
 动态子树用 `bind_children` / `show` / `for_each`，它们要求区域根元素有稳定 ID，且区域内不能复用已挂载的 ID（违规会被拒绝并通过 `reactive_errors` 报告）。
 
+**第 3 阶段已兑现这个交接点（`tsx/`、`cmd/luna-tsx`，参考 [`tsx-dsl.md`](tsx-dsl.md)）。** `luna-tsx` 把 `.luna.tsx` 编译成 `.gen.mbt`：静态元素进入 `App::view`，每个元素一个稳定整数 ID；
+响应式文本/样式/启用/勾选/光标进入 `App::setup` 里的 `bind_*`；`<Show>` 成为 `Runtime::show`，`<For key>` 成为按 key 的 `Runtime::for_each`，行内元素用 `Runtime::new_id()`（`first_dynamic_id` 起）分配，因此与静态 ID 不相交；
+组件在编译期内联，每个使用点有各自的 ID 与绑定。`style={{...}}` 降级为 Taffy `Style` 字面量（静态）或 `bind_style`（响应式）。生成的 `view` 不读信号，所以 `examples/tsx_todo` 的所有更新都走增量路径
+（`app_wbtest.mbt` 断言 `view_evals == 1`、`full_commits == 0`）。编译器没有给 `core` 增加任何 API，`desktop/*` 也没有任何改动。
+
 ## 6. 已知缺口与未决问题
 
-- 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排会重新挂载行（协议没有“移动节点”）；绑定的行/分支内不能嵌套复用已挂载的 ID。
+- 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排或在已挂载行之前插入行时会重新挂载其后的行（协议没有“移动节点”，Win32/AppKit 只能追加）；绑定的行/分支内不能嵌套复用已挂载的 ID。
 - 没有独立的引擎线程；CPU 密集的处理器会阻塞 UI（异步 I/O 不会，见第 5.2 节）。
 - 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float`、行内富文本流与文本样式（字体、字号、颜色）；
   文本测量仍发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
@@ -317,6 +333,7 @@ async fn main {
   真实输入法（ibus/fcitx、拼音、微软拼音）、物理键盘均**未验证**。
 - 协议没有“移动节点”指令；滚动条在 Win32 上会盖住内容右侧约 17 像素（核心不知道滚动条宽度）。
 - 桌面集成（协议 v4）已实现剪贴板、多窗口、菜单栏、对话框（打开/保存/消息）、光标、窗口标题/RGBA 图标、浅色/深色主题与可拦截的关闭/生命周期事件；但实时系统主题切换在 macOS/Windows CI 上未触发，文件对话框在 macOS/Windows CI 上未做交互式驱动，光标与 Dock 图标外观未做视觉截图比对（详见 `docs/platform-hosts.md` 与 `README.md`）。
+- TSX 编译器的限制（见 [`tsx-dsl.md`](tsx-dsl.md#8-如实记录的限制)）：JSX 不能出现在表达式里、`<Show>`/`<For>` 体必须是单个元素、窗口标题静态、没有 source map（MoonBit 类型错误指向 `.gen.mbt`）。
 - 没有无障碍 API，没有系统托盘/通知，没有打包。
 - 未决：是否把宿主协议序列化成跨语言格式？目前仍保持进程内 MoonBit trait。
 
@@ -326,6 +343,7 @@ async fn main {
 | --- | --- |
 | [`host-protocol.md`](host-protocol.md) | `core.Host`、`Patch`、`Event`、`Frame`、任何 `desktop/*` 后端或其 C 垫片 |
 | [`platform-hosts.md`](platform-hosts.md) | 某个平台后端的实现细节、已知限制、验证记录 |
+| [`tsx-dsl.md`](tsx-dsl.md) | `tsx/` 编译器、`cmd/luna-tsx`、`.luna.tsx` 语法与样式降级、生成物与 `core` 契约的对应 |
 | [`testing.md`](testing.md) | 测试、CI、端到端脚本、`MemoryHost`/`TracingHost` |
 | 本文 | 包的依赖方向、响应式/diff/布局策略、取舍 |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | 版本间的破坏性变化 |

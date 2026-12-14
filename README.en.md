@@ -34,7 +34,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
 - Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v4](docs/host-protocol.md) ·
-  [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
+  [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
 ## Quick start
@@ -42,8 +42,8 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 147/147, incl. real async I/O and cancellation)
-moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (138/138; async tasks compile on native only)
+moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 148/148, incl. real async I/O and cancellation)
+moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (139/139; async tasks compile on native only)
 moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
@@ -51,6 +51,8 @@ moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (72/72; same 72/72 on JS)
+moon run cmd/tsx_todo --target native          # todo app compiled from TSX (Linux; cmd/tsx_todo_macos, cmd/tsx_todo_windows)
 ```
 
 The sample app has a counter (increment, reset), a text input (typing a name shows a greeting), a native menu bar ("Actions"), a 16×16 RGBA window icon, light/dark theme reporting, clipboard copy/read, native alert/file dialogs, a secondary Inspector window, an interceptable close guard, and a scrolling settings area ("Shout" checkbox, "Lock counter" toggle, multi-line notes, a 3-column CSS Grid action bar, and Ctrl/Cmd+R, Esc, Tab shortcuts).
@@ -96,6 +98,37 @@ pub impl @core.App for CounterApp with fn setup(self) {
 
   The fine-grained path still grows with tree width (dirty ancestors visit their cached children); these are `MemoryHost`
   micro-benchmarks, not re-run on macOS or Windows hardware.
+
+### TSX → MoonBit DSL compiler (`luna-tsx`)
+
+A compile-time compiler written in pure MoonBit (no JS, Node, Python or Rust). It turns a `.luna.tsx` file into plain
+MoonBit that follows the Stage 2 contract: a static `App::view` skeleton with stable ids, fine-grained bindings in
+`App::setup`, `<Show>` → `Runtime::show`, `<For key>` → keyed `Runtime::for_each` (rows get collision-free `new_id()` ids)
+and `style={{...}}` → Taffy `Style` (a static literal or `bind_style`).
+
+```tsx
+export default function App() {
+  const [n, setN] = createSignal(0);
+  return (
+    <Window title="Counter">
+      <Column style={{ padding: 12, gap: 8 }}>
+        <Label>Count: {n()}</Label>
+        <Button onClick={() => setN(c => c + 1)}>Increment</Button>
+      </Column>
+    </Window>
+  );
+}
+```
+
+```sh
+moon run cmd/luna-tsx --target native -- examples/tsx_todo/app.luna.tsx          # writes app.gen.mbt
+moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx  # exit 1 when stale (CI)
+```
+
+Diagnostics are `file:line:col: error: ...`. `examples/tsx_todo` is a complete TSX desktop app (state, memos, effects,
+`batch`, `<Show>`, keyed `<For>`, grid, menu, shortcuts); its headless tests use `Session::stats` to prove that every
+update is incremental (`view_evals == 1`, `full_commits == 0`). Syntax, the style property table, the CLI and the limits
+are in [`docs/tsx-dsl.md`](docs/tsx-dsl.md).
 
 ### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
 
@@ -178,6 +211,9 @@ Notes:
   `view` evaluation plus id-keyed diffing and persistent per-window `TaffyTree` caching.
 - All host calls happen serially on the platform UI thread, and so do application handlers and async tasks (cooperative
   scheduling): async I/O never freezes the UI, CPU-bound work still does, and tasks pause while a native modal dialog is open.
+- TSX compiler: JSX is allowed only in a component's `return`, in `<For>` render functions and in `fallback={...}` (not inside
+  expressions); `<Show>`/`<For>` bodies are a single element; window titles are static; core `Style` has no colour/font yet,
+  so TSX styles have none either; there are no source maps. See [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制).
 - No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 

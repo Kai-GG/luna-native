@@ -1,0 +1,3 @@
+// The luna-tsx compiler: pure MoonBit, depends on the standard library only.
+// It must never import `core`, `taffy` or any other Luna package (enforced
+// by tests/layering.sh); generated code is what talks to `core`.

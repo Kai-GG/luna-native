@@ -3,10 +3,12 @@
 # imports (the equivalent of NSGo's layering test):
 #   taffy     imports no Luna package
 #   core      imports taffy only
-#   examples  import core only
+#   examples  import core only (so does tests/tsx_fixtures, compiled TSX)
 #   desktop/common imports core only
 #   desktop/<os> import core and desktop/common (never another backend)
-#   cmd/*     import examples and exactly one desktop backend
+#   tsx       imports no Luna package (the compiler is pure MoonBit stdlib)
+#   cmd/*     import examples and exactly one desktop backend, except
+#   cmd/luna-tsx, the compiler CLI: it imports tsx only and no backend
 set -eu
 fail=0
 check() { # check <pkgfile> <allowed-regex>
@@ -19,11 +21,15 @@ check() { # check <pkgfile> <allowed-regex>
 }
 [ -f taffy/moon.pkg ] && check taffy/moon.pkg '^$'
 [ -f core/moon.pkg ] && check core/moon.pkg '^taffy$'
-for f in examples/*/moon.pkg; do check "$f" '^core$'; done
+[ -f tsx/moon.pkg ] && check tsx/moon.pkg '^$'
+for f in examples/*/moon.pkg tests/tsx_fixtures/moon.pkg; do check "$f" '^core$'; done
 for f in desktop/*/moon.pkg; do
   case "$f" in desktop/common/*) check "$f" "^core$" ;; *) check "$f" "^(core|desktop/common)$" ;; esac
 done
 for f in cmd/*/moon.pkg; do
+  case "$f" in
+    cmd/luna-tsx/*) check "$f" '^tsx$'; continue ;;
+  esac
   check "$f" '^(examples/[a-z_]+|desktop/[a-z]+)$'
   n=$(grep -c '"luna-native/luna/desktop/' "$f" || true)
   if [ "$n" -ne 1 ]; then echo "layering violation: $f must import exactly one backend (has $n)" >&2; fail=1; fi

@@ -1,0 +1,1447 @@
+///|
+/// A style property value as written in `style={{ ... }}`.
+priv enum SV {
+  /// Numeric literal (source text); lengths are logical pixels.
+  Num(String)
+  Text(String)
+  /// Runtime expression (MoonBit text) and whether it needs a binding.
+  Dyn(String, Bool)
+  /// `pct(expr)` / `px(expr)`: runtime percent / pixel length.
+  Pct(String, Bool)
+  Px(String, Bool)
+  /// `cond ? a : b`
+  Cond(String, Bool, SV, SV)
+}
+
+///|
+priv struct StyleField {
+  name : String
+  expr : String
+  dynamic : Bool
+}
+
+///|
+priv struct StyleOut {
+  /// `...base` spread (a MoonBit `Style` expression).
+  base : String?
+  base_dynamic : Bool
+  fields : Array[StyleField]
+}
+
+///|
+fn StyleOut::is_dynamic(self : StyleOut) -> Bool {
+  self.base_dynamic || self.fields.any(fn(f) { f.dynamic })
+}
+
+///|
+/// The MoonBit `Style` literal; `dynamic_too` includes runtime-dependent
+/// fields (for the binding), otherwise only static ones (for the skeleton).
+fn StyleOut::render(self : StyleOut, dynamic_too : Bool) -> String {
+  let parts : Array[String] = []
+  let base = if dynamic_too || !self.base_dynamic {
+    match self.base {
+      Some(b) => b
+      None => "@core.Style::new()"
+    }
+  } else {
+    "@core.Style::new()"
+  }
+  for f in self.fields {
+    if dynamic_too || !f.dynamic {
+      parts.push("\{f.name}: \{f.expr}")
+    }
+  }
+  if parts.length() == 0 {
+    base
+  } else {
+    "{ ..\{base}, \{parts.join(", ")} }"
+  }
+}
+
+///|
+/// A number literal as a MoonBit `Double`.
+fn double_text(s : String) -> String {
+  let t = s.replace_all(old="_", new="")
+  if t.contains(".") || t.contains("e") || t.contains("E") {
+    t
+  } else {
+    t + ".0"
+  }
+}
+
+///|
+fn is_number_text(s : String) -> Bool {
+  let cs = s.to_array()
+  if cs.length() == 0 {
+    return false
+  }
+  let mut i = 0
+  if cs[0] == '-' || cs[0] == '+' {
+    i = 1
+  }
+  let mut digits = 0
+  let mut dots = 0
+  while i < cs.length() {
+    if is_digit(cs[i]) {
+      digits = digits + 1
+    } else if cs[i] == '.' {
+      dots = dots + 1
+    } else {
+      return false
+    }
+    i = i + 1
+  }
+  digits > 0 && dots <= 1
+}
+
+///|
+fn trim_text(s : String) -> String {
+  s.trim(chars=" \t\n").to_owned()
+}
+
+///|
+fn split_words(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut depth = 0
+  let sb = StringBuilder()
+  for c in s {
+    if c == '(' {
+      depth = depth + 1
+    } else if c == ')' {
+      depth = depth - 1
+    }
+    if (c == ' ' || c == '\t' || c == '\n') && depth == 0 {
+      let w = sb.to_string()
+      if w != "" {
+        out.push(w)
+      }
+      sb.reset()
+    } else {
+      sb.write_char(c)
+    }
+  }
+  let w = sb.to_string()
+  if w != "" {
+    out.push(w)
+  }
+  out
+}
+
+///|
+/// Length kinds: `Dimension` (width...), `LengthPercentageAuto` (margin...),
+/// `LengthPercentage` (padding...).
+priv enum DimKind {
+  Dim
+  Lpa
+  Lp
+}
+
+///|
+fn dim_fn(kind : DimKind, which : String) -> String? {
+  match (kind, which) {
+    (Dim, "px") => Some("@core.px")
+    (Dim, "pct") => Some("@core.pct")
+    (Dim, "auto") => Some("@core.dim_auto()")
+    (Lpa, "px") => Some("@core.lpa_px")
+    (Lpa, "pct") => Some("@core.lpa_pct")
+    (Lpa, "auto") => Some("@core.lpa_auto()")
+    (Lp, "px") => Some("@core.lp_px")
+    (Lp, "pct") => Some("@core.lp_pct")
+    _ => None
+  }
+}
+
+///|
+/// Lower a CSS length string ("12px", "50%", "auto", "8").
+fn lower_dim_text(kind : DimKind, s : String) -> String? {
+  let t = trim_text(s)
+  if t == "auto" {
+    return dim_fn(kind, "auto")
+  }
+  if t == "none" {
+    return match kind {
+      Lpa => dim_fn(kind, "auto")
+      _ => None
+    }
+  }
+  if t.has_suffix("%") {
+    let n = substr(t, 0, t.length() - 1)
+    if is_number_text(n) {
+      return Some(dim_fn(kind, "pct").unwrap() + "(" + double_text(n) + ")")
+    }
+    return None
+  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
+  if is_number_text(n) {
+    Some(dim_fn(kind, "px").unwrap() + "(" + double_text(n) + ")")
+  } else {
+    None
+  }
+}
+
+///|
+/// A single value as a length expression (`None` after reporting nothing:
+/// the caller reports the error).
+fn lower_dim(kind : DimKind, v : SV) -> String? {
+  match v {
+    Num(n) => Some(dim_fn(kind, "px").unwrap() + "(" + double_text(n) + ")")
+    Text(s) => lower_dim_text(kind, s)
+    Dyn(e, _) => Some(dim_fn(kind, "px").unwrap() + "(" + e + ")")
+    Px(e, _) => Some(dim_fn(kind, "px").unwrap() + "(" + e + ")")
+    Pct(e, _) => Some(dim_fn(kind, "pct").unwrap() + "(" + e + ")")
+    Cond(c, _, a, b) =>
+      match (lower_dim(kind, a), lower_dim(kind, b)) {
+        (Some(x), Some(y)) => Some("if \{c} { \{x} } else { \{y} }")
+        _ => None
+      }
+  }
+}
+
+///|
+fn sv_dynamic(v : SV) -> Bool {
+  match v {
+    Num(_) | Text(_) => false
+    Dyn(_, d) | Pct(_, d) | Px(_, d) => d
+    Cond(_, d, a, b) => d || sv_dynamic(a) || sv_dynamic(b)
+  }
+}
+
+///|
+fn sv_literal_px(v : SV) -> String? {
+  match v {
+    Num(n) => Some(double_text(n))
+    Text(s) => {
+      let t = trim_text(s)
+      let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
+      if is_number_text(n) {
+        Some(double_text(n))
+      } else {
+        None
+      }
+    }
+    _ => None
+  }
+}
+
+///|
+/// Per-side accumulator for padding / margin / inset / border / gap.
+priv struct Sides {
+  kind : DimKind
+  exprs : Array[String]
+  ranks : Array[Int32]
+  px : Array[String]
+  dynamic : Array[Bool]
+}
+
+///|
+fn Sides::new(kind : DimKind, n : Int32) -> Sides {
+  {
+    kind,
+    exprs: Array::make(n, ""),
+    ranks: Array::make(n, -1),
+    px: Array::make(n, ""),
+    dynamic: Array::make(n, false),
+  }
+}
+
+///|
+fn Sides::set(
+  self : Sides,
+  i : Int32,
+  rank : Int32,
+  expr : String,
+  px : String,
+  dynamic : Bool,
+) -> Unit {
+  if rank >= self.ranks[i] {
+    self.exprs[i] = expr
+    self.ranks[i] = rank
+    self.px[i] = px
+    self.dynamic[i] = dynamic
+  }
+}
+
+///|
+fn Sides::any(self : Sides) -> Bool {
+  self.ranks.any(fn(r) { r >= 0 })
+}
+
+///|
+fn Sides::any_dynamic(self : Sides) -> Bool {
+  self.dynamic.any(fn(d) { d })
+}
+
+///|
+fn Sides::zero(self : Sides) -> String {
+  match self.kind {
+    Dim => "@core.px(0.0)"
+    Lpa => "@core.lpa_px(0.0)"
+    Lp => "@core.lp_px(0.0)"
+  }
+}
+
+///|
+fn Sides::get(self : Sides, i : Int32) -> String {
+  if self.ranks[i] >= 0 {
+    self.exprs[i]
+  } else {
+    self.zero()
+  }
+}
+
+///|
+/// A `Rect` (top, right, bottom, left) expression.
+fn Sides::rect(self : Sides, uniform_helper : String) -> String {
+  let all_px = self.px[0] != "" &&
+    self.px[0] == self.px[1] &&
+    self.px[1] == self.px[2] &&
+    self.px[2] == self.px[3] &&
+    !self.any_dynamic()
+  if all_px && uniform_helper != "" {
+    return "\{uniform_helper}(\{self.px[0]})"
+  }
+  "{ left: \{self.get(3)}, right: \{self.get(1)}, top: \{self.get(0)}, bottom: \{self.get(2)} }"
+}
+
+///|
+fn Sides::gap(self : Sides) -> String {
+  // 0 = row gap (height), 1 = column gap (width)
+  if self.px[0] != "" && self.px[0] == self.px[1] && !self.any_dynamic() {
+    return "@core.gap_all(\{self.px[0]})"
+  }
+  "{ width: \{self.get(1)}, height: \{self.get(0)} }"
+}
+
+///|
+let display_kw : Array[(String, String)] = [
+  ("flex", "@core.Display::Flex"),
+  ("grid", "@core.Display::Grid"),
+  ("block", "@core.Display::Block"),
+  ("none", "@core.Display::None"),
+  ("flow-root", "@core.Display::FlowRoot"),
+]
+
+///|
+let flex_direction_kw : Array[(String, String)] = [
+  ("row", "Some(@core.FlexDirection::Row)"),
+  ("column", "Some(@core.FlexDirection::Column)"),
+  ("row-reverse", "Some(@core.FlexDirection::RowReverse)"),
+  ("column-reverse", "Some(@core.FlexDirection::ColumnReverse)"),
+]
+
+///|
+let flex_wrap_kw : Array[(String, String)] = [
+  ("nowrap", "@core.FlexWrap::NoWrap"),
+  ("wrap", "@core.FlexWrap::Wrap"),
+  ("wrap-reverse", "@core.FlexWrap::WrapReverse"),
+]
+
+///|
+let position_kw : Array[(String, String)] = [
+  ("static", "@core.Position::Static"),
+  ("relative", "@core.Position::Relative"),
+  ("absolute", "@core.Position::Absolute"),
+  ("fixed", "@core.Position::Fixed"),
+  ("sticky", "@core.Position::Sticky"),
+]
+
+///|
+let box_sizing_kw : Array[(String, String)] = [
+  ("border-box", "@core.BoxSizing::BorderBox"),
+  ("content-box", "@core.BoxSizing::ContentBox"),
+]
+
+///|
+let direction_kw : Array[(String, String)] = [
+  ("ltr", "@core.Direction::Ltr"),
+  ("rtl", "@core.Direction::Rtl"),
+]
+
+///|
+let text_align_kw : Array[(String, String)] = [
+  ("start", "@core.TextAlign::Auto"),
+  ("auto", "@core.TextAlign::Auto"),
+  ("left", "@core.TextAlign::LegacyLeft"),
+  ("right", "@core.TextAlign::LegacyRight"),
+  ("center", "@core.TextAlign::LegacyCenter"),
+]
+
+///|
+let overflow_kw : Array[(String, String)] = [
+  ("visible", "@core.Overflow::Visible"),
+  ("hidden", "@core.Overflow::Hidden"),
+  ("scroll", "@core.Overflow::Scroll"),
+  ("auto", "@core.Overflow::Scroll"),
+  ("clip", "@core.Overflow::Clip"),
+]
+
+///|
+let grid_auto_flow_kw : Array[(String, String)] = [
+  ("row", "@core.GridAutoFlow::Row"),
+  ("column", "@core.GridAutoFlow::Column"),
+  ("row dense", "@core.GridAutoFlow::RowDense"),
+  ("column dense", "@core.GridAutoFlow::ColumnDense"),
+  ("dense", "@core.GridAutoFlow::RowDense"),
+]
+
+///|
+let content_kws : Array[(String, String)] = [
+  ("flex-start", "FlexStart"),
+  ("flex-end", "FlexEnd"),
+  ("start", "Start"),
+  ("end", "End"),
+  ("center", "Center"),
+  ("stretch", "Stretch"),
+  ("space-between", "SpaceBetween"),
+  ("space-around", "SpaceAround"),
+  ("space-evenly", "SpaceEvenly"),
+  ("normal", "Normal"),
+]
+
+///|
+let items_kws : Array[(String, String)] = [
+  ("flex-start", "FlexStart"),
+  ("flex-end", "FlexEnd"),
+  ("start", "Start"),
+  ("end", "End"),
+  ("self-start", "SelfStart"),
+  ("self-end", "SelfEnd"),
+  ("center", "Center"),
+  ("baseline", "Baseline"),
+  ("stretch", "Stretch"),
+  ("normal", "Normal"),
+]
+
+///|
+fn table_lookup(table : Array[(String, String)], key : String) -> String? {
+  for p in table {
+    if p.0 == key {
+      return Some(p.1)
+    }
+  }
+  None
+}
+
+///|
+fn table_names(table : Array[(String, String)]) -> String {
+  table.map(fn(p) { "\"" + p.0 + "\"" }).join(", ")
+}
+
+///|
+fn content_expr(kw : String) -> String? {
+  match table_lookup(content_kws, kw) {
+    Some(k) => Some("@core.AlignContent::new(@core.AlignContentKeyword::\{k})")
+    None => None
+  }
+}
+
+///|
+fn items_expr(kw : String) -> String? {
+  match table_lookup(items_kws, kw) {
+    Some(k) => Some("@core.AlignItems::new(@core.AlignItemsKeyword::\{k})")
+    None => None
+  }
+}
+
+///|
+/// Parse a grid track size to a `TrackSizingFunction` expression.
+fn Gen::parse_tsf(self : Gen, t : String, off : Int32) -> String? {
+  if t == "auto" {
+    return Some("@core.TrackSizingFunction::auto()")
+  }
+  if t == "min-content" {
+    return Some("@core.TrackSizingFunction::min_content()")
+  }
+  if t == "max-content" {
+    return Some("@core.TrackSizingFunction::max_content()")
+  }
+  if t.has_suffix("fr") {
+    let n = substr(t, 0, t.length() - 2)
+    if is_number_text(n) {
+      return Some("@core.TrackSizingFunction::fr(\{double_text(n)})")
+    }
+  }
+  if t.has_suffix("%") {
+    let n = substr(t, 0, t.length() - 1)
+    if is_number_text(n) {
+      let p = "@core.MinTrackSizingFunction::Percent(\{double_text(n)})"
+      let q = "@core.MaxTrackSizingFunction::Percent(\{double_text(n)})"
+      return Some("@core.TrackSizingFunction::new(\{p}, \{q})")
+    }
+  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
+  if is_number_text(n) {
+    return Some("@core.TrackSizingFunction::length(\{double_text(n)})")
+  }
+  if t.has_prefix("minmax(") && t.has_suffix(")") {
+    let inner = substr(t, 7, t.length() - 1)
+    let args = split_commas(inner)
+    if args.length() == 2 {
+      match
+        (
+          self.parse_track_min(trim_text(args[0])),
+          self.parse_track_max(trim_text(args[1])),
+        ) {
+        (Some(a), Some(b)) =>
+          return Some("@core.TrackSizingFunction::new(\{a}, \{b})")
+        _ => ()
+      }
+    }
+  }
+  if t.has_prefix("fit-content(") && t.has_suffix(")") {
+    let inner = trim_text(substr(t, 12, t.length() - 1))
+    match lower_dim_text(Lp, inner) {
+      Some(e) => return Some("@core.TrackSizingFunction::fit_content(\{e})")
+      None => ()
+    }
+  }
+  ignore(off)
+  None
+}
+
+///|
+fn split_commas(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut depth = 0
+  let sb = StringBuilder()
+  for c in s {
+    if c == '(' {
+      depth = depth + 1
+    } else if c == ')' {
+      depth = depth - 1
+    }
+    if c == ',' && depth == 0 {
+      out.push(sb.to_string())
+      sb.reset()
+    } else {
+      sb.write_char(c)
+    }
+  }
+  out.push(sb.to_string())
+  out
+}
+
+///|
+fn Gen::parse_track_min(self : Gen, t : String) -> String? {
+  ignore(self)
+  if t == "auto" {
+    return Some("@core.MinTrackSizingFunction::Auto")
+  }
+  if t == "min-content" {
+    return Some("@core.MinTrackSizingFunction::MinContent")
+  }
+  if t == "max-content" {
+    return Some("@core.MinTrackSizingFunction::MaxContent")
+  }
+  if t.has_suffix("%") {
+    let n = substr(t, 0, t.length() - 1)
+    if is_number_text(n) {
+      return Some("@core.MinTrackSizingFunction::Percent(\{double_text(n)})")
+    }
+  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
+  if is_number_text(n) {
+    return Some("@core.MinTrackSizingFunction::Length(\{double_text(n)})")
+  }
+  None
+}
+
+///|
+fn Gen::parse_track_max(self : Gen, t : String) -> String? {
+  ignore(self)
+  if t == "auto" {
+    return Some("@core.MaxTrackSizingFunction::Auto")
+  }
+  if t == "min-content" {
+    return Some("@core.MaxTrackSizingFunction::MinContent")
+  }
+  if t == "max-content" {
+    return Some("@core.MaxTrackSizingFunction::MaxContent")
+  }
+  if t.has_suffix("fr") {
+    let n = substr(t, 0, t.length() - 2)
+    if is_number_text(n) {
+      return Some("@core.MaxTrackSizingFunction::Fr(\{double_text(n)})")
+    }
+  }
+  if t.has_suffix("%") {
+    let n = substr(t, 0, t.length() - 1)
+    if is_number_text(n) {
+      return Some("@core.MaxTrackSizingFunction::Percent(\{double_text(n)})")
+    }
+  }
+  let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
+  if is_number_text(n) {
+    return Some("@core.MaxTrackSizingFunction::Length(\{double_text(n)})")
+  }
+  None
+}
+
+///|
+/// Parse a `grid-template-*` string into an `Array[GridTemplateComponent]`.
+fn Gen::parse_template(self : Gen, s : String, off : Int32) -> String? {
+  let comps : Array[String] = []
+  for w in split_words(s) {
+    if w.has_prefix("repeat(") && w.has_suffix(")") {
+      let inner = substr(w, 7, w.length() - 1)
+      let comma = match inner.find(",") {
+        Some(i) => i
+        None => -1
+      }
+      if comma < 0 {
+        self.err(off, "invalid repeat(): expected repeat(count, tracks)")
+        return None
+      }
+      let count = trim_text(substr(inner, 0, comma))
+      let rest = substr(inner, comma + 1, inner.length())
+      let count_expr = if count == "auto-fill" {
+        "@core.RepetitionCount::AutoFill"
+      } else if count == "auto-fit" {
+        "@core.RepetitionCount::AutoFit"
+      } else if is_number_text(count) {
+        "@core.RepetitionCount::Count(\{count})"
+      } else {
+        self.err(off, "invalid repeat() count '\{count}'")
+        return None
+      }
+      let tracks : Array[String] = []
+      for tw in split_words(rest) {
+        match self.parse_tsf(tw, off) {
+          Some(e) => tracks.push(e)
+          None => {
+            self.err(off, "invalid grid track '\{tw}'")
+            return None
+          }
+        }
+      }
+      comps.push("@core.track_repeat(\{count_expr}, [\{tracks.join(", ")}])")
+    } else if w.has_suffix("fr") && is_number_text(substr(w, 0, w.length() - 2)) {
+      comps.push("@core.track_fr(\{double_text(substr(w, 0, w.length() - 2))})")
+    } else if w == "auto" {
+      comps.push("@core.track_auto()")
+    } else {
+      let n = if w.has_suffix("px") { substr(w, 0, w.length() - 2) } else { w }
+      if is_number_text(n) {
+        comps.push("@core.track_px(\{double_text(n)})")
+      } else if w.has_suffix("%") &&
+        is_number_text(substr(w, 0, w.length() - 1)) {
+        comps.push(
+          "@core.track_pct(\{double_text(substr(w, 0, w.length() - 1))})",
+        )
+      } else {
+        match self.parse_tsf(w, off) {
+          Some(e) => comps.push("@core.GridTemplateComponent::Single(\{e})")
+          None => {
+            self.err(off, "invalid grid track '\{w}'")
+            return None
+          }
+        }
+      }
+    }
+  }
+  Some("[\{comps.join(", ")}]")
+}
+
+///|
+fn Gen::parse_auto_tracks(self : Gen, s : String, off : Int32) -> String? {
+  let tracks : Array[String] = []
+  for w in split_words(s) {
+    match self.parse_tsf(w, off) {
+      Some(e) => tracks.push(e)
+      None => {
+        self.err(off, "invalid grid track '\{w}'")
+        return None
+      }
+    }
+  }
+  Some("[\{tracks.join(", ")}]")
+}
+
+///|
+fn Gen::parse_placement(self : Gen, s : String, off : Int32) -> String? {
+  let t = trim_text(s)
+  if t == "auto" {
+    return Some("@core.GridPlacement::Auto")
+  }
+  if t.has_prefix("span ") {
+    let n = trim_text(substr(t, 5, t.length()))
+    if is_number_text(n) {
+      return Some("@core.GridPlacement::Span(\{n})")
+    }
+  }
+  if is_number_text(t) {
+    return Some("@core.GridPlacement::Line(\{t})")
+  }
+  self.err(
+    off,
+    "invalid grid line '\{t}': expected a number, 'span N' or 'auto'",
+  )
+  None
+}
+
+///|
+fn Gen::lower_line(self : Gen, v : SV, off : Int32) -> String? {
+  match v {
+    Num(n) =>
+      Some(
+        "{ start: @core.GridPlacement::Line(\{n}), end: @core.GridPlacement::Auto }",
+      )
+    Text(s) => {
+      let parts = split_top_slash(s)
+      if parts.length() == 1 {
+        match self.parse_placement(parts[0], off) {
+          Some(a) => Some("{ start: \{a}, end: @core.GridPlacement::Auto }")
+          None => None
+        }
+      } else if parts.length() == 2 {
+        match
+          (
+            self.parse_placement(parts[0], off),
+            self.parse_placement(parts[1], off),
+          ) {
+          (Some(a), Some(b)) => Some("{ start: \{a}, end: \{b} }")
+          _ => None
+        }
+      } else {
+        self.err(off, "invalid grid line '\{s}': expected 'start / end'")
+        None
+      }
+    }
+    Cond(c, _, a, b) =>
+      match (self.lower_line(a, off), self.lower_line(b, off)) {
+        (Some(x), Some(y)) => Some("if \{c} { \{x} } else { \{y} }")
+        _ => None
+      }
+    _ => {
+      self.err(
+        off, "grid placement must be a number or a string such as \"1 / 3\" or \"span 2\"",
+      )
+      None
+    }
+  }
+}
+
+///|
+fn split_top_slash(s : String) -> Array[String] {
+  s.split("/").map(fn(p) { trim_text(p.to_owned()) }).collect()
+}
+
+///|
+/// Parse `{ ... }` style entries into values.
+fn Gen::sv_of(self : Gen, seg : ArrayView[TT], off : Int32) -> SV {
+  if seg.length() == 0 {
+    self.err(off, "missing value")
+    return Text("")
+  }
+  if seg.length() == 1 && seg[0].is_group("{") {
+    self.err(
+      off, "style values cannot be objects; use padding: 8 or padding: \"4px 8px\", or paddingTop / paddingLeft ...",
+    )
+    return Num("0")
+  }
+  // -12
+  if seg.length() == 2 && seg[0].is_leaf_punct("-") {
+    match seg[1] {
+      Leaf(t) if t.kind == Num => return Num("-" + t.text)
+      _ => ()
+    }
+  }
+  if seg.length() == 1 {
+    match seg[0] {
+      Leaf(t) if t.kind == Num => return Num(t.text)
+      Leaf(t) if t.kind == Str => return Text(t.text)
+      Leaf(t) if t.kind == Template && t.parts.length() == 1 =>
+        match t.parts[0] {
+          Lit(s) => return Text(s)
+          _ => ()
+        }
+      Leaf(t) if t.is_ident("auto") && self.lookup("auto") is None =>
+        return Text("auto")
+      _ => ()
+    }
+  }
+  // pct(expr) / px(expr)
+  if seg.length() == 2 && seg[1].is_group("(") {
+    match seg[0] {
+      Leaf(t) if t.kind == Ident &&
+        (t.text == "pct" || t.text == "px") &&
+        self.lookup(t.text) is None => {
+        let out = self.collect(fn() { self.tr_seq(seg[1].items()[:]) })
+        let d = self.needs_binding(out)
+        return if t.text == "pct" { Pct(out.text, d) } else { Px(out.text, d) }
+      }
+      _ => ()
+    }
+  }
+  match find_ternary(seg) {
+    Some((q, c)) => {
+      let cond = self.collect(fn() { self.tr_item(seg[0:q]) })
+      let a = self.sv_of(seg[q + 1:c], off)
+      let b = self.sv_of(seg[c + 1:], off)
+      Cond(cond.text, self.needs_binding(cond), a, b)
+    }
+    None => {
+      let out = self.collect(fn() { self.tr_item(seg) })
+      Dyn(out.text, self.needs_binding(out))
+    }
+  }
+}
+
+///|
+/// Apply `f` to the leaves of a (possibly conditional) value.
+fn Gen::map_sv(self : Gen, v : SV, f : (SV) -> String?) -> String? {
+  match v {
+    Cond(c, _, a, b) =>
+      match (self.map_sv(a, f), self.map_sv(b, f)) {
+        (Some(x), Some(y)) => Some("if \{c} { \{x} } else { \{y} }")
+        _ => None
+      }
+    _ => f(v)
+  }
+}
+
+///|
+fn Gen::keyword(
+  self : Gen,
+  v : SV,
+  key : String,
+  off : Int32,
+  table : Array[(String, String)],
+) -> String? {
+  self.map_sv(v, fn(leaf) {
+    match leaf {
+      Text(s) =>
+        match table_lookup(table, trim_text(s)) {
+          Some(e) => Some(e)
+          None => {
+            self.err(
+              off,
+              "invalid value \"\{s}\" for style property '\{key}'; expected one of \{table_names(table)}",
+            )
+            None
+          }
+        }
+      _ => {
+        self.err(
+          off,
+          "style property '\{key}' needs a string literal value (or a condition between literals)",
+        )
+        None
+      }
+    }
+  })
+}
+
+///|
+fn Gen::keyword_fn(
+  self : Gen,
+  v : SV,
+  key : String,
+  off : Int32,
+  lookup : (String) -> String?,
+  expected : String,
+) -> String? {
+  self.map_sv(v, fn(leaf) {
+    match leaf {
+      Text(s) =>
+        match lookup(trim_text(s)) {
+          Some(e) => Some(e)
+          None => {
+            self.err(
+              off,
+              "invalid value \"\{s}\" for style property '\{key}'; expected one of \{expected}",
+            )
+            None
+          }
+        }
+      _ => {
+        self.err(
+          off,
+          "style property '\{key}' needs a string literal value (or a condition between literals)",
+        )
+        None
+      }
+    }
+  })
+}
+
+///|
+/// Split a CSS box shorthand string ("8", "8px 16px", ...) into the values
+/// for top, right, bottom, left.
+fn box_values(parts : Array[String]) -> Array[String]? {
+  match parts.length() {
+    1 => Some([parts[0], parts[0], parts[0], parts[0]])
+    2 => Some([parts[0], parts[1], parts[0], parts[1]])
+    3 => Some([parts[0], parts[1], parts[2], parts[1]])
+    4 => Some([parts[0], parts[1], parts[2], parts[3]])
+    _ => None
+  }
+}
+
+///|
+fn Gen::side_value(
+  self : Gen,
+  sides : Sides,
+  idx : Array[Int32],
+  rank : Int32,
+  v : SV,
+  key : String,
+  off : Int32,
+) -> Unit {
+  // `idx` lists the sides this value applies to; strings may carry up to 4
+  // CSS values when the property is a shorthand for all four sides.
+  match v {
+    Text(s) if idx.length() == 4 => {
+      let words = split_words(s)
+      match box_values(words) {
+        Some(vals) =>
+          for k in 0..<4 {
+            match lower_dim_text(sides.kind, vals[k]) {
+              Some(e) =>
+                sides.set(
+                  k,
+                  rank,
+                  e,
+                  match sv_literal_px(Text(vals[k])) {
+                    Some(p) => p
+                    None => ""
+                  },
+                  false,
+                )
+              None =>
+                self.err(
+                  off,
+                  "invalid length \"\{vals[k]}\" for style property '\{key}'",
+                )
+            }
+          }
+        None => self.err(off, "style property '\{key}' takes 1 to 4 values")
+      }
+    }
+    _ =>
+      match lower_dim(sides.kind, v) {
+        Some(e) => {
+          let px = match sv_literal_px(v) {
+            Some(p) => p
+            None => ""
+          }
+          for k in idx {
+            sides.set(k, rank, e, px, sv_dynamic(v))
+          }
+        }
+        None =>
+          self.err(
+            off,
+            "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\" or \"auto\"",
+          )
+      }
+  }
+}
+
+///|
+/// Lower the `style` attribute value to a `Style` description.
+fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
+  let tree = build_tree(toks)
+  let fields : Array[StyleField] = []
+  let out : StyleOut = { base: None, base_dynamic: false, fields, }
+  let set = fn(name : String, expr : String, dynamic : Bool) {
+    for i in 0..<fields.length() {
+      if fields[i].name == name {
+        fields[i] = { name, expr, dynamic, }
+        return
+      }
+    }
+    fields.push({ name, expr, dynamic, })
+  }
+  if !(tree.length() == 1 && tree[0].is_group("{")) {
+    // style={someStyleExpression}
+    let e = self.collect(fn() { self.tr_item(tree[:]) })
+    return { base: Some(e.text), base_dynamic: self.needs_binding(e), fields, }
+  }
+  let entries = split_top(tree[0].items()[:], ",")
+  let props : Array[(String, SV, Int32)] = []
+  let mut base : String? = None
+  let mut base_dynamic = false
+  for ent in entries {
+    if ent.length() == 0 {
+      continue
+    }
+    let eoff = ent[0].first().off
+    if ent[0].is_leaf_punct("...") {
+      let e = self.collect(fn() { self.tr_item(ent[1:]) })
+      base = Some(e.text)
+      base_dynamic = self.needs_binding(e)
+      continue
+    }
+    let key = match ent[0] {
+      Leaf(t) if t.kind == Ident || t.kind == Str => t.text
+      other => {
+        self.err(other.first().off, "expected a style property name")
+        continue
+      }
+    }
+    if ent.length() == 1 {
+      // shorthand { width }
+      props.push((key, self.sv_of(ent[:], eoff), eoff))
+    } else if ent[1].is_leaf_punct(":") {
+      props.push((key, self.sv_of(ent[2:], eoff), eoff))
+    } else {
+      self.err(eoff, "expected ':' after style property '\{key}'")
+    }
+  }
+  let padding = Sides::new(Lp, 4)
+  let margin = Sides::new(Lpa, 4)
+  let inset = Sides::new(Lpa, 4)
+  let border = Sides::new(Lp, 4)
+  let gap = Sides::new(Lp, 2)
+  let overflow = ["", ""]
+  let overflow_dyn = [false, false]
+  let flex_set : Array[String] = []
+  // `flex` first so that explicit flexGrow / flexShrink / flexBasis win
+  for p in props {
+    if p.0 == "flex" {
+      let off = p.2
+      match p.1 {
+        Num(n) => {
+          set("flex_grow", double_text(n), false)
+          set("flex_shrink", "1.0", false)
+          set("flex_basis", "@core.pct(0.0)", false)
+        }
+        Text(s) => {
+          let t = trim_text(s)
+          if t == "none" {
+            set("flex_grow", "0.0", false)
+            set("flex_shrink", "0.0", false)
+            set("flex_basis", "@core.dim_auto()", false)
+          } else if t == "auto" {
+            set("flex_grow", "1.0", false)
+            set("flex_shrink", "1.0", false)
+            set("flex_basis", "@core.dim_auto()", false)
+          } else {
+            let w = split_words(t)
+            if w.length() >= 1 && w.length() <= 3 && is_number_text(w[0]) {
+              set("flex_grow", double_text(w[0]), false)
+              set(
+                "flex_shrink",
+                if w.length() >= 2 && is_number_text(w[1]) {
+                  double_text(w[1])
+                } else {
+                  "1.0"
+                },
+                false,
+              )
+              let basis = if w.length() == 3 {
+                lower_dim_text(Dim, w[2])
+              } else if w.length() == 2 && !is_number_text(w[1]) {
+                lower_dim_text(Dim, w[1])
+              } else {
+                Some("@core.pct(0.0)")
+              }
+              match basis {
+                Some(b) => set("flex_basis", b, false)
+                None => self.err(off, "invalid flex basis in \"\{s}\"")
+              }
+            } else {
+              self.err(
+                off,
+                "invalid value \"\{s}\" for style property 'flex'; expected a number, \"none\", \"auto\" or \"grow shrink basis\"",
+              )
+            }
+          }
+        }
+        Dyn(e, d) => {
+          set("flex_grow", e, d)
+          set("flex_shrink", "1.0", false)
+          set("flex_basis", "@core.pct(0.0)", false)
+        }
+        _ => self.err(off, "invalid value for style property 'flex'")
+      }
+      flex_set.push("flex")
+    }
+  }
+  for p in props {
+    let key = p.0
+    let v = p.1
+    let off = p.2
+    let dynamic = sv_dynamic(v)
+    match key {
+      "flex" => ()
+      "display" =>
+        match self.keyword(v, key, off, display_kw) {
+          Some(e) => set("display", e, dynamic)
+          None => ()
+        }
+      "flexDirection" =>
+        match self.keyword(v, key, off, flex_direction_kw) {
+          Some(e) => set("flex_direction", e, dynamic)
+          None => ()
+        }
+      "flexWrap" =>
+        match self.keyword(v, key, off, flex_wrap_kw) {
+          Some(e) => set("flex_wrap", e, dynamic)
+          None => ()
+        }
+      "position" =>
+        match self.keyword(v, key, off, position_kw) {
+          Some(e) => set("position", e, dynamic)
+          None => ()
+        }
+      "boxSizing" =>
+        match self.keyword(v, key, off, box_sizing_kw) {
+          Some(e) => set("box_sizing", e, dynamic)
+          None => ()
+        }
+      "direction" =>
+        match self.keyword(v, key, off, direction_kw) {
+          Some(e) => set("direction", e, dynamic)
+          None => ()
+        }
+      "textAlign" =>
+        match self.keyword(v, key, off, text_align_kw) {
+          Some(e) => set("text_align", e, dynamic)
+          None => ()
+        }
+      "gridAutoFlow" =>
+        match self.keyword(v, key, off, grid_auto_flow_kw) {
+          Some(e) => set("grid_auto_flow", e, dynamic)
+          None => ()
+        }
+      "justifyContent" | "alignContent" =>
+        match
+          self.keyword_fn(v, key, off, content_expr, table_names(content_kws)) {
+          Some(e) =>
+            set(
+              if key == "justifyContent" {
+                "justify_content"
+              } else {
+                "align_content"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      "alignItems" | "justifyItems" =>
+        match self.keyword_fn(v, key, off, items_expr, table_names(items_kws)) {
+          Some(e) =>
+            set(
+              if key == "alignItems" {
+                "align_items"
+              } else {
+                "justify_items"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      "alignSelf" | "justifySelf" =>
+        match
+          self.keyword_fn(
+            v,
+            key,
+            off,
+            fn(s) {
+              if s == "auto" {
+                Some("None")
+              } else {
+                match items_expr(s) {
+                  Some(e) => Some("Some(\{e})")
+                  None => None
+                }
+              }
+            },
+            "\"auto\", " + table_names(items_kws),
+          ) {
+          Some(e) =>
+            set(
+              if key == "alignSelf" {
+                "align_self"
+              } else {
+                "justify_self"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      "overflow" | "overflowX" | "overflowY" =>
+        match self.keyword(v, key, off, overflow_kw) {
+          Some(e) => {
+            if key != "overflowY" {
+              overflow[0] = e
+              overflow_dyn[0] = dynamic
+            }
+            if key != "overflowX" {
+              overflow[1] = e
+              overflow_dyn[1] = dynamic
+            }
+          }
+          None => ()
+        }
+      "flexGrow" | "flexShrink" | "scrollbarWidth" =>
+        match v {
+          Num(n) =>
+            set(
+              if key == "flexGrow" {
+                "flex_grow"
+              } else if key == "flexShrink" {
+                "flex_shrink"
+              } else {
+                "scrollbar_width"
+              },
+              double_text(n),
+              false,
+            )
+          Dyn(e, d) =>
+            set(
+              if key == "flexGrow" {
+                "flex_grow"
+              } else if key == "flexShrink" {
+                "flex_shrink"
+              } else {
+                "scrollbar_width"
+              },
+              e,
+              d,
+            )
+          _ => self.err(off, "style property '\{key}' needs a number")
+        }
+      "aspectRatio" =>
+        match v {
+          Num(n) => set("aspect_ratio", "Some(\{double_text(n)})", false)
+          Dyn(e, d) => set("aspect_ratio", "Some(\{e})", d)
+          Text(s) => {
+            let parts = split_top_slash(s)
+            if parts.length() == 2 &&
+              is_number_text(parts[0]) &&
+              is_number_text(parts[1]) {
+              set(
+                "aspect_ratio",
+                "Some(\{double_text(parts[0])} / \{double_text(parts[1])})",
+                false,
+              )
+            } else if parts.length() == 1 && is_number_text(parts[0]) {
+              set("aspect_ratio", "Some(\{double_text(parts[0])})", false)
+            } else if trim_text(s) == "auto" {
+              set("aspect_ratio", "None", false)
+            } else {
+              self.err(
+                off,
+                "invalid aspectRatio \"\{s}\"; expected a number or \"16 / 9\"",
+              )
+            }
+          }
+          _ => self.err(off, "invalid value for style property 'aspectRatio'")
+        }
+      "width" | "height" | "flexBasis" =>
+        match lower_dim(Dim, v) {
+          Some(e) =>
+            set(
+              if key == "width" {
+                "width"
+              } else if key == "height" {
+                "height"
+              } else {
+                "flex_basis"
+              },
+              e,
+              dynamic,
+            )
+          None =>
+            self.err(
+              off,
+              "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\" or \"auto\"",
+            )
+        }
+      "minWidth" | "minHeight" | "maxWidth" | "maxHeight" =>
+        match lower_dim(Lpa, v) {
+          Some(e) =>
+            set(
+              match key {
+                "minWidth" => "min_width"
+                "minHeight" => "min_height"
+                "maxWidth" => "max_width"
+                _ => "max_height"
+              },
+              e,
+              dynamic,
+            )
+          None =>
+            self.err(
+              off,
+              "invalid value for style property '\{key}': expected a number, \"12px\", \"50%\", \"none\" or \"auto\"",
+            )
+        }
+      "padding" => self.side_value(padding, [0, 1, 2, 3], 0, v, key, off)
+      "paddingX" | "paddingHorizontal" =>
+        self.side_value(padding, [1, 3], 1, v, key, off)
+      "paddingY" | "paddingVertical" =>
+        self.side_value(padding, [0, 2], 1, v, key, off)
+      "paddingTop" => self.side_value(padding, [0], 2, v, key, off)
+      "paddingRight" => self.side_value(padding, [1], 2, v, key, off)
+      "paddingBottom" => self.side_value(padding, [2], 2, v, key, off)
+      "paddingLeft" => self.side_value(padding, [3], 2, v, key, off)
+      "margin" => self.side_value(margin, [0, 1, 2, 3], 0, v, key, off)
+      "marginX" | "marginHorizontal" =>
+        self.side_value(margin, [1, 3], 1, v, key, off)
+      "marginY" | "marginVertical" =>
+        self.side_value(margin, [0, 2], 1, v, key, off)
+      "marginTop" => self.side_value(margin, [0], 2, v, key, off)
+      "marginRight" => self.side_value(margin, [1], 2, v, key, off)
+      "marginBottom" => self.side_value(margin, [2], 2, v, key, off)
+      "marginLeft" => self.side_value(margin, [3], 2, v, key, off)
+      "inset" => self.side_value(inset, [0, 1, 2, 3], 0, v, key, off)
+      "top" => self.side_value(inset, [0], 2, v, key, off)
+      "right" => self.side_value(inset, [1], 2, v, key, off)
+      "bottom" => self.side_value(inset, [2], 2, v, key, off)
+      "left" => self.side_value(inset, [3], 2, v, key, off)
+      "borderWidth" => self.side_value(border, [0, 1, 2, 3], 0, v, key, off)
+      "borderTopWidth" => self.side_value(border, [0], 2, v, key, off)
+      "borderRightWidth" => self.side_value(border, [1], 2, v, key, off)
+      "borderBottomWidth" => self.side_value(border, [2], 2, v, key, off)
+      "borderLeftWidth" => self.side_value(border, [3], 2, v, key, off)
+      "gap" =>
+        match v {
+          Text(s) => {
+            let w = split_words(s)
+            if w.length() == 1 || w.length() == 2 {
+              // CSS: row-gap column-gap
+              let row = w[0]
+              let col = if w.length() == 2 { w[1] } else { w[0] }
+              match (lower_dim_text(Lp, row), lower_dim_text(Lp, col)) {
+                (Some(r), Some(c)) => {
+                  gap.set(
+                    0,
+                    0,
+                    r,
+                    match sv_literal_px(Text(row)) {
+                      Some(p) => p
+                      None => ""
+                    },
+                    false,
+                  )
+                  gap.set(
+                    1,
+                    0,
+                    c,
+                    match sv_literal_px(Text(col)) {
+                      Some(p) => p
+                      None => ""
+                    },
+                    false,
+                  )
+                }
+                _ =>
+                  self.err(
+                    off,
+                    "invalid value \"\{s}\" for style property 'gap'",
+                  )
+              }
+            } else {
+              self.err(off, "style property 'gap' takes 1 or 2 values")
+            }
+          }
+          _ => self.side_value(gap, [0, 1], 0, v, key, off)
+        }
+      "rowGap" => self.side_value(gap, [0], 1, v, key, off)
+      "columnGap" => self.side_value(gap, [1], 1, v, key, off)
+      "gridTemplateColumns" | "gridTemplateRows" =>
+        match
+          self.map_sv(v, fn(leaf) {
+            match leaf {
+              Text(s) => self.parse_template(s, off)
+              _ => {
+                self.err(
+                  off,
+                  "style property '\{key}' needs a string literal such as \"1fr 2fr 100px\"",
+                )
+                None
+              }
+            }
+          }) {
+          Some(e) =>
+            set(
+              if key == "gridTemplateColumns" {
+                "grid_template_columns"
+              } else {
+                "grid_template_rows"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      "gridAutoColumns" | "gridAutoRows" =>
+        match
+          self.map_sv(v, fn(leaf) {
+            match leaf {
+              Text(s) => self.parse_auto_tracks(s, off)
+              _ => {
+                self.err(
+                  off,
+                  "style property '\{key}' needs a string literal such as \"minmax(40px, auto)\"",
+                )
+                None
+              }
+            }
+          }) {
+          Some(e) =>
+            set(
+              if key == "gridAutoColumns" {
+                "grid_auto_columns"
+              } else {
+                "grid_auto_rows"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      "gridColumn" | "gridRow" =>
+        match self.lower_line(v, off) {
+          Some(e) =>
+            set(
+              if key == "gridColumn" {
+                "grid_column"
+              } else {
+                "grid_row"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      _ => self.err(off, "unknown style property '\{key}'")
+    }
+  }
+  if padding.any() {
+    set("padding", padding.rect("@core.edges_all"), padding.any_dynamic())
+  }
+  if margin.any() {
+    set("margin", margin.rect("@core.margin_all"), margin.any_dynamic())
+  }
+  if inset.any() {
+    set("inset", inset.rect(""), inset.any_dynamic())
+  }
+  if border.any() {
+    set("border", border.rect(""), border.any_dynamic())
+  }
+  if gap.any() {
+    set("gap", gap.gap(), gap.any_dynamic())
+  }
+  if overflow[0] != "" || overflow[1] != "" {
+    let x = if overflow[0] != "" {
+      overflow[0]
+    } else {
+      "@core.Overflow::Visible"
+    }
+    let y = if overflow[1] != "" {
+      overflow[1]
+    } else {
+      "@core.Overflow::Visible"
+    }
+    set("overflow", "{ x: \{x}, y: \{y} }", overflow_dyn[0] || overflow_dyn[1])
+  }
+  { base, base_dynamic, fields: out.fields, }
+}

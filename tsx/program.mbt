@@ -1,0 +1,582 @@
+///|
+/// Number of distinct lines among the open brackets: one indent level per
+/// line that opened something, however many brackets that line opened.
+fn distinct_open_lines(stack : Array[Int32]) -> Int32 {
+  let mut n = 0
+  for i in 0..<stack.length() {
+    if i == 0 || stack[i] != stack[i - 1] {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// Re-indent generated MoonBit by bracket nesting (strings, character
+/// literals and `//` comments are skipped when counting). A line ending in
+/// `=>` indents the following line once more.
+fn format_mbt(code : String) -> String {
+  let out : Array[String] = []
+  let stack : Array[Int32] = []
+  let mut arrow_pending = false
+  let mut line_no = 0
+  for raw_line in code.split("\n") {
+    line_no = line_no + 1
+    let line = trim_text(raw_line.to_owned())
+    if line == "" {
+      out.push("")
+      continue
+    }
+    let cs = line.to_array()
+    // closers at the start of the line dedent that line
+    let mut lead = 0
+    let mut popped_line = -1
+    while lead < cs.length() &&
+          (cs[lead] == '}' || cs[lead] == ')' || cs[lead] == ']') {
+      match stack.pop() {
+        Some(l) => popped_line = l
+        None => ()
+      }
+      lead = lead + 1
+    }
+    // `], style=...)`: brackets opened on the same line as the one this line
+    // closes do not indent it either.
+    let shown = if popped_line >= 0 {
+      stack.filter(fn(l) { l != popped_line })
+    } else {
+      stack
+    }
+    let level = distinct_open_lines(shown) + (if arrow_pending { 1 } else { 0 })
+    out.push(String::make(level * 2, ' ') + line)
+    arrow_pending = line.has_suffix("=>")
+    let mut i = lead
+    let mut in_str = false
+    let interp : Array[Int32] = [] // brace depth of open `\{...}` interpolations
+    while i < cs.length() {
+      let c = cs[i]
+      if in_str {
+        if c == '\\' && i + 1 < cs.length() {
+          if cs[i + 1] == '{' {
+            interp.push(0)
+            in_str = false
+          }
+          i = i + 2
+          continue
+        }
+        if c == '"' {
+          in_str = false
+        }
+        i = i + 1
+        continue
+      }
+      if c == '"' {
+        in_str = true
+        i = i + 1
+        continue
+      }
+      if c == '\'' {
+        // character literal
+        let mut j = i + 1
+        if j < cs.length() && cs[j] == '\\' {
+          j = j + 2
+        } else {
+          j = j + 1
+        }
+        if j < cs.length() && cs[j] == '\'' {
+          i = j + 1
+          continue
+        }
+      }
+      if c == '/' && i + 1 < cs.length() && cs[i + 1] == '/' {
+        break
+      }
+      if interp.length() > 0 && c == '}' && interp[interp.length() - 1] == 0 {
+        ignore(interp.pop())
+        in_str = true
+      } else if interp.length() > 0 && (c == '{' || c == '}') {
+        let top = interp[interp.length() - 1]
+        interp[interp.length() - 1] = if c == '{' { top + 1 } else { top - 1 }
+      } else if interp.length() == 0 {
+        if c == '{' || c == '(' || c == '[' {
+          stack.push(line_no)
+        } else if c == '}' || c == ')' || c == ']' {
+          ignore(stack.pop())
+        }
+      }
+      i = i + 1
+    }
+  }
+  out.join("\n")
+}
+
+///|
+priv struct WindowOut {
+  id : Int32
+  title : String
+  root : String
+  width : String?
+  height : String?
+  icon : String?
+  menus : Array[String]
+}
+
+///|
+fn Gen::static_attr(self : Gen, el : ElementNode, name : String) -> String? {
+  match find_attr(el, name) {
+    None => None
+    Some(a) => {
+      let out = self.attr_out(a)
+      if out.reactive || out.has_local {
+        self.err(
+          a.off,
+          "'\{name}' of <\{el.tag}> must be static (no signals or local values)",
+        )
+      }
+      Some(out.text)
+    }
+  }
+}
+
+///|
+fn Gen::gen_menu(self : Gen, el : ElementNode, sink : Array[String]) -> String {
+  self.check_attrs(el, ["title"])
+  let title = match self.static_attr(el, "title") {
+    Some(t) => t
+    None => {
+      self.err(el.tag_off, "<Menu> needs a title")
+      "\"\""
+    }
+  }
+  let items : Array[String] = []
+  for n in el.children {
+    match n {
+      Element({ tag: "MenuItem", .. } as it) => {
+        self.check_attrs(it, [
+          "id", "shortcut", "enabled", "disabled", "onSelect", "onMenu",
+        ])
+        let id = self.alloc_id(it, sink)
+        let args : Array[String] = []
+        match self.static_attr(it, "shortcut") {
+          Some(s) => args.push("shortcut=\{s}")
+          None => ()
+        }
+        match self.static_attr(it, "enabled") {
+          Some(s) => args.push("enabled=\{s}")
+          None => ()
+        }
+        match self.static_attr(it, "disabled") {
+          Some(s) => args.push("enabled=!(\{s})")
+          None => ()
+        }
+        self.handler(it, ["onSelect", "onMenu"], "menu", id, sink)
+        let label = self.static_text(
+          it.children,
+          "a menu item label",
+          it.tag_off,
+        )
+        let a = if args.length() > 0 { ", " + args.join(", ") } else { "" }
+        items.push("@core.menu_item(\{id}, \{label}\{a})")
+      }
+      Element({ tag: "MenuSeparator", .. }) =>
+        items.push("@core.menu_separator()")
+      Element(e) =>
+        self.err(
+          e.tag_off,
+          "only <MenuItem> and <MenuSeparator> may appear inside <Menu>",
+        )
+      Text(s, off) =>
+        if s != "" {
+          self.err(off, "text is not allowed inside <Menu>")
+        }
+      Expr(_, off) | Render(_, _, off) =>
+        self.err(off, "unexpected expression inside <Menu>")
+    }
+  }
+  "@core.menu(\{title}, [\n\{items.join(",\n")},\n])"
+}
+
+///|
+fn Gen::gen_window(
+  self : Gen,
+  el : ElementNode,
+  index : Int32,
+  sink : Array[String],
+) -> WindowOut? {
+  self.check_attrs(el, ["title", "width", "height", "icon", "onKeyDown"])
+  match find_attr(el, "onKeyDown") {
+    Some(a) => {
+      let out = self.attr_out(a)
+      self.uses["keys"] = true
+      sink.push("self.keys.push(\{out.text})")
+    }
+    None => ()
+  }
+  let menus : Array[String] = []
+  let body : Array[Node] = []
+  for n in el.children {
+    match n {
+      Element({ tag: "Menu", .. } as m) => menus.push(self.gen_menu(m, sink))
+      Text(s, off) =>
+        if s != "" {
+          self.err(off, "text is not allowed directly inside <Window>")
+        }
+      _ => body.push(n)
+    }
+  }
+  let exprs = self.gen_nodes(body, sink)
+  if exprs.length() != 1 {
+    self.err(
+      el.tag_off,
+      "<Window> must contain exactly one root element (found \{exprs.length()}); wrap the content in a <Column>",
+    )
+    return None
+  }
+  Some({
+    id: index,
+    title: match self.static_attr(el, "title") {
+      Some(t) => t
+      None => "\"Luna Native\""
+    },
+    root: exprs[0],
+    width: self.static_attr(el, "width"),
+    height: self.static_attr(el, "height"),
+    icon: self.static_attr(el, "icon"),
+    menus,
+  })
+}
+
+///|
+fn Gen::collect_windows(
+  self : Gen,
+  el : ElementNode,
+  wins : Array[WindowOut],
+  sink : Array[String],
+) -> Unit {
+  if el.tag == "Window" {
+    match self.gen_window(el, wins.length(), sink) {
+      Some(w) => wins.push(w)
+      None => ()
+    }
+  } else if el.tag == "" || el.tag == "Fragment" {
+    for n in el.children {
+      match n {
+        Element(e) => self.collect_windows(e, wins, sink)
+        Text(s, off) =>
+          if s != "" {
+            self.err(off, "text is not allowed between windows")
+          }
+        Expr(_, off) | Render(_, _, off) =>
+          self.err(off, "unexpected expression between windows")
+      }
+    }
+  } else {
+    self.err(
+      el.tag_off,
+      "the root component must return <Window> (or a fragment of <Window>s), found <\{el.tag}>",
+    )
+  }
+}
+
+///|
+/// What `compile` produces.
+pub(all) struct Compiled {
+  /// The generated MoonBit source.
+  code : String
+  /// Names of the element IDs exported as `id_<name>` constants.
+  ids : Array[String]
+}
+
+///|
+/// Compile Luna TSX source. `file` is used in diagnostics and the header.
+/// Returns the generated MoonBit or the list of diagnostics.
+pub fn compile(
+  file : String,
+  text : String,
+  core_alias~ : String = "core",
+) -> Result[Compiled, Array[Diagnostic]] {
+  let src = Src::new(file, text)
+  let items = parse_source(src) catch { Fail(d) => return Err([d]) }
+  let components : Map[String, Component] = Map([])
+  let order : Array[Component] = []
+  let g = Gen::new(src, components)
+  for it in items {
+    match it {
+      Component(c) =>
+        if components.contains(c.name) {
+          g.err(c.off, "component \{c.name} is defined twice")
+        } else if known_tags.contains(c.name) {
+          g.err(
+            c.off,
+            "component name \{c.name} clashes with the built-in <\{c.name}> tag",
+          )
+        } else {
+          components[c.name] = c
+          order.push(c)
+        }
+      _ => ()
+    }
+  }
+  // the root component
+  let mut root : Component? = None
+  for c in order {
+    if c.is_default && root is None {
+      root = Some(c)
+    }
+  }
+  if root is None {
+    match components.get("App") {
+      Some(c) => root = Some(c)
+      None => ()
+    }
+  }
+  if root is None && order.length() == 1 {
+    root = Some(order[0])
+  }
+  let root_comp = match root {
+    Some(r) => r
+    None => {
+      g.err(
+        0, "no root component: export default function App() { ... return <Window>...</Window> }",
+      )
+      return Err(g.diags)
+    }
+  }
+  if root_comp.params.length() > 0 {
+    g.err(root_comp.off, "the root component \{root_comp.name} takes no props")
+  }
+  // top-level helpers and raw MoonBit
+  let top : Array[String] = []
+  for it in items {
+    match it {
+      Raw(r) => top.push("///|\n" + r.trim(chars=" \t\n").to_owned())
+      Func(f) => top.push(g.gen_function(f))
+      Const(toks, exported) => top.push(g.gen_const(toks, exported))
+      Component(_) => ()
+    }
+  }
+  // the app
+  let setup : Array[String] = []
+  let wins : Array[WindowOut] = []
+  g.stack.push(root_comp.name)
+  for st in root_comp.body {
+    g.decl_stmt(st, setup)
+  }
+  g.collect_windows(root_comp.root, wins, setup)
+  if wins.length() == 0 && g.diags.length() == 0 {
+    g.err(root_comp.off, "the root component returned no <Window>")
+  }
+  if g.diags.length() > 0 {
+    return Err(g.diags)
+  }
+  let mut code = g.emit(file, root_comp.name, top, wins, setup)
+  if core_alias != "core" {
+    code = code.replace_all(old="@core.", new="@\{core_alias}.")
+  }
+  Ok({ code, ids: g.named.map(fn(p) { p.0 }), })
+}
+
+///|
+fn Gen::gen_function(self : Gen, f : FuncDecl) -> String {
+  let tree = build_tree(f.params)
+  let ps : Array[String] = []
+  let inner = Scope::new(None)
+  for seg in split_top(tree[:], ",") {
+    if seg.length() == 0 {
+      continue
+    }
+    match seg[0] {
+      Leaf(n) if n.kind == Ident => {
+        inner.bind_name(n.text, Shadow, n.text)
+        let c = find_leaf(seg[:], ":")
+        if c == 1 {
+          ps.push("\{n.text} : \{self.tr_type(seg[2:])}")
+        } else if seg.length() == 1 {
+          self.err(
+            n.off,
+            "parameter '\{n.text}' of function \{f.name} needs a type annotation, e.g. \{n.text}: number",
+          )
+        } else {
+          self.err(n.off, "unsupported parameter syntax in function \{f.name}")
+        }
+      }
+      other =>
+        self.err(
+          other.first().off,
+          "unsupported parameter in function \{f.name}",
+        )
+    }
+  }
+  let ret = if f.ret.length() > 0 {
+    " -> " + self.tr_type(build_tree(f.ret)[:])
+  } else {
+    ""
+  }
+  let body = self.with_scope(inner, fn() { self.tr_block(build_tree(f.body)) })
+  "///|\n\{if f.exported { "pub " } else { "" }}fn \{f.name}(\{ps.join(", ")})\{ret} {\n\{body}\n}"
+}
+
+///|
+fn Gen::gen_const(self : Gen, toks : Array[Tok], exported : Bool) -> String {
+  let tree = build_tree(toks)
+  let eq = find_leaf(tree[:], "=")
+  if tree.length() < 4 || eq < 0 {
+    self.err(toks[0].off, "expected const NAME = value")
+    return ""
+  }
+  let name = tree[1].first().text
+  let c = find_leaf(tree[:], ":")
+  let ty = if c == 2 && c < eq { " : " + self.tr_type(tree[3:eq]) } else { "" }
+  let value = self.tr_item(tree[eq + 1:])
+  "///|\n\{if exported { "pub " } else { "" }}let \{name}\{ty} = \{value}"
+}
+
+///|
+fn Gen::emit(
+  self : Gen,
+  file : String,
+  app_name : String,
+  top : Array[String],
+  wins : Array[WindowOut],
+  setup : Array[String],
+) -> String {
+  let out : Array[String] = []
+  out.push("// Generated by luna-tsx \u{2014} DO NOT EDIT")
+  out.push("// Source: \{file}")
+  out.push("")
+  for t in top {
+    out.push(t)
+    out.push("")
+  }
+  for p in self.named {
+    out.push("///|\npub let id_\{p.0} : Int32 = \{p.1}")
+    out.push("")
+  }
+  // handler tables
+  let tables : Array[(String, String)] = []
+  for
+    t in [
+      ("press", "() -> Unit"),
+      ("text", "(String) -> Unit"),
+      ("toggle", "(Bool) -> Unit"),
+      ("focus", "(Bool) -> Unit"),
+      ("menu", "() -> Unit"),
+      ("keys", ""),
+    ] {
+    if self.uses.get(t.0) == Some(true) {
+      tables.push(t)
+    }
+  }
+  let fields = StringBuilder()
+  let inits = StringBuilder()
+  for t in tables {
+    if t.0 == "keys" {
+      fields.write_string("  priv keys : Array[(String, Int32) -> Unit]\n")
+      inits.write_string(", keys: []")
+    } else {
+      fields.write_string("  priv \{t.0} : Map[Int32, \{t.1}]\n")
+      inits.write_string(", \{t.0}: Map([])")
+    }
+  }
+  out.push(
+    "///|\npub struct \{app_name} {\n  priv runtime : @core.Runtime\n\{fields.to_string()}}",
+  )
+  out.push("")
+  out.push(
+    "///|\npub fn \{app_name}::new() -> \{app_name} {\n  { runtime: @core.Runtime::new()\{inits.to_string()} }\n}",
+  )
+  out.push("")
+  out.push(
+    "///|\npub impl @core.App for \{app_name} with fn runtime(self) {\n  self.runtime\n}",
+  )
+  out.push("")
+  // view: the first window's root
+  out.push(
+    "///|\n/// The static element skeleton of the main window.\npub impl @core.App for \{app_name} with fn view(_) {\n\{wins[0].root}\n}",
+  )
+  out.push("")
+  let wexprs : Array[String] = []
+  for w in wins {
+    let args : Array[String] = []
+    match w.width {
+      Some(x) => args.push("width=\{x}")
+      None => ()
+    }
+    match w.height {
+      Some(x) => args.push("height=\{x}")
+      None => ()
+    }
+    match w.icon {
+      Some(x) => args.push("icon=Some(\{x})")
+      None => ()
+    }
+    if w.menus.length() > 0 {
+      args.push("menus=[\n\{w.menus.join(",\n")},\n]")
+    }
+    let root = if w.id == 0 { "@core.App::view(self)" } else { w.root }
+    let a = if args.length() > 0 { ", " + args.join(", ") } else { "" }
+    wexprs.push("@core.Window::new(\{w.id}, \{w.title}, \{root}\{a})")
+  }
+  out.push(
+    "///|\npub impl @core.App for \{app_name} with fn windows(self) {\n[\n\{wexprs.join(",\n")},\n]\n}",
+  )
+  out.push("")
+  let body = setup
+  if body.length() > 0 {
+    let joined = body.join("\n")
+    let uses_rt = joined.contains("rt.") || joined.contains("rt)")
+    let uses_self = joined.contains("self.")
+    let params = if uses_self || uses_rt { "self" } else { "_" }
+    let rt_line = if uses_rt { "let rt = self.runtime\n" } else { "" }
+    out.push(
+      "///|\n/// Solid-style fine-grained wiring: signals, memos and the bindings that patch\n/// single mounted nodes.\npub impl @core.App for \{app_name} with fn setup(\{params}) {\n\{rt_line}\{joined}\n}",
+    )
+    out.push("")
+  }
+  // event dispatch
+  if tables.length() > 0 {
+    let arms = StringBuilder()
+    for t in tables {
+      match t.0 {
+        "press" =>
+          arms.write_string(
+            "Pressed(id) => match self.press.get(id) {\nSome(f) => f()\nNone => ()\n}\n",
+          )
+        "text" =>
+          arms.write_string(
+            "TextChanged(id, text) => match self.text.get(id) {\nSome(f) => f(text)\nNone => ()\n}\n",
+          )
+        "toggle" =>
+          arms.write_string(
+            "Toggled(id, checked) => match self.toggle.get(id) {\nSome(f) => f(checked)\nNone => ()\n}\n",
+          )
+        "focus" =>
+          arms.write_string(
+            "FocusChanged(id, focused) => match self.focus.get(id) {\nSome(f) => f(focused)\nNone => ()\n}\n",
+          )
+        "menu" =>
+          arms.write_string(
+            "MenuSelected(id) => match self.menu.get(id) {\nSome(f) => f()\nNone => ()\n}\n",
+          )
+        _ =>
+          arms.write_string(
+            "KeyPressed(key, mods) => for f in self.keys {\nf(key, mods)\n}\n",
+          )
+      }
+    }
+    out.push(
+      "///|\npub impl @core.App for \{app_name} with fn on_event(self, event) {\nmatch event {\n\{arms.to_string()}_ => ()\n}\n}",
+    )
+    out.push("")
+  }
+  let joined = out.join("\n")
+  // raw top-level blocks are kept as written; only generated code is re-indented
+  format_generated(joined, top)
+}
+
+///|
+fn format_generated(code : String, top : Array[String]) -> String {
+  // Re-indent everything; raw user blocks go through the same formatter,
+  // which only normalizes indentation by bracket depth.
+  ignore(top)
+  format_mbt(code) + "\n"
+}

@@ -122,6 +122,30 @@ fn diff_node(
     }
   }
   let reordered = kept_old != kept_next
+  // The native backends of Win32 and AppKit create children by appending
+  // (`index` must equal the parent's current child count), so a new child
+  // may only be created before nothing that stays mounted. When a new child
+  // sits in front of a kept one (an insertion in the middle of a keyed list),
+  // the kept children from that position on are remounted as well.
+  let mut tail_from = if reordered { 0 } else { next.children.length() }
+  if !reordered {
+    let mut first_new = -1
+    for i = 0; i < next.children.length(); i = i + 1 {
+      let c = next.children[i]
+      let kept = match old_by_id.get(c.id) {
+        Some(o) => same_node(o, c)
+        None => false
+      }
+      if !kept {
+        if first_new < 0 {
+          first_new = i
+        }
+      } else if first_new >= 0 {
+        tail_from = first_new
+        break
+      }
+    }
+  }
   for c in old.children {
     if !next_ids.contains(c.id) {
       removes.push(Remove(c.id))
@@ -130,7 +154,8 @@ fn diff_node(
   for i = 0; i < next.children.length(); i = i + 1 {
     let c = next.children[i]
     match old_by_id.get(c.id) {
-      Some(o) if same_node(o, c) && !reordered => diff_node(o, c, removes, out)
+      Some(o) if same_node(o, c) && i < tail_from =>
+        diff_node(o, c, removes, out)
       Some(_) => {
         removes.push(Remove(c.id))
         mount(c, next.id, i, out)
