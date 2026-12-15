@@ -27,12 +27,15 @@ Luna Native 是一个实验性的 MoonBit 桌面 UI 框架：一个与平台无�
 
 校验文件：`SHA256SUMS.txt`（`sha256sum -c SHA256SUMS.txt`）。
 
-> **不支持 macOS x86-64（Intel）。** MoonBit 没有该平台的工具链，macOS 包仅提供 Apple Silicon（arm64）。
+> **不支持 macOS x86-64（Intel）。** MoonBit 没有该平台的工具链，macOS 包仅提供 Apple Silicon（arm64），最低系统版本 macOS 13.0。
 
 ## 运行说明
 
-- **macOS（arm64）**：解压后把 `.app` 拖进“应用程序”。应用只做了 ad-hoc 签名、没有公证，首次打开会被 Gatekeeper 拦截：在 Finder 里**右键 → 打开**，或执行
-  `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`（Luna Native 同理，路径换成 `Luna Native.app`）。
+- **macOS（arm64）**：需要 **macOS 13.0 及以上的 Apple Silicon（arm64）**；不支持 Intel（x86-64）。解压后把 `.app` 拖进“应用程序”。应用只做了 ad-hoc 签名、没有公证：在 macOS 13/14 上首次打开会被 Gatekeeper 拦截，可在 Finder 里**右键 → 打开**；在 **macOS 15 及以上**，Gatekeeper 往往会直接拦截下载来的未公证应用，即使右键 → 打开也不行，请在终端移除隔离属性后再打开：
+  ```sh
+  xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"
+  xattr -dr com.apple.quarantine "/Applications/Luna Native.app"
+  ```
 - **Windows（x64）**：解压后双击 `.exe`。可执行文件没有代码签名，SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。
 - **Linux（x64）**：需要 GTK 3 运行库（Debian/Ubuntu：`sudo apt install libgtk-3-0`）和 X11 / Wayland 显示。`tar -xzf <包名>.tar.gz` 后执行 `./luna-tsx-todo` 或 `./luna-native`。
 
@@ -67,12 +70,15 @@ This is the first public release, shipping two prebuilt (`--release`) showcase d
 
 Checksums: `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`).
 
-> **macOS x86-64 (Intel) is not supported.** MoonBit ships no toolchain for it; the macOS archives are Apple Silicon (arm64) only.
+> **macOS x86-64 (Intel) is not supported.** MoonBit ships no toolchain for it; the macOS archives are Apple Silicon (arm64) only, and require macOS 13.0 or later.
 
 ### Running the demos
 
-- **macOS (arm64)**: unzip and drag the `.app` to Applications. It is only ad-hoc signed and not notarized, so Gatekeeper blocks the first launch: **right-click → Open** in Finder, or run
-  `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"` (same for `Luna Native.app`).
+- **macOS (arm64)**: requires **macOS 13.0 or later on Apple Silicon (arm64)**; Intel (x86-64) is not supported. Unzip and drag the `.app` to Applications. It is only ad-hoc signed and not notarized. On macOS 13/14 Gatekeeper blocks the first launch: use **right-click → Open** in Finder. On **macOS 15 and later**, Gatekeeper often blocks downloaded unsigned apps outright, even via right-click → Open; remove the quarantine attribute in Terminal, then open the app:
+  ```sh
+  xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"
+  xattr -dr com.apple.quarantine "/Applications/Luna Native.app"
+  ```
 - **Windows (x64)**: unzip and double-click the `.exe`. The executables are not code-signed, so SmartScreen may warn; choose "More info → Run anyway".
 - **Linux (x64)**: needs the GTK 3 runtime (Debian/Ubuntu: `sudo apt install libgtk-3-0`) and an X11 or Wayland display. Run `tar -xzf <archive>.tar.gz`, then `./luna-tsx-todo` or `./luna-native`.
 

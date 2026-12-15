@@ -42,6 +42,11 @@ on `main` (custom hosts and apps):
     `codesign --verify --deep --strict` stay inside the script's flow.
   - macOS x86-64 (Intel) is not supported: MoonBit ships no toolchain for it, so macOS archives are Apple Silicon only and
     ad-hoc signed (not notarized). Windows executables are not code-signed (SmartScreen warns).
+  - macOS deployment target: `scripts/package-macos.sh` now builds with `MACOSX_DEPLOYMENT_TARGET=13.0`
+    (`LUNA_MACOS_MIN_VERSION`, also written to `LSMinimumSystemVersion`); the first build on `macos-latest` (macOS 26 SDK)
+    produced `minos 26.0` binaries that would not open on macOS < 26. `scripts/verify-macos-binary.sh` (run by the packaging
+    script and the Release workflow) fails unless `LC_BUILD_VERSION` `minos` is `13.0` and only `/usr/lib` or
+    `/System/Library` dylibs are linked. The release notes also document the macOS 15+ Gatekeeper `xattr` workaround.
 - **Non-blocking async I/O on the desktop via `moonbitlang/core/async`'s `ExternalEventLoop`** (additive; protocol stays 4):
   - Each backend now exports a single-step native event pump and registers it with `@async.set_external_event_loop`, so
     `@async.sleep`, `@async/fs`, `@async/http` (incl. a local loopback server), `@async/socket`, WebSocket and child processes
