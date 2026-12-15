@@ -285,9 +285,9 @@ jobs:
           function Set-GuiSubsystem([string]$Path) {
             $bytes = [IO.File]::ReadAllBytes($Path)
             $pe = [BitConverter]::ToInt32($bytes, 0x3C)
-            if ($bytes[$pe] -ne 0x50 -or $bytes[$pe + 1] -ne 0x45 -or $bytes[$pe + 2] -ne 0 -or $bytes[$pe + 3] -ne 0) { throw "$Path is not a PE file" }
+            if ($bytes[$pe] -ne 0x50 -or $bytes[$pe + 1] -ne 0x45 -or $bytes[$pe + 2] -ne 0 -or $bytes[$pe + 3] -ne 0) { throw "${Path} is not a PE file" }
             $sub = $pe + 24 + 68   # OptionalHeader.Subsystem (same offset in PE32 and PE32+)
-            if ($bytes[$sub] -ne 3) { throw "$Path: unexpected subsystem $($bytes[$sub]) (wanted console=3)" }
+            if ($bytes[$sub] -ne 3) { throw "${Path}: unexpected subsystem $($bytes[$sub]) (wanted console=3)" }
             $bytes[$sub] = 2; $bytes[$sub + 1] = 0
             [IO.File]::WriteAllBytes($Path, $bytes)
           }

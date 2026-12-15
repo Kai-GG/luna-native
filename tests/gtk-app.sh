@@ -158,7 +158,7 @@ expect 'host reports the focus' 'luna: event focus-changed id=4 gained=true'
 xdotool key Tab
 expect 'Tab reaches core' 'luna: event key-pressed key="Tab" mods=0'
 expect 'Tab skips the disabled button and lands on the checkbox' 'luna: patch focus id=9'
-xdotool key Tab Tab
+xdotool key --delay 150 Tab Tab
 expect 'Tab reaches the notes textarea' 'luna: patch focus id=11'
 xdotool type --delay 40 'ab'
 expect 'textarea text reaches core' 'luna: event text-changed id=11 text="ab"'
@@ -264,7 +264,7 @@ step 'close veto and clean close'
 xdotool windowfocus --sync "$win" || true
 xdotool key Escape
 expect 'refocused name input' 'luna: event focus-changed id=4 gained=true' 2
-xdotool key Tab Tab Tab Tab
+xdotool key --delay 150 Tab Tab Tab Tab # one Tab per core round trip (a faster Tab races the focus events of the previous one)
 expect 'focused Confirm close checkbox' 'luna: event focus-changed id=14 gained=true'
 xdotool key space
 expect 'Confirm close checked' 'luna: event toggled id=14 checked=true'
