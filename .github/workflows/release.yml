@@ -176,6 +176,9 @@ jobs:
             test -s "$app/Contents/Resources/AppIcon.icns"
             plutil -lint "$app/Contents/Info.plist"
             lipo -archs "$app/Contents/MacOS/$2" | grep -qx 'arm64'
+            min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+            test "$min" = "13.0"
+            sh scripts/verify-macos-binary.sh "$app/Contents/MacOS/$2" "$min"
             codesign --verify --deep --strict --verbose=2 "$app"
             /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
           }
@@ -200,6 +203,9 @@ jobs:
             ditto -x -k "$1" "$d"
             test -x "$d/$2.app/Contents/MacOS/$3"
             lipo -archs "$d/$2.app/Contents/MacOS/$3" | grep -qx 'arm64'
+            min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$d/$2.app/Contents/Info.plist")
+            test "$min" = "13.0"
+            sh scripts/verify-macos-binary.sh "$d/$2.app/Contents/MacOS/$3" "$min"
             codesign --verify --deep --strict --verbose=2 "$d/$2.app"
             ls "$d"
           }

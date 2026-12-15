@@ -47,7 +47,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 
 | 平台 | 压缩包 | 说明 |
 | --- | --- | --- |
-| macOS **arm64（Apple Silicon）** | `luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`；ad-hoc 签名、未公证，首次运行见发布页说明（右键 → 打开，或 `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
+| macOS **arm64（Apple Silicon）** | `luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`（详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
 | Windows x64 | `luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
 | Linux x64 | `luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示。 |
 

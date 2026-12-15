@@ -19,6 +19,10 @@
 #   LUNA_BUNDLE_ID      CFBundleIdentifier (default: io.github.kai-gg.luna-native)
 #   LUNA_APP_VERSION    CFBundleShortVersionString / CFBundleVersion (default: moon.mod version)
 #   LUNA_SIGN_IDENTITY  codesign identity (default: "-", ad-hoc)
+#   LUNA_MACOS_MIN_VERSION
+#                       Minimum macOS version: used as MACOSX_DEPLOYMENT_TARGET
+#                       (Mach-O LC_BUILD_VERSION minos) and Info.plist
+#                       LSMinimumSystemVersion (default: 13.0)
 set -eu
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -49,6 +53,15 @@ BUNDLE_ID=${LUNA_BUNDLE_ID:-io.github.kai-gg.luna-native}
 SIGN_ID=${LUNA_SIGN_IDENTITY:--}
 DEFAULT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT/moon.mod" | head -n 1)
 APP_VERSION=${LUNA_APP_VERSION:-${DEFAULT_VERSION:-0.0.0}}
+MACOS_MIN_VERSION=${LUNA_MACOS_MIN_VERSION:-13.0}
+case "$MACOS_MIN_VERSION" in
+  ''|*[!0-9.]*|.*|*.)
+    echo "error: LUNA_MACOS_MIN_VERSION must look like 13.0 (got '$MACOS_MIN_VERSION')" >&2
+    exit 1 ;;
+esac
+# Without this, clang targets the runner's own SDK (macos-latest is macOS 26), and the
+# binary gets minos 26.0 and refuses to launch on older macOS despite Info.plist.
+export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN_VERSION"
 
 TARGET=${TARGET#./}
 TARGET=${TARGET%/}
@@ -69,8 +82,17 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-echo "== Building release native arm64 binary ($TARGET)"
-(cd "$ROOT" && moon build "$TARGET" --target native --release)
+echo "== Building release native arm64 binary ($TARGET, macOS >= $MACOS_MIN_VERSION)"
+BUILD_LOG="$TMP_DIR/moon-build.log"
+if ! (cd "$ROOT" && moon build "$TARGET" --target native --release) >"$BUILD_LOG" 2>&1; then
+  cat "$BUILD_LOG" >&2
+  exit 1
+fi
+cat "$BUILD_LOG"
+if grep -E "was built for newer|built for newer 'macOS'|newer macOS version" "$BUILD_LOG" >&2; then
+  echo "error: linker reported an object built for a newer macOS than $MACOS_MIN_VERSION" >&2
+  exit 1
+fi
 BIN="$ROOT/_build/native/release/build/$TARGET/$(basename "$TARGET").exe"
 if [ ! -f "$BIN" ]; then
   echo "error: expected release binary not found at $BIN" >&2
@@ -82,6 +104,8 @@ if [ "$ARCHS" != "arm64" ]; then
   echo "error: expected arm64 binary, got: $ARCHS" >&2
   exit 1
 fi
+
+sh "$ROOT/scripts/verify-macos-binary.sh" "$BIN" "$MACOS_MIN_VERSION"
 
 echo "== Assembling $APP_DIR"
 rm -rf "$APP_DIR"
@@ -118,7 +142,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>$MACOS_MIN_VERSION</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>

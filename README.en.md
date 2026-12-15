@@ -45,7 +45,7 @@ Skip the build: download the prebuilt `--release` binaries from
 
 | Platform | Archives | Notes |
 | --- | --- | --- |
-| macOS **arm64 (Apple Silicon)** | `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app`; ad-hoc signed, not notarized — on first launch right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`. **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
+| macOS **arm64 (Apple Silicon)** | `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app`; requires macOS 13.0 or later; ad-hoc signed, not notarized — on macOS 15+ Gatekeeper often blocks right-click → Open, so before the first launch run `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`. **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
 | Windows x64 | `luna-tsx-todo-<tag>-windows-x64.zip`, `luna-native-<tag>-windows-x64.zip` | Unzip and run the `.exe`; not code-signed, so SmartScreen may show "More info → Run anyway". |
 | Linux x64 | `luna-tsx-todo-<tag>-linux-x64.tar.gz`, `luna-native-<tag>-linux-x64.tar.gz` | Needs `libgtk-3-0` (GTK 3) and an X11/Wayland display. |
 
