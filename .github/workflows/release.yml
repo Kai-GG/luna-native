@@ -323,9 +323,9 @@ jobs:
             $dir = Join-Path $env:RUNNER_TEMP "unzip-$slug"
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir
             [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $zip).Path, $dir)
-            $names = (Get-ChildItem $dir).Name | Sort-Object
+            $names = @((Get-ChildItem $dir).Name | Sort-Object { $_.ToLowerInvariant() })
             Write-Host "$zip -> $($names -join ', ')"
-            if (($names -join ',') -ne "README.txt,$slug.exe") { throw "unexpected zip contents: $($names -join ', ')" }
+            if (($names -join ',') -ne "$slug.exe,README.txt") { throw "unexpected zip contents: $($names -join ', ')" }
             $p = Start-Process -FilePath (Join-Path $dir "$slug.exe") -PassThru
             try {
               $deadline = [DateTime]::UtcNow.AddSeconds(20)
