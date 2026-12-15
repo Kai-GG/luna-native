@@ -388,6 +388,8 @@ pub fn[H : Host, A : App] Session::start(
     if w.id > 0 {
       init_patches.push(OpenWindow(w.id, w.title, w.width, w.height))
     } else if w.title != "Luna Native" {
+      // The host opens the primary window itself (default 360x240, title
+      // "Luna Native"); apply what the app declares for it.
       init_patches.push(SetTitle(0, w.title))
     }
     match w.icon {
@@ -396,6 +398,11 @@ pub fn[H : Host, A : App] Session::start(
     }
     if w.menus.length() > 0 {
       init_patches.push(SetMenu(w.id, w.menus))
+    }
+    // After the menu: on Win32 the menu bar sits outside the client area, so
+    // the host needs to know about it to size the client area to `w` x `h`.
+    if w.id == 0 && w.width > 0 && w.height > 0 {
+      init_patches.push(SetWindowSize(0, w.width, w.height))
     }
     init_patches.append(initial_window(w.id, w.root))
     mounted[w.id] = MountedWindow::new(w)

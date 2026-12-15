@@ -1,0 +1,416 @@
+name: Release
+
+# Builds the prebuilt demos (Luna TSX Todo and Luna Native) for Linux x64,
+# macOS arm64 and Windows x64, smoke-tests the --release binaries, packages
+# six archives and publishes them (plus SHA256SUMS.txt) as a GitHub Release.
+#
+#   git tag -a v0.3.0 -m "Luna Native 0.3.0" && git push origin v0.3.0
+#   gh workflow run release.yml -f tag=v0.3.0     # re-run an existing tag
+#
+# A pull request that touches this workflow or scripts/ runs every build, test
+# and packaging step as a dry run; only the publish job is skipped.
+# The release notes come from .github/release-notes.md (@TAG@ is replaced).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and (re)publish, e.g. v0.3.0 (default: the tag the workflow is run on)'
+        required: false
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/release-notes.md'
+      - 'scripts/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # Resolved by the "Resolve tag" step of every job.
+  DRY_RUN_TAG: v0.0.0-dryrun
+
+jobs:
+  build-linux:
+    name: Linux x64 (GTK 3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}
+      - name: Resolve tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) TAG="$DRY_RUN_TAG" ;;
+            workflow_dispatch)
+              TAG="$INPUT_TAG"
+              if [ -z "$TAG" ] && [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; fi ;;
+            *) TAG="$GITHUB_REF_NAME" ;;
+          esac
+          case "$TAG" in v*) ;; *) echo "::error::cannot determine a v* release tag (got '$TAG')"; exit 1 ;; esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Release tag: $TAG"
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils libgtk-3-0
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Toolchain version
+        run: moon version
+      - name: Build release binaries
+        run: moon build cmd/tsx_todo cmd/counter --target native --release
+      - name: Smoke test Luna TSX Todo (release binary, xdotool under Xvfb)
+        run: timeout 180s xvfb-run -a sh tests/gtk-tsx.sh "$(pwd)/_build/native/release/build/cmd/tsx_todo/tsx_todo.exe"
+      - name: Smoke test Luna Native (release binary, xdotool under Xvfb)
+        run: timeout 240s xvfb-run -a sh tests/gtk-app.sh "$(pwd)/_build/native/release/build/cmd/counter/counter.exe"
+      - name: Package archives
+        run: |
+          set -eu
+          mkdir -p dist
+          package() { # package <slug> <title> <built exe>
+            slug="$1"; title="$2"; bin="$3"
+            stage="$RUNNER_TEMP/stage-$slug"
+            rm -rf "$stage"; mkdir -p "$stage"
+            install -m 0755 "$bin" "$stage/$slug"
+            cat > "$stage/README.txt" <<EOF
+          $title $TAG - Linux x64 (GTK 3)
+
+          Requirements: the GTK 3 runtime (libgtk-3-0) and an X11 or Wayland display.
+            Debian/Ubuntu:  sudo apt install libgtk-3-0
+
+          Run:
+            chmod +x ./$slug
+            ./$slug
+
+          Experimental, unsigned demo of Luna Native, a MoonBit desktop UI framework.
+          https://github.com/Kai-GG/luna-native  (Apache-2.0)
+          EOF
+            tar --owner=0 --group=0 --numeric-owner -czf "dist/$slug-$TAG-linux-x64.tar.gz" -C "$stage" "$slug" README.txt
+          }
+          package luna-tsx-todo "Luna TSX Todo" "$(pwd)/_build/native/release/build/cmd/tsx_todo/tsx_todo.exe"
+          package luna-native "Luna Native" "$(pwd)/_build/native/release/build/cmd/counter/counter.exe"
+          ls -l dist
+      - name: Verify archives
+        run: |
+          set -eu
+          for slug in luna-tsx-todo luna-native; do
+            f="dist/$slug-$TAG-linux-x64.tar.gz"
+            tar -tzvf "$f"
+            tar -tzf "$f" | grep -qx "$slug"
+            tar -tzf "$f" | grep -qx README.txt
+            d=$(mktemp -d); tar -xzf "$f" -C "$d"
+            test -x "$d/$slug"
+            readelf -h "$d/$slug" | grep -q 'X86-64'
+            ldd "$d/$slug" || true
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+
+  build-macos:
+    name: macOS arm64 (AppKit)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}
+      - name: Resolve tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) TAG="$DRY_RUN_TAG" ;;
+            workflow_dispatch)
+              TAG="$INPUT_TAG"
+              if [ -z "$TAG" ] && [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; fi ;;
+            *) TAG="$GITHUB_REF_NAME" ;;
+          esac
+          case "$TAG" in v*) ;; *) echo "::error::cannot determine a v* release tag (got '$TAG')"; exit 1 ;; esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Release tag: $TAG"
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Toolchain version
+        run: moon version
+      - name: Package Luna TSX Todo.app (release, arm64, ad-hoc signed)
+        env:
+          LUNA_TARGET: cmd/tsx_todo_macos
+          LUNA_APP_NAME: Luna TSX Todo
+          LUNA_EXEC_NAME: luna-tsx-todo
+          LUNA_BUNDLE_ID: io.github.kai-gg.luna-tsx-todo
+        run: sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
+      - name: Package Luna Native.app (release, arm64, ad-hoc signed)
+        env:
+          LUNA_TARGET: cmd/counter_macos
+          LUNA_APP_NAME: Luna Native
+          LUNA_EXEC_NAME: luna-native
+          LUNA_BUNDLE_ID: io.github.kai-gg.luna-native
+        run: sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
+      - name: Verify bundles
+        run: |
+          set -eu
+          check() { # check <app> <exec>
+            app="$RUNNER_TEMP/dist/$1.app"
+            test -x "$app/Contents/MacOS/$2"
+            test -f "$app/Contents/Info.plist"
+            test -s "$app/Contents/Resources/AppIcon.icns"
+            plutil -lint "$app/Contents/Info.plist"
+            lipo -archs "$app/Contents/MacOS/$2" | grep -qx 'arm64'
+            codesign --verify --deep --strict --verbose=2 "$app"
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          }
+          check "Luna TSX Todo" luna-tsx-todo
+          check "Luna Native" luna-native
+      - name: Smoke test Luna TSX Todo.app (System Events + CGEvent)
+        run: sh tests/macos-tsx.sh "$RUNNER_TEMP/dist/Luna TSX Todo.app/Contents/MacOS/luna-tsx-todo"
+      - name: Smoke test Luna Native.app (System Events + CGEvent)
+        run: sh tests/macos-app.sh "$RUNNER_TEMP/dist/Luna Native.app/Contents/MacOS/luna-native"
+      - name: Zip the bundles
+        run: |
+          set -eu
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/dist/Luna TSX Todo.app" "dist/luna-tsx-todo-$TAG-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/dist/Luna Native.app" "dist/luna-native-$TAG-macos-arm64.zip"
+          ls -l dist
+      - name: Verify archives
+        run: |
+          set -eu
+          check() { # check <zip> <app> <exec>
+            d=$(mktemp -d)
+            ditto -x -k "$1" "$d"
+            test -x "$d/$2.app/Contents/MacOS/$3"
+            lipo -archs "$d/$2.app/Contents/MacOS/$3" | grep -qx 'arm64'
+            codesign --verify --deep --strict --verbose=2 "$d/$2.app"
+            ls "$d"
+          }
+          check "dist/luna-tsx-todo-$TAG-macos-arm64.zip" "Luna TSX Todo" luna-tsx-todo
+          check "dist/luna-native-$TAG-macos-arm64.zip" "Luna Native" luna-native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows x64 (Win32)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}
+      - name: Resolve tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) TAG="$DRY_RUN_TAG" ;;
+            workflow_dispatch)
+              TAG="$INPUT_TAG"
+              if [ -z "$TAG" ] && [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; fi ;;
+            *) TAG="$GITHUB_REF_NAME" ;;
+          esac
+          case "$TAG" in v*) ;; *) echo "::error::cannot determine a v* release tag (got '$TAG')"; exit 1 ;; esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Release tag: $TAG"
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install MoonBit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ok = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              if ($attempt -gt 1) {
+                Write-Host "Retrying MoonBit install (attempt $attempt/3)..."
+                Get-Process moon* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds (3 * $attempt)
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\.moon\.install"
+              }
+              irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+              if (Test-Path "$env:USERPROFILE\.moon\bin\moon.exe") {
+                $ok = $true
+                break
+              }
+            } catch {
+              Write-Warning "MoonBit install attempt $attempt failed: $_"
+            }
+          }
+          if (-not $ok) { throw "Failed to install MoonBit after 3 attempts." }
+          "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Toolchain version
+        shell: pwsh
+        run: moon version
+      - name: Build release binaries
+        shell: pwsh
+        run: |
+          moon build cmd/tsx_todo_windows cmd/counter_windows --target native --release
+          if ($LASTEXITCODE -ne 0) { throw "moon build failed ($LASTEXITCODE)" }
+      - name: Smoke test Luna TSX Todo (release binary, window messages and trace)
+        shell: pwsh
+        run: ./tests/windows-tsx.ps1 -Executable (Resolve-Path .\_build\native\release\build\cmd\tsx_todo_windows\tsx_todo_windows.exe).Path
+      - name: Smoke test Luna Native (release binary, window messages and trace)
+        shell: pwsh
+        run: ./tests/windows-app.ps1 -Executable (Resolve-Path .\_build\native\release\build\cmd\counter_windows\counter_windows.exe).Path
+      - name: Package archives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          # The MoonBit executable is a console-subsystem program (the end-to-end
+          # tests above read its stdout trace), which would pop up an empty console
+          # window next to the demo. For the shipped copy only, flip the PE
+          # subsystem to "Windows GUI" after the tests have run.
+          function Set-GuiSubsystem([string]$Path) {
+            $bytes = [IO.File]::ReadAllBytes($Path)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+            if ($bytes[$pe] -ne 0x50 -or $bytes[$pe + 1] -ne 0x45 -or $bytes[$pe + 2] -ne 0 -or $bytes[$pe + 3] -ne 0) { throw "${Path} is not a PE file" }
+            $sub = $pe + 24 + 68   # OptionalHeader.Subsystem (same offset in PE32 and PE32+)
+            if ($bytes[$sub] -ne 3) { throw "${Path}: unexpected subsystem $($bytes[$sub]) (wanted console=3)" }
+            $bytes[$sub] = 2; $bytes[$sub + 1] = 0
+            [IO.File]::WriteAllBytes($Path, $bytes)
+          }
+          function New-DemoZip([string]$Slug, [string]$Title, [string]$Built) {
+            $stage = Join-Path $env:RUNNER_TEMP "stage-$Slug"
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage
+            New-Item -ItemType Directory $stage | Out-Null
+            Copy-Item $Built (Join-Path $stage "$Slug.exe")
+            Set-GuiSubsystem (Join-Path $stage "$Slug.exe")
+            @"
+          $Title $env:TAG - Windows x64
+
+          Unzip the folder and double-click $Slug.exe. No installer is needed.
+
+          The executable is not code-signed, so Windows SmartScreen may say
+          "Windows protected your PC": click "More info", then "Run anyway".
+
+          Experimental, unsigned demo of Luna Native, a MoonBit desktop UI framework.
+          https://github.com/Kai-GG/luna-native  (Apache-2.0)
+          "@ | Set-Content -Encoding utf8 (Join-Path $stage 'README.txt')
+            Compress-Archive -Path (Join-Path $stage "$Slug.exe"), (Join-Path $stage 'README.txt') -DestinationPath "dist\$Slug-$env:TAG-windows-x64.zip" -Force
+          }
+          New-DemoZip 'luna-tsx-todo' 'Luna TSX Todo' (Resolve-Path .\_build\native\release\build\cmd\tsx_todo_windows\tsx_todo_windows.exe).Path
+          New-DemoZip 'luna-native' 'Luna Native' (Resolve-Path .\_build\native\release\build\cmd\counter_windows\counter_windows.exe).Path
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Smoke test the shipped (GUI subsystem) executables from the zips
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($slug in 'luna-tsx-todo', 'luna-native') {
+            $zip = "dist\$slug-$env:TAG-windows-x64.zip"
+            $dir = Join-Path $env:RUNNER_TEMP "unzip-$slug"
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir
+            [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $zip).Path, $dir)
+            $names = @((Get-ChildItem $dir).Name | Sort-Object { $_.ToLowerInvariant() })
+            Write-Host "$zip -> $($names -join ', ')"
+            if (($names -join ',') -ne "$slug.exe,README.txt") { throw "unexpected zip contents: $($names -join ', ')" }
+            $p = Start-Process -FilePath (Join-Path $dir "$slug.exe") -PassThru
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(20)
+              do { Start-Sleep -Milliseconds 200; $p.Refresh(); if ($p.HasExited) { throw "$slug.exe exited early with code $($p.ExitCode)" } } while ($p.MainWindowHandle -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
+              if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw "$slug.exe opened no window" }
+              Start-Sleep -Seconds 3
+              $p.Refresh()
+              if ($p.HasExited) { throw "$slug.exe crashed after opening its window (exit code $($p.ExitCode))" }
+              Write-Host "ok: $slug.exe opened '$($p.MainWindowTitle)' and keeps running"
+              if (-not $p.CloseMainWindow()) { throw "could not send WM_CLOSE to $slug.exe" }
+              if (-not $p.WaitForExit(15000)) { throw "$slug.exe did not exit after WM_CLOSE" }
+              Write-Host "ok: $slug.exe exited cleanly (code $($p.ExitCode))"
+            } finally {
+              if (-not $p.HasExited) { $p.Kill() }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || '' }}
+      - name: Resolve tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then TAG="$GITHUB_REF_NAME"; fi
+          case "$TAG" in v*) ;; *) echo "::error::cannot determine a v* release tag (got '$TAG')"; exit 1 ;; esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          modver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' moon.mod | head -n 1)
+          case "${TAG#v}" in
+            "$modver"|"$modver"-*) ;;
+            *) echo "::warning::tag $TAG does not match moon.mod version $modver" ;;
+          esac
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Check the six archives and write SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          set -eu
+          for f in \
+            "luna-tsx-todo-$TAG-macos-arm64.zip" "luna-native-$TAG-macos-arm64.zip" \
+            "luna-tsx-todo-$TAG-windows-x64.zip" "luna-native-$TAG-windows-x64.zip" \
+            "luna-tsx-todo-$TAG-linux-x64.tar.gz" "luna-native-$TAG-linux-x64.tar.gz"; do
+            test -s "$f" || { echo "::error::missing or empty archive: $f"; exit 1; }
+          done
+          test "$(ls | wc -l)" -eq 6 || { echo "::error::expected exactly 6 archives"; ls -l; exit 1; }
+          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sed "s/@TAG@/$TAG/g" .github/release-notes.md > release-notes.md
+          flags=""
+          case "$TAG" in
+            *-*) flags="--prerelease --latest=false" ;;
+            *)   flags="--prerelease=false --latest" ;;
+          esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists: replacing its assets and notes"
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "Luna Native $TAG" --notes-file release-notes.md --draft=false $flags
+          else
+            gh release create "$TAG" dist/* \
+              --verify-tag \
+              --title "Luna Native $TAG" \
+              --notes-file release-notes.md \
+              $flags
+          fi
+          gh release view "$TAG" --json url,tagName,isDraft,isPrerelease,assets \
+            --jq '"\(.url) draft=\(.isDraft) prerelease=\(.isPrerelease)", (.assets[] | "\(.name) \(.size)")'

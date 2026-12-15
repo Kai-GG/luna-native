@@ -3,13 +3,45 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## Unreleased (0.3.0) — host protocol v4
+## 0.3.0 (2026-12-15) — host protocol v4
 
-Protocol v2 and v3 only existed on `main` before 0.3.0; v4 is what 0.3.0 will
-ship. Migration from v3 on `main` (custom hosts and apps):
+Protocol v2 and v3 only existed on `main` before 0.3.0; v4 is what 0.3.0
+ships. First public GitHub Release: prebuilt `--release` demos (Luna TSX Todo
+and Luna Native) for macOS arm64, Windows x64 and Linux x64. Migration from v3
+on `main` (custom hosts and apps):
 
 - `core.protocol_version` is **4** (unchanged by Taffy integration: `Frame`,
   `Patch`, `Event`, and the C shim ABI v4 stay wire-compatible).
+- **Primary-window initial size (fix; additive, protocol stays 4)**: window 0 used to ignore the `width`/`height` of its
+  `Window` declaration — `core` sent no size patch for it and the GTK, AppKit and Win32 shims hard-coded `360x240` when they
+  opened it, so an app declaring a bigger window (the `460x560` `examples/tsx_todo`) opened clipped until it was resized by hand.
+  - New `Patch::SetWindowSize(win_id, w, h)` (C shim `set` op `17`, trace line `set-window-size window=0 size=460x560`):
+    resizes the content area of an existing window to `w` x `h` logical pixels. `Session::start`/`run` sends it once for
+    window 0, after `SetTitle`/`SetIcon`/`SetMenu` and before the first `Create`, only when the app declares both a positive
+    `width` and `height`; apps that declare none (e.g. `examples/counter`, `Window::new(0, ...)` with the defaults) send no
+    patch and keep the `360x240` host default. Secondary windows are unchanged (`OpenWindow` carries the size). Hosts that
+    predate the patch reject the batch with `BatchRejected`, so custom hosts must handle `SetWindowSize` (and shim op `17`).
+  - GTK: `gtk_window_set_default_size` + `gtk_window_resize` (the window is not shown yet at startup); the window size includes
+    the in-window menu bar, so the layout viewport is a menu bar shorter than the declared height. AppKit: `setContentSize:`
+    and the title bar stays where it was (the window grows downwards). Win32: `SetWindowPos` with the frame computed by
+    `AdjustWindowRectExForDpi` including the menu bar (a non-client area), so the client area is exactly `w` x `h`
+    (DPI-scaled). `MemoryHost` applies it to any existing window and rejects `w`/`h` <= 0 and unknown windows.
+  - Tests: three `core` tests (primary size applied before the first layout, no patch without a declared size, `MemoryHost`
+    validation), a GTK shim test (before and after the window is shown), and the end-to-end scripts: `tests/gtk-tsx.sh`
+    asserts the X11 window is `460x560` at start, `tests/gtk-app.sh` that the counter keeps `360x240` (also under
+    `GDK_SCALE=2`), `tests/macos-tsx.sh` and `tests/windows-tsx.ps1` assert the AppKit frame / Win32 client area.
+- **GitHub Release packaging (new in 0.3.0)**:
+  - `.github/workflows/release.yml` runs on `v*` tags and `workflow_dispatch` (optional `tag` input to re-run a release):
+    it builds `--release` binaries of **Luna TSX Todo** (`cmd/tsx_todo*`) and **Luna Native** (`cmd/counter*`) on Linux x64,
+    macOS arm64 and Windows x64, runs the end-to-end scripts against those release binaries, packages six archives
+    (`luna-<demo>-<tag>-<os>-<arch>.zip|tar.gz`), writes `SHA256SUMS.txt` and creates the GitHub Release with bilingual notes.
+    A `pull_request` run touching the workflow or `scripts/` builds, tests and packages everything but does not publish.
+  - `scripts/package-macos.sh` is parameterised (`LUNA_TARGET`, `LUNA_APP_NAME`, `LUNA_EXEC_NAME`, plus the existing
+    `LUNA_BUNDLE_ID`, `LUNA_APP_VERSION`, `LUNA_SIGN_IDENTITY`) so any `cmd/<pkg>` AppKit target can be bundled, e.g.
+    `Luna TSX Todo.app`; the defaults still produce `Luna Native.app`. `lipo -archs` (`arm64` only), `plutil -lint` and
+    `codesign --verify --deep --strict` stay inside the script's flow.
+  - macOS x86-64 (Intel) is not supported: MoonBit ships no toolchain for it, so macOS archives are Apple Silicon only and
+    ad-hoc signed (not notarized). Windows executables are not code-signed (SmartScreen warns).
 - **Non-blocking async I/O on the desktop via `moonbitlang/core/async`'s `ExternalEventLoop`** (additive; protocol stays 4):
   - Each backend now exports a single-step native event pump and registers it with `@async.set_external_event_loop`, so
     `@async.sleep`, `@async/fs`, `@async/http` (incl. a local loopback server), `@async/socket`, WebSocket and child processes

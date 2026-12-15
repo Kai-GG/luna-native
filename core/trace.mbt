@@ -44,6 +44,7 @@ pub fn format_patch(patch : Patch) -> String {
       "open-window id=\{id} title=\{quote(title)} size=\{w}x\{h}"
     CloseWindow(id) => "close-window id=\{id}"
     SetTitle(id, title) => "set-title window=\{id} title=\{quote(title)}"
+    SetWindowSize(id, w, h) => "set-window-size window=\{id} size=\{w}x\{h}"
     SetIcon(id, w, h, _) => "set-icon window=\{id} size=\{w}x\{h}"
     SetMenu(id, menus) => "set-menu window=\{id} menus=\{menus.length()}"
     SetClipboard(text) => "set-clipboard text=\{quote(text)}"

@@ -98,6 +98,10 @@ expect 'first batch mounted' 'luna: patch create id=1 parent=0 index=0 kind=colu
 expect 'count label mounted' 'luna: patch create id=2 parent=1 index=0 kind=label text="Count: 0"'
 expect 'input mounted' 'luna: patch create id=4 parent=1 index=2 kind=input'
 expect 'icon applied' 'luna: patch set-icon window=0 size=16x16'
+absent 'no size patch when the app declares none' 'set-window-size'
+eval "$(xdotool getwindowgeometry --shell "$win")"
+[ "$WIDTH" = "$((360 * S))" ] && [ "$HEIGHT" = "$((240 * S))" ] || { echo "FAILED: default window is ${WIDTH}x${HEIGHT}, wanted $((360 * S))x$((240 * S))" >&2; exit 1; }
+echo 'ok: undeclared size keeps the 360x240 default'
 expect 'menu bar applied' 'luna: patch set-menu window=0 menus=1'
 expect 'pointer cursor applied' 'luna: patch set-cursor id=3 cursor="pointer"'
 if [ -n "${EXPECT_THEME:-}" ]; then
@@ -154,7 +158,7 @@ expect 'host reports the focus' 'luna: event focus-changed id=4 gained=true'
 xdotool key Tab
 expect 'Tab reaches core' 'luna: event key-pressed key="Tab" mods=0'
 expect 'Tab skips the disabled button and lands on the checkbox' 'luna: patch focus id=9'
-xdotool key Tab Tab
+xdotool key --delay 150 Tab Tab
 expect 'Tab reaches the notes textarea' 'luna: patch focus id=11'
 xdotool type --delay 40 'ab'
 expect 'textarea text reaches core' 'luna: event text-changed id=11 text="ab"'
@@ -260,7 +264,7 @@ step 'close veto and clean close'
 xdotool windowfocus --sync "$win" || true
 xdotool key Escape
 expect 'refocused name input' 'luna: event focus-changed id=4 gained=true' 2
-xdotool key Tab Tab Tab Tab
+xdotool key --delay 150 Tab Tab Tab Tab # one Tab per core round trip (a faster Tab races the focus events of the previous one)
 expect 'focused Confirm close checkbox' 'luna: event focus-changed id=14 gained=true'
 xdotool key space
 expect 'Confirm close checked' 'luna: event toggled id=14 checked=true'

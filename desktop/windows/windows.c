@@ -185,11 +185,12 @@ static void init_scale(void) {
     base_scale=(int)(dpi*100/96);
   }
 }
-static void adjust_for_scale(RECT *r,DWORD style,int s) {
+static void adjust_for_scale_menu(RECT *r,DWORD style,int s,BOOL has_menu) {
   HMODULE user=GetModuleHandleW(L"user32.dll");
   AdjustForDpiFn adj=user ? (AdjustForDpiFn)GetProcAddress(user,"AdjustWindowRectExForDpi") : NULL;
-  if(adj) adj(r,style,FALSE,0,(UINT)(s*96/100)); else AdjustWindowRectEx(r,style,FALSE,0);
+  if(adj) adj(r,style,has_menu,0,(UINT)(s*96/100)); else AdjustWindowRectEx(r,style,has_menu,0);
 }
+static void adjust_for_scale(RECT *r,DWORD style,int s) { adjust_for_scale_menu(r,style,s,FALSE); }
 
 static int logical_from_wide_sel(Node *n,int px) {
   if(n->kind!=9) return px;
@@ -557,7 +558,8 @@ static void remove_nodes_for_window(int win_id) {
 
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
- * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message */
+ * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
+ * 17 set-window-size */
 int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -611,6 +613,13 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
     Win *w=find_win(id); if(!w || !w->window) return -1;
     wchar_t *t=wide(text,len); if(!t) return -1;
     int ok=SetWindowTextW(w->window,t); free(t); return ok?0:-1; }
+  case 17: { /* set-window-size: a=width, b=height (logical px of the client area) */
+    Win *w=find_win(id); if(!w || !w->window || a<=0 || b<=0) return -1;
+    RECT frame={0,0,PXS(a,w->scale),PXS(b,w->scale)};
+    adjust_for_scale_menu(&frame,WS_OVERLAPPEDWINDOW,w->scale,w->menu!=NULL); /* the menu bar is non-client: the client area stays w x h */
+    if(!SetWindowPos(w->window,NULL,0,0,frame.right-frame.left,frame.bottom-frame.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return -1;
+    { RECT c; GetClientRect(w->window,&c); w->width=c.right; w->height=c.bottom; }
+    return 0; }
   case 10: { /* set-icon */
     Win *w=find_win(id); if(!w || !w->window) return -1;
     return apply_icon(w,a,b,text,len); }

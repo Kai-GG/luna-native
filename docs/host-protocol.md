@@ -66,6 +66,7 @@
 | `SetCursor(id, cursor)` | 设置控件的光标形状（空串恢复默认）。 |
 | `OpenWindow(win_id, title, w, h)` | 打开次级窗口（`win_id > 0`；`w`/`h` 为逻辑像素，0 表示默认 360×240）。 |
 | `CloseWindow(win_id)` | 关闭次级窗口（`win_id > 0`），移除其全部节点并丢弃待交付事件。 |
+| `SetWindowSize(win_id, w, h)` | 把已存在窗口的内容区调整为 `w`×`h` 逻辑像素（`w`/`h` > 0）。宿主自己打开主窗口 0（默认 360×240），所以运行器在启动批次里为主窗口发一次它，使 `Window::new(0, …, width=, height=)` 的声明尺寸生效（只在 `width` 与 `height` 都 > 0 时发出）；之后的视口变化仍通过 `Resized` 事件报告。 |
 | `SetTitle(win_id, title)` | 更新窗口标题。 |
 | `SetIcon(win_id, w, h, rgba)` | 设置窗口 RGBA8888 图标（macOS 上为主窗口设置应用 Dock 图标）。 |
 | `SetMenu(win_id, menus)` | 设置原生菜单栏（macOS 上为主窗口设置应用主菜单栏）。 |
@@ -161,7 +162,7 @@
 | `open() -> 0 或 -1` | 打开宿主与主窗口（window 0）；缺少运行库/显示/不在对应系统上返回 -1。 |
 | `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。`parent <= 0` 为窗口 `-parent` 的根。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog。失败 -1。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）。失败 -1。 |
 | `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果。 |
 | `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
 | `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |

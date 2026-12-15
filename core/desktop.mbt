@@ -103,6 +103,8 @@ pub fn menu(title : String, items : Array[MenuItem]) -> Menu {
 ///|
 /// Declarative description of one native desktop window. `id == 0` is the
 /// primary window opened at startup; positive IDs open secondary windows.
+/// `width`/`height` are the content size in logical pixels; `0` keeps the
+/// default (360x240). For the primary window both must be positive to apply.
 #derive(Eq, Debug)
 pub(all) struct Window {
   id : Int32

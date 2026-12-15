@@ -14,7 +14,7 @@ pub(open) trait Shim {
   ///  1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
   ///  7 open-window, 8 close-window, 9 set-title, 10 set-icon (RGBA bytes),
   /// 11 set-menu, 12 set-clipboard, 13 read-clipboard, 14 open-file-dialog,
-  /// 15 save-file-dialog, 16 message-dialog.
+  /// 15 save-file-dialog, 16 message-dialog, 17 set-window-size.
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
   /// Block for the next event and return its kind (see `next_typed_event`).
@@ -179,6 +179,7 @@ pub fn[S : Shim] NativeHost::apply_one(
       self.shim.set(7, win_id, w, h, b, b.length())
     }
     CloseWindow(win_id) => self.shim.set(8, win_id, 0, 0, none, 0)
+    SetWindowSize(win_id, w, h) => self.shim.set(17, win_id, w, h, none, 0)
     SetTitle(win_id, title) => {
       let b = @utf8.encode(title)
       self.shim.set(9, win_id, 0, 0, b, b.length())

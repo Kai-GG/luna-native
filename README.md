@@ -40,6 +40,19 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 - 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v4](docs/host-protocol.md) ·
   [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
 
+## 试用预编译 Demo（GitHub Releases）
+
+不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行两个展示 Demo：
+**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
+
+| 平台 | 压缩包 | 说明 |
+| --- | --- | --- |
+| macOS **arm64（Apple Silicon）** | `luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`；ad-hoc 签名、未公证，首次运行见发布页说明（右键 → 打开，或 `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
+| Windows x64 | `luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
+| Linux x64 | `luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示。 |
+
+每个发布页还附有 `SHA256SUMS.txt` 用于校验。
+
 ## 快速开始
 
 安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
@@ -51,7 +64,7 @@ moon test taffy --target native                # 纯 MoonBit Taffy 布局测试�
 moon test taffy --target js                    # 同一批 Taffy 夹具在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
 moon run cmd/counter_macos --target native     # 在 macOS 上
-sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名）
+sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名；LUNA_TARGET=cmd/tsx_todo_macos 等变量可打包其他 Demo）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
 moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例 + 编译夹具（72/72；JS 目标同样 72/72）
@@ -173,7 +186,7 @@ pub impl @core.App for CounterApp with on_event(self, event) {
 | 输入法（IME）组合 | **部分验证**（CI + 本地：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，自动化未触发（测试切换到 ABC 布局） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
 | 高 DPI / 缩放因子 | **已验证**（CI + 本地，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **已验证（真机 2x Retina）**：真机 macOS 15.7.1 Liquid Retina XDR 屏上主窗口与次级窗口均报告 `scale 200` 且全套端到端通过；跨显示器动态切缩放（`windowDidChangeBackingProperties:`）**未验证** | **部分验证**：per-monitor DPI v2；CI 与真机 Win11（100% 屏）上通过 `LUNA_FORCE_SCALE=150` 覆盖走通换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
-| 打包、签名、安装器、无障碍 API | **没有** | **部分**：`scripts/package-macos.sh` 构建 arm64 发布版 `Luna Native.app`（含 `Info.plist`、`AppIcon.icns` 与 ad-hoc 签名），CI 校验包结构、架构与 `codesign --verify`；Developer ID 签名、公证、DMG 安装器与无障碍 API **没有** | **没有** |
+| 打包、签名、安装器、无障碍 API | **部分**：Release 工作流发布预编译 `tar.gz`（不含安装器与签名） | **部分**：`scripts/package-macos.sh` 构建 arm64 发布版 `Luna Native.app`（含 `Info.plist`、`AppIcon.icns` 与 ad-hoc 签名），CI 校验包结构、架构与 `codesign --verify`，Release 工作流把它与 Windows/Linux 压缩包一起发布到 GitHub Releases；Developer ID 签名、公证、DMG 安装器与无障碍 API **没有** | **部分**：Release 工作流发布预编译 `zip`（不含安装器与签名） |
 
 补充说明：
 

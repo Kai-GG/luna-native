@@ -37,6 +37,20 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
   [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
+## Try the prebuilt demos (GitHub Releases)
+
+Skip the build: download the prebuilt `--release` binaries from
+[GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run two showcase demos:
+**Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
+
+| Platform | Archives | Notes |
+| --- | --- | --- |
+| macOS **arm64 (Apple Silicon)** | `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app`; ad-hoc signed, not notarized — on first launch right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`. **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
+| Windows x64 | `luna-tsx-todo-<tag>-windows-x64.zip`, `luna-native-<tag>-windows-x64.zip` | Unzip and run the `.exe`; not code-signed, so SmartScreen may show "More info → Run anyway". |
+| Linux x64 | `luna-tsx-todo-<tag>-linux-x64.tar.gz`, `luna-native-<tag>-linux-x64.tar.gz` | Needs `libgtk-3-0` (GTK 3) and an X11/Wayland display. |
+
+Every release also carries a `SHA256SUMS.txt` to verify the downloads.
+
 ## Quick start
 
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
@@ -48,7 +62,7 @@ moon test taffy --target native                # pure MoonBit Taffy layout tests
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
 moon run cmd/counter_macos --target native     # on macOS
-sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed)
+sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed; LUNA_TARGET=cmd/tsx_todo_macos etc. packages another demo)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
 moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (72/72; same 72/72 on JS)
@@ -182,7 +196,7 @@ The table below summarizes the current **0.3 / Host Protocol v4 (with pure MoonB
 | IME composition | **Partly verified** (CI + local: GTK's built-in compose table; `dead_acute` + `a` reports `Composition("´")` → `Composition("")` → commits `á`); real input methods such as ibus/fcitx **not verified** | **Implemented, not verified**: composition is reported through `hasMarkedText`/`markedRange` but automation does not trigger it (tests switch to ABC layout) | **Not supported**: the `EDIT` control handles IME composition itself and the host does not report `Composition` (the committed `TextChanged` still arrives); **not verified** |
 | High DPI / scale factor | **Verified** (CI + local, `GDK_SCALE=2` under Xvfb: scale 200 is reported and clicks land on the logical frames); real HiDPI monitors, fractional scaling and Wayland scaling **not verified** | **Verified on real 2x Retina**: on real macOS 15.7.1 Liquid Retina XDR, both primary and secondary windows reported `scale 200` and passed the full end-to-end suite; dynamic scale change when dragging between monitors (`windowDidChangeBackingProperties:`) is **not verified** | **Partly verified**: per-monitor DPI v2; CI and real Win11 (at 100% display) exercise conversion, font and measurement through `LUNA_FORCE_SCALE=150`; **never run on a real high-DPI monitor**, and `WM_DPICHANGED` (dragging between monitors) is **not verified** |
 | Other environments | Wayland and a real window manager **not verified** | macOS x86-64: **not supported** — MoonBit ships no toolchain for it; other macOS versions **not verified** | Other Windows versions **not verified** |
-| Packaging, signing, installers, accessibility API | **None** | **Partial**: `scripts/package-macos.sh` builds a release arm64 `Luna Native.app` (with `Info.plist`, `AppIcon.icns`, and ad-hoc signing), verified in CI for bundle layout, `arm64` arch, and `codesign --verify`; Developer ID signing, notarization, DMG installer, and accessibility API: **None** | **None** |
+| Packaging, signing, installers, accessibility API | **Partial**: the Release workflow publishes a prebuilt `tar.gz` (no installer, no signing) | **Partial**: `scripts/package-macos.sh` builds a release arm64 `Luna Native.app` (with `Info.plist`, `AppIcon.icns`, and ad-hoc signing), verified in CI for bundle layout, `arm64` arch, and `codesign --verify`, and the Release workflow publishes it with the Windows/Linux archives to GitHub Releases; Developer ID signing, notarization, DMG installer, and accessibility API: **None** | **Partial**: the Release workflow publishes a prebuilt `zip` (no installer, no signing) |
 
 Notes:
 

@@ -498,7 +498,8 @@ static void remove_nodes_for_window(int win_id) {
 
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
- * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message */
+ * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
+ * 17 set-window-size */
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -560,6 +561,15 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
     Win *w=find_win(id); if(!w || !w->window) return -1;
     Id s=str(text,len); if(!s) return -1;
     MV1(w->window,"setTitle:",s); return 0; }
+  case 17: { /* set-window-size: a=width, b=height (logical px of the content area) */
+    Win *w=find_win(id); if(!w || !w->window || a<=0 || b<=0) return -1;
+    Rect old=rect_of(w->window,"frame");
+    Point top_left={old.origin.x,old.origin.y+old.size.height};
+    Size sz={(double)a,(double)b};
+    ((void (*)(Id,Sel,Size))send_msg)(w->window,selector("setContentSize:"),sz);
+    ((void (*)(Id,Sel,Point))send_msg)(w->window,selector("setFrameTopLeftPoint:"),top_left); /* grow downwards, keep the title bar in place */
+    w->width=a; w->height=b;
+    return 0; }
   case 10: { /* set-icon (raw RGBA -> app dock icon on macOS) */
     if(!find_win(id) || a<=0 || b<=0 || len!=a*b*4) return -1;
     if(id!=0) return 0;

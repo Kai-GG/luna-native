@@ -83,11 +83,32 @@ expect 'Add starts disabled (empty draft)' 'luna: patch set-enabled id=18 enable
 expect 'first keyed row got a dynamic id' 'luna: patch create id=1073741824 parent=25 index=0 kind=row'
 expect 'frames placed' 'luna: frame id=18 '
 absent 'no row-level duplicates' 'luna: patch create id=1073741834'
-# The host opens the main window at its own default size; make room for the
-# whole list so every element is on screen for real clicks.
+# The app declares a 460x560 primary window: the host must open it at that
+# size (it used to stay at the 360x240 host default).
+expect 'declared primary window size sent' 'luna: patch set-window-size window=0 size=460x560'
+geometry_is() { # geometry_is <w> <h>: the X11 window has that size
+  i=0
+  while [ "$i" -lt 50 ]; do
+    eval "$(xdotool getwindowgeometry --shell "$win")"
+    [ "$WIDTH" = "$1" ] && [ "$HEIGHT" = "$2" ] && return 0
+    i=$((i+1)); sleep 0.1
+  done
+  echo "FAILED: window is ${WIDTH}x${HEIGHT}, wanted $1x$2" >&2; cat "$log" >&2; exit 1
+}
+geometry_is 460 560
+echo 'ok: window opened at the declared 460x560'
+# Make room for the whole list so every element is on screen for real clicks.
 xdotool windowsize "$win" 460 700
 expect 'resize event' 'luna: event resized'
-expect 'frames follow the viewport width' 'luna: frame id=3 x=0 y=0 w=460 '
+# The width is already 460, so wait for the taller viewport (700 minus the
+# menu bar) to be laid out before computing click positions.
+i=0
+while [ "$(viewport_h)" -lt 600 ] 2>/dev/null; do
+  i=$((i+1))
+  [ "$i" -lt 100 ] || { echo 'FAILED: viewport did not grow with the window' >&2; cat "$log" >&2; exit 1; }
+  sleep 0.1
+done
+expect 'frames follow the viewport' 'luna: frame id=3 x=0 y=0 w=460 h='
 
 step 'keyboard: type a todo, Add enables, click Add'
 xdotool mousemove --window "$win" $(center 17) click 1

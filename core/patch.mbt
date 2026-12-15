@@ -8,6 +8,10 @@
 /// of an input or textarea) and `ScrollTo(id, x, y)` (logical pixels of a
 /// `scroll` container) are commands, not state: they come from
 /// `Runtime::focus`/`select`/`scroll_to` and the Tab traversal.
+/// `SetWindowSize(win_id, w, h)` resizes an existing window's content area to
+/// `w` x `h` logical pixels; the runner sends it once at startup for the
+/// primary window (`win_id` 0) when the app declares a size for it, because
+/// the host opens window 0 itself (at 360x240) before any patch arrives.
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -29,6 +33,7 @@ pub(all) enum Patch {
   OpenFileDialog(Int32, String)
   SaveFileDialog(Int32, String, String)
   MessageDialog(Int32, String, String, Bool)
+  SetWindowSize(Int32, Int32, Int32)
 }
 
 ///|

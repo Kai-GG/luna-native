@@ -57,7 +57,7 @@ static const char *(*entry_get)(Widget *);
 static void (*container_add)(Widget *,Widget *), (*fixed_put)(Widget *,Widget *,int,int), (*fixed_move)(Widget *,Widget *,int,int), (*size_request)(Widget *,int,int);
 static void (*layout_size)(Widget *,unsigned,unsigned);
 static void (*show_all)(Widget *), (*destroy)(Widget *), (*label_set)(Widget *,const char *), (*button_set)(Widget *,const char *);
-static void (*title_set)(Widget *,const char *), (*window_size)(Widget *,int,int);
+static void (*title_set)(Widget *,const char *), (*window_size)(Widget *,int,int), (*window_resize)(Widget *,int,int);
 static const char *(*title_get)(Widget *);
 static int (*window_is_active)(Widget *);
 static void (*window_set_icon)(Widget *,void *);
@@ -342,7 +342,7 @@ int luna_gtk_open(void) {
     LOAD(lib,layout_size,"gtk_layout_set_size");
     LOAD(lib,show_all,"gtk_widget_show_all"); LOAD(lib,destroy,"gtk_widget_destroy"); LOAD(lib,label_set,"gtk_label_set_text");
     LOAD(lib,button_set,"gtk_button_set_label"); LOAD(lib,title_set,"gtk_window_set_title"); LOAD(lib,title_get,"gtk_window_get_title");
-    LOAD(lib,window_size,"gtk_window_set_default_size"); LOAD(lib,window_is_active,"gtk_window_is_active");
+    LOAD(lib,window_size,"gtk_window_set_default_size"); LOAD(lib,window_resize,"gtk_window_resize"); LOAD(lib,window_is_active,"gtk_window_is_active");
     LOAD(lib,window_set_icon,"gtk_window_set_icon"); LOAD(lib,window_get_icon,"gtk_window_get_icon");
     LOAD(gobj,signal_connect,"g_signal_connect_data"); LOAD(gobj,signal_disconnect,"g_signal_handler_disconnect");
     LOAD(lib,button_clicked,"gtk_button_clicked");
@@ -554,7 +554,8 @@ static void remove_nodes_for_window(int win_id) {
 
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
- * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message */
+ * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
+ * 17 set-window-size */
 int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if (op>=1 && op<=6) {
     Node *n=find(id); if (!n) return -1;
@@ -617,6 +618,12 @@ int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
     Win *w=find_win(id); if (!w || !w->window) return -1;
     char *t=copy_text(text,len); if (!t) return -1;
     title_set(w->window,t); free(t); return 0; }
+  case 17: { /* set-window-size: a=width, b=height (logical px) */
+    Win *w=find_win(id); if (!w || !w->window || a<=0 || b<=0) return -1;
+    window_size(w->window,a,b);   /* before the window is shown */
+    window_resize(w->window,a,b); /* once it is shown */
+    w->width=a; w->height=b;      /* the viewport the core lays out against */
+    return 0; }
   case 10: { /* set-icon (raw RGBA) */
     Win *w=find_win(id); if (!w || !w->window || a<=0 || b<=0 || len!=a*b*4) return -1;
     void *pb=pixbuf_new(0,1,8,a,b); if (!pb) return -1;

@@ -77,6 +77,11 @@ Windows/macOS 后端干净地失败而不是崩溃）。
 MoonBit 通过官方安装脚本安装（取当前最新版；每个作业打印 `moon version`）。
 **macOS x86-64 不支持**：MoonBit 官方不提供该平台的工具链（安装脚本只面向 Darwin arm64、Linux x86_64/aarch64，Windows x64 另有 zip）。
 
+`.github/workflows/release.yml`（`v*` 标签、`workflow_dispatch`，以及修改该工作流或 `scripts/` 的 PR 的干跑）在三个平台上构建 `--release` 版
+Luna TSX Todo 与 Luna Native，并对**发布用的二进制**重跑端到端脚本（`gtk-tsx.sh`/`gtk-app.sh`、`macos-tsx.sh`/`macos-app.sh`
+对 `.app` 内的可执行文件、`windows-tsx.ps1`/`windows-app.ps1`）；Windows 发布副本再把 PE 子系统改成 GUI 并检查它能开窗、不崩溃、可正常关闭。
+随后打包 6 个压缩包、生成 `SHA256SUMS.txt` 并创建 GitHub Release（公告模板见 `.github/release-notes.md`）；干跑不执行发布作业。
+
 ## 本地运行
 
 ```sh
