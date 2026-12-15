@@ -60,6 +60,13 @@ expect 'luna: patch set-menu window=0 menus=1'
 expect 'luna: patch create id=17 parent=16 index=0 kind=input'
 expect 'luna: patch set-enabled id=18 enabled=false'
 expect 'luna: patch create id=1073741824 parent=25 index=0 kind=row'
+# The app declares a 460x560 content area: the window is that wide, and as tall
+# plus its title bar (System Events reports the frame size).
+expect 'luna: patch set-window-size window=0 size=460x560'
+size=$(osascript -e "$script" -e 'set s to size of window 1' -e 'return ((item 1 of s) as integer as text) & "x" & ((item 2 of s) as integer as text)' -e 'end tell')
+w=${size%x*}; h=${size#*x}
+{ [ "$w" = 460 ] && [ "$h" -ge 560 ] && [ "$h" -le 620 ]; } || { echo "FAILED: window is ${size}, wanted 460 wide and 560 + title bar tall" >&2; cat "$log" >&2; exit 1; }
+echo "ok: window opened at the declared size (${size} with the title bar)"
 osascript -e "$script" -e 'set position of window 1 to {100, 100}' -e 'set size of window 1 to {480, 700}' -e 'end tell' >/dev/null
 expect 'luna: event resized'
 

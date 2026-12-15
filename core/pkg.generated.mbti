@@ -372,6 +372,7 @@ pub(all) enum Patch {
   OpenFileDialog(Int32, String)
   SaveFileDialog(Int32, String, String)
   MessageDialog(Int32, String, String, Bool)
+  SetWindowSize(Int32, Int32, Int32)
 }
 
 pub struct Resource[T] {

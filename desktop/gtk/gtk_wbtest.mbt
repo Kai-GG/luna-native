@@ -225,3 +225,25 @@ fn counter_tree(count : Int32) -> @core.Element {
     @core.button(3, "Increment"),
   ])
 }
+
+///|
+test "GTK SetWindowSize sizes the primary window before and after it is shown" {
+  let host = open_host().unwrap()
+  defer host.close()
+  // The host opens window 0 at its default 360x240.
+  assert_eq(@core.Host::window_viewport(host, 0), (360, 240))
+  // Before anything is mounted (the window is not shown yet): the way the
+  // runner applies a declared primary-window size at startup.
+  assert_true(host.apply([SetWindowSize(0, 460, 560)]))
+  assert_eq(@core.Host::window_viewport(host, 0), (460, 560))
+  assert_true(host.apply(@core.initial(counter_tree(0))))
+  assert_eq(@core.Host::window_viewport(host, 0), (460, 560))
+  // After it is shown: an explicit resize of the live window.
+  assert_true(host.apply([SetWindowSize(0, 500, 300)]))
+  assert_eq(@core.Host::window_viewport(host, 0), (500, 300))
+  // Invalid requests are rejected without touching the window.
+  assert_false(host.apply([SetWindowSize(0, 0, 300)]))
+  assert_false(host.apply([SetWindowSize(0, 500, -5)]))
+  assert_false(host.apply([SetWindowSize(7, 500, 300)]))
+  assert_eq(@core.Host::window_viewport(host, 0), (500, 300))
+}

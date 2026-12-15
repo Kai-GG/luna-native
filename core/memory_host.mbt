@@ -586,6 +586,15 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
       }
       true
     }
+    SetWindowSize(win_id, w, h) =>
+      match self.windows.get(win_id) {
+        Some(win) if w > 0 && h > 0 => {
+          win.width = w
+          win.height = h
+          true
+        }
+        _ => false
+      }
     CloseWindow(win_id) =>
       if win_id <= 0 {
         false

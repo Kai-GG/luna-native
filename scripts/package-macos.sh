@@ -1,14 +1,24 @@
 #!/bin/sh
-# Build the release native arm64 Luna Native sample app and package it as a
-# self-contained, ad-hoc signed macOS application bundle ("Luna Native.app").
+# Build a release native arm64 Luna macOS demo (any `cmd/<pkg>` AppKit target)
+# and package it as a self-contained, ad-hoc signed macOS application bundle.
+# By default that is "Luna Native.app" (cmd/counter_macos).
 #
 # Usage:
 #   sh scripts/package-macos.sh [output_dir]
 #
+#   # The TSX todo demo:
+#   LUNA_TARGET=cmd/tsx_todo_macos LUNA_APP_NAME="Luna TSX Todo" \
+#   LUNA_EXEC_NAME=luna-tsx-todo LUNA_BUNDLE_ID=io.github.kai-gg.luna-tsx-todo \
+#     sh scripts/package-macos.sh dist
+#
 # Optional environment variables:
-#   LUNA_APP_VERSION    Override CFBundleShortVersionString / CFBundleVersion
-#   LUNA_BUNDLE_ID      Override CFBundleIdentifier (default: io.github.kai-gg.luna-native)
-#   LUNA_SIGN_IDENTITY  Override codesign identity (default: "-", ad-hoc)
+#   LUNA_TARGET         moon package to build, relative to the repo root
+#                       (default: cmd/counter_macos)
+#   LUNA_APP_NAME       Bundle / display name, also "<name>.app" (default: "Luna Native")
+#   LUNA_EXEC_NAME      CFBundleExecutable (default: luna-native)
+#   LUNA_BUNDLE_ID      CFBundleIdentifier (default: io.github.kai-gg.luna-native)
+#   LUNA_APP_VERSION    CFBundleShortVersionString / CFBundleVersion (default: moon.mod version)
+#   LUNA_SIGN_IDENTITY  codesign identity (default: "-", ad-hoc)
 set -eu
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -32,12 +42,25 @@ OUT_DIR=${1:-$ROOT/dist}
 mkdir -p "$OUT_DIR"
 OUT_DIR=$(cd "$OUT_DIR" && pwd)
 
-APP_NAME="Luna Native"
-EXEC_NAME="luna-native"
+TARGET=${LUNA_TARGET:-cmd/counter_macos}
+APP_NAME=${LUNA_APP_NAME:-Luna Native}
+EXEC_NAME=${LUNA_EXEC_NAME:-luna-native}
 BUNDLE_ID=${LUNA_BUNDLE_ID:-io.github.kai-gg.luna-native}
 SIGN_ID=${LUNA_SIGN_IDENTITY:--}
 DEFAULT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT/moon.mod" | head -n 1)
-APP_VERSION=${LUNA_APP_VERSION:-${DEFAULT_VERSION:-0.2.0}}
+APP_VERSION=${LUNA_APP_VERSION:-${DEFAULT_VERSION:-0.0.0}}
+
+TARGET=${TARGET#./}
+TARGET=${TARGET%/}
+if [ ! -f "$ROOT/$TARGET/moon.pkg" ]; then
+  echo "error: LUNA_TARGET '$TARGET' is not a moon package under $ROOT" >&2
+  exit 1
+fi
+case "$APP_NAME$EXEC_NAME$BUNDLE_ID" in
+  */*|*\<*|*\>*|*\&*|*\"*)
+    echo "error: LUNA_APP_NAME / LUNA_EXEC_NAME / LUNA_BUNDLE_ID must not contain / < > & or quotes" >&2
+    exit 1 ;;
+esac
 
 APP_DIR="$OUT_DIR/$APP_NAME.app"
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/luna-pkg.XXXXXX")
@@ -46,9 +69,9 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-echo "== Building release native arm64 binary"
-(cd "$ROOT" && moon build cmd/counter_macos --target native --release)
-BIN="$ROOT/_build/native/release/build/cmd/counter_macos/counter_macos.exe"
+echo "== Building release native arm64 binary ($TARGET)"
+(cd "$ROOT" && moon build "$TARGET" --target native --release)
+BIN="$ROOT/_build/native/release/build/$TARGET/$(basename "$TARGET").exe"
 if [ ! -f "$BIN" ]; then
   echo "error: expected release binary not found at $BIN" >&2
   exit 1

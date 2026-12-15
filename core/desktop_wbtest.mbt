@@ -271,3 +271,81 @@ test "Runtime::quit exits cleanly and TracingHost formats Protocol v4 lines" {
   assert_true(lines.contains("luna: event menu-selected id=106"))
   assert_true(lines.contains("luna: close"))
 }
+
+///|
+/// A one-window app whose primary window declares `width` x `height`.
+struct SizedApp {
+  rt : Runtime
+  width : Int32
+  height : Int32
+}
+
+///|
+impl App for SizedApp with fn runtime(self) {
+  self.rt
+}
+
+///|
+impl App for SizedApp with fn view(_self) {
+  column(1, [label(2, "sized")])
+}
+
+///|
+impl App for SizedApp with fn windows(self) {
+  [Window::new(0, "Sized", App::view(self), width=self.width, height=self.height)]
+}
+
+///|
+fn start_sized(
+  width : Int32,
+  height : Int32,
+) -> (MemoryHost, Array[String]) raise {
+  let host = MemoryHost::new()
+  let lines : Array[String] = []
+  let traced = TracingHost::new(host, fn(line) { lines.push(line) })
+  host.push_event(Closed)
+  let app : SizedApp = { rt: Runtime::new(), width, height }
+  assert_eq(run(traced, app), Ok(()))
+  (host, lines)
+}
+
+///|
+test "primary window declared size is applied before the first layout" {
+  let (host, lines) = start_sized(460, 560)
+  assert_eq(Host::window_viewport(host, 0), (460, 560))
+  assert_true(lines.contains("luna: patch set-window-size window=0 size=460x560"))
+  // Sent before the tree is mounted, so the first layout already uses it.
+  let size_at = lines.search("luna: patch set-window-size window=0 size=460x560")
+  let create_at = lines.search("luna: patch create id=1 parent=0 index=0 kind=column text=\"\"")
+  assert_true(size_at.unwrap() < create_at.unwrap())
+  match host.frame_of(1) {
+    Some(f) => assert_eq(f.width, 460)
+    None => abort("root was not placed")
+  }
+}
+
+///|
+test "primary window without a declared size keeps the host default" {
+  for pair in [(0, 0), (460, 0), (0, 560)] {
+    let (w, h) = pair
+    let (host, lines) = start_sized(w, h)
+    assert_eq(Host::window_viewport(host, 0), (360, 240))
+    for line in lines {
+      assert_false(line.contains("set-window-size"))
+    }
+  }
+}
+
+///|
+test "MemoryHost SetWindowSize resizes existing windows and rejects bad input" {
+  let host = MemoryHost::new()
+  assert_true(Host::apply(host, [SetWindowSize(0, 800, 600)]))
+  assert_eq(Host::window_viewport(host, 0), (800, 600))
+  assert_true(Host::apply(host, [OpenWindow(1, "Second", 280, 180)]))
+  assert_true(Host::apply(host, [SetWindowSize(1, 300, 200)]))
+  assert_eq(Host::window_viewport(host, 1), (300, 200))
+  assert_false(Host::apply(host, [SetWindowSize(0, 0, 600)]))
+  assert_false(Host::apply(host, [SetWindowSize(0, 800, -1)]))
+  assert_false(Host::apply(host, [SetWindowSize(9, 800, 600)]))
+  assert_eq(Host::window_viewport(host, 0), (800, 600))
+}

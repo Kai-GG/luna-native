@@ -12,6 +12,10 @@ using System.Runtime.InteropServices;
 public static class LunaTsx {
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  public static int ClientWidth(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Right - r.Left; }
+  public static int ClientHeight(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Bottom - r.Top; }
   public static int Top(IntPtr h) { Rect r; GetWindowRect(h, out r); return r.Top; }
   public delegate bool EnumProc(IntPtr h, IntPtr state);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr state);
@@ -63,6 +67,13 @@ try {
   Expect-Log 'luna: patch set-menu window=0 menus=1'
   if ([LunaTsx]::GetMenu($window) -eq [IntPtr]::Zero) { throw 'Native menu bar (GetMenu) was not set' }
   Write-Output 'ok: native menu bar attached'
+  # The app declares a 460x560 primary window: the client area (the menu bar is
+  # non-client) must open at that logical size, not at the 360x240 host default.
+  Expect-Log 'luna: patch set-window-size window=0 size=460x560'
+  $dpi = [LunaTsx]::GetDpiForWindow($window); if ($dpi -eq 0) { $dpi = 96 }
+  $wantW = [int][Math]::Round(460 * $dpi / 96.0); $wantH = [int][Math]::Round(560 * $dpi / 96.0)
+  Wait-Condition { ([LunaTsx]::ClientWidth($window) -eq $wantW) -and ([LunaTsx]::ClientHeight($window) -eq $wantH) } "Client area is $([LunaTsx]::ClientWidth($window))x$([LunaTsx]::ClientHeight($window)), wanted ${wantW}x${wantH}"
+  Write-Output "ok: window opened at the declared 460x560 (client ${wantW}x${wantH} px)"
 
   function Controls {
     $list = [System.Collections.Generic.List[IntPtr]]::new()
