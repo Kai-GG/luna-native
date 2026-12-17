@@ -96,6 +96,9 @@ fn StyleOut::render(self : StyleOut, dynamic_too : Bool) -> String {
   }
   let layout = if parts.length() == 0 {
     base
+  } else if parts.any(fn(p) { p.contains(base_var) }) {
+    // partial box / axis overrides read the base's other sides: bind it once
+    "(fn(\{base_var} : @core.Style) { { ..\{base_var}, \{parts.join(", ")} } })(\{base})"
   } else {
     "{ ..\{base}, \{parts.join(", ")} }"
   }
@@ -115,6 +118,70 @@ fn double_text(s : String) -> String {
     t
   } else {
     t + ".0"
+  }
+}
+
+///|
+/// A CSS percentage number (`"50"`, `"12.5"`, `"-3"`) as the fraction literal
+/// the core length helpers expect (`"0.5"`, `"0.125"`, `"-0.03"`), by shifting
+/// the decimal point so the generated source stays exact and readable.
+fn pct_text(s : String) -> String {
+  let t = s.replace_all(old="_", new="")
+  if t.contains("e") || t.contains("E") {
+    return "(" + double_text(t) + " / 100.0)"
+  }
+  let (neg, body) = if t.has_prefix("-") {
+    (true, substr(t, 1, t.length()))
+  } else if t.has_prefix("+") {
+    (false, substr(t, 1, t.length()))
+  } else {
+    (false, t)
+  }
+  let (ip, fp) = match body.find(".") {
+    Some(i) => (substr(body, 0, i), substr(body, i + 1, body.length()))
+    None => (body, "")
+  }
+  let digits = (ip + fp).to_array()
+  // decimal point position within `digits` after dividing by 100
+  let mut point = ip.length() - 2
+  let sb = StringBuilder()
+  while point < 0 {
+    digits.insert(0, '0')
+    point = point + 1
+  }
+  while point > digits.length() {
+    digits.push('0')
+  }
+  let int_part : Array[Char] = digits[0:point].to_owned()
+  let frac_part : Array[Char] = digits[point:].to_owned()
+  while frac_part.length() > 0 && frac_part[frac_part.length() - 1] == '0' {
+    ignore(frac_part.pop())
+  }
+  let mut lead = 0
+  while lead < int_part.length() - 1 && int_part[lead] == '0' {
+    lead = lead + 1
+  }
+  let int_trim : Array[Char] = int_part[lead:].to_owned()
+  if int_trim.length() == 0 {
+    sb.write_char('0')
+  } else {
+    for c in int_trim {
+      sb.write_char(c)
+    }
+  }
+  sb.write_char('.')
+  if frac_part.length() == 0 {
+    sb.write_char('0')
+  } else {
+    for c in frac_part {
+      sb.write_char(c)
+    }
+  }
+  let r = sb.to_string()
+  if neg && r != "0.0" {
+    "-" + r
+  } else {
+    r
   }
 }
 
@@ -216,7 +283,7 @@ fn lower_dim_text(kind : DimKind, s : String) -> String? {
   if t.has_suffix("%") {
     let n = substr(t, 0, t.length() - 1)
     if is_number_text(n) {
-      return Some(dim_fn(kind, "pct").unwrap() + "(" + double_text(n) + ")")
+      return Some(dim_fn(kind, "pct").unwrap() + "(" + pct_text(n) + ")")
     }
     return None
   }
@@ -276,6 +343,8 @@ fn sv_literal_px(v : SV) -> String? {
 /// Per-side accumulator for padding / margin / inset / border / gap.
 priv struct Sides {
   kind : DimKind
+  /// Omitted sides are `auto` (insets) instead of zero.
+  auto_default : Bool
   exprs : Array[String]
   ranks : Array[Int32]
   px : Array[String]
@@ -283,9 +352,10 @@ priv struct Sides {
 }
 
 ///|
-fn Sides::new(kind : DimKind, n : Int32) -> Sides {
+fn Sides::new(kind : DimKind, n : Int32, auto_default~ : Bool = false) -> Sides {
   {
     kind,
+    auto_default,
     exprs: Array::make(n, ""),
     ranks: Array::make(n, -1),
     px: Array::make(n, ""),
@@ -322,6 +392,9 @@ fn Sides::any_dynamic(self : Sides) -> Bool {
 
 ///|
 fn Sides::zero(self : Sides) -> String {
+  if self.auto_default {
+    return "@core.lpa_auto()"
+  }
   match self.kind {
     Dim => "@core.px(0.0)"
     Lpa => "@core.lpa_px(0.0)"
@@ -339,8 +412,19 @@ fn Sides::get(self : Sides, i : Int32) -> String {
 }
 
 ///|
-/// A `Rect` (top, right, bottom, left) expression.
-fn Sides::rect(self : Sides, uniform_helper : String) -> String {
+/// The name the `...spread` style is bound to inside a generated closure, so
+/// partial side / axis overrides can keep the base's other sides.
+let base_var : String = "__base"
+
+///|
+/// A `Rect` (top, right, bottom, left) expression. With a `...spread` base
+/// (`has_base`) the sides that were not given keep the base's values.
+fn Sides::rect(
+  self : Sides,
+  uniform_helper : String,
+  field : String,
+  has_base : Bool,
+) -> String {
   let all_px = self.px[0] != "" &&
     self.px[0] == self.px[1] &&
     self.px[1] == self.px[2] &&
@@ -349,14 +433,33 @@ fn Sides::rect(self : Sides, uniform_helper : String) -> String {
   if all_px && uniform_helper != "" {
     return "\{uniform_helper}(\{self.px[0]})"
   }
+  if has_base && !self.ranks.all(fn(r) { r >= 0 }) {
+    let parts : Array[String] = []
+    for p in [("top", 0), ("right", 1), ("bottom", 2), ("left", 3)] {
+      if self.ranks[p.1] >= 0 {
+        parts.push("\{p.0}: \{self.exprs[p.1]}")
+      }
+    }
+    return "{ ..(\{base_var}.\{field}), \{parts.join(", ")} }"
+  }
   "{ left: \{self.get(3)}, right: \{self.get(1)}, top: \{self.get(0)}, bottom: \{self.get(2)} }"
 }
 
 ///|
-fn Sides::gap(self : Sides) -> String {
+fn Sides::gap(self : Sides, has_base : Bool) -> String {
   // 0 = row gap (height), 1 = column gap (width)
   if self.px[0] != "" && self.px[0] == self.px[1] && !self.any_dynamic() {
     return "@core.gap_all(\{self.px[0]})"
+  }
+  if has_base && !self.ranks.all(fn(r) { r >= 0 }) {
+    let parts : Array[String] = []
+    if self.ranks[0] >= 0 {
+      parts.push("height: \{self.exprs[0]}")
+    }
+    if self.ranks[1] >= 0 {
+      parts.push("width: \{self.exprs[1]}")
+    }
+    return "{ ..(\{base_var}.gap), \{parts.join(", ")} }"
   }
   "{ width: \{self.get(1)}, height: \{self.get(0)} }"
 }
@@ -504,8 +607,8 @@ fn Gen::parse_tsf(self : Gen, t : String, off : Int32) -> String? {
   if t.has_suffix("%") {
     let n = substr(t, 0, t.length() - 1)
     if is_number_text(n) {
-      let p = "@core.MinTrackSizingFunction::Percent(\{double_text(n)})"
-      let q = "@core.MaxTrackSizingFunction::Percent(\{double_text(n)})"
+      let p = "@core.MinTrackSizingFunction::Percent(\{pct_text(n)})"
+      let q = "@core.MaxTrackSizingFunction::Percent(\{pct_text(n)})"
       return Some("@core.TrackSizingFunction::new(\{p}, \{q})")
     }
   }
@@ -576,7 +679,7 @@ fn Gen::parse_track_min(self : Gen, t : String) -> String? {
   if t.has_suffix("%") {
     let n = substr(t, 0, t.length() - 1)
     if is_number_text(n) {
-      return Some("@core.MinTrackSizingFunction::Percent(\{double_text(n)})")
+      return Some("@core.MinTrackSizingFunction::Percent(\{pct_text(n)})")
     }
   }
   let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
@@ -607,7 +710,7 @@ fn Gen::parse_track_max(self : Gen, t : String) -> String? {
   if t.has_suffix("%") {
     let n = substr(t, 0, t.length() - 1)
     if is_number_text(n) {
-      return Some("@core.MaxTrackSizingFunction::Percent(\{double_text(n)})")
+      return Some("@core.MaxTrackSizingFunction::Percent(\{pct_text(n)})")
     }
   }
   let n = if t.has_suffix("px") { substr(t, 0, t.length() - 2) } else { t }
@@ -666,7 +769,7 @@ fn Gen::parse_template(self : Gen, s : String, off : Int32) -> String? {
       } else if w.has_suffix("%") &&
         is_number_text(substr(w, 0, w.length() - 1)) {
         comps.push(
-          "@core.track_pct(\{double_text(substr(w, 0, w.length() - 1))})",
+          "@core.track_pct(\{pct_text(substr(w, 0, w.length() - 1))})",
         )
       } else {
         match self.parse_tsf(w, off) {
@@ -1372,7 +1475,11 @@ fn Gen::family_value(self : Gen, v : SV, off : Int32) -> String? {
 
 ///|
 /// Lower the `style` attribute value to a `Style` description.
-fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
+fn Gen::lower_style(
+  self : Gen,
+  toks : Array[Tok],
+  scroll~ : Bool = false,
+) -> StyleOut {
   let tree = build_tree(toks)
   let fields : Array[StyleField] = []
   let visual : Array[StyleField] = []
@@ -1438,7 +1545,7 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
   }
   let padding = Sides::new(Lp, 4)
   let margin = Sides::new(Lpa, 4)
-  let inset = Sides::new(Lpa, 4)
+  let inset = Sides::new(Lpa, 4, auto_default=true)
   let border = Sides::new(Lp, 4)
   let gap = Sides::new(Lp, 2)
   let overflow = ["", ""]
@@ -1912,31 +2019,57 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
     }
   }
   if padding.any() {
-    set("padding", padding.rect("@core.edges_all"), padding.any_dynamic())
+    set(
+      "padding",
+      padding.rect("@core.edges_all", "padding", base is Some(_)),
+      padding.any_dynamic(),
+    )
   }
   if margin.any() {
-    set("margin", margin.rect("@core.margin_all"), margin.any_dynamic())
+    set(
+      "margin",
+      margin.rect("@core.margin_all", "margin", base is Some(_)),
+      margin.any_dynamic(),
+    )
   }
   if inset.any() {
-    set("inset", inset.rect(""), inset.any_dynamic())
+    set(
+      "inset",
+      inset.rect("", "inset", base is Some(_)),
+      inset.any_dynamic(),
+    )
   }
   if border.any() {
-    set("border", border.rect(""), border.any_dynamic())
+    set(
+      "border",
+      border.rect("", "border", base is Some(_)),
+      border.any_dynamic(),
+    )
   }
   if gap.any() {
-    set("gap", gap.gap(), gap.any_dynamic())
+    set("gap", gap.gap(base is Some(_)), gap.any_dynamic())
   }
   if overflow[0] != "" || overflow[1] != "" {
-    let x = if overflow[0] != "" {
-      overflow[0]
+    // A scroll container's vertical axis defaults to `Scroll` (the core only
+    // does that when both axes are `Visible`), so a lone `overflowX` keeps it.
+    let y_default = if scroll {
+      match base {
+        Some(_) =>
+          "if \{base_var}.overflow.y == @core.Overflow::Visible { @core.Overflow::Scroll } else { \{base_var}.overflow.y }"
+        None => "@core.Overflow::Scroll"
+      }
     } else {
-      "@core.Overflow::Visible"
+      match base {
+        Some(_) => "\{base_var}.overflow.y"
+        None => "@core.Overflow::Visible"
+      }
     }
-    let y = if overflow[1] != "" {
-      overflow[1]
-    } else {
-      "@core.Overflow::Visible"
+    let x_default = match base {
+      Some(_) => "\{base_var}.overflow.x"
+      None => "@core.Overflow::Visible"
     }
+    let x = if overflow[0] != "" { overflow[0] } else { x_default }
+    let y = if overflow[1] != "" { overflow[1] } else { y_default }
     set("overflow", "{ x: \{x}, y: \{y} }", overflow_dyn[0] || overflow_dyn[1])
   }
   { base, base_dynamic, fields: out.fields, visual, }

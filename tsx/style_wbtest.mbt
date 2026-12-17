@@ -30,7 +30,9 @@ test "flexbox properties" {
     st(
       "{ display: 'flex', flexDirection: 'column', flexWrap: 'wrap', flexGrow: 2, flexShrink: 0, flexBasis: '25%' }",
     ),
-    content="{ ..@core.Style::new(), display: @core.Display::Flex, flex_direction: Some(@core.FlexDirection::Column), flex_wrap: @core.FlexWrap::Wrap, flex_grow: 2.0, flex_shrink: 0.0, flex_basis: @core.pct(25.0) }",
+    content=(
+      #|{ ..@core.Style::new(), display: @core.Display::Flex, flex_direction: Some(@core.FlexDirection::Column), flex_wrap: @core.FlexWrap::Wrap, flex_grow: 2.0, flex_shrink: 0.0, flex_basis: @core.pct(0.25) }
+    ),
   )
   inspect(
     st(
@@ -71,7 +73,9 @@ test "sizes accept numbers, px, percentages and auto" {
     st(
       "{ width: 120, height: '50%', minWidth: '10px', maxWidth: 'none', minHeight: 5, maxHeight: '100%' }",
     ),
-    content="{ ..@core.Style::new(), width: @core.px(120.0), height: @core.pct(50.0), min_width: @core.lpa_px(10.0), max_width: @core.lpa_auto(), min_height: @core.lpa_px(5.0), max_height: @core.lpa_pct(100.0) }",
+    content=(
+      #|{ ..@core.Style::new(), width: @core.px(120.0), height: @core.pct(0.5), min_width: @core.lpa_px(10.0), max_width: @core.lpa_auto(), min_height: @core.lpa_px(5.0), max_height: @core.lpa_pct(1.0) }
+    ),
   )
   inspect(
     st("{ width: 'auto', aspectRatio: '16 / 9' }"),
@@ -95,7 +99,9 @@ test "padding, margin and gap shorthands" {
   )
   inspect(
     st("{ paddingX: 6, paddingY: '10%' }"),
-    content="{ ..@core.Style::new(), padding: { left: @core.lp_px(6.0), right: @core.lp_px(6.0), top: @core.lp_pct(10.0), bottom: @core.lp_pct(10.0) } }",
+    content=(
+      #|{ ..@core.Style::new(), padding: { left: @core.lp_px(6.0), right: @core.lp_px(6.0), top: @core.lp_pct(0.1), bottom: @core.lp_pct(0.1) } }
+    ),
   )
   inspect(
     st("{ margin: 3 }"),
@@ -129,7 +135,9 @@ test "positioning" {
     st(
       "{ position: 'absolute', top: 4, left: '10%', right: 0, bottom: 'auto' }",
     ),
-    content="{ ..@core.Style::new(), position: @core.Position::Absolute, inset: { left: @core.lpa_pct(10.0), right: @core.lpa_px(0.0), top: @core.lpa_px(4.0), bottom: @core.lpa_auto() } }",
+    content=(
+      #|{ ..@core.Style::new(), position: @core.Position::Absolute, inset: { left: @core.lpa_pct(0.1), right: @core.lpa_px(0.0), top: @core.lpa_px(4.0), bottom: @core.lpa_auto() } }
+    ),
   )
   inspect(
     st("{ overflow: 'hidden', overflowY: 'scroll' }"),
@@ -143,7 +151,9 @@ test "CSS grid" {
     st(
       "{ display: 'grid', gridTemplateColumns: '1fr 2fr 100px 25% auto', gridTemplateRows: 'minmax(10px, 1fr) min-content' }",
     ),
-    content="{ ..@core.Style::new(), display: @core.Display::Grid, grid_template_columns: [@core.track_fr(1.0), @core.track_fr(2.0), @core.track_px(100.0), @core.track_pct(25.0), @core.track_auto()], grid_template_rows: [@core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Length(10.0), @core.MaxTrackSizingFunction::Fr(1.0))), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::min_content())] }",
+    content=(
+      #|{ ..@core.Style::new(), display: @core.Display::Grid, grid_template_columns: [@core.track_fr(1.0), @core.track_fr(2.0), @core.track_px(100.0), @core.track_pct(0.25), @core.track_auto()], grid_template_rows: [@core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Length(10.0), @core.MaxTrackSizingFunction::Fr(1.0))), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::min_content())] }
+    ),
   )
   inspect(
     st("{ gridTemplateColumns: 'repeat(3, 1fr)' }"),
@@ -183,7 +193,9 @@ test "reactive values split into a static skeleton and a full binding" {
   )
   inspect(
     st("{ minWidth: on() ? 100 : '50%' }"),
-    content="{ ..@core.Style::new(), min_width: if on.get() { @core.lpa_px(100.0) } else { @core.lpa_pct(50.0) } } | static: @core.Style::new()",
+    content=(
+      #|{ ..@core.Style::new(), min_width: if on.get() { @core.lpa_px(100.0) } else { @core.lpa_pct(0.5) } } | static: @core.Style::new()
+    ),
   )
   // A spread base is the Style the properties are layered on.
   inspect(
@@ -494,5 +506,120 @@ test "visual diagnostics carry the position" {
     content=(
       #|t.tsx:1:3: error: style property 'fontFamily' needs a string such as "monospace" or "Inter"
     ),
+  )
+}
+
+///|
+test "pct_text shifts the decimal point by two places" {
+  assert_eq(pct_text("50"), "0.5")
+  assert_eq(pct_text("100"), "1.0")
+  assert_eq(pct_text("0"), "0.0")
+  assert_eq(pct_text("5"), "0.05")
+  assert_eq(pct_text("0.5"), "0.005")
+  assert_eq(pct_text("12.5"), "0.125")
+  assert_eq(pct_text("33.3"), "0.333")
+  assert_eq(pct_text("150"), "1.5")
+  assert_eq(pct_text("1_000"), "10.0")
+  assert_eq(pct_text("-25"), "-0.25")
+  assert_eq(pct_text("2.5e1"), "(2.5e1 / 100.0)")
+}
+
+///|
+test "CSS percentages lower to fractions everywhere" {
+  inspect(
+    st("{ width: '50%', minHeight: '12.5%', margin: '5%', gap: '10% 20%' }"),
+    content="{ ..@core.Style::new(), width: @core.pct(0.5), min_height: @core.lpa_pct(0.125), margin: { left: @core.lpa_pct(0.05), right: @core.lpa_pct(0.05), top: @core.lpa_pct(0.05), bottom: @core.lpa_pct(0.05) }, gap: { width: @core.lp_pct(0.2), height: @core.lp_pct(0.1) } }",
+  )
+  inspect(
+    st("{ flex: '1 1 25%' }"),
+    content="{ ..@core.Style::new(), flex_grow: 1.0, flex_shrink: 1.0, flex_basis: @core.pct(0.25) }",
+  )
+  inspect(
+    st(
+      "{ gridTemplateColumns: '50% minmax(10%, 1fr) minmax(20px, 30%) fit-content(40%) repeat(2, 25%)', gridAutoRows: '10%' }",
+    ),
+    content="{ ..@core.Style::new(), grid_template_columns: [@core.track_pct(0.5), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Percent(0.1), @core.MaxTrackSizingFunction::Fr(1.0))), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Length(20.0), @core.MaxTrackSizingFunction::Percent(0.3))), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::fit_content(@core.lp_pct(0.4))), @core.track_repeat(@core.RepetitionCount::Count(2), [@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Percent(0.25), @core.MaxTrackSizingFunction::Percent(0.25))])], grid_auto_rows: [@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Percent(0.1), @core.MaxTrackSizingFunction::Percent(0.1))] }",
+  )
+  // the runtime `pct(x)` helper stays a fraction, like @core.pct
+  inspect(
+    st("{ width: pct(w()) }"),
+    content="{ ..@core.Style::new(), width: @core.pct(w.get()) } | static: @core.Style::new()",
+  )
+}
+
+///|
+test "omitted inset sides are auto, omitted padding / margin sides are zero" {
+  inspect(
+    st("{ position: 'absolute', top: 10, left: 20 }"),
+    content="{ ..@core.Style::new(), position: @core.Position::Absolute, inset: { left: @core.lpa_px(20.0), right: @core.lpa_auto(), top: @core.lpa_px(10.0), bottom: @core.lpa_auto() } }",
+  )
+  inspect(
+    st("{ position: 'relative', right: 10 }"),
+    content="{ ..@core.Style::new(), position: @core.Position::Relative, inset: { left: @core.lpa_auto(), right: @core.lpa_px(10.0), top: @core.lpa_auto(), bottom: @core.lpa_auto() } }",
+  )
+  inspect(
+    st("{ paddingTop: 4, marginLeft: 2, borderTopWidth: 1 }"),
+    content="{ ..@core.Style::new(), padding: { left: @core.lp_px(0.0), right: @core.lp_px(0.0), top: @core.lp_px(4.0), bottom: @core.lp_px(0.0) }, margin: { left: @core.lpa_px(2.0), right: @core.lpa_px(0.0), top: @core.lpa_px(0.0), bottom: @core.lpa_px(0.0) }, border: { left: @core.lp_px(0.0), right: @core.lp_px(0.0), top: @core.lp_px(1.0), bottom: @core.lp_px(0.0) } }",
+  )
+}
+
+///|
+test "a spread base keeps the sides and axes that are not overridden" {
+  inspect(
+    st("{ ...card(), paddingTop: 16 }"),
+    content="(fn(__base : @core.Style) { { ..__base, padding: { ..(__base.padding), top: @core.lp_px(16.0) } } })(card())",
+  )
+  inspect(
+    st("{ ...card(), marginX: 4, borderBottomWidth: 1, top: 2, rowGap: 3 }"),
+    content=(
+      #|(fn(__base : @core.Style) { { ..__base, margin: { ..(__base.margin), right: @core.lpa_px(4.0), left: @core.lpa_px(4.0) }, inset: { ..(__base.inset), top: @core.lpa_px(2.0) }, border: { ..(__base.border), bottom: @core.lp_px(1.0) }, gap: { ..(__base.gap), height: @core.lp_px(3.0) } } })(card())
+    ),
+  )
+  inspect(
+    st("{ ...card(), overflowY: 'scroll' }"),
+    content="(fn(__base : @core.Style) { { ..__base, overflow: { x: __base.overflow.x, y: @core.Overflow::Scroll } } })(card())",
+  )
+  // all four sides given: nothing to keep from the base
+  inspect(
+    st("{ ...card(), padding: 4 }"),
+    content="{ ..card(), padding: @core.edges_all(4.0) }",
+  )
+  // a reactive override rebuilds the same partial update in the binding
+  inspect(
+    st("{ ...card(), paddingTop: w() }"),
+    content=(
+      #|(fn(__base : @core.Style) { { ..__base, padding: { ..(__base.padding), top: @core.lp_px(w.get()) } } })(card()) | static: card()
+    ),
+  )
+}
+
+///|
+test "a scroll container keeps vertical scrolling when only overflowX is set" {
+  fn st_scroll(text : String) -> String {
+    let src = Src::new("t.tsx", text)
+    let g = Gen::new(src, Map([]))
+    let toks = Lexer::new(src, 0).lex_stmt() catch {
+      Fail(d) => return d.to_string()
+    }
+    g.lower_style(toks, scroll=true).render(true)
+  }
+
+  inspect(
+    st_scroll("{ overflowX: 'hidden' }"),
+    content="{ ..@core.Style::new(), overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Scroll } }",
+  )
+  // an explicit vertical value wins
+  inspect(
+    st_scroll("{ overflowX: 'hidden', overflowY: 'hidden' }"),
+    content="{ ..@core.Style::new(), overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Hidden } }",
+  )
+  inspect(
+    st_scroll("{ ...card(), overflowX: 'hidden' }"),
+    content="(fn(__base : @core.Style) { { ..__base, overflow: { x: @core.Overflow::Hidden, y: if __base.overflow.y == @core.Overflow::Visible { @core.Overflow::Scroll } else { __base.overflow.y } } } })(card())",
+  )
+  // other containers keep the CSS default of a visible vertical axis
+  inspect(
+    st("{ overflowX: 'hidden' }"),
+    content="{ ..@core.Style::new(), overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Visible } }",
   )
 }
