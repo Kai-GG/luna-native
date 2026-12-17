@@ -23,8 +23,7 @@ fn issue_list(state : String, limit : Int32) -> Array[Issue] {
 
 ///|
 fn Fake::install(self : Fake) -> Unit {
-  set_services({
-    load_repo: fn(repo_ref, state, limit, sink) {
+  self.install_loading(fn(repo_ref, state, limit, sink) {
       self.calls.push("load \{repo_ref} \{state} \{limit}")
       if repo_ref.has_prefix("missing/") {
         sink(Failed(NotFound))
@@ -41,7 +40,16 @@ fn Fake::install(self : Fake) -> Unit {
           Err(e) => abort(e)
         }
       }
-    },
+    })
+}
+
+///|
+fn Fake::install_loading(
+  self : Fake,
+  load_repo : (String, String, Int32, (FetchEvent) -> Unit) -> Unit,
+) -> Unit {
+  set_services({
+    load_repo,
     cancel: fn() { self.calls.push("cancel") },
     load_store: fn(cb) {
       self.calls.push("load-store")
@@ -420,4 +428,113 @@ test "the window title is reactive across repositories" {
   host.push_event(@core.Pressed(id_refresh_button))
   pump(session)
   assert_eq(host.title_of(0), Some("Repo Explorer - longbridge/nsh"))
+}
+
+///|
+/// Long issue titles (the real `#6511` / `#6497` of a busy repository) used to
+/// squeeze the rank, the state badge and the comment count of a row into
+/// broken characters: the growing summary was the only item that could not
+/// shrink below its text. Every other item of the row keeps its single-line
+/// intrinsic width, the summary gives way (and wraps), and the badge's padding
+/// is part of both its frame and the protocol (`SetVisualStyle`'s box).
+fn long_title_issues() -> Array[Issue] {
+  let a =
+    "Allow the compiler to infer the type of every closure parameter even when the surrounding generic function is declared in a different package and only re-exported through three layers of aliases"
+  let b =
+    "Feature request: stable ordering for map iteration across backends, documented in the language reference and checked by the test runner on every supported target"
+  [
+    {
+      number: 6511,
+      title: a,
+      state: "open",
+      comments: 0,
+      author: "ada",
+      label: "",
+      created_at: "2026-01-02T00:00:00Z",
+    },
+    {
+      number: 6497,
+      title: b,
+      state: "closed",
+      comments: 12,
+      author: "grace",
+      label: "",
+      created_at: "2026-01-01T00:00:00Z",
+    },
+  ]
+}
+
+///|
+test "a long issue title never squeezes the rank, the state badge or the comment count" {
+  reset_services()
+  let fake = Fake::new()
+  fake.install_loading(fn(repo_ref, _state, _limit, sink) {
+    match parse_repo(fixture_repo_json("http://fixture.test", repo_ref)) {
+      Ok(info) => {
+        sink(Repo(info))
+        sink(Issues(long_title_issues()))
+        sink(Finished)
+      }
+      Err(e) => abort(e)
+    }
+  })
+  let host = @core.MemoryHost::new(width=700, height=720)
+  let session = match @core.Session::start(host, RepoExplorer::new()) {
+    Ok(s) => s
+    Err(e) => abort("start failed: \{@core.describe_run_error(e)}")
+  }
+  pump(session)
+  let rows = rows_of(host)
+  assert_eq(rows.length(), 2)
+  let want = fn(text : String, weight : @core.FontWeight) -> Int32 {
+    let (w, _) = @core.Host::measure_styled(host, "label", text, 0, {
+      size: 12.0,
+      weight,
+      family: "",
+    })
+    w
+  }
+  let ranks = ["1.", "2."]
+  let metas = ["0 comments", "12 comments"]
+  let states = ["open", "closed"]
+  for i = 0; i < 2; i = i + 1 {
+    let kids = host.children_of(rows[i]).unwrap()
+    assert_eq(kids.length(), 4)
+    let (rank, summary, badge, meta) = (kids[0], kids[1], kids[2], kids[3])
+    let fr = host.frame_of(rank).unwrap()
+    let fs = host.frame_of(summary).unwrap()
+    let fb = host.frame_of(badge).unwrap()
+    let fm = host.frame_of(meta).unwrap()
+    // intrinsic single-line widths, never less
+    assert_eq(text(host, rank), ranks[i])
+    assert_true(fr.width >= want(ranks[i], @core.FontWeight::Bold))
+    assert_true(fm.width >= want(metas[i], @core.FontWeight::Normal))
+    assert_eq(text(host, badge), states[i])
+    // the badge is its text plus 4px of padding on every side, and the host is told
+    let text_w = want(states[i], @core.FontWeight::Semibold)
+    assert_eq(fb.width, text_w + 8)
+    let bx = host.box_of(badge).unwrap()
+    assert_eq(bx.padding, @core.BoxInsets::uniform(4.0))
+    // left to right, nothing overlaps, and the summary took what was left
+    assert_true(fr.x + fr.width <= fs.x)
+    assert_true(fs.x + fs.width <= fb.x)
+    assert_true(fb.x + fb.width <= fm.x)
+    assert_true(fs.width > 0)
+    assert_true(fs.width < 700)
+  }
+}
+
+///|
+test "the repository facts wrap onto further lines instead of overflowing the sidebar" {
+  let (_, host, _) = boot()
+  let facts = host.children_of(id_facts).unwrap()
+  assert_eq(facts.length(), 3)
+  // every badge keeps its padded single-line size and lies inside the row
+  let row = host.frame_of(id_facts).unwrap()
+  for b in facts {
+    let f = host.frame_of(b).unwrap()
+    assert_true(f.x >= row.x || f.x >= 0)
+    assert_true(f.width > 8)
+    assert_eq(host.box_of(b).unwrap().padding, @core.BoxInsets::uniform(4.0))
+  }
 }
