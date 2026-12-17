@@ -71,7 +71,9 @@ press() { ax -e "click button \"$1\" of window 1" >/dev/null; }
 set_repo() {
   ax -e 'set focused of text field 1 of window 1 to true' >/dev/null
   sleep 0.2
-  ax -e 'keystroke "a" using command down' -e 'keystroke "'"$1"'"' >/dev/null
+  # select all, then delete (and delete again, in case the select-all did not take: the field is short)
+  ax -e 'keystroke "a" using command down' -e 'delay 0.3' -e 'repeat 40 times' -e 'key code 51' -e 'end repeat' \
+     -e 'delay 0.3' -e 'keystroke "'"$1"'"' >/dev/null
   expect "luna: event text-changed id=$REPO_INPUT text=\"$1\""
 }
 # run AppleScript lines `$@` on the first element with role `$1` (and title `$2`, if any) of the window
