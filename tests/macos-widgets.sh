@@ -99,11 +99,17 @@ expect 'luna: patch set-progress id=23 value=0 indeterminate=true'
 
 echo '== context menu: right click shows a native NSMenu'
 center=$(osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents of window 1)' -e 'try' \
-  -e 'if role of e is "AXStaticText" and value of e is "Right-click this text" then' \
+  -e 'if (value of e as text) contains "Right-click" then' \
   -e 'set p to position of e' -e 'set s to size of e' \
   -e 'set out to (((item 1 of p) + (item 1 of s) / 2) as integer as text) & " " & (((item 2 of p) + (item 2 of s) / 2) as integer as text)' \
   -e 'exit repeat' -e 'end if' -e 'end try' -e 'end repeat' -e 'out' -e 'end tell')
-[ -n "$center" ] || { echo 'FAILED: could not find the context menu target' >&2; exit 1; }
+if [ -z "$center" ]; then
+  echo 'FAILED: could not find the context menu target; accessibility dump:' >&2
+  osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents of window 1)' -e 'try' \
+    -e 'set out to out & (role of e) & " | " & (value of e as text) & " | " & (title of e as text) & linefeed' -e 'end try' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
+  grep -F 'Right-click' "$log" >&2 || true
+  exit 1
+fi
 echo "context menu target at $center"
 ax -e 'set frontmost to true' >/dev/null
 "$tmp/input" rightclick $center

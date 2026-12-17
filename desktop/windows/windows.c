@@ -558,7 +558,11 @@ static void paint_image(Node *n,HDC dc) {
   void *g=NULL;
   if(gdip.graphics_from_hdc(dc,&g)!=0 || !g) return;
   void *attr=NULL;
-  gdip.set_interp(g,6); /* high quality bilinear */
+  { /* magnifying: plain bilinear (the high quality modes wash a tiny source out into its surroundings); a tiny source
+       blown up 16x or more is drawn as crisp pixels; shrinking keeps the high quality filter */
+    double fx=sw>0 ? dw/sw : 1, fy=sh>0 ? dh/sh : 1;
+    gdip.set_interp(g,(fx>=16 && fy>=16) ? 5 : (fx>=1 && fy>=1) ? 3 : 6);
+  }
   gdip.set_pixel_offset(g,4); /* half: no half pixel shift when scaling */
   if(gdip.create_attr(&attr)==0 && attr) gdip.set_wrap(attr,3,0,FALSE); /* flipped tiles: no faded edge */
   gdip.draw(g,n->gimg,(int)(dx+0.5),(int)(dy+0.5),(int)(dw+0.5),(int)(dh+0.5),(int)(sx+0.5),(int)(sy+0.5),(int)(sw+0.5),(int)(sh+0.5),2,attr,NULL,NULL);
