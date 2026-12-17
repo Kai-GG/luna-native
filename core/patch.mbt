@@ -12,11 +12,11 @@
 /// `w` x `h` logical pixels; the runner sends it once at startup for the
 /// primary window (`win_id` 0) when the app declares a size for it, because
 /// the host opens window 0 itself (at 360x240) before any patch arrives.
-/// `SetVisualStyle(id, visual, border_width)` (protocol v5) tells the host how
-/// to paint a node: the normalized `VisualStyle` and the uniform border width
-/// in logical pixels (0 unless a border colour is set). It follows `Create` for
-/// any node that is not visually plain and is re-sent, whole, whenever either
-/// part changes; it never changes layout.
+/// `SetVisualStyle(id, visual, box)` (protocol v5, `box` since v7) tells the
+/// host how to paint a node: the normalized `VisualStyle` and the `VisualBox`
+/// (per-side border widths, leaf text padding and clip intent, in logical
+/// pixels). It follows `Create` for any node that is not visually plain and is
+/// re-sent, whole, whenever either part changes; it never changes layout.
 ///
 /// Protocol v6 adds `Move(id, parent, index)`, which moves a mounted node to
 /// position `index` among the children of `parent` (its current parent: nodes
@@ -49,7 +49,7 @@ pub(all) enum Patch {
   SaveFileDialog(Int32, String, String)
   MessageDialog(Int32, String, String, Bool)
   SetWindowSize(Int32, Int32, Int32)
-  SetVisualStyle(Int32, VisualStyle, Double)
+  SetVisualStyle(Int32, VisualStyle, VisualBox)
   Move(Int32, Int32, Int32)
   SetImage(Int32, ImageSource)
   SetImageFit(Int32, ImageFit)
@@ -80,9 +80,9 @@ fn mount(
   if node.cursor != "" {
     out.push(SetCursor(node.id, node.cursor))
   }
-  if !node.style.is_visually_plain() {
-    let (v, bw) = node.style.visual_state()
-    out.push(SetVisualStyle(node.id, v, bw))
+  if !node.style.is_visually_plain(node.kind) {
+    let (v, vb) = node.style.visual_state(node.kind)
+    out.push(SetVisualStyle(node.id, v, vb))
   }
   if !physical_equal(node.ext, default_ext) {
     mount_ext(node, out)
@@ -135,10 +135,10 @@ fn diff_node(
     out.push(SetCursor(next.id, next.cursor))
   }
   if !physical_equal(old.style, next.style) {
-    let (ov, ow) = old.style.visual_state()
-    let (nv, nw) = next.style.visual_state()
-    if ov != nv || ow != nw {
-      out.push(SetVisualStyle(next.id, nv, nw))
+    let (ov, ob) = old.style.visual_state(old.kind)
+    let (nv, nb) = next.style.visual_state(next.kind)
+    if ov != nv || ob != nb {
+      out.push(SetVisualStyle(next.id, nv, nb))
     }
   }
   diff_ext(next.id, next.kind, old.ext, next.ext, out)

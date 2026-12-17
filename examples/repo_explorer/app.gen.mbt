@@ -165,7 +165,7 @@ pub impl @core.App for RepoExplorer with fn view(_) {
   @core.column(8, [
     @core.row(9, [
       @core.label(10, "GitHub Repo Explorer", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-      @core.label(11, "", style={ ..@core.Style::new(), padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+      @core.label(11, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
       @core.label(12, ""),
     ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(10.0) }),
     @core.row(13, [
@@ -205,10 +205,10 @@ pub impl @core.App for RepoExplorer with fn view(_) {
           ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
         ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
         @core.row(40, [
-          @core.label(41, "", style={ ..@core.Style::new(), padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-          @core.label(42, "", style={ ..@core.Style::new(), padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-          @core.label(43, "", style={ ..@core.Style::new(), padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(6.0) }),
+          @core.label(41, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+          @core.label(42, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+          @core.label(43, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), flex_wrap: @core.FlexWrap::Wrap, gap: @core.gap_all(6.0) }),
         @core.row(44, [
           @core.button(45, ""),
         ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
@@ -272,39 +272,39 @@ pub impl @core.App for RepoExplorer with fn windows(self) {
 /// single mounted nodes.
 pub impl @core.App for RepoExplorer with fn setup(self) {
   let rt = self.runtime
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:73:3
-  let presets = ["Kai-GG/luna-native", "moonbitlang/core", "longbridge/nsh"]
   // @luna-tsx examples/repo_explorer/app.luna.tsx:74:3
-  let model : @core.Signal[Model] = rt.create_signal(initial_model())
+  let presets = ["Kai-GG/luna-native", "moonbitlang/core", "longbridge/nsh"]
   // @luna-tsx examples/repo_explorer/app.luna.tsx:75:3
-  let store : @core.Signal[Store] = rt.create_signal(default_store())
+  let model : @core.Signal[Model] = rt.create_signal(initial_model())
   // @luna-tsx examples/repo_explorer/app.luna.tsx:76:3
-  let saved : @core.Signal[Store] = rt.create_signal(default_store())
+  let store : @core.Signal[Store] = rt.create_signal(default_store())
   // @luna-tsx examples/repo_explorer/app.luna.tsx:77:3
-  let input = rt.create_signal(presets[0])
+  let saved : @core.Signal[Store] = rt.create_signal(default_store())
   // @luna-tsx examples/repo_explorer/app.luna.tsx:78:3
+  let input = rt.create_signal(presets[0])
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:79:3
   let flash = rt.create_signal("Starting...")
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:80:3
-  let dirty = rt.create_memo(fn() { store.get() != saved.get() })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:81:3
-  let pct = rt.create_memo(fn() { store.get().prefs.font_pct })
+  let dirty = rt.create_memo(fn() { store.get() != saved.get() })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:82:3
-  let loading = rt.create_memo(fn() { model.get().loading })
+  let pct = rt.create_memo(fn() { store.get().prefs.font_pct })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:83:3
-  let repo = rt.create_memo(fn() { model.get().repo })
+  let loading = rt.create_memo(fn() { model.get().loading })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:84:3
-  let avatar = rt.create_memo(fn() { model.get().avatar })
+  let repo = rt.create_memo(fn() { model.get().repo })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:85:3
-  let bannerText = rt.create_memo(fn() { model.get().error })
+  let avatar = rt.create_memo(fn() { model.get().avatar })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:86:3
-  let issues = rt.create_memo(fn() { visible_issues(model.get().issues, store.get().prefs.sort, store.get().prefs.limit) })
+  let bannerText = rt.create_memo(fn() { model.get().error })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:87:3
-  let note = rt.create_memo(fn() { store_note(store.get(), model.get().target) })
+  let issues = rt.create_memo(fn() { visible_issues(model.get().issues, store.get().prefs.sort, store.get().prefs.limit) })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:88:3
-  let bookmarked = rt.create_memo(fn() { store_is_bookmarked(store.get(), model.get().target) })
+  let note = rt.create_memo(fn() { store_note(store.get(), model.get().target) })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:89:3
+  let bookmarked = rt.create_memo(fn() { store_is_bookmarked(store.get(), model.get().target) })
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:90:3
   let windowTitle = rt.create_memo(fn() { "Repo Explorer - \{model_title(model.get())}\{if dirty.get() { " *" } else { "" }}" })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:92:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:93:3
   fn refresh() {
     let target = repo_ref_or_empty(input.get())
     if target == "" {
@@ -318,13 +318,13 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
       start_load(target, store.get().prefs.issue_state, limit_max, fn(ev) { model.update(fn(m) { model_apply(m, ev) }) })
     }
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:107:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:108:3
   fn cancel() {
     cancel_load()
     model.update(fn(m) { model_cancelled(m) })
     flash.set("Cancelled the request")
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:113:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:114:3
   fn save() {
     let snapshot = store.get()
     flash.set("Saving...")
@@ -339,7 +339,7 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
       }
     })
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:128:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:129:3
   fn reload() {
     load_store_async(fn(res) {
       rt.batch(fn() {
@@ -349,7 +349,7 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
       })
     })
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:138:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:139:3
   fn exportNotes() {
     let target = model.get().target
     if target == "" {
@@ -358,17 +358,17 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
       export_notes_async(target, store_note(store.get(), target), fn(r) { flash.set(if r.has_prefix("error: ") { "Export failed: \{r}" } else { "Exported to \{r}" }) })
     }
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:149:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:150:3
   fn toggleBookmark() {
     let target = model.get().target
     store.update(fn(s) { if store_is_bookmarked(s, target) { store_without_bookmark(s, target) } else { store_with_bookmark(s, target) } })
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:154:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:155:3
   fn openRepo(name : String) {
     rt.batch(fn() { input.set(name) })
     refresh()
   }
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:162:3
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:163:3
   on_ready(fn() {
     load_store_async(fn(res) {
       rt.batch(fn() {
@@ -380,7 +380,7 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
       refresh()
     })
   })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:175:6
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:176:6
   self.menu[1] = fn() { refresh() }
   self.menu[2] = fn() { save() }
   self.menu[3] = fn() { reload() }
@@ -390,7 +390,7 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   self.shortcut[7] = fn() { rt.focus(id_repo_input) }
   rt.bind_visual_style(8, fn() { { ..@core.VisualStyle::new(), background_color: Some(rt.palette().surface) } })
   rt.bind_visual_style(10, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(20.0, pct.get())), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:188:12 <StatusBadge>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:189:12 <StatusBadge>
   rt.bind_visual_style(11, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((status_tone(model.get())), rt.is_dark())), color: Some(tone_fg((status_tone(model.get())), rt.is_dark())) } })
   rt.bind_text(11, fn() { "\{(status_label(model.get()))}" })
   rt.bind_visual_style(12, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
@@ -408,7 +408,7 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   rt.bind_enabled(17, fn() { loading.get() })
   self.press[17] = fn() { cancel() }
   rt.bind_indeterminate(18, fn() { loading.get() })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:205:10
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:206:10
   rt.show(19, fn() { bannerText.get() != "" }, fn() {
     let _id1 = rt.new_id()
     rt.bind_visual_style(_id1, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().danger) } })
@@ -433,36 +433,36 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   rt.bind_text(25, fn() { "\{model_title(model.get())}" })
   rt.bind_visual_style(29, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
   rt.bind_text(29, fn() { "\{repo_description(repo.get())}" })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:242:16 <StatCard>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:243:16 <StatCard>
   rt.bind_visual_style(31, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
   rt.bind_visual_style(32, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(18.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(32, fn() { "\{(repo_stars(repo.get()))}" })
   rt.bind_visual_style(33, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(11.0, (pct.get()))), color: Some(rt.palette().muted) } })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:243:16 <StatCard>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:244:16 <StatCard>
   rt.bind_visual_style(34, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
   rt.bind_visual_style(35, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(18.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(35, fn() { "\{(repo_forks(repo.get()))}" })
   rt.bind_visual_style(36, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(11.0, (pct.get()))), color: Some(rt.palette().muted) } })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:244:16 <StatCard>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:245:16 <StatCard>
   rt.bind_visual_style(37, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
   rt.bind_visual_style(38, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(18.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(38, fn() { "\{(repo_open_issues(repo.get()))}" })
   rt.bind_visual_style(39, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(11.0, (pct.get()))), color: Some(rt.palette().muted) } })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:247:16 <StatusBadge>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:248:16 <StatusBadge>
   rt.bind_visual_style(41, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg("info", rt.is_dark())), color: Some(tone_fg("info", rt.is_dark())) } })
   rt.bind_text(41, fn() { "\{(repo_language(repo.get()))}" })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:248:16 <StatusBadge>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:249:16 <StatusBadge>
   rt.bind_visual_style(42, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg("done", rt.is_dark())), color: Some(tone_fg("done", rt.is_dark())) } })
   rt.bind_text(42, fn() { "\{(repo_license(repo.get()))}" })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:249:16 <StatusBadge>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:250:16 <StatusBadge>
   rt.bind_visual_style(43, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((if bookmarked.get() { "ok" } else { "neutral" }), rt.is_dark())), color: Some(tone_fg((if bookmarked.get() { "ok" } else { "neutral" }), rt.is_dark())) } })
   rt.bind_text(43, fn() { "\{(if bookmarked.get() { "Bookmarked" } else { "Not bookmarked" })}" })
   rt.bind_enabled(45, fn() { model.get().target != "" })
   self.press[45] = fn() { toggleBookmark() }
   rt.bind_text(45, fn() { "\{if bookmarked.get() { "Remove bookmark" } else { "Bookmark" }}" })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:256:14 <SectionHeader>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:257:14 <SectionHeader>
   rt.bind_visual_style(46, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:258:16
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:259:16
   rt.for_each_indexed(48, fn() { store.get().bookmarks }, fn(b) { b }, fn(name, index) {
     let _id4 = rt.new_id()
     self.press[_id4] = fn() { openRepo(name()) }
@@ -475,13 +475,13 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
       @core.menu_item(_id5, "Remove bookmark"),
     ])
   })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:269:14
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:270:14
   rt.show(49, fn() { store.get().bookmarks.length() == 0 }, fn() {
     let _id6 = rt.new_id()
     rt.bind_visual_style(_id6, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
     @core.label(_id6, "No bookmarks yet. Right-click the repository name.")
   })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:276:16 <SectionHeader>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:277:16 <SectionHeader>
   rt.bind_visual_style(52, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
   rt.bind_selected(53, fn() { store.get().prefs.issue_state })
   self.option[53] = fn(i) {
@@ -496,9 +496,9 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   rt.bind_text(56, fn() { "Show \{store.get().prefs.limit}" })
   rt.bind_visual_style(57, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
   rt.bind_text(57, fn() { "\{issues.get().length()} of \{model.get().issues.length()} issues" })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:303:18
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:304:18
   rt.for_each_indexed(60, fn() { issues.get() }, fn(i) { i.number }, fn(issue, index) {
-    // @luna-tsx examples/repo_explorer/app.luna.tsx:304:39 <IssueRow>
+    // @luna-tsx examples/repo_explorer/app.luna.tsx:305:39 <IssueRow>
     let _id7 = rt.new_id()
     rt.bind_visual_style(_id7, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
     let _id8 = rt.new_id()
@@ -507,7 +507,7 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
     let _id9 = rt.new_id()
     rt.bind_visual_style(_id9, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(14.0, (pct.get()))), color: Some(rt.palette().text) } })
     rt.bind_text(_id9, fn() { "\{issue_summary((issue()))}" })
-    // @luna-tsx examples/repo_explorer/app.luna.tsx:64:8 <StatusBadge>
+    // @luna-tsx examples/repo_explorer/app.luna.tsx:65:8 <StatusBadge>
     let _id10 = rt.new_id()
     rt.bind_visual_style(_id10, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, ((pct.get())))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((if (issue()).state == "closed" { "done" } else { "ok" }), rt.is_dark())), color: Some(tone_fg((if (issue()).state == "closed" { "done" } else { "ok" }), rt.is_dark())) } })
     rt.bind_text(_id10, fn() { "\{((issue()).state)}" })
@@ -515,20 +515,20 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
     rt.bind_visual_style(_id11, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), color: Some(rt.palette().muted) } })
     rt.bind_text(_id11, fn() { "\{issue_meta((issue()))}" })
     @core.row(_id7, [
-      @core.label(_id8, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-      @core.label(_id9, "", style={ ..@core.Style::new(), flex_grow: 1.0 }),
-      @core.label(_id10, "", style={ ..@core.Style::new(), padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-      @core.label(_id11, ""),
+      @core.label(_id8, "", style={ ..@core.Style::new(), flex_shrink: 0.0, visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
+      @core.label(_id9, "", style={ ..@core.Style::new(), flex_grow: 1.0, min_width: @core.lpa_px(0.0) }),
+      @core.label(_id10, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+      @core.label(_id11, "", style={ ..@core.Style::new(), flex_shrink: 0.0 }),
     ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: @core.edges_all(6.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } })
   })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:308:14
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:309:14
   rt.show(61, fn() { issues.get().length() == 0 }, fn() {
     let _id12 = rt.new_id()
     rt.bind_visual_style(_id12, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, pct.get())), color: Some(rt.palette().muted) } })
     rt.bind_text(_id12, fn() { "\{if loading.get() { "Loading issues..." } else { "No issues to show" }}" })
     @core.label(_id12, "")
   })
-  // @luna-tsx examples/repo_explorer/app.luna.tsx:312:14 <SectionHeader>
+  // @luna-tsx examples/repo_explorer/app.luna.tsx:313:14 <SectionHeader>
   rt.bind_visual_style(62, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
   rt.bind_visual_style(63, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
   rt.bind_enabled(63, fn() { model.get().target != "" })

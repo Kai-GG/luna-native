@@ -115,6 +115,14 @@ else
   echo 'skip: xwd not installed'
 fi
 
+step 'padding: a status badge keeps its text inside its pill (4px padding reached the host)'
+expect 'badge style carries the padding' 'luna: patch set-visual id=41 ' 1
+if grep -F 'luna: patch set-visual id=41 ' "$log" | head -n 1 | grep -qF ' padding=4'; then echo 'ok: padding=4 in the protocol'; else fail 'the badge padding did not reach the host'; fi
+if command -v xwd >/dev/null 2>&1; then
+  set -- $(frame 41)
+  if python3 "$here/xwd_inset.py" "$win" "$1" "$(( $2 + $(menubar_px) ))" "$3" "$4" 4; then echo 'ok: badge text is inset in its pill'; else fail 'badge text is not inset in its pill'; fi
+fi
+
 step 'sort: choosing "Title A-Z" moves the rows in place'
 mark
 click $SORT_SELECT; settle 0.4

@@ -51,9 +51,39 @@ fn align_text(a : TextAlignment?) -> String {
 }
 
 ///|
+fn insets_text(b : BoxInsets) -> String {
+  if b.is_uniform() {
+    b.top.to_string()
+  } else {
+    "\{b.top},\{b.right},\{b.bottom},\{b.left}"
+  }
+}
+
+///|
+/// The box part of the `set-visual` trace line: ` border-sides=t,r,b,l` only
+/// when the sides differ, ` padding=...` and ` clip` only when set, so a line
+/// for a plain uniform border is unchanged.
+fn format_box(vb : VisualBox) -> String {
+  let out = StringBuilder()
+  if !vb.border.is_uniform() {
+    out.write_string(" border-sides=\{insets_text(vb.border)}")
+  }
+  if !vb.padding.is_zero() {
+    out.write_string(" padding=\{insets_text(vb.padding)}")
+  }
+  if vb.clip {
+    out.write_string(" clip")
+  }
+  if vb.scroll_x {
+    out.write_string(" scroll-x")
+  }
+  out.to_string()
+}
+
+///|
 /// The stable rendering of a visual style used by the `set-visual` trace line:
 /// `color=#111827 bg=#ffffff font=14/600/system align=start border=#d1d5db/1
-/// radius=8 opacity=1` (`-` = unset).
+/// radius=8 opacity=1` (`-` = unset); the border width is the widest side.
 pub fn format_visual(v : VisualStyle, border_width : Double) -> String {
   let size = match v.font_size {
     Some(s) => s.to_string()
@@ -131,8 +161,8 @@ pub fn format_patch(patch : Patch) -> String {
       "save-file-dialog tag=\{tag} title=\{quote(title)} name=\{quote(name)}"
     MessageDialog(tag, title, message, confirm) =>
       "message-dialog tag=\{tag} title=\{quote(title)} message=\{quote(message)} confirm=\{confirm}"
-    SetVisualStyle(id, v, border_width) =>
-      "set-visual id=\{id} \{format_visual(v, border_width)}"
+    SetVisualStyle(id, v, vb) =>
+      "set-visual id=\{id} \{format_visual(v, vb.border.max_side())}\{format_box(vb)}"
     Move(id, parent, index) => "move id=\{id} parent=\{parent} index=\{index}"
     SetImage(id, src) => "set-image id=\{id} \{format_image_source(src)}"
     SetImageFit(id, fit) => "set-image-fit id=\{id} fit=\{fit_name(fit)}"

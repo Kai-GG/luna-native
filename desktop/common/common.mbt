@@ -155,16 +155,20 @@ fn color_field(c : @core.Color?) -> String {
 }
 
 ///|
-/// The payload of shim `set` op 18 (`SetVisualStyle`): one UTF-8 line of
-/// tab-separated fields,
-/// `v1 <color> <bg> <border-color> <size*100> <weight> <align> <radius*100>
-/// <opacity*1000> <family>`; colours are `rrggbbaa` hex or `-` (unset),
-/// `size*100` is 0 for the platform default, `weight` is 0 (default) or
-/// 400/500/600/700, `align` is 0 start / 1 center / 2 end / -1 (unset) and
-/// `family` is empty for the default. The border width travels in `a`
-/// (logical px * 100). Hosts apply the whole line every time: a field that is
-/// unset resets that property to the platform default.
-pub fn encode_visual(v : @core.VisualStyle) -> String {
+/// The payload of shim `set` op 18 (`SetVisualStyle`, line format `v2`): one
+/// UTF-8 line of tab-separated fields,
+/// `v2 <color> <bg> <border-color> <size*100> <weight> <align> <radius*100>
+/// <opacity*1000> <bt*100> <br*100> <bb*100> <bl*100> <pt*100> <pr*100>
+/// <pb*100> <pl*100> <clip> <scroll-x> <family>`; colours are `rrggbbaa` hex
+/// or `-` (unset), `size*100` is 0 for the platform default, `weight` is 0
+/// (default) or 400/500/600/700, `align` is 0 start / 1 center / 2 end / -1
+/// (unset), `bt..bl` are the per-side border widths (top, right, bottom,
+/// left) and `pt..pl` the leaf text padding, both in logical px * 100, `clip`
+/// and `scroll-x` are 0/1, and `family` (last, so it may hold anything but a
+/// newline) is empty for the default. The widest border side also travels in
+/// `a` (logical px * 100). Hosts apply the whole line every time: a field
+/// that is unset resets that property to the platform default.
+pub fn encode_visual(v : @core.VisualStyle, vb : @core.VisualBox) -> String {
   let size = match v.font_size {
     Some(s) => round_x100(s)
     None => 0
@@ -184,7 +188,11 @@ pub fn encode_visual(v : @core.VisualStyle) -> String {
     None => ""
   }
   let opacity = (v.opacity * 1000.0 + 0.5).to_int()
-  "v1\t\{color_field(v.color)}\t\{color_field(v.background_color)}\t\{color_field(v.border_color)}\t\{size}\t\{weight}\t\{align}\t\{round_x100(v.border_radius)}\t\{opacity}\t\{family}"
+  let b = vb.border
+  let p = vb.padding
+  let clip = b2i(vb.clip)
+  let scroll_x = b2i(vb.scroll_x)
+  "v2\t\{color_field(v.color)}\t\{color_field(v.background_color)}\t\{color_field(v.border_color)}\t\{size}\t\{weight}\t\{align}\t\{round_x100(v.border_radius)}\t\{opacity}\t\{round_x100(b.top)}\t\{round_x100(b.right)}\t\{round_x100(b.bottom)}\t\{round_x100(b.left)}\t\{round_x100(p.top)}\t\{round_x100(p.right)}\t\{round_x100(p.bottom)}\t\{round_x100(p.left)}\t\{clip}\t\{scroll_x}\t\{family}"
 }
 
 ///|
@@ -354,9 +362,9 @@ pub fn[S : Shim] NativeHost::apply_one(
       let both = concat_bytes(b1, b2)
       self.shim.set(16, tag, b2i(confirm), b1.length(), both, both.length())
     }
-    SetVisualStyle(id, visual, border_width) => {
-      let b = @utf8.encode(encode_visual(visual))
-      self.shim.set(18, id, round_x100(border_width), 0, b, b.length())
+    SetVisualStyle(id, visual, vb) => {
+      let b = @utf8.encode(encode_visual(visual, vb))
+      self.shim.set(18, id, round_x100(vb.border.max_side()), 0, b, b.length())
     }
   }
   rc == 0

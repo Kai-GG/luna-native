@@ -90,13 +90,13 @@ test "FontSpec: default, key and weight/family" {
 test "border width is only drawn when a border colour is set (no double counting)" {
   let bordered = { ..Style::new(), border: edges_all(2.0), }
   assert_eq(bordered.visual_border_width(), 0.0)
-  assert_true(bordered.is_visually_plain())
+  assert_true(bordered.is_visually_plain("column"))
   let coloured = bordered.with_visual({
     ..VisualStyle::new(),
     border_color: Some(Color::rgb(0, 0, 0)),
   })
   assert_eq(coloured.visual_border_width(), 2.0)
-  assert_false(coloured.is_visually_plain())
+  assert_false(coloured.is_visually_plain("column"))
   // The widest pixel edge wins; percentages are layout-only.
   let uneven = {
     ..coloured,
@@ -154,7 +154,7 @@ test "mount sends SetVisualStyle after Create only for styled nodes" {
   assert_eq(patches.length(), 4)
   assert_eq(patches[0], Create(1, 0, 0, "column", ""))
   assert_eq(patches[1], Create(2, 1, 0, "label", "a"))
-  assert_eq(patches[2], SetVisualStyle(2, plain_blue(), 0.0))
+  assert_eq(patches[2], SetVisualStyle(2, plain_blue(), VisualBox::none()))
   assert_eq(patches[3], Create(3, 1, 1, "label", "b"))
 }
 
@@ -165,11 +165,13 @@ test "update diffs only the visual part and re-sends it whole" {
   ])
   let red = { ..plain_blue(), color: Some(Color::rgb(255, 0, 0)), }
   let b = column(1, [label(2, "x", style=Style::new().with_visual(red))])
-  assert_eq(update(a, b), [SetVisualStyle(2, red, 0.0)])
+  assert_eq(update(a, b), [SetVisualStyle(2, red, VisualBox::none())])
   assert_eq(update(b, b), [])
   // Back to plain: an explicit neutral patch so the host resets.
   let plain = column(1, [label(2, "x")])
-  assert_eq(update(b, plain), [SetVisualStyle(2, VisualStyle::new(), 0.0)])
+  assert_eq(update(b, plain), [
+    SetVisualStyle(2, VisualStyle::new(), VisualBox::none()),
+  ])
   // Opacity is clamped before comparing: 7.0 and 1.0 are the same state.
   let c = column(1, [
     label(2, "x", style=Style::new().with_visual({ ..red, opacity: 7.0, })),
@@ -184,7 +186,7 @@ test "a layout border change re-sends the visual state only if a colour is set" 
   let thick = { ..Style::new(), border: edges_all(3.0), visual: vs, }
   let a = column(1, [label(2, "x", style=thin)])
   let b = column(1, [label(2, "x", style=thick)])
-  assert_eq(update(a, b), [SetVisualStyle(2, vs, 3.0)])
+  assert_eq(update(a, b), [SetVisualStyle(2, vs, VisualBox::bordered(3.0))])
   // Without a colour the border is layout-only and the host is not told.
   let t1 = { ..Style::new(), border: edges_all(1.0), }
   let t2 = { ..Style::new(), border: edges_all(3.0), }
@@ -312,7 +314,7 @@ test "a colour-only change is one SetVisualStyle: no view, no Taffy, no layout, 
   let after = session.stats()
   assert_eq(host.batches.length(), batches + 1)
   match host.batches[batches] {
-    [SetVisualStyle(2, v, 0.0)] => {
+    [SetVisualStyle(2, v, _)] => {
       assert_eq(v.color, Some(Color::rgb(200, 0, 0)))
       assert_eq(v.background_color, Some(Color::rgb(250, 250, 250)))
     }
@@ -631,23 +633,31 @@ test "a view that reads the theme is still re-evaluated on ThemeChanged" {
 test "MemoryHost rejects visual patches for unknown nodes and unnormalized values" {
   let host = MemoryHost::new(width=100, height=100)
   assert_true(Host::apply(host, [Create(1, 0, 0, "column", "")]))
-  assert_true(Host::apply(host, [SetVisualStyle(1, plain_blue(), 0.0)]))
-  assert_false(Host::apply(host, [SetVisualStyle(9, plain_blue(), 0.0)]))
+  assert_true(
+    Host::apply(host, [SetVisualStyle(1, plain_blue(), VisualBox::none())]),
+  )
+  assert_false(
+    Host::apply(host, [SetVisualStyle(9, plain_blue(), VisualBox::none())]),
+  )
   let host2 = MemoryHost::new(width=100, height=100)
   assert_true(Host::apply(host2, [Create(1, 0, 0, "column", "")]))
   assert_false(
     Host::apply(host2, [
-      SetVisualStyle(1, { ..plain_blue(), opacity: 2.0, }, 0.0),
+      SetVisualStyle(1, { ..plain_blue(), opacity: 2.0, }, VisualBox::none()),
     ]),
   )
   let host3 = MemoryHost::new(width=100, height=100)
   assert_true(Host::apply(host3, [Create(1, 0, 0, "column", "")]))
-  assert_false(Host::apply(host3, [SetVisualStyle(1, plain_blue(), -1.0)]))
+  assert_false(
+    Host::apply(host3, [
+      SetVisualStyle(1, plain_blue(), VisualBox::bordered(-1.0)),
+    ]),
+  )
 }
 
 ///|
-test "protocol version is 6 and a v4 host is refused" {
-  assert_eq(protocol_version, 6)
+test "protocol version is 7 and a v4 host is refused" {
+  assert_eq(protocol_version, 7)
   let host = MemoryHost::new(width=100, height=100)
   host.version = 4
   let app = FnApp::new(Runtime::new(), fn() { column(1, []) })
@@ -674,14 +684,17 @@ test "TracingHost prints a stable set-visual line" {
     opacity: 0.5,
   }
   assert_true(
-    Host::apply(host, [Create(1, 0, 0, "column", ""), SetVisualStyle(1, v, 1.0)]),
+    Host::apply(host, [
+      Create(1, 0, 0, "column", ""),
+      SetVisualStyle(1, v, VisualBox::bordered(1.0)),
+    ]),
   )
   assert_eq(
     lines[1],
     "luna: patch set-visual id=1 color=#111827 bg=#ffffff80 font=14/600/monospace align=center border=#d1d5db/1 radius=8 opacity=0.5",
   )
   assert_eq(
-    format_patch(SetVisualStyle(2, VisualStyle::new(), 0.0)),
+    format_patch(SetVisualStyle(2, VisualStyle::new(), VisualBox::none())),
     "set-visual id=2 color=- bg=- font=-/-/- align=- border=-/0 radius=0 opacity=1",
   )
 }
@@ -696,5 +709,161 @@ test "removing and remounting a styled subtree re-sends its visual state" {
     column(4, [label(3, "x", style=Style::new().with_visual(plain_blue()))]),
   ])
   let patches = update(a, b)
-  assert_true(patches.contains(SetVisualStyle(3, plain_blue(), 0.0)))
+  assert_true(
+    patches.contains(SetVisualStyle(3, plain_blue(), VisualBox::none())),
+  )
+}
+
+///|
+test "per-side border widths reach the host side by side (borderBottomWidth: 1 only paints the bottom)" {
+  let coloured = {
+    ..VisualStyle::new(),
+    border_color: Some(Color::rgb(9, 9, 9)),
+  }
+  let bottom_only = {
+    ..Style::new(),
+    border: {
+      left: Length(0.0),
+      right: Length(0.0),
+      top: Length(0.0),
+      bottom: Length(1.0),
+    },
+    visual: coloured,
+  }
+  let (_, b) = bottom_only.visual_state("column")
+  assert_eq(b.border, { top: 0.0, right: 0.0, bottom: 1.0, left: 0.0, })
+  assert_false(b.border.is_uniform())
+  assert_eq(b.border.max_side(), 1.0)
+  assert_eq(bottom_only.visual_border_width(), 1.0)
+  assert_eq(
+    initial(column(1, [label(2, "x", style=bottom_only)]))[2],
+    SetVisualStyle(2, coloured, {
+      border: { top: 0.0, right: 0.0, bottom: 1.0, left: 0.0, },
+      padding: BoxInsets::zero(),
+      clip: false,
+      scroll_x: false,
+    }),
+  )
+  // Changing one side re-sends the whole state, a no-colour border sends nothing.
+  let thicker = {
+    ..bottom_only,
+    border: { ..bottom_only.border, left: Length(2.0), },
+  }
+  let a = column(1, [label(2, "x", style=bottom_only)])
+  let c = column(1, [label(2, "x", style=thicker)])
+  match update(a, c) {
+    [SetVisualStyle(2, _, nb)] => {
+      assert_eq(nb.border.left, 2.0)
+      assert_eq(nb.border.bottom, 1.0)
+    }
+    _ => fail("unexpected patches")
+  }
+  // Percentages are layout-only and count as 0.
+  let pct = {
+    ..bottom_only,
+    border: { ..bottom_only.border, top: Percent(0.5), },
+  }
+  assert_eq(pct.visual_state("column").1.border.top, 0.0)
+}
+
+///|
+test "leaf text padding is reported for labels only, with the pill style" {
+  let pill = {
+    ..Style::new(),
+    padding: edges_all(4.0),
+    visual: {
+      ..VisualStyle::new(),
+      background_color: Some(Color::rgb(220, 252, 231)),
+      border_radius: 10.0,
+    },
+  }
+  let (v, b) = pill.visual_state("label")
+  assert_eq(b.padding, BoxInsets::uniform(4.0))
+  assert_eq(b.border, BoxInsets::zero())
+  assert_eq(v.border_radius, 10.0)
+  // Containers and controls place their children by frames; no padding is sent.
+  assert_eq(pill.visual_state("column").1.padding, BoxInsets::zero())
+  assert_eq(pill.visual_state("button").1.padding, BoxInsets::zero())
+  // A padded, unstyled label still needs the inset.
+  let padded = { ..Style::new(), padding: edges_all(6.0), }
+  assert_false(padded.is_visually_plain("label"))
+  assert_true(padded.is_visually_plain("column"))
+  let patches = initial(column(1, [label(2, "x", style=padded)]))
+  assert_eq(patches.length(), 3)
+  match patches[2] {
+    SetVisualStyle(2, v, b) => {
+      assert_true(v == VisualStyle::new())
+      assert_eq(b.padding, BoxInsets::uniform(6.0))
+    }
+    _ => fail("unexpected patch")
+  }
+  // Uneven padding keeps each side; a padding change re-sends the state.
+  let uneven = {
+    ..Style::new(),
+    padding: {
+      left: Length(1.0),
+      right: Length(2.0),
+      top: Length(3.0),
+      bottom: Length(4.0),
+    },
+  }
+  assert_eq(uneven.visual_state("label").1.padding, {
+    top: 3.0,
+    right: 2.0,
+    bottom: 4.0,
+    left: 1.0,
+  })
+  let a = column(1, [label(2, "x", style=padded)])
+  let b2 = column(1, [label(2, "x", style=uneven)])
+  assert_eq(update(a, b2).length(), 1)
+  assert_eq(update(a, a), [])
+}
+
+///|
+test "overflow hidden or clip is sent as clip intent; scroll always clips on its own" {
+  let hidden = { ..Style::new(), overflow: { x: Hidden, y: Visible, }, }
+  assert_true(hidden.visual_state("column").1.clip)
+  assert_false(hidden.is_visually_plain("column"))
+  let clipped = { ..Style::new(), overflow: { x: Visible, y: Clip, }, }
+  assert_true(clipped.visual_state("row").1.clip)
+  assert_false(Style::new().visual_state("column").1.clip)
+  let scroll = { ..Style::new(), overflow: { x: Hidden, y: Scroll, }, }
+  assert_false(scroll.visual_state("scroll").1.clip)
+  assert_false(scroll.visual_state("scroll").1.scroll_x)
+  let hscroll = { ..Style::new(), overflow: { x: Scroll, y: Scroll }, }
+  assert_true(hscroll.visual_state("scroll").1.scroll_x)
+  assert_false(hscroll.visual_state("scroll").1.clip)
+  // Only a scroll container has a horizontal scroller.
+  assert_false(hscroll.visual_state("column").1.scroll_x)
+  // A `Scroll` overflow on a non-scroll container is not a clip request.
+  let sv = { ..Style::new(), overflow: { x: Visible, y: Scroll, }, }
+  assert_false(sv.visual_state("column").1.clip)
+  // The trace line shows the box parts only when they are not the default.
+  assert_eq(
+    format_patch(
+      SetVisualStyle(2, VisualStyle::new(), {
+        border: { top: 0.0, right: 0.0, bottom: 1.0, left: 0.0, },
+        padding: BoxInsets::uniform(4.0),
+        clip: true,
+        scroll_x: false,
+      }),
+    ).contains(" border-sides=0,0,1,0 padding=4 clip"),
+    true,
+  )
+  let mh = MemoryHost::new()
+  assert_true(
+    Host::apply(mh, [
+      Create(1, 0, 0, "label", "x"),
+      SetVisualStyle(1, VisualStyle::new(), { ..VisualBox::none(), clip: true, }),
+    ]),
+  )
+  assert_eq(mh.box_of(1).map(fn(b) { b.clip }), Some(true))
+  assert_false(
+    Host::apply(mh, [
+      SetVisualStyle(1, VisualStyle::new(), {
+        ..VisualBox::none(),
+        padding: { ..BoxInsets::zero(), top: -1.0, },
+      }),
+    ]),
+  )
 }

@@ -210,6 +210,7 @@ try {
   Expect-Log 'text="A fixture repository for Kai-GG/luna-native"'
   Expect-Log 'text="1.2k"'
   Expect-Log 'text="#14 Crash when resizing the window by ada"'
+  Expect-Log ' opacity=1 padding=4' # status badges: the leaf text padding reached the host (inset text in the pill)
   Expect-Log "luna: patch set-text id=$ISSUE_COUNT text=`"4 of 4 issues`""
   Expect-Log "luna: patch set-image id=$AVATAR source=encoded format=png bytes=79"
   Expect-Log "luna: event image-decoded id=$AVATAR size=16x8"

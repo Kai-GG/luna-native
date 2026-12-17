@@ -330,10 +330,10 @@ fn[H, A] Session::commit_bindings(
       }
       // Only what changed is sent: the visual patch when the painted state
       // differs, and Taffy only hears about layout properties or text metrics.
-      let (old_v, old_w) = node.style.visual_state()
-      let (new_v, new_w) = target_style.visual_state()
-      if old_v != new_v || old_w != new_w {
-        out.patches.push(SetVisualStyle(id, new_v, new_w))
+      let (old_v, old_b) = node.style.visual_state(node.kind)
+      let (new_v, new_b) = target_style.visual_state(node.kind)
+      if old_v != new_v || old_b != new_b {
+        out.patches.push(SetVisualStyle(id, new_v, new_b))
       }
       if session.set_node_style(id, target_style) {
         layout = true

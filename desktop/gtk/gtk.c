@@ -1,6 +1,6 @@
 /* GTK 3 runtime binding: no GTK headers or development package needed.
  *
- * Exports the luna_gtk_* shim ABI (protocol v6) described in docs/host-protocol.md.
+ * Exports the luna_gtk_* shim ABI (protocol v7) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
  * 13 slider.
@@ -44,6 +44,8 @@ typedef struct Node {
   int fit, fw, fh;  /* image: fit mode (0 contain, 1 cover, 2 fill, 3 original), last frame size */
   int sc;           /* image: the scale factor the displayed pixbuf was rendered for */
   int align, has_align; /* text alignment last set by a visual style (re-applied after SetText) */
+  int bt, br, bb, bl; /* border widths (logical px * 100) last set by a visual style (an image fits inside them) */
+  int radius100;    /* corner radius (logical px * 100): an image clips its pixels to it */
   int ticks, indeterminate; /* slider: highest position; progress: pulsing */
   unsigned pulse;   /* progress: GLib timer id while indeterminate */
   Widget *menu;     /* context menu (a GtkMenu kept for the node's life) */
@@ -404,16 +406,68 @@ static void *decode_image(const unsigned char *data, int len) {
 }
 static int min_int(int a,int b) { return a<b ? a : b; }
 static int round_div(double v) { int i=(int)(v+0.5); return i<1 ? 1 : i; }
+/* sqrt without libm (the shim links nothing beyond libc and dl). */
+static double dsqrt(double v) {
+  if (v<=0.0) return 0.0;
+  double x=v>1.0 ? v : 1.0;
+  for (int i=0; i<40; i++) x=0.5*(x+v/x);
+  return x;
+}
+/* A copy of `src` on a transparent canvas of `cw` x `ch` device pixels (the
+ * image centred on it) whose corners are cut to a rounded rectangle of
+ * `radius` device pixels, anti-aliased: what `border-radius` does to an
+ * <Image>, which a GtkImage does not do to its pixbuf by itself. */
+static void *round_pixbuf(void *src, int cw, int ch, double radius) {
+  void *dst=pixbuf_new(0,1,8,cw,ch); if (!dst) return NULL;
+  unsigned char *dp=pixbuf_pixels(dst); int dstride=pixbuf_rowstride(dst);
+  for (int y=0; y<ch; y++) memset(dp+(size_t)y*(size_t)dstride,0,(size_t)cw*4);
+  int sw=pixbuf_width(src), sh=pixbuf_height(src), sch=pixbuf_channels(src), sstride=pixbuf_rowstride(src);
+  const unsigned char *sp=pixbuf_pixels(src);
+  int ox=(cw-sw)/2, oy=(ch-sh)/2;
+  for (int y=0; y<sh; y++) {
+    int ty=y+oy; if (ty<0 || ty>=ch) continue;
+    for (int x=0; x<sw; x++) {
+      int tx=x+ox; if (tx<0 || tx>=cw) continue;
+      const unsigned char *s=sp+(size_t)y*(size_t)sstride+(size_t)x*(size_t)sch;
+      unsigned char *d=dp+(size_t)ty*(size_t)dstride+(size_t)tx*4;
+      d[0]=s[0]; d[1]=s[1]; d[2]=s[2]; d[3]= sch==4 ? s[3] : 255;
+    }
+  }
+  double r=radius;
+  if (r>cw/2.0) r=cw/2.0;
+  if (r>ch/2.0) r=ch/2.0;
+  if (r>0.0) {
+    int span=(int)r+1;
+    for (int cy=0; cy<span && cy<ch; cy++) for (int cx=0; cx<span && cx<cw; cx++) {
+      /* pixel (cx, cy) of the top-left corner; the other corners mirror it */
+      double dx=r-(cx+0.5), dy=r-(cy+0.5);
+      if (dx<=0.0 || dy<=0.0) continue; /* beyond the arc's centre: fully inside */
+      double cov=r-dsqrt(dx*dx+dy*dy)+0.5;
+      if (cov>=1.0) continue;
+      if (cov<0.0) cov=0.0;
+      int xs[2]={cx,cw-1-cx}, ys[2]={cy,ch-1-cy};
+      for (int i=0; i<2; i++) for (int j=0; j<2; j++) {
+        unsigned char *a=dp+(size_t)ys[j]*(size_t)dstride+(size_t)xs[i]*4+3;
+        *a=(unsigned char)((double)*a*cov+0.5);
+      }
+    }
+  }
+  return dst;
+}
 /* Fit the original pixbuf into the node's last frame (`fw` x `fh` logical
- * pixels, `scale` device pixels each) and hand the result to the GtkImage. */
+ * pixels, `scale` device pixels each) inside its border, and hand the result
+ * to the GtkImage; a corner radius clips the pixels to the rounded frame. */
 static void refresh_image(Node *n) {
   if (!n->widget || n->kind!=10) return;
   if (n->shown) { g_object_unref_fn(n->shown); n->shown=NULL; }
-  if (!n->pixbuf || n->fw<=0 || n->fh<=0) { image_clear(n->widget); return; }
   int sc=scale_factor(n->widget); if (sc<1) sc=1;
+  /* the border is drawn by the widget; the picture lives in what is left */
+  int bl=(n->bl+50)/100, br=(n->br+50)/100, bt=(n->bt+50)/100, bb=(n->bb+50)/100;
+  int cwl=n->fw-bl-br, chl=n->fh-bt-bb;
+  if (!n->pixbuf || cwl<=0 || chl<=0) { image_clear(n->widget); return; }
   n->sc=sc;
   int iw=pixbuf_width(n->pixbuf), ih=pixbuf_height(n->pixbuf);
-  int dw=n->fw*sc, dh=n->fh*sc;
+  int dw=cwl*sc, dh=chl*sc;
   void *out=NULL;
   if (n->fit==2) {
     out=pixbuf_scale(n->pixbuf,dw,dh,2);
@@ -439,6 +493,13 @@ static void refresh_image(Node *n) {
       }
     }
     out=scaled;
+  }
+  if (out && n->radius100>0) {
+    /* the inner radius: the corner radius less the widest border */
+    int bmax=bl>br ? bl : br; if (bt>bmax) bmax=bt; if (bb>bmax) bmax=bb;
+    double r=(n->radius100/100.0-bmax)*sc;
+    void *round=round_pixbuf(out,dw,dh,r);
+    if (round) { g_object_unref_fn(out); out=round; }
   }
   if (!out) { image_clear(n->widget); return; }
   n->shown=out;
@@ -751,6 +812,8 @@ typedef struct {
   int has_color, has_bg, has_bc;
   unsigned color, bg, bc; /* 0xrrggbbaa */
   int size100, weight, align, radius100, opacity1000, bw100;
+  int bt, br, bb, bl, pt, pr, pb, pl; /* per-side border widths and leaf text padding, logical px * 100 */
+  int clip, scroll_x;
   char family[128];
 } Vis;
 #define PROVIDER_PRIORITY_APPLICATION 600
@@ -779,16 +842,21 @@ static int split_tabs(char *line, char **fields, int max) {
 }
 static int parse_visual(const unsigned char *text, int len, int bw100, Vis *v) {
   char *buf=copy_text(text,len); if (!buf) return -1;
-  char *f[10]; int n=split_tabs(buf,f,10);
-  int ok = n==10 && strcmp(f[0],"v1")==0
+  char *f[20]; int n=split_tabs(buf,f,20);
+  int ok = n==20 && strcmp(f[0],"v2")==0
     && parse_color(f[1],&v->has_color,&v->color)==0
     && parse_color(f[2],&v->has_bg,&v->bg)==0
     && parse_color(f[3],&v->has_bc,&v->bc)==0;
   if (ok) {
     v->size100=atoi(f[4]); v->weight=atoi(f[5]); v->align=atoi(f[6]);
     v->radius100=atoi(f[7]); v->opacity1000=atoi(f[8]); v->bw100=bw100;
+    v->bt=atoi(f[9]); v->br=atoi(f[10]); v->bb=atoi(f[11]); v->bl=atoi(f[12]);
+    v->pt=atoi(f[13]); v->pr=atoi(f[14]); v->pb=atoi(f[15]); v->pl=atoi(f[16]);
+    v->clip=atoi(f[17])!=0; v->scroll_x=atoi(f[18])!=0;
+    if (v->bt<0) v->bt=0; if (v->br<0) v->br=0; if (v->bb<0) v->bb=0; if (v->bl<0) v->bl=0;
+    if (v->pt<0) v->pt=0; if (v->pr<0) v->pr=0; if (v->pb<0) v->pb=0; if (v->pl<0) v->pl=0;
     size_t k=0;
-    for (const char *c=f[9]; *c && k<sizeof v->family-1; c++) {
+    for (const char *c=f[19]; *c && k<sizeof v->family-1; c++) {
       /* the family goes between CSS quotes: drop anything that could end them */
       if (*c=='"' || *c=='\\' || *c=='{' || *c=='}' || *c==';' || *c=='\n') continue;
       v->family[k++]=*c;
@@ -855,11 +923,20 @@ static int apply_visual(Node *n, const Vis *v) {
   /* no theme transition: a style patch takes effect at once, like on the other backends */
   k+=snprintf(css+k,cap-(size_t)k,"%s{transition:none;",sel);
   if (v->has_bg && n->kind!=9) { css_color(bg,sizeof bg,v->bg); k+=snprintf(css+k,cap-(size_t)k,"background-color:%s;background-image:none;",bg); }
-  if (v->has_bc && v->bw100>0) {
+  int bt=0,br=0,bb=0,bl=0;
+  if (v->has_bc && (v->bt|v->br|v->bb|v->bl)>0) {
+    /* each side has its own width: borderBottomWidth alone paints only the bottom edge */
+    bt=v->bt; br=v->br; bb=v->bb; bl=v->bl;
     css_color(bc,sizeof bc,v->bc);
-    k+=snprintf(css+k,cap-(size_t)k,"border-style:solid;border-width:%.2fpx;border-color:%s;",v->bw100/100.0,bc);
+    k+=snprintf(css+k,cap-(size_t)k,"border-style:solid;border-width:%.2fpx %.2fpx %.2fpx %.2fpx;border-color:%s;",bt/100.0,br/100.0,bb/100.0,bl/100.0,bc);
   }
+  n->bt=bt; n->br=br; n->bb=bb; n->bl=bl; n->radius100=v->radius100;
   if (v->radius100>0) k+=snprintf(css+k,cap-(size_t)k,"border-radius:%.2fpx;",v->radius100/100.0);
+  /* Leaf text padding: Taffy added it to the label's outer frame, so the CSS
+   * box (background, border, radius) fills the frame and the text is inset by
+   * the padding. The default-font measurement of a label has no CSS padding in
+   * it (its probe is an unstyled GtkLabel), so nothing is counted twice. */
+  if (n->kind==2) k+=snprintf(css+k,cap-(size_t)k,"padding:%.2fpx %.2fpx %.2fpx %.2fpx;",v->pt/100.0,v->pr/100.0,v->pb/100.0,v->pl/100.0);
   if (is_text && n->kind!=9) {
     if (v->has_color) { css_color(col,sizeof col,v->color); k+=snprintf(css+k,cap-(size_t)k,"color:%s;",col); }
     k+=snprintf(css+k,cap-(size_t)k,"%s",fnt);
@@ -890,6 +967,11 @@ static int apply_visual(Node *n, const Vis *v) {
   }
   if (k>=(int)cap-1) return -1;
   css_provider_load(prov,css,-1,NULL);
+  if (n->kind==6 && n->widget) {
+    /* horizontal scrolling is opt-in (overflowX: scroll); the scroller only shows when the content is wider */
+    sw_policy(n->widget,v->scroll_x ? 1 : 2,0);
+  }
+  if (n->kind==10) refresh_image(n); /* the border and the radius decide how the pixels are fitted and clipped */
   set_text_align(n,v->align);
   double op=v->opacity1000/1000.0;
   widget_opacity(outer,op<0 ? 0 : op>1 ? 1 : op);
@@ -1638,7 +1720,8 @@ int luna_gtk_test_set_prefer_dark(int dark) {
  * for a node (so a test proves the CSS really applies), `what`:
  * 0..3 text colour r,g,b,a (0..255), 4..7 background colour r,g,b,a,
  * 8 border colour r,g,b,a at 8..11, 12 opacity*1000, 13 font px*100,
- * 14 font weight, 15 label x-alignment*1000. */
+ * 14 font weight, 15 label x-alignment*1000, 16..19 computed border
+ * widths top,right,bottom,left (px), 20..23 computed padding t,r,b,l (px). */
 int luna_gtk_test_style(int id,int what) {
   Node *n=find(id); if (!n) return -1;
   Widget *outer = n->widget ? n->widget : n->deco;
@@ -1672,6 +1755,15 @@ int luna_gtk_test_style(int id,int what) {
     }
     if (pango_fd_free) pango_fd_free(fd);
     return r;
+  }
+  if (what>=16 && what<=23) {
+    /* GtkBorder is { gint16 left, right, top, bottom } */
+    short b[4]={0,0,0,0};
+    void (*gb)(void *,int,void *)=(void (*)(void *,int,void *))dlsym(lib,what<=19 ? "gtk_style_context_get_border" : "gtk_style_context_get_padding");
+    if (!gb) return -1;
+    gb(ctx,0,b);
+    int i=(what-16)&3; /* 0 top, 1 right, 2 bottom, 3 left */
+    return i==0 ? b[2] : i==1 ? b[1] : i==2 ? b[3] : b[0];
   }
   if (what==15) {
     Widget *label = n->kind==2 ? n->widget : (n->kind==3 || n->kind==7 || n->kind==8) ? bin_child(n->widget) : NULL;
@@ -1707,13 +1799,24 @@ int luna_gtk_test_image(int id,int what) {
   return -1;
 }
 /* what: 0..3 the widget's allocation x, y, width, height; 4 visible (shown,
- * with every ancestor), 5 vertical scroll offset of a scroll container */
+ * with every ancestor), 5 vertical scroll offset of a scroll container,
+ * 7 horizontal scroll offset, 8 horizontal scrollbar policy (GtkPolicyType),
+ * 9 horizontal adjustment upper bound, 10 its page size */
 int luna_gtk_test_widget(int id,int what) {
   Node *n=find(id); if (!n) return -1;
   Widget *w=n->widget ? n->widget : n->deco; if (!w) return -1;
   if (what>=0 && what<=3) { Allocation a; get_allocation(w,&a); return what==0 ? a.x : what==1 ? a.y : what==2 ? a.width : a.height; }
   if (what==4) return widget_is_visible ? widget_is_visible(w) : 1;
   if (what==5 && n->kind==6) return (int)adj_get(sw_vadj(w));
+  if (what==7 && n->kind==6) return (int)adj_get(sw_hadj(w));
+  if (what==8 && n->kind==6) {
+    int hp=-1,vp=-1;
+    void (*gp)(void *,int *,int *)=(void (*)(void *,int *,int *))dlsym(lib,"gtk_scrolled_window_get_policy");
+    if (!gp) return -1;
+    gp(w,&hp,&vp); return hp; }
+  if ((what==9 || what==10) && n->kind==6) {
+    double (*gu)(void *)=(double (*)(void *))dlsym(lib,what==9 ? "gtk_adjustment_get_upper" : "gtk_adjustment_get_page_size");
+    return gu ? (int)gu(sw_hadj(w)) : -1; }
   if (what==6) { /* the node's native window shows a mouse cursor of its own */
     void *(*getc)(void *)=(void *(*)(void *))dlsym(gdk,"gdk_window_get_cursor");
     void *gw=widget_get_window(n->kind==9 ? n->inner : w);
@@ -1770,4 +1873,24 @@ long luna_gtk_test_screen_pixel(int win_id,int x,int y) {
   long rgb=((long)p[0]<<16)|((long)p[1]<<8)|p[2];
   g_object_unref_fn(pb);
   return rgb;
+}
+/* How many pixels of the rectangle (x, y, w, h) of what is on screen in window
+ * `win_id` (device pixels) differ from the colour `bg` (0xrrggbb): the "ink" of
+ * the text or border drawn over a flat background; -1 when it cannot be read. */
+long luna_gtk_test_screen_ink(int win_id,int x,int y,int w,int h,long bg) {
+  Win *win=find_win(win_id); if (!win || !win->window || w<=0 || h<=0) return -1;
+  void *(*from_window)(void *,int,int,int,int)=(void *(*)(void *,int,int,int,int))dlsym(gdk,"gdk_pixbuf_get_from_window");
+  void *gw=widget_get_window(win->window);
+  if (!from_window || !gw) return -1;
+  void *pb=from_window(gw,x,y,w,h); if (!pb) return -1;
+  int stride=pixbuf_rowstride(pb), ch=pixbuf_channels(pb);
+  const unsigned char *base=pixbuf_pixels(pb);
+  long count=0;
+  for (int j=0; j<h; j++) for (int i=0; i<w; i++) {
+    const unsigned char *p=base+(size_t)j*(size_t)stride+(size_t)i*(size_t)ch;
+    long rgb=((long)p[0]<<16)|((long)p[1]<<8)|p[2];
+    if (rgb!=bg) count++;
+  }
+  g_object_unref_fn(pb);
+  return count;
 }

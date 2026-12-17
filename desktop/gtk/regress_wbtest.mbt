@@ -286,9 +286,9 @@ test "GTK SetText keeps a button's text alignment" {
   let end = @core.TextAlignment::End
   assert_true(
     host.apply([
-      SetVisualStyle(2, vis(align=end), 0.0),
-      SetVisualStyle(3, vis(align=end), 0.0),
-      SetVisualStyle(4, vis(align=end), 0.0),
+      SetVisualStyle(2, vis(align=end), @core.VisualBox::none()),
+      SetVisualStyle(3, vis(align=end), @core.VisualBox::none()),
+      SetVisualStyle(4, vis(align=end), @core.VisualBox::none()),
     ]),
   )
   assert_eq(rg_style(2, 15), 1000)
@@ -396,7 +396,7 @@ test "GTK paints a styled <Scroll> background behind its content" {
       Create(1, 0, 0, "column", ""),
       Create(2, 1, 0, "scroll", ""),
       Create(3, 2, 0, "label", "x"),
-      SetVisualStyle(2, vis(bg=@core.Color::rgb(200, 30, 40)), 0.0),
+      SetVisualStyle(2, vis(bg=@core.Color::rgb(200, 30, 40)), @core.VisualBox::none()),
     ]),
   )
   rg_place(host, [

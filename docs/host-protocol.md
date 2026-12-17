@@ -1,7 +1,10 @@
-# 宿主协议 v6（Host protocol v6）
+# 宿主协议 v7（Host protocol v7）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 6` (v6 adds the `image`,
+> desktop backend. Version `core.protocol_version = 7` (v7 changes the third
+> field of `SetVisualStyle` from a uniform border width to a `VisualBox`:
+> per-side border widths, leaf `<Text>` padding, clip and horizontal-scroll
+> intent, and the shim line format becomes `v2`; see "视觉样式" below; v6 adds the `image`,
 > `select`, `progress` and `slider` elements, per-node context menus, window
 > keyboard shortcuts and the `Move` patch that reorders mounted children in
 > place; see "控件、菜单与快捷键（v6）" below; v5 adds visual styling:
@@ -76,7 +79,7 @@
 | `SetCursor(id, cursor)` | 设置控件的光标形状（空串恢复默认）。 |
 | `OpenWindow(win_id, title, w, h)` | 打开次级窗口（`win_id > 0`；`w`/`h` 为逻辑像素，0 表示默认 360×240）。 |
 | `CloseWindow(win_id)` | 关闭次级窗口（`win_id > 0`），移除其全部节点并丢弃待交付事件。 |
-| `SetVisualStyle(id, visual, border_width)` | （v5）设置元素的视觉样式：颜色、背景、字体、对齐、边框颜色、圆角、不透明度；**整体重发**（不是增量字段）。`border_width` 是布局边框宽度（逻辑像素，取四边最大值），宿主据此画边框，**不再自己占位**（Taffy 已经预留）。见下节“视觉样式”。 |
+| `SetVisualStyle(id, visual, box)` | （v5，`box` 自 v7）设置元素的视觉样式：颜色、背景、字体、对齐、边框颜色、圆角、不透明度；**整体重发**（不是增量字段）。`box : VisualBox` 是逐边边框宽度、叶子文本的内边距、裁剪与横向滚动意图（逻辑像素），宿主据此画边框并把内容缩进，**不再自己占位**（Taffy 已经预留）。见下节“视觉样式”。 |
 | `SetWindowSize(win_id, w, h)` | 把已存在窗口的内容区调整为 `w`×`h` 逻辑像素（`w`/`h` > 0）。宿主自己打开主窗口 0（默认 360×240），所以运行器在启动批次里为主窗口发一次它，使 `Window::new(0, …, width=, height=)` 的声明尺寸生效（只在 `width` 与 `height` 都 > 0 时发出）；之后的视口变化仍通过 `Resized` 事件报告。 |
 | `SetTitle(win_id, title)` | 更新窗口标题。 |
 | `SetIcon(win_id, w, h, rgba)` | 设置窗口 RGBA8888 图标（macOS 上为主窗口设置应用 Dock 图标）。 |
@@ -145,21 +148,31 @@
 | `background_color` | 元素盒子的填充色 |
 | `font_size` / `font_weight` / `font_family` | 逻辑像素字号；`Normal 400`/`Medium 500`/`Semibold 600`/`Bold 700`；`"system"`、`"monospace"`、`"sans-serif"` 或具体字体名。**文本度量属性**，见下 |
 | `text_align` | `Start`/`Center`/`End`（`TextAlignment`，不是 Taffy 的 `TextAlign` 块布局关键字） |
-| `border_color` | 边框颜色；宽度来自布局 `Style::border`，只有颜色与宽度都有才会画 |
+| `border_color` | 边框颜色；宽度来自布局 `Style::border`（**逐边**，见 `VisualBox`），只有颜色与宽度都有才会画 |
 | `border_radius` | 统一圆角，逻辑像素 |
 | `opacity` | `0..1`（越界会被夹住） |
 
 - **何时发送**：节点首次挂载时若不是“视觉上平凡”（所有字段中性）就在 `Create`（及 `SetCursor`）之后发一次；之后只要
-  `(visual, border_width)` 变了就重发整个值（回到全部中性时也发一次，让宿主复位）。`Remove` 后宿主必须释放该节点的样式资源。
+  `(visual, box)` 变了就重发整个值（回到全部中性时也发一次，让宿主复位）。`Remove` 后宿主必须释放该节点的样式资源。
 - **视觉属性不触发布局**：`color`/`background_color`/`border_color`/`border_radius`/`opacity`/`text_align` 变化只产生一个
   `SetVisualStyle`，不通知 Taffy、不重新测量、不重新布局。**文本度量属性** `font_size`/`font_weight`/`font_family`
   变化会使该节点在 Taffy 中失效，用该字体重新测量并只重排脏路径。
 - **`Host::measure_styled(kind, text, max_width, FontSpec) -> (w, h)`**：字体非默认时代替 `measure`（默认实现：默认字体转发给 `measure`，
   否则用确定性的 `estimate_metrics_styled`，字号按 13px 基准缩放，粗体略宽）。测量缓存的键包含字体。
-- **布线（C 垫片）**：`set` op `18`，`a` = `border_width × 100`（取整），载荷为一行以 TAB 分隔的 UTF-8：
-  `v1 \t color \t background \t border \t size100 \t weight \t align \t radius100 \t opacity1000 \t family`。
+- **`VisualBox`（v7）**：Taffy 已经把边框与内边距算进节点的外框，宿主只需要知道怎么画、内容缩进多少：
+  - `border : BoxInsets`（`top/right/bottom/left`，逻辑像素）：逐边边框宽度，**只有设置了 `border_color` 才非零**。`borderBottomWidth: 1` 只画并只缩进底边，
+    不再把四边都画满（v5/v6 取四边最大值，会盖住另外三边的内容）。百分比无法脱离布局解析，按 0 计。
+  - `padding : BoxInsets`：**叶子文本（`label`）的布局内边距**。`<Text style={{ padding: 4, backgroundColor, borderRadius: 10 }}>` 的外框是
+    文本尺寸 + 8，背景/边框/圆角画满外框，文本必须缩进 `border + padding`，否则贴在左上角、右/下留出空隙。其他 kind 恒为 0（容器的子节点由帧定位，原生控件自己画外观）。
+  - `clip : Bool`：`overflow` 在任一轴为 `hidden`/`clip`（`scroll` 容器自己总是裁剪，所以为 false）。
+  - `scroll_x : Bool`：`scroll` 容器的横向 `overflow` 是 `scroll`/`auto`：宿主打开横向滚动条；只有帧的 `content_width > width` 时才可滚动，
+    `ScrollTo(id, x, y)` 与 `Scrolled(id, x, y)` 的 `x` 生效，程序化 `ScrollTo` 不回声。
+  `MemoryHost::box_of(id)` 读回它，`border_width_of` 返回最宽的一边。
+- **布线（C 垫片）**：`set` op `18`，`a` = 最宽边框 × 100（取整，仅为兼容），载荷为一行以 TAB 分隔的 UTF-8（行格式 `v2`，19 个字段加 family）：
+  `v2 \t color \t background \t border \t size100 \t weight \t align \t radius100 \t opacity1000 \t bt100 \t br100 \t bb100 \t bl100 \t pt100 \t pr100 \t pb100 \t pl100 \t clip \t scroll_x \t family`。
   颜色字段为 8 位小写十六进制 `rrggbbaa` 或 `-`（未设置）；`size100` 为 `font_size × 100`（0 = 默认），`weight` 为 400..700（0 = 默认），
-  `align` 为 `-1` 未设置 / `0` start / `1` center / `2` end，`radius100`、`opacity1000` 为定点整数，`family` 为字体名（可为空）。
+  `align` 为 `-1` 未设置 / `0` start / `1` center / `2` end，`radius100`、`opacity1000`、`bt100..bl100`（边框上右下左）、`pt100..pl100`（内边距上右下左）为定点整数，
+  `clip`/`scroll_x` 为 0/1，`family` 为字体名（可为空，放在最后）。
   op `19`（设置测量字体）：`a` = `size × 100`（0 = 默认）、`b` = weight，载荷为 family；之后的 `measure` 用该字体，
   `desktop/common` 在每次样式化测量后用 `a = 0, b = 0` 复位。解析失败/未知节点返回 -1。
 - 主题令牌：`ThemePalette`（`surface`、`card`、`text`、`muted`、`border`、`accent`、`on_accent`、`danger`、`on_danger`、`input`）由
@@ -276,6 +289,11 @@ MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` �
 （用 `{ ..e, … }` 或构造函数的代码不受影响，手写完整字面量需要补 `ext: default_ext`）；`Window` 新增 `shortcuts`；`TreeError` 新增 `InvalidWidget`、`InvalidShortcut`；
 `Create` 现在在所有宿主上接受 `0 ≤ index ≤ 子节点数`；keyed 重排不再重建节点而是 `Move`。C 垫片 `create` 的 kind 扩到 13，`set` 增加 op 20–28，
 事件增加 kind 16–18（不改变既有函数）；`MemoryHost` 新增 `pick_option`、`slide_to`、`choose_context_item` 与 `serial_of`/`children_of`/`image_of`/`options_of`/`selected_of`/`progress_of`/`slider_of`/`context_menu_of`。
+
+0.4.1（协议 v7，盒子度量）：`Patch::SetVisualStyle` 的第三个字段由 `Double`（统一边框宽度）改为 `VisualBox`（逐边边框、叶子文本内边距、`clip`、`scroll_x`），
+宿主的 `match` 需要改写（旧宽度是 `box.border.max_side()`）；`Style::visual_state` 与 `Style::is_visually_plain` 现在要传元素 kind；`core.protocol_version` 为 7，旧宿主会得到 `ProtocolMismatch`；
+C 垫片 op 18 的载荷行从 `v1` 升到 `v2`（见上，`desktop/common` 的 `encode_visual(visual, box)` 已映射，使用它的后端只需解析新字段）；
+`MemoryHost` 新增 `box_of`，`TracingHost` 的 `set-visual` 行在逐边边框不等、有内边距、`clip`、`scroll_x` 时追加 ` border-sides=t,r,b,l`、` padding=…`、` clip`、` scroll-x`（普通统一边框的行不变）。
 
 0.4（协议 v5，视觉样式）：`Patch` 新增 `SetVisualStyle(id, VisualStyle, border_width)`（宿主的 `match` 需要补全）；`Style` 新增 `visual` 字段（用
 `{ ..Style::new(), … }` 构造的代码不受影响）；`Host` 新增带默认实现的 `measure_styled`；C 垫片 `set` 新增 op 18/19（不改变既有函数）；

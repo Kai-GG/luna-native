@@ -21,6 +21,7 @@ function StatusBadge({ label, tone = "neutral", pct }: { label: string; tone?: s
       borderRadius: 10,
       backgroundColor: tone_bg(tone, isDark()),
       color: tone_fg(tone, isDark()),
+      flexShrink: 0,
     }}>{label}</Text>
   );
 }
@@ -59,10 +60,10 @@ function IssueRow({ issue, rank, pct }: { issue: Issue; rank: number; pct: numbe
       borderColor: palette().border,
       backgroundColor: palette().card,
     }}>
-      <Text style={{ fontSize: scaled(12.0, pct), fontWeight: "bold", color: palette().muted }}>{`${rank}.`}</Text>
-      <Text style={{ fontSize: scaled(14.0, pct), color: palette().text, flexGrow: 1 }}>{issue_summary(issue)}</Text>
+      <Text style={{ fontSize: scaled(12.0, pct), fontWeight: "bold", color: palette().muted, flexShrink: 0 }}>{`${rank}.`}</Text>
+      <Text style={{ fontSize: scaled(14.0, pct), color: palette().text, flexGrow: 1, minWidth: 0 }}>{issue_summary(issue)}</Text>
       <StatusBadge label={issue.state} tone={issue.state == "closed" ? "done" : "ok"} pct={pct} />
-      <Text style={{ fontSize: scaled(12.0, pct), color: palette().muted }}>{issue_meta(issue)}</Text>
+      <Text style={{ fontSize: scaled(12.0, pct), color: palette().muted, flexShrink: 0 }}>{issue_meta(issue)}</Text>
     </Row>
   );
 }
@@ -243,7 +244,7 @@ export default function RepoExplorer() {
               <StatCard label="Forks" value={repo_forks(repo())} pct={pct()} />
               <StatCard label="Open issues" value={repo_open_issues(repo())} pct={pct()} />
             </Row>
-            <Row id="facts" style={{ gap: 6, alignItems: "center" }}>
+            <Row id="facts" style={{ gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <StatusBadge label={repo_language(repo())} tone="info" pct={pct()} />
               <StatusBadge label={repo_license(repo())} tone="done" pct={pct()} />
               <StatusBadge label={bookmarked() ? "Bookmarked" : "Not bookmarked"} tone={bookmarked() ? "ok" : "neutral"} pct={pct()} />

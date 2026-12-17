@@ -3,6 +3,46 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
+## [Unreleased] — host protocol v7
+
+The framework-hardening wave after 0.4.0 (PRs #22–#27): every layer was audited against the real Repo Explorer and fixed, then the
+cross-layer protocol gaps found on the way were closed together (#27). Per-PR summaries:
+
+- **TSX style lowering (#22).** CSS `"50%"` lowers to a 0.5 fraction in lengths, gaps, flex, grid tracks, `minmax` and `fit-content` (it was
+  100x); omitted `top/right/bottom/left` default to `auto`, not `0px`; `<Grid>`/`<Block>` and `<Show>`/`<For kind=grid|block>` keep their
+  display under dynamic or spread styles; `...spread` with partial padding/margin/border/inset/gap/overflow keeps the base's other sides and
+  axes; `<Scroll style={{ overflowX }}>` keeps vertical scrolling. Real `@core.layout` fixtures in `tests/tsx_fixtures/layout.luna.tsx`.
+- **AppKit backend (#23).** Fixed crashes (`SetEnabled` on image/progress, out-of-range `SetSelected`/`SetSelection`), native measurement of
+  select/progress/slider, text-area/radius/bezel rendering, z-order depth, the `ScrollTo` echo, slider and menu-shortcut duplicates;
+  `tests/macos_hardening` runs in macOS CI.
+- **GTK backend (#24).** Pixbuf leak on cropped images, image re-render on scale change, `<Input>` width, `display: none`, wrapped-text and
+  select measurement, context-menu hit-testing inside scroll areas and hidden widgets, `SetWindowSize` with a menu bar, text alignment after
+  `SetText`, styled scroll background, disabled styled controls, `:checked` toggles, containers owning a cursor.
+- **Core layout and Taffy (#25).** Label min-content is the widest unbreakable word (short labels are no longer crushed mid-word); textarea,
+  progress and slider shrink like input; images no longer count padding and border twice and never outgrow the offered width; incremental
+  Taffy tree fixes (re-parenting, rebuilt children, bordered scroll containers); refused edits of bound controls are sent back; a queued
+  `SetTitle` for a closed window is dropped; `ScrollTo` is applied after the same turn's relayout; Tab skips `display: none`.
+- **Win32 backend (#26).** Close lifecycle, surfaces, native measurement, per-window DPI, z-order that follows the tree, cursors;
+  `tests/windows_hardening` runs in Windows CI.
+- **Cross-layer protocol v7 (#27).**
+  - `core.protocol_version` is **7**. `Patch::SetVisualStyle(id, VisualStyle, VisualBox)` replaces the uniform `border_width`. `VisualBox` carries
+    per-side border widths (`borderBottomWidth: 1` paints only the bottom edge instead of all four), the **leaf `<Text>` padding**, a `clip`
+    intent (`overflow: hidden|clip`) and `scroll_x` (`overflowX: scroll`). `Style::visual_state`/`is_visually_plain` take the element kind;
+    shim op 18's line is `v2`. `MemoryHost::box_of`; the trace line adds `border-sides=`, `padding=`, `clip`, `scroll-x` only when set.
+  - **Padded `<Text>` pills** (`padding` + `backgroundColor` + `borderRadius`, e.g. Repo Explorer's `StatusBadge`): the text is inset by
+    `border + padding` inside the painted pill on GTK (CSS padding), AppKit (`LunaLabelCell`) and Win32 (inset `STATIC`, host-painted pill).
+    macOS labels and images, and Win32 controls, are also inset by the border so it never overlaps the content.
+  - **Per-side borders** on all three backends (CSS `border-width`, edge `CALayer`s or the layer border, host-painted strips).
+  - **Rounded `<Image>` on GTK**: pixels are clipped to the radius (circular avatars with `borderRadius: 999`), anti-aliased, and fitted inside the border.
+  - **Horizontal scrolling** (`overflowX: scroll` on `<Scroll>`): GTK horizontal policy, AppKit horizontal scroller, Win32 `WS_HSCROLL` with
+    `WM_HSCROLL` (`lParam == 0`; trackbar messages still go to the slider) and `WM_MOUSEHWHEEL`/Shift+wheel.
+  - **Repo Explorer**: the rank, state badge and comment count of an issue row never shrink (`flexShrink: 0`), the summary has `minWidth: 0` and
+    gives way, and the sidebar facts row wraps; a long-title layout regression test covers `#6511`/`#6497`-style titles.
+  - CI also runs `luna-tsx --check` on `tests/tsx_fixtures/layout.luna.tsx`; `docs/platform-hosts.md` drops stale z-order claims and documents
+    what each backend does (and does not do: `overflow: hidden|clip` does not clip descendants, see there).
+  - Migration for custom hosts: match `SetVisualStyle(id, visual, box)` (the old width is `box.border.max_side()`); `border_width_of` still
+    returns the widest side.
+
 ## 0.4.0 (2026-12-17) — host protocol v6
 
 Luna Native 0.4.0 turns the 0.3 showcase into a toolkit that can build a real application. Highlights; the per-stage sections
