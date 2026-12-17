@@ -116,6 +116,12 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 | `Button` | `id`、`style`、`cursor`、`enabled`/`disabled`、`onClick` | `@core.button`；`enabled={cond}` 是响应式时用 `bind_enabled` |
 | `Input` / `Textarea` | `value`、`onInput`/`onChange`、`onFocusChange`、`enabled`、`style`… | `@core.input/textarea`；受控值经 `bind_text` |
 | `Checkbox` / `Toggle` / `Switch` | `checked`、`onToggle`/`onChange`、`onFocusChange`、`enabled`… | `@core.checkbox/toggle`；`bind_checked` |
+| `Image` | `id`、`style`、`cursor`、`src`（`ImageSource`：`encodedImage(bytes)`、`rgbaImage(w, h, bytes)` 或任何该类型的表达式，可响应式）、`fit`（`\"contain\"`/`\"cover\"`/`\"fill\"`/`\"none\"` 字面量，或字符串表达式）、`onLoad(w, h)`、`onError()` | `@core.image`；响应式的 `src`/`fit` 用 `bind_image`/`bind_image_fit`；`onLoad`/`onError` 由 `ImageDecoded` 分发 |
+| `Select` | `id`、`style`、`cursor`、`options`（`string[]`）、`selected`（下标）、`onChange(index)`、`enabled`/`disabled`、`onFocusChange` | `@core.select`；`bind_options`/`bind_selected` |
+| `Progress` | `id`、`style`、`cursor`、`value`（`0.0..1.0` 的 `double`）、`indeterminate` | `@core.progress`；`bind_value`/`bind_indeterminate` |
+| `Slider` | `id`、`style`、`cursor`、`value`、`min`、`max`、`step`（`double`）、`onChange(value)`、`enabled`/`disabled`、`onFocusChange` | `@core.slider`；`min`/`max`/`step` 中任何一个响应式则合成一个 `bind_range` |
+| `ContextMenu` | 写在要打开它的元素**里面**（任意元素，包括容器、`Text`、`Image`），内含 `<MenuItem>`/`<MenuSeparator>`（同 `<Menu>`） | 元素构造函数的 `menu=[...]`；`onSelect` 登记到 `menu` 表，由 `MenuSelected` 分发 |
+| `Shortcut` | 只能直接写在 `<Window>` 里：`keys="Mod+Shift+S"`、`onTrigger`（或 `onPress`） | `Window::new(..., shortcuts=[@core.shortcut(id, \"Mod+Shift+S\")])`；`ShortcutActivated` 分发 |
 | `Spacer` | `id`、`style` | 弹性占位 |
 | `Show` / `For` / `Fragment` | 见下 | 控制流 |
 
@@ -260,3 +266,33 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | 增量性证明 | `examples/tsx_todo/app_wbtest.mbt` | `view_evals == 1`、`full_commits == 0`；浅色/深色切换只产生 `set-visual` 补丁，`layouts`/`measure_calls` 不变 |
 | 生成物不过期 | CI `luna-tsx --check` | 提交的 `.gen.mbt` 与编译器输出逐字节相同 |
 | 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |
+
+## 9. 控件、右键菜单与快捷键（0.4 第 2 阶段）
+
+```tsx
+<Image id="logo" src={encodedImage(logo_png)} fit="cover" style={{ width: 64, height: 64 }} onError={() => setNote("bad image")} />
+<Select options={["Light", "Dark"]} selected={theme()} onChange={i => setTheme(i)} />
+<Slider value={volume()} min={0.0} max={100.0} step={5.0} onChange={v => setVolume(v)} />
+<Progress value={volume() / 100.0} />
+<Text>Right-click me
+  <ContextMenu>
+    <MenuItem id="copy" shortcut="c" onSelect={copy}>Copy</MenuItem>
+    <MenuSeparator />
+    <MenuItem id="paste" onSelect={paste} disabled={true}>Paste</MenuItem>
+  </ContextMenu>
+</Text>
+<Window title="App">
+  <Shortcut keys="Mod+S" onTrigger={save} />
+  ...
+</Window>
+```
+
+- **图片**数据是 MoonBit 值（在 `mbt` 块或同包 `.mbt` 里定义 `Bytes`）；`encodedImage(...)` 是完整的 PNG/JPEG 文件，`rgbaImage(w, h, bytes)` 是非预乘 RGBA8。
+  系统解码失败（空/截断/损坏）时图片什么也不画，并触发 `onError`，应用继续运行。不写 `width`/`height` 时图片取自身像素大小并保持纵横比。
+- `Select`/`Slider` 的 `onChange` 只在**用户**操作时触发；应用写回同一个值不会产生补丁，应用自己改信号也不会触发 `onChange`（没有回声循环）。
+- **右键菜单**：`<ContextMenu>` 属于它所在的元素，每个元素最多一个；条目的 `id` 在窗口内唯一（动态区域里自动用 `rt.new_id()`）；`shortcut` 只是**显示**（单个字符，对应主修饰键）。
+  条目的 `label`、`shortcut`、`disabled` 必须是静态的（和 `<Menu>` 一样）；需要响应式菜单时在 MoonBit 里用 `Runtime::bind_context_menu`。
+- **快捷键**：`keys` 是静态字符串 `Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` 加一个键（单个字符、`Escape`、`Enter`、`F1`..`F12`），编译期检查：非法修饰键、缺少 Ctrl/Alt/Meta/Mod 的字符键、`Tab` 都是 `file:line:col` 错误。
+  `Mod` 在 macOS 是 Cmd，其他系统是 Ctrl。快捷键在**当前激活窗口**有效，焦点在输入框里也有效；不要和窗口菜单项的 `shortcut` 用同一组合。
+- `<For>` 重排现在是 `Move`：行内原生控件（含输入框里已输入的文字、焦点）原地保留。
+- 例子：[`examples/widgets/app.luna.tsx`](../examples/widgets/app.luna.tsx)（`cmd/widgets`、`cmd/widgets_macos`、`cmd/widgets_windows`）。

@@ -340,9 +340,20 @@ async fn main {
 - **TSX**：`style={{ color, backgroundColor, fontSize, fontWeight, fontFamily, textAlign, borderColor, borderRadius, opacity }}` 静态进入 `view`，
   响应式的只有视觉部分时降级为 `bind_visual_style`（不重建布局样式），否则 `bind_style`（见 [`tsx-dsl.md`](tsx-dsl.md)）。
 
+### 5.5 控件、右键菜单、快捷键与 `Move`（0.4 第 2 阶段，协议 v6）
+
+- **`Element.ext`**：图片/选项/进度/滑块/右键菜单这些控件专属状态放在一个共享默认值的 `Ext` 里（经典元素零开销，`physical_equal` 快路径照旧）；
+  补丁是小而专用的（`SetImage`/`SetOptions`/`SetSelected`/`SetProgress`/`SetRange`/`SetValue`/`SetContextMenu`），响应式绑定也各管一项（`bind_image`/`bind_options`/…），
+  走增量路径：`view_evals == 1`、`full_commits == 0`。用户的选择/拖动被运行器记入影子树（同 `TextChanged`），所以不会产生回声补丁。
+- **图片固有尺寸在核心里**：`image_dimensions` 读 PNG/JPEG 头（纯 MoonBit，native 与 JS 一样），布局把它当叶子的自然尺寸并设置 `aspect_ratio`；解码在原生宿主里，核心不依赖任何解码器，`tests/layering.sh` 保持。
+- **`Move`**：keyed `<For>` 与整树 diff 共用 `diff_children`：先 `Remove` 消失的，保序最长子序列不动，其余按“紧跟前一个兄弟”发 `Move`，新节点直接 `Create` 在最终下标。
+  所以重排是 O(n log n) 的比较加最少的 `Move`，原生控件（焦点、输入文字、滚动位置）保留；以前是“全部移除再重建其后兄弟”。`Create`/`Move` 在三个后端都只是兄弟顺序的记账（布局是绝对定位）。
+- **快捷键在核心里匹配**：宿主早就把“修饰键 + 按键”报告为 `KeyPressed`（在控件处理之前），运行器只需对当前激活窗口的 `Window.shortcuts` 匹配一次，三个平台行为一致，也没有各平台原生加速表的差异。
+- **滑块**在垫片里只有整数位置，值与位置的互换在 `desktop/common`（`slider_position`/`slider_value_at` 在核心里，`NativeHost` 记住每个滑块的范围），这样 C 垫片更小，三个后端不会各自舍入。
+
 ## 6. 已知缺口与未决问题
 
-- 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排或在已挂载行之前插入行时会重新挂载其后的行（协议没有“移动节点”，Win32/AppKit 只能追加）；绑定的行/分支内不能嵌套复用已挂载的 ID。
+- 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排与在中间插入现在是 `Move`/就地 `Create`（协议 v6），换父节点仍是移除后重建；绑定的行/分支内不能嵌套复用已挂载的 ID。
 - 没有独立的引擎线程；CPU 密集的处理器会阻塞 UI（异步 I/O 不会，见第 5.2 节）。
 - 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float` 与行内富文本流（基础字体/字号/颜色见第 5.4 节，但没有逐段富文本与样式继承）；
   文本测量仍发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
@@ -351,7 +362,7 @@ async fn main {
   但 Linux/Windows 真实高 DPI 显示器、分数缩放与跨显示器拖动（`WM_DPICHANGED` / `windowDidChangeBackingProperties:`）**未验证**。
 - 输入法组字：GTK 用内置组合表（dead key）在 CI 中验证；AppKit 的 marked text 路径已实现但**未验证**；Win32 不报告组字。
   真实输入法（ibus/fcitx、拼音、微软拼音）、物理键盘均**未验证**。
-- 协议没有“移动节点”指令；滚动条在 Win32 上会盖住内容右侧约 17 像素（核心不知道滚动条宽度）。
+- 滚动条在 Win32 上会盖住内容右侧约 17 像素（核心不知道滚动条宽度）。
 - 桌面集成（协议 v4）已实现剪贴板、多窗口、菜单栏、对话框（打开/保存/消息）、光标、窗口标题/RGBA 图标、浅色/深色主题与可拦截的关闭/生命周期事件；但实时系统主题切换在 macOS/Windows CI 上未触发，文件对话框在 macOS/Windows CI 上未做交互式驱动，光标与 Dock 图标外观未做视觉截图比对（详见 `docs/platform-hosts.md` 与 `README.md`）。
 - TSX 编译器的限制（见 [`tsx-dsl.md`](tsx-dsl.md#8-如实记录的限制)）：JSX 不能出现在表达式里、`<Show>`/`<For>` 体必须是单个元素、窗口标题静态、没有 source map（MoonBit 类型错误指向 `.gen.mbt`）。
 - 视觉样式（协议 v5，见第 5.4 节）只有基础属性：没有渐变/阴影/逐边边框/逐角圆角/文本装饰/逐段富文本，也没有样式继承；不同平台的原生控件外观不同（GTK 自绘由 CSS 完成，AppKit 与 Win32 的原生按钮在有背景色时会换成无边框/自绘外观）。

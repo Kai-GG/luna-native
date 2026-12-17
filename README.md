@@ -24,7 +24,7 @@
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v5
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v6
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
                                       │
                                       ▼
@@ -37,7 +37,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   里用 `bind_text`、`bind_style` 等把信号绑到已挂载的节点，更新只修补那一个节点并局部重排，不重建、不 diff 整棵树
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
-- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v5](docs/host-protocol.md) ·
+- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v6](docs/host-protocol.md) ·
   [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 试用预编译 Demo（GitHub Releases）
@@ -213,6 +213,9 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 - 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`（以及复用逻辑容器 `kind_column` 的 `grid`、`block` 构造器）；
   布局由纯 MoonBit `taffy/` 引擎驱动，支持 CSS Block、Flexbox（含多行换行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、绝对/固定/相对定位、`margin`/`border`/`padding`/`gap`、`aspect-ratio` 与 `display: None`（6,604/6,604 非 float 上游 Gentest 夹具通过）；标签按平台文本引擎度量换行。
 - 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，版本号 `core.protocol_version` 在 0.4 起为 5（见下一条）。
+- 控件、右键菜单、快捷键与就地重排（协议 v6，0.4 第 2 阶段）：`image`（内存中的 PNG/JPEG/原始 RGBA，`Contain`/`Cover`/`Fill`/`Original`，固有尺寸由核心读文件头得到，**用系统自带解码器**：GdkPixbuf、ImageIO(`NSImage`)、GDI+，损坏数据安全地什么也不画）、`select`、`progress`（含不确定）、`slider`（`min`/`max`/`step`）；
+  任意元素的右键菜单（`GtkMenu`/`NSMenu`/`TrackPopupMenu`，条目事件 `MenuSelected`）；窗口级键盘快捷键（`Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` + 键，`ShortcutActivated`）；keyed `<For>` 重排发出 `Move`，原生控件（焦点、输入文字）原地保留。
+  TSX：`<Image>`、`<Select>`、`<Progress>`、`<Slider>`、`<ContextMenu>`、`<Shortcut>`（带 `file:line:col` 诊断），见 [`examples/widgets`](examples/widgets/app.luna.tsx)、[`docs/tsx-dsl.md`](docs/tsx-dsl.md) 与 [`docs/host-protocol.md`](docs/host-protocol.md#控件菜单与快捷键v6)；验证范围与平台限制见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。
 - 视觉样式（协议 v5，0.4）：`color`、`background_color`、`font_size`/`font_weight`/`font_family`、`text_align`、`border_color`、`border_radius`、`opacity`，由原生控件自己绘制：纯视觉变化只产生一个 `SetVisualStyle` 补丁，不触发布局；字号/字重/字体族会用该字体重新测量并局部重排；`ThemePalette`（`surface`/`card`/`text`/`muted`/`border`/`accent`/`danger`/`input`）与响应式的 `rt.palette()` 让浅色/深色切换只产生样式补丁。TSX 里写 `style={{ color: "#2563eb", backgroundColor: palette().card, borderRadius: 8 }}`（静态或响应式）。没有样式继承，也没有渐变/阴影；平台差异（如 Windows 的不透明度是近似、macOS 带背景的普通按钮变为无边框）见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。
 - 视图更新策略：经基准测试（集成 Taffy 后 503 节点全提交 298 µs、504 节点 CSS Grid 323 µs、1,003 节点 634 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)），当前保持纯函数 `view` + 影子树 diff + 持久 `TaffyTree` 缓存。
 - 所有宿主调用都在平台 UI 线程上串行发生；应用处理器与异步任务也在该线程（协作式调度）：异步 I/O 不会卡界面，CPU 密集的处理仍会。

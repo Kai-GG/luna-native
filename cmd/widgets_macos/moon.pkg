@@ -1,0 +1,10 @@
+import {
+  "luna-native/luna/examples/widgets" @sample,
+  "luna-native/luna/desktop/macos",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+)

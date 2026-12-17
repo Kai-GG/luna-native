@@ -646,8 +646,8 @@ test "MemoryHost rejects visual patches for unknown nodes and unnormalized value
 }
 
 ///|
-test "protocol version is 5 and a v4 host is refused" {
-  assert_eq(protocol_version, 5)
+test "protocol version is 6 and a v4 host is refused" {
+  assert_eq(protocol_version, 6)
   let host = MemoryHost::new(width=100, height=100)
   host.version = 4
   let app = FnApp::new(Runtime::new(), fn() { column(1, []) })

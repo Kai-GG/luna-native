@@ -67,6 +67,38 @@ pub fn format_visual(v : VisualStyle, border_width : Double) -> String {
 }
 
 ///|
+///|
+fn format_options(options : Array[String]) -> String {
+  options.map(quote).join(",")
+}
+
+///|
+fn fit_name(fit : ImageFit) -> String {
+  match fit {
+    Contain => "contain"
+    Cover => "cover"
+    Fill => "fill"
+    Original => "none"
+  }
+}
+
+///|
+fn format_image_source(src : ImageSource) -> String {
+  match src {
+    Empty => "source=empty"
+    Encoded(data) => {
+      let format = match image_format(data) {
+        Some(Png) => "png"
+        Some(Jpeg) => "jpeg"
+        None => "unknown"
+      }
+      "source=encoded format=\{format} bytes=\{data.length()}"
+    }
+    Rgba(w, h, data) => "source=rgba size=\{w}x\{h} bytes=\{data.length()}"
+  }
+}
+
+///|
 /// A stable one-line rendering of a patch, used by `TracingHost`:
 /// `create id=2 parent=1 index=0 kind=label text="Count: 0"`,
 /// `set-text id=2 text="Count: 1"`, `remove id=2`.
@@ -100,6 +132,19 @@ pub fn format_patch(patch : Patch) -> String {
       "message-dialog tag=\{tag} title=\{quote(title)} message=\{quote(message)} confirm=\{confirm}"
     SetVisualStyle(id, v, border_width) =>
       "set-visual id=\{id} \{format_visual(v, border_width)}"
+    Move(id, parent, index) => "move id=\{id} parent=\{parent} index=\{index}"
+    SetImage(id, src) => "set-image id=\{id} \{format_image_source(src)}"
+    SetImageFit(id, fit) => "set-image-fit id=\{id} fit=\{fit_name(fit)}"
+    SetOptions(id, options) =>
+      "set-options id=\{id} options=\{format_options(options)}"
+    SetSelected(id, index) => "set-selected id=\{id} index=\{index}"
+    SetProgress(id, value, indeterminate) =>
+      "set-progress id=\{id} value=\{value} indeterminate=\{indeterminate}"
+    SetRange(id, min, max, step) =>
+      "set-range id=\{id} min=\{min} max=\{max} step=\{step}"
+    SetValue(id, value) => "set-value id=\{id} value=\{value}"
+    SetContextMenu(id, items) =>
+      "set-context-menu id=\{id} items=\{items.length()}"
   }
 }
 
@@ -129,6 +174,10 @@ pub fn format_event(event : Event) -> String {
     ClipboardRead(tag, text) => "clipboard-read tag=\{tag} text=\{quote(text)}"
     DialogResult(tag, ok, value) =>
       "dialog-result tag=\{tag} ok=\{ok} value=\{quote(value)}"
+    OptionSelected(id, index) => "option-selected id=\{id} index=\{index}"
+    ValueChanged(id, value) => "value-changed id=\{id} value=\{value}"
+    ImageDecoded(id, w, h) => "image-decoded id=\{id} size=\{w}x\{h}"
+    ShortcutActivated(id) => "shortcut-activated id=\{id}"
   }
 }
 

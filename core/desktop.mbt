@@ -101,6 +101,166 @@ pub fn menu(title : String, items : Array[MenuItem]) -> Menu {
 }
 
 ///|
+/// A declared keyboard shortcut of a window: when the window has focus and
+/// the host reports the chord (`KeyPressed(key, mods)`), the runner delivers
+/// `ShortcutActivated(id)` to `App::on_event` right after that `KeyPressed`.
+/// Because every host already reports the chords of a modifier key, the
+/// shortcuts behave identically on GTK, AppKit and Win32.
+///
+/// `mods` is a bit set of `mod_shift`, `mod_ctrl`, `mod_alt`, `mod_meta` and
+/// `mod_primary`; `mod_primary` stands for Cmd on macOS and Ctrl elsewhere.
+/// `key` is a single lowercase character or `Escape`, `Enter`, `F1`..`F12`.
+/// Hosts only report a key that is combined with Ctrl, Alt or Cmd, or one of
+/// those named keys, so a shortcut must have one of them.
+///
+/// Do not give a shortcut the chord of a window-menu item (`MenuItem.shortcut`):
+/// the host's menu would handle it too.
+#derive(Eq, Debug)
+pub(all) struct Shortcut {
+  id : Int32
+  key : String
+  mods : Int32
+}
+
+///|
+pub fn Shortcut::new(
+  id : Int32,
+  key : String,
+  mods~ : Int32 = mod_primary,
+) -> Shortcut {
+  { id, key: normalize_key(key), mods, }
+}
+
+///|
+let function_keys : Array[String] = [
+  "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+]
+
+///|
+fn normalize_key(key : String) -> String {
+  let k = key.to_lower()
+  match k {
+    "esc" | "escape" => "Escape"
+    "enter" | "return" => "Enter"
+    _ =>
+      match function_keys.search_by(fn(f) { f.to_lower() == k }) {
+        Some(i) => function_keys[i]
+        None => k
+      }
+  }
+}
+
+///|
+/// Parse a chord such as `"Mod+S"`, `"Ctrl+Shift+Z"`, `"Alt+F4"` or
+/// `"Escape"`: modifiers `Mod`/`Primary`/`CmdOrCtrl`, `Ctrl`, `Alt`/`Option`,
+/// `Shift`, `Meta`/`Cmd`/`Super`/`Win`, joined by `+`, then the key. `None`
+/// when a part is not understood.
+pub fn parse_shortcut(spec : String) -> (String, Int32)? {
+  let parts : Array[String] = []
+  for p in spec.split("+") {
+    parts.push(p.trim(chars=" ").to_owned())
+  }
+  if parts.length() == 0 {
+    return None
+  }
+  let mut mods = 0
+  for i = 0; i < parts.length() - 1; i = i + 1 {
+    match parts[i].to_lower() {
+      "mod" | "primary" | "cmdorctrl" | "commandorcontrol" =>
+        mods = mods | mod_primary
+      "ctrl" | "control" => mods = mods | mod_ctrl
+      "alt" | "option" => mods = mods | mod_alt
+      "shift" => mods = mods | mod_shift
+      "meta" | "cmd" | "command" | "super" | "win" => mods = mods | mod_meta
+      _ => return None
+    }
+  }
+  let key = parts[parts.length() - 1]
+  if key == "" {
+    return None
+  }
+  Some((normalize_key(key), mods))
+}
+
+///|
+/// A shortcut from a chord text (see `parse_shortcut`). A chord that does not
+/// parse gives an empty key, which `validate_windows` rejects.
+pub fn shortcut(id : Int32, spec : String) -> Shortcut {
+  match parse_shortcut(spec) {
+    Some((key, mods)) => { id, key, mods, }
+    None => { id, key: "", mods: 0, }
+  }
+}
+
+///|
+fn is_named_key(key : String) -> Bool {
+  key == "Escape" || key == "Enter" || function_keys.contains(key)
+}
+
+///|
+/// Does a chord reported by the host (`key`, `mods`) trigger `declared`?
+/// A declared `Primary` matches Ctrl, or Cmd when the host reports Cmd as
+/// the primary modifier; every other modifier must match exactly.
+pub fn Shortcut::matches(self : Shortcut, key : String, mods : Int32) -> Bool {
+  if normalize_key(key) != self.key {
+    return false
+  }
+  let event = mods & (mod_primary ^ 31)
+  if (self.mods & mod_primary) != 0 {
+    if (mods & mod_primary) == 0 {
+      return false
+    }
+    let implied = if (mods & mod_meta) != 0 { mod_meta } else { mod_ctrl }
+    event == ((self.mods & (mod_primary ^ 31)) | implied)
+  } else {
+    event == self.mods
+  }
+}
+
+///|
+fn validate_shortcuts(
+  win_id : Int32,
+  shortcuts : Array[Shortcut],
+) -> TreeError? {
+  let ids : @hashset.HashSet[Int32] = @hashset.HashSet([])
+  for i = 0; i < shortcuts.length(); i = i + 1 {
+    let sc = shortcuts[i]
+    if sc.id <= 0 {
+      return Some(InvalidShortcut(win_id, "shortcut id must be positive"))
+    }
+    if ids.contains(sc.id) {
+      return Some(InvalidShortcut(win_id, "duplicate shortcut id \{sc.id}"))
+    }
+    ids.insert(sc.id)
+    if sc.key == "" {
+      return Some(InvalidShortcut(win_id, "shortcut \{sc.id} has no valid key"))
+    }
+    if sc.mods < 0 || sc.mods > 31 {
+      return Some(InvalidShortcut(win_id, "shortcut \{sc.id} has unknown modifiers"))
+    }
+    if !(is_named_key(sc.key) || sc.key.to_array().length() == 1) {
+      return Some(
+        InvalidShortcut(win_id, "shortcut \{sc.id}: key must be one character, Escape, Enter or F1..F12"),
+      )
+    }
+    if sc.key.contains("\u{0}") || has_menu_control_char(sc.key) {
+      return Some(InvalidShortcut(win_id, "shortcut \{sc.id} has a control character in its key"))
+    }
+    if !is_named_key(sc.key) && (sc.mods & (mod_ctrl | mod_alt | mod_meta | mod_primary)) == 0 {
+      return Some(
+        InvalidShortcut(win_id, "shortcut \{sc.id} needs Ctrl, Alt, Meta or Mod: hosts do not report a plain character key"),
+      )
+    }
+    for j = 0; j < i; j = j + 1 {
+      if shortcuts[j].key == sc.key && shortcuts[j].mods == sc.mods {
+        return Some(InvalidShortcut(win_id, "shortcuts \{shortcuts[j].id} and \{sc.id} use the same chord"))
+      }
+    }
+  }
+  None
+}
+
+///|
 /// Declarative description of one native desktop window. `id == 0` is the
 /// primary window opened at startup; positive IDs open secondary windows.
 /// `width`/`height` are the content size in logical pixels; `0` keeps the
@@ -114,6 +274,7 @@ pub(all) struct Window {
   root : Element
   icon : Icon?
   menus : Array[Menu]
+  shortcuts : Array[Shortcut]
 }
 
 ///|
@@ -125,8 +286,9 @@ pub fn Window::new(
   height~ : Int32 = 0,
   icon~ : Icon? = None,
   menus~ : Array[Menu] = [],
+  shortcuts~ : Array[Shortcut] = [],
 ) -> Window {
-  { id, title, width, height, root, icon, menus, }
+  { id, title, width, height, root, icon, menus, shortcuts, }
 }
 
 ///|
@@ -198,9 +360,17 @@ pub fn validate_windows(windows : Array[Window]) -> Result[Unit, TreeError] {
         }
       }
     }
+    match validate_shortcuts(w.id, w.shortcuts) {
+      Some(e) => return Err(e)
+      None => ()
+    }
     match validate_node(w.root, seen_elements) {
       Err(e) => return Err(e)
       Ok(_) => ()
+    }
+    match validate_context_menu_ids(w.root, seen_menu_items) {
+      Some(e) => return Err(e)
+      None => ()
     }
   }
   if !has_primary {

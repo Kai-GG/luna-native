@@ -1,6 +1,9 @@
 ///|
 struct MemoryNode {
   id : Int32
+  /// Creation sequence number: the same number before and after a batch
+  /// proves the native node was kept (moved), not destroyed and recreated.
+  serial : Int32
   parent : Int32
   kind : String
   mut text : String
@@ -14,6 +17,17 @@ struct MemoryNode {
   mut sel_end : Int32
   mut scroll_x : Int32
   mut scroll_y : Int32
+  mut image : ImageSource
+  mut fit : ImageFit
+  mut options : Array[String]
+  mut selected : Int32
+  mut progress : Double
+  mut indeterminate : Bool
+  mut slider_value : Double
+  mut slider_min : Double
+  mut slider_max : Double
+  mut slider_step : Double
+  mut menu : Array[MenuItem]
 }
 
 ///|
@@ -40,6 +54,8 @@ enum Step {
   Compose(Int32, String)
   Type(Int32, String)
   ChangeTheme(Theme)
+  PickOption(Int32, Int32)
+  Slide(Int32, Double)
 }
 
 ///|
@@ -75,6 +91,10 @@ pub struct MemoryHost {
   mut styled_measure_calls : Int32
   /// `SetVisualStyle` patches accepted.
   mut visual_patches : Int32
+  /// Nodes created so far (the next `serial`).
+  mut created : Int32
+  /// Events queued by the current batch that keep their order.
+  mut queued : Int32
 }
 
 ///|
@@ -109,6 +129,8 @@ pub fn MemoryHost::new(
     measure_calls: 0,
     styled_measure_calls: 0,
     visual_patches: 0,
+    created: 0,
+    queued: 0,
   }
 }
 
@@ -238,6 +260,103 @@ pub fn MemoryHost::compose(
   preedit : String,
 ) -> Unit {
   self.script.push(Compose(id, preedit))
+}
+
+///|
+/// Simulate the user choosing option `index` of a `select`: its choice
+/// changes without a patch and `OptionSelected` is delivered.
+pub fn MemoryHost::pick_option(
+  self : MemoryHost,
+  id : Int32,
+  index : Int32,
+) -> Unit {
+  self.script.push(PickOption(id, index))
+}
+
+///|
+/// Simulate the user dragging a `slider` to `value` (snapped to its step like
+/// a native slider): `ValueChanged` is delivered with the snapped value.
+pub fn MemoryHost::slide_to(self : MemoryHost, id : Int32, value : Double) -> Unit {
+  self.script.push(Slide(id, value))
+}
+
+///|
+/// Simulate the user choosing context-menu item `item_id` of the node `id`
+/// (delivers `MenuSelected(item_id)` if the node's menu has such an enabled
+/// item; otherwise nothing is delivered, like a menu that was never shown).
+pub fn MemoryHost::choose_context_item(
+  self : MemoryHost,
+  id : Int32,
+  item_id : Int32,
+) -> Unit {
+  match self.nodes.get(id) {
+    Some(n) =>
+      if n.menu.any(fn(m) { m.id == item_id && item_id > 0 && m.enabled }) {
+        self.script.push(Deliver(MenuSelected(item_id)))
+      }
+    None => ()
+  }
+}
+
+///|
+/// The creation sequence number of a mounted node: unchanged across `Move`.
+pub fn MemoryHost::serial_of(self : MemoryHost, id : Int32) -> Int32? {
+  self.nodes.get(id).map(fn(n) { n.serial })
+}
+
+///|
+/// The IDs of a mounted container's children, in order.
+pub fn MemoryHost::children_of(self : MemoryHost, id : Int32) -> Array[Int32]? {
+  self.nodes.get(id).map(fn(n) { n.children.copy() })
+}
+
+///|
+pub fn MemoryHost::image_of(self : MemoryHost, id : Int32) -> ImageSource? {
+  self.nodes.get(id).map(fn(n) { n.image })
+}
+
+///|
+pub fn MemoryHost::fit_of(self : MemoryHost, id : Int32) -> ImageFit? {
+  self.nodes.get(id).map(fn(n) { n.fit })
+}
+
+///|
+pub fn MemoryHost::options_of(self : MemoryHost, id : Int32) -> Array[String]? {
+  self.nodes.get(id).map(fn(n) { n.options.copy() })
+}
+
+///|
+/// The chosen option of a `select` (`-1` = none).
+pub fn MemoryHost::selected_of(self : MemoryHost, id : Int32) -> Int32? {
+  self.nodes.get(id).map(fn(n) { n.selected })
+}
+
+///|
+/// `(fraction, indeterminate)` of a `progress`.
+pub fn MemoryHost::progress_of(
+  self : MemoryHost,
+  id : Int32,
+) -> (Double, Bool)? {
+  self.nodes.get(id).map(fn(n) { (n.progress, n.indeterminate) })
+}
+
+///|
+/// `(value, min, max, step)` of a `slider`.
+pub fn MemoryHost::slider_of(
+  self : MemoryHost,
+  id : Int32,
+) -> (Double, Double, Double, Double)? {
+  self.nodes.get(id).map(fn(n) {
+    (n.slider_value, n.slider_min, n.slider_max, n.slider_step)
+  })
+}
+
+///|
+pub fn MemoryHost::context_menu_of(
+  self : MemoryHost,
+  id : Int32,
+) -> Array[MenuItem]? {
+  self.nodes.get(id).map(fn(n) { n.menu.copy() })
 }
 
 ///|
@@ -474,19 +593,15 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         }
       } else {
         match self.nodes.get(parent) {
-          Some(p) if is_container(p.kind) => {
-            let at = if index < p.children.length() {
-              index
-            } else {
-              p.children.length()
-            }
-            p.children.insert(at, id)
-          }
+          Some(p) if is_container(p.kind) && index <= p.children.length() =>
+            p.children.insert(index, id)
           _ => return false
         }
       }
+      self.created = self.created + 1
       self.nodes[id] = {
         id,
+        serial: self.created,
         parent,
         kind,
         text,
@@ -500,6 +615,17 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         sel_end: 0,
         scroll_x: 0,
         scroll_y: 0,
+        image: Empty,
+        fit: Contain,
+        options: [],
+        selected: -1,
+        progress: 0.0,
+        indeterminate: false,
+        slider_value: 0.0,
+        slider_min: 0.0,
+        slider_max: 1.0,
+        slider_step: 0.0,
+        menu: [],
       }
       true
     }
@@ -599,6 +725,132 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
           true
         }
         _ => false
+      }
+    Move(id, parent, index) =>
+      match self.nodes.get(id) {
+        Some(n) if n.parent == parent =>
+          if parent <= 0 {
+            index == 0
+          } else {
+            match self.nodes.get(parent) {
+              Some(p) =>
+                match p.children.search(id) {
+                  Some(at) =>
+                    if index < 0 || index >= p.children.length() {
+                      false
+                    } else {
+                      ignore(p.children.remove(at))
+                      p.children.insert(index, id)
+                      true
+                    }
+                  None => false
+                }
+              None => false
+            }
+          }
+        _ => false
+      }
+    SetImage(id, src) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_image => {
+          let valid = match src {
+            Rgba(w, h, data) => rgba_is_valid(w, h, data)
+            _ => true
+          }
+          if !valid {
+            return false
+          }
+          n.image = src
+          // The reference host cannot decode: it trusts a PNG/JPEG header,
+          // so truncated pixel data still "decodes" here but not natively.
+          let (w, h) = src.natural_size()
+          match src {
+            Empty => ()
+            _ => {
+              self.script.insert(self.queued, Deliver(ImageDecoded(id, w, h)))
+              self.queued = self.queued + 1
+            }
+          }
+          true
+        }
+        _ => false
+      }
+    SetImageFit(id, fit) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_image => {
+          n.fit = fit
+          true
+        }
+        _ => false
+      }
+    SetOptions(id, options) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_select &&
+          !options.any(fn(o) { o.contains("\u{0}") || o.contains("\n") }) => {
+          n.options = options
+          n.selected = -1
+          true
+        }
+        _ => false
+      }
+    SetSelected(id, index) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_select &&
+          index >= -1 &&
+          index < n.options.length() => {
+          n.selected = index
+          true
+        }
+        _ => false
+      }
+    SetProgress(id, value, indeterminate) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_progress && value >= 0.0 && value <= 1.0 => {
+          n.progress = value
+          n.indeterminate = indeterminate
+          true
+        }
+        _ => false
+      }
+    SetRange(id, min, max, step) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_slider &&
+          is_finite(min) &&
+          is_finite(max) &&
+          max > min &&
+          step >= 0.0 &&
+          is_finite(step) => {
+          n.slider_min = min
+          n.slider_max = max
+          n.slider_step = step
+          n.slider_value = clamp_double(n.slider_value, min, max)
+          true
+        }
+        _ => false
+      }
+    SetValue(id, value) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_slider &&
+          value >= n.slider_min &&
+          value <= n.slider_max => {
+          n.slider_value = value
+          true
+        }
+        _ => false
+      }
+    SetContextMenu(id, items) =>
+      match self.nodes.get(id) {
+        Some(n) => {
+          let seen : @hashset.HashSet[Int32] = @hashset.HashSet([])
+          match validate_menu_items(id, items, seen) {
+            Some(_) => false
+            None => {
+              n.menu = items
+              true
+            }
+          }
+        }
+        None => false
       }
     OpenWindow(win_id, title, w, h) => {
       if win_id <= 0 ||
@@ -747,6 +999,7 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
 ///|
 pub impl Host for MemoryHost with fn apply(self, patches) {
   self.batches.push(patches)
+  self.queued = 0
   if self.batches.length() == self.reject_batch {
     return false
   }
@@ -853,6 +1106,29 @@ pub impl Host for MemoryHost with fn next_event(self) {
       Scrolled(id, x, y)
     }
     Compose(id, preedit) => Composition(id, preedit)
+    PickOption(id, index) => {
+      match self.nodes.get(id) {
+        Some(n) => n.selected = index
+        None => ()
+      }
+      OptionSelected(id, index)
+    }
+    Slide(id, value) => {
+      let mut shown = value
+      match self.nodes.get(id) {
+        Some(n) => {
+          shown = snap_slider_value(
+            value,
+            n.slider_min,
+            n.slider_max,
+            n.slider_step,
+          )
+          n.slider_value = shown
+        }
+        None => ()
+      }
+      ValueChanged(id, shown)
+    }
   }
 }
 

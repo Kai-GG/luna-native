@@ -3,7 +3,53 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## Unreleased (0.4.0 Stage 1) — host protocol v5
+## Unreleased (0.4.0 Stage 2) — host protocol v6
+
+**Core widgets, in-memory images, context menus, keyboard shortcuts and in-place keyed reordering.** Migration from v5 (custom hosts and apps):
+
+- `core.protocol_version` is **6**. New patches: `Move(id, parent, index)`, `SetImage(id, ImageSource)`, `SetImageFit(id, ImageFit)`,
+  `SetOptions(id, options)`, `SetSelected(id, index)`, `SetProgress(id, value, indeterminate)`, `SetRange(id, min, max, step)`,
+  `SetValue(id, value)`, `SetContextMenu(id, items)` (custom hosts must handle them; trace lines `move`, `set-image`, `set-image-fit`,
+  `set-options`, `set-selected`, `set-progress`, `set-range`, `set-value`, `set-context-menu`). New events: `OptionSelected(id, index)`,
+  `ValueChanged(id, value)`, `ImageDecoded(id, w, h)` (`0, 0` = could not decode) and the runner-synthesized `ShortcutActivated(id)`.
+- **`Move` and keyed reordering.** `core.update` and the incremental `<For>` reconciliation no longer remove and recreate reordered
+  siblings: they emit the fewest `Move`s (the longest already-ordered run of kept children stays) and `Create` new nodes at their final
+  index. `Create` now accepts any `0 <= index <= child count` on every host (Win32/AppKit were append-only). Reordering keeps the native
+  widget (focus, typed text, scroll position): `creates == 0`, `removes == 0` is a tested property, also in the GTK end-to-end
+  test (the moved entry keeps its text) and on Win32/AppKit. `changes_structure` counts `Move`.
+- **New elements** (`core/widgets.mbt`): `image(id, source, fit~)`, `select(id, options, selected~)`, `progress(id, value~, indeterminate~)`,
+  `slider(id, value~, min~, max~, step~)`; kinds `image`, `select`, `progress`, `slider`. `Element` has a new `ext : Ext` field (shared
+  `default_ext` for the classic elements; code using the constructors or `{ ..e, ... }` is unaffected, literals need `ext: default_ext`).
+  Every constructor takes `menu~ : Array[MenuItem]` and `Element::with_menu` attaches a context menu. New `TreeError`s `InvalidWidget`,
+  `InvalidShortcut`. `select` and `slider` are focusable (Tab traversal).
+- **Images** are `ImageSource::{Empty, Encoded(Bytes) (PNG or JPEG file), Rgba(w, h, Bytes) (non-premultiplied RGBA8)}` with `ImageFit::{Contain,
+  Cover, Fill, Original}`. The core never decodes: `image_dimensions` reads the PNG/JPEG header (pure MoonBit, native and JS) for the
+  intrinsic size, the layout uses it (and its aspect ratio when only one side is styled); the hosts decode with the OS: GdkPixbuf
+  (GTK), ImageIO through `NSImage` (AppKit), GDI+ loaded at run time (Win32). No third-party C dependency, macOS keeps `minos 13.0` and
+  system libraries only (CI checks both). Empty, truncated or corrupt data draws nothing and reports `ImageDecoded(id, 0, 0)`.
+- **Reactive**: `Runtime::bind_options/bind_selected/bind_value/bind_indeterminate/bind_range/bind_image/bind_image_fit/bind_context_menu`
+  run on the incremental path (`view_evals == 1`); the runner records `OptionSelected`/`ValueChanged` in its shadow tree, so a signal
+  that mirrors the user's choice produces no echo patch, and programmatic updates produce no event (no feedback loops).
+- **Context menus**: GTK capture-phase right-button gesture on the toplevel + `GtkMenu`, AppKit `NSView.menu`, Win32 `WM_CONTEXTMENU` +
+  `TrackPopupMenu`; items report `MenuSelected(id)`; item IDs are unique per window (checked together with the menu bar).
+- **Keyboard shortcuts**: `Window::new(..., shortcuts=[shortcut(id, "Mod+Shift+S")])`; matched once in the core against the
+  `KeyPressed` events every host already reports (so identical on GTK/AppKit/Win32, also while an input has focus), delivered as
+  `ShortcutActivated(id)` for the active window; validated by `validate_windows`.
+- **Shim**: `create` kinds 10-13, `set` ops 20-28, event kinds 16-18 (see `docs/host-protocol.md`); `desktop/common`'s `NativeHost` converts
+  slider values to integer positions so the three C shims stay trivial.
+- **MemoryHost** enforces the rules above and adds `pick_option`, `slide_to`, `choose_context_item`, `serial_of`, `children_of`,
+  `image_of`, `fit_of`, `options_of`, `selected_of`, `progress_of`, `slider_of`, `context_menu_of`.
+- **TSX**: `<Image src fit onLoad onError>`, `<Select options selected onChange>`, `<Progress value indeterminate>`,
+  `<Slider value min max step onChange>`, `<ContextMenu>` inside any element, `<Shortcut keys onTrigger>` inside `<Window>`;
+  `encodedImage(...)`/`rgbaImage(...)` helpers; diagnostics with `file:line:col`. New example `examples/widgets` (`cmd/widgets`,
+  `cmd/widgets_macos`, `cmd/widgets_windows`) and end-to-end scripts for all three platforms.
+- **Honest caveats**: macOS and Windows were developed without those machines (C syntax-checked on Linux; verified by CI end-to-end
+  scripts only). Win32 shows an indeterminate progress bar as a sweeping animation, ignores `opacity` for images and uses classic control
+  looks; AppKit shows a container's context menu only on its empty area; frames are absolute, so `Move` never changes where a control is drawn: AppKit (subview order, which is also the
+  accessibility order) and Win32 (z-order, which is also the Tab order) follow the core's child order after `Create` at an index and
+  `Move` without recreating anything, GTK keeps its creation order for overlapping siblings (the core drives Tab traversal itself).
+
+## 0.4.0 Stage 1 — host protocol v5
 
 **Basic visual styling, light/dark theme tokens and TSX `style` support.** Elements can now carry colours, a font, a border
 colour, a corner radius and an opacity, hosts paint them natively, and the TSX compiler lowers them to incremental bindings.

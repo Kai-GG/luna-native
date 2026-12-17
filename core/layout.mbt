@@ -42,6 +42,9 @@ priv struct LeafMeta {
   mut kind : String
   mut text : String
   mut font : FontSpec
+  /// An image's natural size (`0, 0` for everything else).
+  mut iw : Int32
+  mut ih : Int32
 }
 
 ///|
@@ -50,6 +53,8 @@ priv struct LayoutNodeEntry {
   mut kind : String
   mut text : String
   mut font : FontSpec
+  mut iw : Int32
+  mut ih : Int32
   mut style : Style
   mut in_scroll : Bool
   mut root_vp : (Int32, Int32)?
@@ -109,13 +114,36 @@ fn TaffySession::set_meta(
   kind : String,
   text : String,
   font : FontSpec,
+  iw~ : Int32 = 0,
+  ih~ : Int32 = 0,
 ) -> Unit {
   while self.leaf_meta.length() <= nid.id {
-    self.leaf_meta.push({ kind: "", text: "", font: default_font, })
+    self.leaf_meta.push({ kind: "", text: "", font: default_font, iw: 0, ih: 0, })
   }
   self.leaf_meta[nid.id].kind = kind
   self.leaf_meta[nid.id].text = text
   self.leaf_meta[nid.id].font = font
+  self.leaf_meta[nid.id].iw = iw
+  self.leaf_meta[nid.id].ih = ih
+}
+
+///|
+/// The Taffy style of a node. An image without an explicit aspect ratio gets
+/// its natural one, so a given width (or height) determines the other side.
+fn node_taffy_style(
+  style : Style,
+  kind : String,
+  in_scroll : Bool,
+  root_vp : (Int32, Int32)?,
+  iw : Int32,
+  ih : Int32,
+) -> @taffy.Style {
+  let ts = style.to_taffy(kind, in_scroll, root_vp)
+  if kind == kind_image && style.aspect_ratio is None && iw > 0 && ih > 0 {
+    { ..ts, aspect_ratio: Some(iw.to_double() / ih.to_double()), }
+  } else {
+    ts
+  }
 }
 
 ///|
@@ -173,26 +201,32 @@ fn TaffySession::sync_node(
       entry.gen = self.gen
       let nid = entry.taffy_id
       let kind_changed = entry.kind != node.kind
-      let text_changed = entry.text != node.text
+      let text = measure_text_of(node)
+      let text_changed = entry.text != text
+      let (iw, ih) = intrinsic_of(node)
+      let intrinsic_changed = entry.iw != iw || entry.ih != ih
       let font = FontSpec::of(node.style.visual)
       let font_changed = entry.font != font
       let layout_same = Style::layout_eq(entry.style, node.style)
       if kind_changed ||
+        intrinsic_changed ||
         entry.in_scroll != in_scroll ||
         entry.root_vp != root_vp ||
         !layout_same {
         entry.kind = node.kind
         entry.in_scroll = in_scroll
         entry.root_vp = root_vp
-        let ts = node.style.to_taffy(node.kind, in_scroll, root_vp)
+        entry.iw = iw
+        entry.ih = ih
+        let ts = node_taffy_style(node.style, node.kind, in_scroll, root_vp, iw, ih)
         self.tree.set_style(nid, ts)
       }
       // A visual-only change updates what we remember but never reaches Taffy.
       entry.style = node.style
-      if kind_changed || text_changed || font_changed {
-        entry.text = node.text
+      if kind_changed || text_changed || font_changed || intrinsic_changed {
+        entry.text = text
         entry.font = font
-        self.set_meta(nid, node.kind, node.text, font)
+        self.set_meta(nid, node.kind, text, font, iw~, ih~)
         if !is_container(node.kind) {
           self.tree.mark_dirty(nid)
         }
@@ -205,19 +239,23 @@ fn TaffySession::sync_node(
       nid
     }
     None => {
-      let ts = node.style.to_taffy(node.kind, in_scroll, root_vp)
+      let (iw, ih) = intrinsic_of(node)
+      let ts = node_taffy_style(node.style, node.kind, in_scroll, root_vp, iw, ih)
       let nid = if n_children > 0 {
         self.tree.new_with_children(ts, child_nids)
       } else {
         self.tree.new_leaf(ts)
       }
       let font = FontSpec::of(node.style.visual)
-      self.set_meta(nid, node.kind, node.text, font)
+      let text = measure_text_of(node)
+      self.set_meta(nid, node.kind, text, font, iw~, ih~)
       self.entries[node.id] = {
         taffy_id: nid,
         kind: node.kind,
-        text: node.text,
+        text,
         font,
+        iw,
+        ih,
         style: node.style,
         in_scroll,
         root_vp,
@@ -248,7 +286,22 @@ fn measure_leaf(
     (Some(kw), Some(kh)) => return { width: kw, height: kh, }
     _ => ()
   }
-  let text = if meta.kind == kind_input || meta.kind == kind_textarea {
+  if meta.kind == kind_image {
+    // The natural size, or the other side in proportion to a given one.
+    let iw = meta.iw.to_double()
+    let ih = meta.ih.to_double()
+    return match (known.width, known.height) {
+      (Some(kw), None) =>
+        { width: kw, height: if iw > 0.0 { kw * ih / iw } else { 0.0 }, }
+      (None, Some(kh)) =>
+        { width: if ih > 0.0 { kh * iw / ih } else { 0.0 }, height: kh, }
+      _ => { width: iw, height: ih, }
+    }
+  }
+  let text = if meta.kind == kind_input ||
+    meta.kind == kind_textarea ||
+    meta.kind == kind_progress ||
+    meta.kind == kind_slider {
     ""
   } else {
     meta.text
@@ -505,7 +558,7 @@ fn TaffySession::set_node_text(
         false
       } else {
         e.text = text
-        self.set_meta(e.taffy_id, e.kind, text, e.font)
+        self.set_meta(e.taffy_id, e.kind, text, e.font, iw=e.iw, ih=e.ih)
         if is_container(e.kind) ||
           e.kind == kind_input ||
           e.kind == kind_textarea {
@@ -542,13 +595,13 @@ fn TaffySession::set_node_style(
       if !layout_same {
         self.tree.set_style(
           e.taffy_id,
-          style.to_taffy(e.kind, e.in_scroll, e.root_vp),
+          node_taffy_style(style, e.kind, e.in_scroll, e.root_vp, e.iw, e.ih),
         )
         relayout = true
       }
       if font_changed {
         e.font = font
-        self.set_meta(e.taffy_id, e.kind, e.text, font)
+        self.set_meta(e.taffy_id, e.kind, e.text, font, iw=e.iw, ih=e.ih)
         if !is_container(e.kind) {
           self.tree.mark_dirty(e.taffy_id)
           relayout = true
@@ -556,6 +609,34 @@ fn TaffySession::set_node_style(
       }
       relayout
     }
+  }
+}
+
+///|
+/// Update the natural size of an image in place; `true` if it changed (and
+/// Taffy has to relayout).
+fn TaffySession::set_node_intrinsic(
+  self : TaffySession,
+  id : Int32,
+  iw : Int32,
+  ih : Int32,
+) -> Bool {
+  match self.entries.get(id) {
+    None => true
+    Some(e) =>
+      if e.iw == iw && e.ih == ih {
+        false
+      } else {
+        e.iw = iw
+        e.ih = ih
+        self.set_meta(e.taffy_id, e.kind, e.text, e.font, iw~, ih~)
+        self.tree.set_style(
+          e.taffy_id,
+          node_taffy_style(e.style, e.kind, e.in_scroll, e.root_vp, iw, ih),
+        )
+        self.tree.mark_dirty(e.taffy_id)
+        true
+      }
   }
 }
 

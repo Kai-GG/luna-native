@@ -3,6 +3,8 @@
 //   macos-input source <id>     select an input source, so an active input
 //                               method (for example pinyin) cannot swallow keys
 //   macos-input click <x> <y>   post a left mouse click at screen point x,y
+//   macos-input rightclick <x> <y>  post a right mouse click at screen point x,y
+//   macos-input ctrlclick <x> <y>   post a control-modified left click (a context menu click) at x,y
 //   macos-input scroll <x> <y> <dy>  post a scroll-wheel event of dy pixels at x,y
 //   macos-input type <text>     post one key down/up pair carrying the UTF-16
 //                               text as a Unicode string (System Events
@@ -36,6 +38,29 @@ if args.count == 1 {
     guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { exit(1) }
     e.post(tap: .cgSessionEventTap)
     usleep(50_000)
+  }
+} else if args.count == 4 && args[1] == "rightclick" {
+  guard let x = Double(args[2]), let y = Double(args[3]) else { exit(2) }
+  let p = CGPoint(x: x, y: y)
+  let source = CGEventSource(stateID: .combinedSessionState)
+  CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .right)?.post(tap: .cgSessionEventTap)
+  usleep(150_000)
+  for type in [CGEventType.rightMouseDown, CGEventType.rightMouseUp] {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .right) else { exit(1) }
+    e.post(tap: .cgSessionEventTap)
+    usleep(60_000)
+  }
+} else if args.count == 4 && args[1] == "ctrlclick" {
+  guard let x = Double(args[2]), let y = Double(args[3]) else { exit(2) }
+  let p = CGPoint(x: x, y: y)
+  let source = CGEventSource(stateID: .combinedSessionState)
+  CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cgSessionEventTap)
+  usleep(150_000)
+  for type in [CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else { exit(1) }
+    e.flags = .maskControl
+    e.post(tap: .cgSessionEventTap)
+    usleep(60_000)
   }
 } else if args.count == 5 && args[1] == "scroll" {
   guard let x = Double(args[2]), let y = Double(args[3]), let dy = Int32(args[4]) else { exit(2) }

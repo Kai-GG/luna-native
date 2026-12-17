@@ -683,6 +683,28 @@ pub fn[H : Host, A : App] Session::pump(
 }
 
 ///|
+/// The declared shortcut of the active window (the primary window when none
+/// is known) that the reported chord triggers.
+fn[H, A] Session::find_shortcut(
+  self : Session[H, A],
+  key : String,
+  mods : Int32,
+) -> Int32? {
+  let mw = match self.mounted.get(self.active_window) {
+    Some(mw) => Some(mw)
+    None => self.mounted.get(0)
+  }
+  match mw {
+    Some(mw) =>
+      match mw.win.shortcuts.search_by(fn(sc) { sc.matches(key, mods) }) {
+        Some(i) => Some(mw.win.shortcuts[i].id)
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
 /// Handle one host event exactly as `run` does: record host-side state,
 /// call `App::on_event`, commit if the runtime is dirty, apply commands and
 /// resolve close requests.
@@ -745,6 +767,32 @@ pub fn[H : Host, A : App] Session::handle_event(
               }
             None => ()
           }
+        OptionSelected(id, index) =>
+          match window_of_element(mounted, id) {
+            Some(win_id) =>
+              match mounted.get(win_id) {
+                Some(mw) =>
+                  mw.win = {
+                    ..mw.win,
+                    root: with_selected(mw.win.root, id, index),
+                  }
+                None => ()
+              }
+            None => ()
+          }
+        ValueChanged(id, value) =>
+          match window_of_element(mounted, id) {
+            Some(win_id) =>
+              match mounted.get(win_id) {
+                Some(mw) =>
+                  mw.win = {
+                    ..mw.win,
+                    root: with_value(mw.win.root, id, value),
+                  }
+                None => ()
+              }
+            None => ()
+          }
         FocusChanged(id, gained) =>
           if gained {
             self.focused = id
@@ -761,6 +809,14 @@ pub fn[H : Host, A : App] Session::handle_event(
       }
       ignore(runtime.take_cancel_close())
       app.on_event(event)
+      match event {
+        KeyPressed(key, mods) =>
+          match self.find_shortcut(key, mods) {
+            Some(id) => app.on_event(ShortcutActivated(id))
+            None => ()
+          }
+        _ => ()
+      }
       let close_cancelled = runtime.take_cancel_close()
       let out = match self.commit() {
         Ok(o) => o

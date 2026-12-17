@@ -151,6 +151,31 @@ C 垫片新增 `set` op 18（`SetVisualStyle`）与 19（测量字体），载�
   `ES_CENTER/ES_RIGHT` 在创建后修改对输入框是尽力而为。
 - **共同限制**：边框宽度取四边最大值（统一宽度）；没有逐边/逐角样式；没有样式继承。
 
+## 0.4：控件、右键菜单、快捷键与 `Move`（协议 v6）
+
+C 垫片新增元素 kind 10–13、`set` op 20–28 与事件 kind 16–18（见 [`host-protocol.md`](host-protocol.md#控件菜单与快捷键v6)）；`Create` 在所有后端接受任意位置，`Move` 只改记账。
+三个后端**不新增任何第三方库**：解码用系统自带的解码器，C 文件仍然只依赖系统库（macOS 二进制检查 `minos == 13.0` 与“仅系统库”，CI 的 `otool -L` 也拒绝 libpng/libjpeg/libssl/libcurl）。
+
+| | GTK 3 | AppKit | Win32 |
+| --- | --- | --- | --- |
+| 图片解码 | `GdkPixbufLoader`（PNG/JPEG 内置加载器；写入 + `close` 才算完成，截断数据失败） | `NSImage initWithData:`（ImageIO），检查 `pixelsWide/High`；`NSBitmapImageRep` 装入预乘后的 RGBA | GDI+ 平面 API（运行时 `LoadLibrary("gdiplus.dll")`），`GdipImageForceValidation` 后克隆成独立 32bpp ARGB 位图 |
+| 图片绘制 | `GtkImage`：每次 `frame` 变化按 `fit` 缩放/裁剪成像素图（HiDPI 用 cairo surface，按 `scale_factor` 取整，保持清晰） | 自定义 `LunaImageView` 的 `drawRect:`（翻转视图，`drawInRect:fromRect:…respectFlipped:`） | 自定义窗口类 `LunaNativeImage` 的 `WM_PAINT`/`WM_PRINTCLIENT`（`GdipDrawImageRectRectI`，双线性、边缘翻转平铺避免淡边） |
+| 下拉框 | `GtkComboBoxText` | `NSPopUpButton`（`NSMenuItem` 逐项，允许重复标题） | `COMBOBOX` + `CBS_DROPDOWNLIST`（`CB_SETITEMHEIGHT` 设字段高，窗口高度含下拉列表） |
+| 进度条 | `GtkProgressBar`；不确定用 80 ms `g_timeout` 调 `gtk_progress_bar_pulse` | `NSProgressIndicator`（bar 样式，`startAnimation:`） | `msctls_progress32`（`InitCommonControlsEx`）；不确定由线程定时器扫动（无 manifest，没有 marquee 样式） |
+| 滑块 | `GtkScale`（整数位置，`round_digits = 0`，`draw_value = FALSE`） | `NSSlider`（target/action 汇报） | `msctls_trackbar32`（`WM_HSCROLL`，同一位置只报告一次） |
+| 右键菜单 | 顶层窗口上捕获阶段 `GtkGestureMultiPress`（按钮 3）+ 命中最小带菜单节点；`GtkAccelLabel` 显示快捷键 | `NSView.menu`；容器用装饰视图，仅空白处响应右键 | `WM_CONTEXTMENU` + `TrackPopupMenu`；`EDIT` 子类化 |
+| 事件过滤 | 节点被移除时丢弃它的待交付事件（含 16–18） | 同 | 同 |
+
+- **诚实限制**：
+  - 验证深度不同。Linux 有白盒测试（句柄恒等、像素、事件、无回声）、`tests/gtk-widgets.sh`（xdotool 真实输入 + `xwd` 读回屏幕像素，含 `GDK_SCALE=2`）。
+    macOS 与 Windows 在 CI 里有端到端脚本（`tests/macos-widgets.sh`：System Events + CGEvent；`tests/windows-widgets.ps1`：窗口消息 + `SendInput` + `PrintWindow` 读回像素），
+    但开发时没有这两种真机，只做了 C 语法检查（macOS 用 `gcc -D__APPLE__ -fsyntax-only`，Windows 用 mingw）；真机外观与 HiDPI 行为**未人工验证**。
+  - Win32：`opacity` 不作用于图片；不确定进度条是扫动动画而不是系统的 marquee；没有 visual style，所以进度条/滑块/下拉框是经典外观。
+  - AppKit：容器的右键菜单只在容器的空白处出现（子控件自己的菜单优先）；`NSTextField` 输入框在编辑状态下 AppKit 的字段编辑器会用自己的菜单盖过 `menu`。
+  - GTK：窗口级捕获手势依赖 GTK ≥ 3.14；`select` 的焦点事件取决于 `GtkComboBox` 内部按钮。
+  - 三个平台上“`Move` 只是记账”：控件的重叠顺序（z-order）按创建顺序，不随 `Move` 变化；布局中的兄弟不重叠时看不出区别。
+  - 图片用逻辑像素对待（1 图像像素 = 1 逻辑像素）：GTK 在 HiDPI 下清晰，AppKit/Win32 由系统缩放。
+
 ## 0.3：异步 I/O 事件循环（`ExternalEventLoop`，协议版本仍为 4）
 
 三个后端的原生事件泵都改成单步 `poll(timeout)`，供 `moonbitlang/core/async` 的调度器在主线程上调用；原来的阻塞 `next()` 现在是

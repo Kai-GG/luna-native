@@ -1,0 +1,98 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/widgets"
+
+import {
+  "luna-native/luna/core",
+}
+
+// Values
+pub fn card_rgba() -> @core.ImageSource
+
+pub let corrupt_png : Bytes
+
+pub let id_bad_note : Int32
+
+pub let id_busy_bar : Int32
+
+pub let id_busy_box : Int32
+
+pub let id_ctx_copy : Int32
+
+pub let id_ctx_off : Int32
+
+pub let id_ctx_paste : Int32
+
+pub let id_fit_button : Int32
+
+pub let id_images : Int32
+
+pub let id_img_bad : Int32
+
+pub let id_img_jpeg : Int32
+
+pub let id_img_natural : Int32
+
+pub let id_img_png : Int32
+
+pub let id_img_rgba : Int32
+
+pub let id_jpeg_note : Int32
+
+pub let id_list : Int32
+
+pub let id_menu_note : Int32
+
+pub let id_menu_reset : Int32
+
+pub let id_menu_target : Int32
+
+pub let id_order_note : Int32
+
+pub let id_png_note : Int32
+
+pub let id_reverse_button : Int32
+
+pub let id_root : Int32
+
+pub let id_rotate_button : Int32
+
+pub let id_rows : Int32
+
+pub let id_save_note : Int32
+
+pub let id_theme_note : Int32
+
+pub let id_theme_select : Int32
+
+pub let id_title : Int32
+
+pub let id_volume : Int32
+
+pub let id_volume_bar : Int32
+
+pub let id_volume_note : Int32
+
+pub fn[H : @core.Host] launch(H, flush? : () -> Unit) -> Int32
+
+pub let sample_jpeg : Bytes
+
+pub let sample_png : Bytes
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub struct Item {
+  id : Int32
+  name : String
+}
+
+pub struct WidgetsApp {
+  // private fields
+}
+pub fn WidgetsApp::new() -> Self
+pub impl @core.App for WidgetsApp
+
+// Type aliases
+
+// Traits

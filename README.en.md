@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v5
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v6
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
                                       │
                                       ▼
@@ -33,7 +33,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
   `--release`). See "Fine-grained reactivity" below.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v5](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v6](docs/host-protocol.md) ·
   [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -231,6 +231,15 @@ Notes:
   menu bars, 8 standard cursors, clipboard write/read, open/save/message dialogs, light/dark theme detection, and
   interceptable close (`CloseRequested` + `Runtime::cancel_close()`); full patch and event lists are in
   [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is 5 since 0.4, see the next item).
+- Widgets, context menus, shortcuts and in-place reordering (protocol v6, 0.4 stage 2): `image` (in-memory PNG, JPEG or raw RGBA with
+  `Contain`/`Cover`/`Fill`/`Original`; the core reads the file header for the intrinsic size and the hosts decode with the **operating
+  system's own decoders** - GdkPixbuf, ImageIO via `NSImage`, GDI+ - so corrupt data safely draws nothing), `select`, `progress`
+  (including indeterminate) and `slider` (`min`/`max`/`step`); a right-click context menu on any element (`GtkMenu`/`NSMenu`/`TrackPopupMenu`,
+  items report `MenuSelected`); window keyboard shortcuts (`Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` + key, `ShortcutActivated`); and keyed `<For>`
+  reordering that emits `Move`, so native widgets (focus, typed text) stay in place. TSX has `<Image>`, `<Select>`, `<Progress>`,
+  `<Slider>`, `<ContextMenu>` and `<Shortcut>` with `file:line:col` diagnostics: see [`examples/widgets`](examples/widgets/app.luna.tsx),
+  [`docs/tsx-dsl.md`](docs/tsx-dsl.md), [`docs/host-protocol.md`](docs/host-protocol.md) and the verification scope and platform limits in
+  [`docs/platform-hosts.md`](docs/platform-hosts.md).
 - Visual styling (protocol v5, 0.4): `color`, `background_color`, `font_size`/`font_weight`/`font_family`, `text_align`, `border_color`,
   `border_radius`, `opacity`, painted by the native controls themselves. A purely visual change is one `SetVisualStyle` patch and never
   relayouts; a font change re-measures with that font and relayouts the dirty path only. `ThemePalette` (`surface`/`card`/`text`/
