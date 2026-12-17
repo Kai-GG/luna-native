@@ -7,6 +7,11 @@
 #   desktop/common imports core only
 #   desktop/<os> import core and desktop/common (never another backend)
 #   tsx       imports no Luna package (the compiler is pure MoonBit stdlib)
+#   net       imports no Luna package (portable HTTP types, redirect policy, mock:
+#             never core, desktop/* or another net/* package)
+#   net/native, net/testkit import net only; net/<os> import net, net/native
+#             (and net/testkit for their tests), never another platform
+#   tests/net_fetch_<os> import their net/<os> and net/testkit
 #   cmd/*     import examples and exactly one desktop backend, except
 #   cmd/luna-tsx, the compiler CLI: it imports tsx only and no backend
 set -eu
@@ -22,6 +27,12 @@ check() { # check <pkgfile> <allowed-regex>
 [ -f taffy/moon.pkg ] && check taffy/moon.pkg '^$'
 [ -f core/moon.pkg ] && check core/moon.pkg '^taffy$'
 [ -f tsx/moon.pkg ] && check tsx/moon.pkg '^$'
+[ -f net/moon.pkg ] && check net/moon.pkg '^$'
+for f in net/native/moon.pkg net/testkit/moon.pkg; do [ -f "$f" ] && check "$f" '^net$'; done
+for f in net/linux/moon.pkg net/macos/moon.pkg net/windows/moon.pkg; do
+  [ -f "$f" ] && check "$f" '^net(/native|/testkit)?$'
+done
+for f in tests/net_fetch_*/moon.pkg; do [ -f "$f" ] && check "$f" '^net/(linux|macos|windows|testkit)$'; done
 for f in examples/*/moon.pkg tests/tsx_fixtures/moon.pkg; do check "$f" '^core$'; done
 for f in desktop/*/moon.pkg; do
   case "$f" in desktop/common/*) check "$f" "^core$" ;; *) check "$f" "^(core|desktop/common)$" ;; esac

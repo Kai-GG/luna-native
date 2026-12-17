@@ -34,7 +34,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
 - Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v5](docs/host-protocol.md) ·
-  [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
+  [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
 ## Try the prebuilt demos (GitHub Releases)
@@ -169,6 +169,18 @@ for the design and per-platform notes; `Runtime::create_async_resource` builds t
 **HTTPS packaging caveat:** Windows uses Schannel; on Linux and macOS `core/async/tls` loads OpenSSL dynamically, so a standalone
 macOS `.app` that makes HTTPS requests must bundle `libssl`/`libcrypto` (or, in the future, use an optional native HTTP bridge).
 Plain HTTP, loopback, files, timers and child processes are unaffected; CI only uses `127.0.0.1`, never the internet.
+
+### Native HTTP / HTTPS (`net/`)
+
+`net` is a portable HTTP client API (`native` and `js`) with three system-TLS backends: `NSURLSession` on macOS and `WinHTTP`
+on Windows (neither uses OpenSSL) and `libcurl` on Linux (`libcurl4`, loaded at run time). Requests run on their own native
+thread and wake a `core/async` task through a pipe, so awaiting one never blocks the UI loop, and cancelling the task aborts the
+request. Redirects, credential stripping across origins, the response size cap and `4xx`/`5xx` handling are one MoonBit
+implementation shared by all backends, with a `MockHttpClient` for tests. See [`docs/networking.md`](docs/networking.md).
+
+```moonbit
+let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @net_linux / @net_windows alike
+```
 
 ## Platform support status (honest record)
 

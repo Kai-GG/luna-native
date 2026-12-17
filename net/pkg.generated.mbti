@@ -1,0 +1,118 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/net"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub let default_max_redirects : Int32
+
+pub let default_max_response_bytes : Int32
+
+pub let default_timeout_ms : Int32
+
+pub async fn[C : HttpClient] send(C, HttpRequest, cancel? : CancelToken) -> HttpResponse raise HttpError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror HttpError {
+  InvalidUrl
+  UnsupportedScheme
+  Network(String)
+  Tls(String)
+  Timeout
+  Cancelled
+  TooManyRedirects
+  ResponseTooLarge
+}
+pub impl Show for HttpError
+
+// Types and methods
+pub struct CancelToken {
+  mut cancelled : Bool
+  mut next_id : Int32
+  hooks : Array[(Int32, () -> Unit)]
+}
+pub fn CancelToken::cancel(Self) -> Unit
+pub fn CancelToken::is_cancelled(Self) -> Bool
+pub fn CancelToken::new() -> Self
+pub fn CancelToken::on_cancel(Self, () -> Unit) -> Int32
+pub fn CancelToken::remove_hook(Self, Int32) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HttpMethod {
+  Get
+  Post
+  Put
+  Patch
+  Delete
+  Head
+  Custom(String)
+}
+pub fn HttpMethod::name(Self) -> String
+pub fn HttpMethod::parse(String) -> Self
+
+pub(all) struct HttpRequest {
+  method : HttpMethod
+  url : String
+  headers : Array[(String, String)]
+  body : Bytes?
+  timeout_ms : Int32
+  redirect : RedirectPolicy
+  max_response_bytes : Int32
+}
+pub fn HttpRequest::get(String, headers? : Array[(String, String)]) -> Self
+pub fn HttpRequest::header(Self, String) -> String?
+pub fn HttpRequest::new(HttpMethod, String, headers? : Array[(String, String)], body? : Bytes?, timeout_ms? : Int32, redirect? : RedirectPolicy, max_response_bytes? : Int32) -> Self
+pub fn HttpRequest::post(String, Bytes, headers? : Array[(String, String)]) -> Self
+
+pub(all) struct HttpResponse {
+  status : Int32
+  url : String
+  headers : Array[(String, String)]
+  body : Bytes
+}
+pub fn HttpResponse::header(Self, String) -> String?
+pub fn HttpResponse::header_values(Self, String) -> Array[String]
+pub fn HttpResponse::new(Int32, url? : String, headers? : Array[(String, String)], body? : Bytes) -> Self
+pub fn HttpResponse::ok(Self) -> Bool
+pub fn HttpResponse::text(Self) -> String
+
+pub struct MockHttpClient {
+  routes : Array[(HttpMethod?, String, (HttpRequest) -> HttpResponse raise HttpError)]
+  log : Array[HttpRequest]
+}
+pub fn MockHttpClient::new() -> Self
+pub fn MockHttpClient::on(Self, String, Int32, headers? : Array[(String, String)], body? : Bytes, only? : HttpMethod?) -> Self
+pub fn MockHttpClient::redirect(Self, String, String, status? : Int32, only? : HttpMethod?) -> Self
+pub fn MockHttpClient::request_count(Self) -> Int32
+pub fn MockHttpClient::requests(Self) -> Array[HttpRequest]
+pub fn MockHttpClient::route(Self, String, (HttpRequest) -> HttpResponse raise HttpError, only? : HttpMethod?) -> Self
+pub impl HttpClient for MockHttpClient
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RedirectPolicy {
+  Follow(Int32)
+  Manual
+}
+
+pub struct Url {
+  scheme : String
+  host : String
+  port : Int32
+  path : String
+  query : String?
+}
+pub fn Url::parse(String) -> Self raise HttpError
+pub fn Url::resolve(Self, String) -> Self raise HttpError
+pub fn Url::same_origin(Self, Self) -> Bool
+pub fn Url::to_string(Self) -> String
+pub impl Show for Url
+
+// Type aliases
+
+// Traits
+pub(open) trait HttpClient {
+  async fn execute(Self, HttpRequest, CancelToken) -> HttpResponse raise HttpError
+}

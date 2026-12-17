@@ -63,11 +63,27 @@ Migration from v4 (custom hosts and apps):
 - `examples/tsx_todo` is restyled (card surfaces, typography, muted completed items, primary and danger buttons, rounded
   borders, reactive light/dark palette).
 - Tests: `core` native 160 / JS 156 (new `core/visual_wbtest.mbt`), GTK shim 23 (new `desktop/gtk/visual_wbtest.mbt`), `tsx` 62,
-  `examples/tsx_todo` 16, `tests/tsx_fixtures` 12; whole project native 338 / JS 299. End-to-end: `tests/gtk-tsx.sh` asserts the
+  `examples/tsx_todo` 16, `tests/tsx_fixtures` 12; whole project (with the merged `net/` tests) native 431 / JS 335. End-to-end: `tests/gtk-tsx.sh` asserts the
   `set-visual` patches and **real pixels** read back from the X server (`tests/xwd_pixels.py`, needs `x11-apps`), light and dark
   (`GTK_THEME=Adwaita:dark`); `tests/macos-tsx.sh` asserts the patches, `NSFont`/layer/alpha read-back (`LUNA_VISUAL_READBACK=1`)
   and a live system light/dark switch; `tests/windows-tsx.ps1` asserts the patches, the `HFONT` size/weight and owner-draw
   read-back, a live `AppsUseLightTheme` switch and that repeated restyling does not leak GDI objects.
+
+### Also in this release: native async HTTP/HTTPS (`net/`)
+
+- **Native async HTTP/HTTPS (`net/`)**, additive: no change to `core`, `taffy`, `desktop/*` or the host protocol.
+  - `net` (portable, `native` and `js`): `HttpMethod`, `HttpRequest`, `HttpResponse`, `HttpError`, `RedirectPolicy`,
+    `CancelToken`, `Url` (parse and RFC 3986 relative resolution), the `HttpClient` trait, `send` (the redirect engine) and
+    `MockHttpClient` for deterministic tests. Redirects (`301`/`302`/`303`/`307`/`308`) are followed in MoonBit for every
+    backend; a hop that changes scheme, host or port permanently strips `Authorization`, `Cookie` and
+    `Proxy-Authorization`; `4xx`/`5xx` are responses; `max_response_bytes` bounds every hop.
+  - Three single-hop backends with system TLS and proxies, awaited through `core/async` without blocking the UI loop and
+    cancellable: macOS `NSURLSession` (ephemeral, no cookie storage; **no OpenSSL**, CI proves it with `otool -L` and
+    `minos 13.0`), Windows `WinHTTP` (Schannel; no OpenSSL) and Linux `libcurl` (`dlopen("libcurl.so.4")`, runtime package
+    `libcurl4`). Apps that link `net/linux` add `-ldl -lpthread`.
+  - Tests: 36 portable tests (native and JS) and 19 integration scenarios per OS (`net/testkit`: loopback server, redirects,
+    cross-origin stripping, timeout, cancel, byte cap, non-blocking concurrency, leak check, self-signed TLS rejection, real
+    HTTPS). `tests/layering.sh` enforces the new layering. See [`docs/networking.md`](docs/networking.md).
 
 ## 0.3.0 (2026-12-15) — host protocol v4
 

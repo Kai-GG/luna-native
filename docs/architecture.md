@@ -250,7 +250,7 @@ async fn main {
 - macOS 为了轮询键盘焦点保留了既有的 100 ms 周期性 `NSEvent`，所以空闲时 `poll(None)` 约每 100 ms 返回一次（返回后被 `core/async` 立即重新等待，没有行为影响）。
 - **TLS/OpenSSL 打包注意：** `core/async/http`、`websocket` 的 HTTPS/WSS 在 Windows 用 Schannel（系统自带），
   在 Linux 与 macOS 通过 `core/async/tls` **动态加载 OpenSSL**（`libssl`/`libcrypto`）。因此独立分发的 macOS `.app`（`scripts/package-macos.sh`）
-  里的应用如果发 HTTPS 请求，需要随包附带 `libssl`/`libcrypto` 并让动态加载器找得到（或日后提供可选的原生 HTTP 桥接）；
+  里的应用如果发 HTTPS 请求，需要随包附带 `libssl`/`libcrypto` 并让动态加载器找得到（或改用系统 TLS 的原生 HTTP 桥接 `net/`，见 [`networking.md`](networking.md)）；
   纯 HTTP、本机回环、文件、定时器、子进程不受影响。CI 的异步用例只用 127.0.0.1 回环，不访问外网。这一点**没有**在没有 OpenSSL 的干净 macOS 上验证。
 - 一个进程只能注册一个外部事件循环；`core/async` 的 `ExternalEventLoop` 目前只在 native 目标可用（不支持 wasm）。
 

@@ -44,7 +44,7 @@
    - CI 另外运行 `luna-tsx --check` 证明提交的 `.gen.mbt` 与编译器输出逐字节相同，并以 `sh tests/tsx-warnings.sh` 保证 TSX 相关包在 native 与 JS 上零警告。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
-   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 338 个；JS 目标 299 个）。`desktop/gtk/visual_wbtest.mbt`（5 个）读回真实 GTK 控件（含多行输入、复选框、开关）：颜色/背景/边框/字号/字重/不透明度/对齐，容器装饰盒，300 次重新样式化与 50 次重挂载后 `GtkCssProvider` 不增长，样式化测量随字号变化。
+   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 431 个，含 `net/` 测试；JS 目标 335 个）。`desktop/gtk/visual_wbtest.mbt`（5 个）读回真实 GTK 控件（含多行输入、复选框、开关）：颜色/背景/边框/字号/字重/不透明度/对齐，容器装饰盒，300 次重新样式化与 50 次重挂载后 `GtkCssProvider` 不增长，样式化测量随字号变化。
    `desktop/gtk/loop_wbtest.mbt` 用真实的 GTK/GLib 循环验证 `ExternalEventLoop` 契约：`poll(Some(0))` 不阻塞、`Some(t)` 约等待 `t` ms、
    `wakeup` 先于 `poll(None)`（含 `loop_init` 之前）不丢失、外部线程（`luna_gtk_test_wake_later`）唤醒阻塞中的 `poll(None)`/`poll(Some(t))`、
    大量并发唤醒不卡死、原生队列事件让 `poll` 返回 1 且 `try_next` 不阻塞；以及真实的异步 I/O 与 GUI 并发：定时器在处理点击时触发、

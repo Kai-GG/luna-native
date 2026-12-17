@@ -1,0 +1,16 @@
+import {
+  "luna-native/luna/net",
+  "luna-native/luna/net/native",
+  "moonbitlang/core/async/types",
+}
+
+options(
+  "native-stub": [ "linux.c" ],
+  supported_targets: "native",
+  link: { "native": { "cc-link-flags": "-ldl -lpthread" } },
+)
+
+import {
+  "luna-native/luna/net/testkit",
+  "moonbitlang/core/async",
+} for "wbtest"

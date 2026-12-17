@@ -1,0 +1,12 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "moonbitlang/core/async",
+} for "wbtest"
+
+// `HttpRequest::method` is the natural field name (and the documented API);
+// MoonBit only warns that the word may be reserved later.
+
+warnings = "-35"

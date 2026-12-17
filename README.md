@@ -38,7 +38,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
 - 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v5](docs/host-protocol.md) ·
-  [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
+  [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 试用预编译 Demo（GitHub Releases）
 
@@ -158,6 +158,17 @@ pub impl @core.App for CounterApp with on_event(self, event) {
   }
 }
 // 每个平台的启动器只有：打开宿主 → @sample.launch(host)
+```
+
+### 原生 HTTP / HTTPS（`net/`）
+
+`net` 是可移植的 HTTP 客户端 API（`native` 与 `js` 目标），带三个使用系统 TLS 的后端：macOS `NSURLSession`、Windows `WinHTTP`
+（都不依赖 OpenSSL）和 Linux `libcurl`（`libcurl4`，运行时加载）。请求在自己的原生线程里执行，并通过管道唤醒 `core/async` 任务，
+所以等待请求不会卡住界面事件循环，取消任务会中止请求。重定向、跨源剥离凭据、响应大小上限与 `4xx`/`5xx` 处理是三个后端共用的
+一份 MoonBit 实现，并提供测试用的 `MockHttpClient`。详见 [`docs/networking.md`](docs/networking.md)。
+
+```moonbit
+let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @net_linux / @net_windows 同理
 ```
 
 ## 平台支持状态（如实记录）
