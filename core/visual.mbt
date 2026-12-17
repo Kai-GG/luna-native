@@ -340,42 +340,175 @@ pub fn FontSpec::key(self : FontSpec) -> String {
 }
 
 ///|
-/// Uniform border width, in logical pixels, that hosts draw for `style`: the
-/// widest of the four layout border edges given in pixels, but only when a
-/// `border_color` is set (so a layout-only border draws nothing and nothing is
-/// ever counted twice: Taffy already insets the content by `style.border`).
-pub fn Style::visual_border_width(self : Style) -> Double {
-  if self.visual.border_color is None {
-    return 0.0
+/// Four per-side lengths in logical pixels (`top`, `right`, `bottom`, `left`),
+/// used for the border widths and the padding a host is told about.
+#derive(Eq, Debug)
+pub(all) struct BoxInsets {
+  top : Double
+  right : Double
+  bottom : Double
+  left : Double
+}
+
+///|
+let zero_insets : BoxInsets = { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0, }
+
+///|
+/// All four sides zero.
+pub fn BoxInsets::zero() -> BoxInsets {
+  zero_insets
+}
+
+///|
+/// The same length on every side.
+pub fn BoxInsets::uniform(v : Double) -> BoxInsets {
+  { top: v, right: v, bottom: v, left: v, }
+}
+
+///|
+/// Whether every side is zero.
+pub fn BoxInsets::is_zero(self : BoxInsets) -> Bool {
+  self.top == 0.0 && self.right == 0.0 && self.bottom == 0.0 && self.left == 0.0
+}
+
+///|
+/// Whether all four sides have the same length.
+pub fn BoxInsets::is_uniform(self : BoxInsets) -> Bool {
+  self.top == self.right &&
+  self.right == self.bottom &&
+  self.bottom == self.left
+}
+
+///|
+/// The widest side.
+pub fn BoxInsets::max_side(self : BoxInsets) -> Double {
+  let mut w = self.top
+  if self.right > w {
+    w = self.right
   }
-  let mut w = 0.0
-  for
-    e in [
-      self.border.left,
-      self.border.right,
-      self.border.top,
-      self.border.bottom,
-    ] {
-    match e {
-      Length(v) => if v > w { w = v }
-      Percent(_) => ()
-    }
+  if self.bottom > w {
+    w = self.bottom
+  }
+  if self.left > w {
+    w = self.left
   }
   w
 }
 
 ///|
-/// What a host is told about an element's appearance (`SetVisualStyle`): the
-/// normalized visual style and the border width to draw.
-pub fn Style::visual_state(self : Style) -> (VisualStyle, Double) {
-  (self.visual.normalize(), self.visual_border_width())
+/// The box metrics a host needs besides the `VisualStyle` (protocol v7, the
+/// second payload of `SetVisualStyle`), all resolved to logical pixels:
+///
+/// - `border`: the width of each side's border as drawn (all zero unless a
+///   `border_color` is set). Taffy already reserves this space in the layout
+///   (`Style::border`), so hosts draw it inside the node's frame and inset the
+///   node's own content by it; nothing is counted twice. A side may be 0 while
+///   another is not (`borderBottomWidth: 1` paints only the bottom edge).
+/// - `padding`: the layout padding of a *leaf text* node (`label`), so the
+///   host can inset the text inside its painted background/border instead of
+///   pinning it to the top-left of the outer frame. Taffy already adds padding
+///   to the node's size; it is zero for every other kind (their children are
+///   positioned by frames, and native controls draw their own chrome).
+/// - `clip`: `overflow` is `hidden` or `clip` on at least one axis (a
+///   `scroll` container always clips, so this is false for it).
+/// - `scroll_x`: a `scroll` container with horizontal overflow `scroll` (or
+///   `auto`): the host enables its horizontal scroller, which is only usable
+///   when the frame's `content_width` exceeds its `width`. Without it a
+///   `scroll` container scrolls vertically only.
+///
+/// Percentage lengths cannot be resolved without a layout and count as 0.
+#derive(Eq, Debug)
+pub(all) struct VisualBox {
+  border : BoxInsets
+  padding : BoxInsets
+  clip : Bool
+  scroll_x : Bool
 }
 
 ///|
-/// Whether nothing visual needs to reach a host for `style`.
-pub fn Style::is_visually_plain(self : Style) -> Bool {
-  let (v, w) = self.visual_state()
-  w == 0.0 && v == default_visual
+let default_box : VisualBox = {
+  border: zero_insets,
+  padding: zero_insets,
+  clip: false,
+  scroll_x: false,
+}
+
+///|
+/// No border, no padding, no clipping.
+pub fn VisualBox::none() -> VisualBox {
+  default_box
+}
+
+///|
+/// A box with only a uniform border width (the common case in tests).
+pub fn VisualBox::bordered(width : Double) -> VisualBox {
+  { ..default_box, border: BoxInsets::uniform(width), }
+}
+
+///|
+fn edge_px(e : LengthPercentage) -> Double {
+  match e {
+    Length(v) => if v == v && v > 0.0 { v } else { 0.0 }
+    Percent(_) => 0.0
+  }
+}
+
+///|
+/// The per-side border widths, in logical pixels, that hosts draw for
+/// `style`: the layout border edges given in pixels, but only when a
+/// `border_color` is set (so a layout-only border draws nothing and nothing is
+/// ever counted twice: Taffy already insets the content by `style.border`).
+pub fn Style::visual_border(self : Style) -> BoxInsets {
+  if self.visual.border_color is None {
+    return zero_insets
+  }
+  {
+    top: edge_px(self.border.top),
+    right: edge_px(self.border.right),
+    bottom: edge_px(self.border.bottom),
+    left: edge_px(self.border.left),
+  }
+}
+
+///|
+/// The widest border side that hosts draw for `style` (0 without a
+/// `border_color`); see `Style::visual_border` for every side.
+pub fn Style::visual_border_width(self : Style) -> Double {
+  self.visual_border().max_side()
+}
+
+///|
+/// What a host is told about an element's appearance (`SetVisualStyle`): the
+/// normalized visual style and the box metrics (`VisualBox`) of a node of
+/// `kind`. Leaf padding is reported for `label` nodes only.
+pub fn Style::visual_state(
+  self : Style,
+  kind : String,
+) -> (VisualStyle, VisualBox) {
+  let padding = if kind == kind_label {
+    {
+      top: edge_px(self.padding.top),
+      right: edge_px(self.padding.right),
+      bottom: edge_px(self.padding.bottom),
+      left: edge_px(self.padding.left),
+    }
+  } else {
+    zero_insets
+  }
+  let clip = kind != kind_scroll &&
+    (self.overflow.x is (Hidden | Clip) || self.overflow.y is (Hidden | Clip))
+  let scroll_x = kind == kind_scroll && self.overflow.x == Scroll
+  (
+    self.visual.normalize(),
+    { border: self.visual_border(), padding, clip, scroll_x },
+  )
+}
+
+///|
+/// Whether nothing visual needs to reach a host for a `kind` node with `style`.
+pub fn Style::is_visually_plain(self : Style, kind : String) -> Bool {
+  let (v, b) = self.visual_state(kind)
+  b == default_box && v == default_visual
 }
 
 ///|

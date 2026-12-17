@@ -12,7 +12,7 @@ struct MemoryNode {
   mut enabled : Bool
   mut cursor : String
   mut visual : VisualStyle
-  mut border_width : Double
+  mut visual_box : VisualBox
   mut sel_start : Int32
   mut sel_end : Int32
   mut scroll_x : Int32
@@ -370,6 +370,23 @@ pub fn MemoryHost::enabled_of(self : MemoryHost, id : Int32) -> Bool? {
 }
 
 ///|
+fn insets_valid(b : BoxInsets) -> Bool {
+  b.top >= 0.0 &&
+  b.right >= 0.0 &&
+  b.bottom >= 0.0 &&
+  b.left >= 0.0 &&
+  b.top == b.top &&
+  b.right == b.right &&
+  b.bottom == b.bottom &&
+  b.left == b.left
+}
+
+///|
+fn box_is_valid(vb : VisualBox) -> Bool {
+  insets_valid(vb.border) && insets_valid(vb.padding)
+}
+
+///|
 /// The visual style last applied to element `id` (`VisualStyle::new()` until
 /// a `SetVisualStyle` arrives).
 pub fn MemoryHost::visual_of(self : MemoryHost, id : Int32) -> VisualStyle? {
@@ -377,9 +394,16 @@ pub fn MemoryHost::visual_of(self : MemoryHost, id : Int32) -> VisualStyle? {
 }
 
 ///|
-/// The border width (logical px) last applied to element `id`.
+/// The widest border side (logical px) last applied to element `id`.
 pub fn MemoryHost::border_width_of(self : MemoryHost, id : Int32) -> Double? {
-  self.nodes.get(id).map(fn(n) { n.border_width })
+  self.nodes.get(id).map(fn(n) { n.visual_box.border.max_side() })
+}
+
+///|
+/// The box metrics (per-side border, leaf padding, clip) last applied to
+/// element `id` (`VisualBox::none()` until a `SetVisualStyle` arrives).
+pub fn MemoryHost::box_of(self : MemoryHost, id : Int32) -> VisualBox? {
+  self.nodes.get(id).map(fn(n) { n.visual_box })
 }
 
 ///|
@@ -610,7 +634,7 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         enabled: true,
         cursor: "",
         visual: default_visual,
-        border_width: 0.0,
+        visual_box: default_box,
         sel_start: 0,
         sel_end: 0,
         scroll_x: 0,
@@ -713,14 +737,12 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         }
         _ => false
       }
-    SetVisualStyle(id, v, border_width) =>
+    SetVisualStyle(id, v, vb) =>
       match self.nodes.get(id) {
         // Core sends normalized values; a host rejects what it cannot paint.
-        Some(n) if v.normalize() == v &&
-          border_width >= 0.0 &&
-          border_width == border_width => {
+        Some(n) if v.normalize() == v && box_is_valid(vb) => {
           n.visual = v
-          n.border_width = border_width
+          n.visual_box = vb
           self.visual_patches = self.visual_patches + 1
           true
         }

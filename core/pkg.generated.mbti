@@ -246,6 +246,19 @@ pub fn with_value(Element, Int32, Double) -> Element
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub(all) struct BoxInsets {
+  top : Double
+  right : Double
+  bottom : Double
+  left : Double
+}
+pub fn BoxInsets::is_uniform(Self) -> Bool
+pub fn BoxInsets::is_zero(Self) -> Bool
+pub fn BoxInsets::max_side(Self) -> Double
+pub fn BoxInsets::uniform(Double) -> Self
+pub fn BoxInsets::zero() -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Color {
   r : Int32
   g : Int32
@@ -422,6 +435,7 @@ pub struct MemoryHost {
   mut queued : Int32
 }
 pub fn MemoryHost::border_width_of(Self, Int32) -> Double?
+pub fn MemoryHost::box_of(Self, Int32) -> VisualBox?
 pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
 pub fn MemoryHost::children_of(Self, Int32) -> Array[Int32]?
 pub fn MemoryHost::choose_context_item(Self, Int32, Int32) -> Unit
@@ -521,7 +535,7 @@ pub(all) enum Patch {
   SaveFileDialog(Int32, String, String)
   MessageDialog(Int32, String, String, Bool)
   SetWindowSize(Int32, Int32, Int32)
-  SetVisualStyle(Int32, VisualStyle, Double)
+  SetVisualStyle(Int32, VisualStyle, VisualBox)
   Move(Int32, Int32, Int32)
   SetImage(Int32, ImageSource)
   SetImageFit(Int32, ImageFit)
@@ -713,14 +727,15 @@ pub(all) struct Style {
 }
 pub fn Style::flex(Int32) -> Self
 pub fn Style::grid(Array[@taffy.GridTemplateComponent], rows? : Array[@taffy.GridTemplateComponent], gap? : @taffy.Size[@taffy.LengthPercentage]) -> Self
-pub fn Style::is_visually_plain(Self) -> Bool
+pub fn Style::is_visually_plain(Self, String) -> Bool
 pub fn Style::layout_changed(Self, Self) -> Bool
 pub fn Style::layout_eq(Self, Self) -> Bool
 pub fn Style::new() -> Self
 pub fn Style::tall(Int32) -> Self
 pub fn Style::update_visual(Self, (VisualStyle) -> VisualStyle) -> Self
+pub fn Style::visual_border(Self) -> BoxInsets
 pub fn Style::visual_border_width(Self) -> Double
-pub fn Style::visual_state(Self) -> (VisualStyle, Double)
+pub fn Style::visual_state(Self, String) -> (VisualStyle, VisualBox)
 pub fn Style::wide(Int32) -> Self
 pub fn Style::with_visual(Self, VisualStyle) -> Self
 
@@ -776,6 +791,15 @@ pub(all) enum TreeError {
   InvalidWidget(Int32, String)
   InvalidShortcut(Int32, String)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VisualBox {
+  border : BoxInsets
+  padding : BoxInsets
+  clip : Bool
+}
+pub fn VisualBox::bordered(Double) -> Self
+pub fn VisualBox::none() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct VisualStyle {
