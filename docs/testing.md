@@ -122,3 +122,17 @@ Windows（PowerShell，需要 MSVC 环境以便 MoonBit 编译 C）：
 moon build cmd/counter_windows --target native
 ./tests/windows-app.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path
 ```
+
+## 控件、右键菜单、快捷键与 `Move`（协议 v6）的测试
+
+- **核心**（`core/widgets_ext_wbtest.mbt`，native 与 JS 都跑）：PNG/JPEG 头解析（含截断/损坏）、滑块吸附与位置换算、构造函数归一化、非法状态校验、
+  `mount`/`update` 的补丁序列、`MemoryHost` 对每个新补丁的规则、`ImageDecoded` 事件、图片固有尺寸与纵横比布局、**用户选择/拖动不会回写**（影子树记录）、
+  绑定的选项/图片/右键菜单只发小补丁、**keyed 重排 `creates == 0`、`removes == 0`、`serial_of` 不变、焦点保留**、200 轮随机子列表编辑后宿主顺序正确（`diff_children`）、
+  快捷键解析/校验/匹配、`ShortcutActivated` 紧跟 `KeyPressed`、右键菜单条目事件。
+- **TSX**（`tsx/widgets_wbtest.mbt`、`examples/widgets/app_wbtest.mbt`）：新标签的降级、`file:line:col` 诊断（未知 fit、缺 `src`/`options`、坏的快捷键、`<ContextMenu>` 放错位置…）、
+  编译后的画廊在 `MemoryHost` 上的行为（选择、滑块、右键、快捷键、重排不重建）。
+- **GTK**（`desktop/gtk/widgets_wbtest.mbt`，需要显示器：`xvfb-run`）：PNG/JPEG/RGBA 用 GdkPixbuf 解码、各 `fit` 的尺寸与像素、**损坏/截断/空数据不崩溃**、下拉框/滑块/进度条的程序性更新不产生事件而用户操作产生事件、右键菜单条目、
+  `Move` 保持原生句柄（`luna_gtk_test_handle` 前后相同）。
+- **端到端**：`tests/gtk-widgets.sh`（Linux，xdotool 真实鼠标/键盘 + `xwd` 读回屏幕像素，另跑一遍 `GDK_SCALE=2`）、`tests/macos-widgets.sh`、`tests/windows-widgets.ps1`。三者都断言：
+  图片被系统解码（`image-decoded` 事件，损坏文件为 `0x0`）、选择/滑块/进度/右键菜单/快捷键都到达应用、重排只有 `patch move` 而没有新的 `kind=input` 或 `remove`，并且**输入框里已输入的文字在重排后仍在原生控件里**（原生控件身份）。
+  macOS 另有 `verify-macos-binary.sh`（`minos == 13.0`、仅系统库）。

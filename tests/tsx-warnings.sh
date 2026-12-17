@@ -9,13 +9,13 @@ fail=0
 check() { # check <target> <packages...>
   target="$1"; shift
   out="$(moon check "$@" --target "$target" 2>&1)" || { echo "$out" >&2; echo "moon check failed ($target)" >&2; fail=1; return; }
-  if echo "$out" | grep -E '╭─\[ .*/(tsx|cmd/luna-tsx|cmd/tsx_todo[a-z_]*|examples/tsx_todo|tests/tsx_fixtures)/[^ ]+:[0-9]+:[0-9]+ \]' >/dev/null; then
+  if echo "$out" | grep -E '╭─\[ .*/(tsx|cmd/luna-tsx|cmd/tsx_todo[a-z_]*|cmd/widgets[a-z_]*|examples/tsx_todo|examples/widgets|tests/tsx_fixtures)/[^ ]+:[0-9]+:[0-9]+ \]' >/dev/null; then
     echo "$out" >&2
     echo "warnings in the TSX packages ($target)" >&2
     fail=1
   fi
 }
-check native tsx cmd/luna-tsx examples/tsx_todo tests/tsx_fixtures
-check js tsx examples/tsx_todo tests/tsx_fixtures
+check native tsx cmd/luna-tsx examples/tsx_todo examples/widgets tests/tsx_fixtures
+check js tsx examples/tsx_todo examples/widgets tests/tsx_fixtures
 [ "$fail" -eq 0 ] && echo 'TSX packages are warning-free'
 exit "$fail"

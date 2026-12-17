@@ -1,13 +1,14 @@
 /* AppKit binding through the Objective-C runtime (no headers or SDK needed at
  * build time beyond libc).
  *
- * Exports the luna_macos_* shim ABI (protocol v5) described in docs/host-protocol.md.
+ * Exports the luna_macos_* shim ABI (protocol v6) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
- * 7 checkbox, 8 toggle, 9 textarea.
+ * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
+ * 13 slider.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
  * 5 focus, 6 selection, 7 scrolled, 8 key, 9 composition, 10 close-requested,
  * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
- * 15 dialog-result. */
+ * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded. */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -44,6 +45,9 @@ typedef struct Node {
   Id deffont; /* the control's font as created (retained), restored when a style sets no font */
   int has_vis; struct Vis *vis; /* the last visual style applied (kept to re-apply after SetText) */
   int composing, sel_start, sel_end;
+  Id image;  /* image: the decoded NSImage (retained), its point size is its pixel size */
+  int fit;   /* image: 0 contain, 1 cover, 2 fill, 3 original */
+  Id menu;   /* the context menu (an NSMenu, retained) */
   struct Node *next;
 } Node;
 typedef struct Event { int kind,id,a,b; char *text; struct Event *next; } Event;
@@ -91,6 +95,8 @@ static char *copy_cstr(const unsigned char *s,int len) {
 }
 static void free_node(Node *n) {
   if(n->deffont) MV0(n->deffont,"release");
+  if(n->image) MV0(n->image,"release");
+  if(n->menu) MV0(n->menu,"release");
   free(n->vis);
   free(n);
 }
@@ -112,6 +118,8 @@ static Rect rect_of(Id obj,const char *name) {
 #endif
   return r;
 }
+/* Events whose `id` is a node (the others carry a window, menu item or tag). */
+static int is_node_event(int kind) { return (kind>=2 && kind<=9) || kind==16 || kind==17 || kind==18; }
 static void enqueue(int kind,int id,int a,int b,const char *text) {
   Event *e=calloc(1,sizeof(*e)); if(!e) { closed=1; return; }
   if(text) { e->text=strdup(text); if(!e->text) { free(e); closed=1; return; } }
@@ -158,6 +166,15 @@ static void on_toggle(Id self,Sel sel,Id sender) {
 static void on_menu(Id self,Sel sel,Id sender) {
   (void)self;(void)sel;
   enqueue(13,(int)ML0(sender,"tag"),0,0,NULL);
+}
+static void on_select(Id self,Sel sel,Id sender) {
+  (void)self;(void)sel;
+  enqueue(16,(int)ML0(sender,"tag"),(int)ML0(sender,"indexOfSelectedItem"),0,NULL);
+}
+static void on_slide(Id self,Sel sel,Id sender) {
+  (void)self;(void)sel;
+  double v=((double (*)(Id,Sel))send_msg)(sender,selector("doubleValue"));
+  enqueue(17,(int)ML0(sender,"tag"),(int)(v+0.5),0,NULL);
 }
 static void report_text(Node *n,Id view_or_editor_text) {
   const char *text=utf8(view_or_editor_text);
@@ -266,8 +283,45 @@ static Id cursor_for(int code) {
   }
 }
 static signed char on_flipped(Id self,Sel sel) { (void)self;(void)sel; return 1; }
-/* A container's decoration view never takes the mouse: the controls it sits under do. */
-static Id on_hit_test(Id self,Sel sel,Point p) { (void)self;(void)sel;(void)p; return NULL; }
+/* A container's decoration view never takes the mouse (the controls it sits
+ * under do), except for the right click of a container with a context menu:
+ * the empty area of the container is then the target of the menu. */
+static Id on_hit_test(Id self,Sel sel,Point p) {
+  (void)sel;
+  for(Node *n=nodes;n;n=n->next) {
+    if(!n->dead && n->deco==self && n->menu) {
+      Rect f=rect_of(self,"frame");
+      if(p.x>=f.origin.x && p.x<f.origin.x+f.size.width && p.y>=f.origin.y && p.y<f.origin.y+f.size.height) return self;
+    }
+  }
+  return NULL;
+}
+/* An image view: draws the node's NSImage inside its bounds by the node's fit. */
+static void on_draw_image(Id self,Sel sel,Rect dirty) {
+  (void)sel;(void)dirty;
+  Node *n=node_for_view(self); if(!n || !n->image) return;
+  Rect b=rect_of(self,"bounds");
+  Size isz=((Size (*)(Id,Sel))send_msg)(n->image,selector("size"));
+  double iw=isz.width, ih=isz.height, bw=b.size.width, bh=b.size.height;
+  if(iw<=0 || ih<=0 || bw<=0 || bh<=0) return;
+  Rect dst={{0,0},{bw,bh}}, src={{0,0},{iw,ih}};
+  if(n->fit==0) {
+    double r=bw/iw<bh/ih ? bw/iw : bh/ih;
+    dst.size.width=iw*r; dst.size.height=ih*r;
+    dst.origin.x=(bw-dst.size.width)/2; dst.origin.y=(bh-dst.size.height)/2;
+  } else if(n->fit==1) {
+    double r=bw/iw>bh/ih ? bw/iw : bh/ih;
+    src.size.width=bw/r; src.size.height=bh/r;
+    src.origin.x=(iw-src.size.width)/2; src.origin.y=(ih-src.size.height)/2;
+  } else if(n->fit==3) {
+    if(iw<=bw) { dst.origin.x=(bw-iw)/2; dst.size.width=iw; } else { src.origin.x=(iw-bw)/2; src.size.width=bw; }
+    if(ih<=bh) { dst.origin.y=(bh-ih)/2; dst.size.height=ih; } else { src.origin.y=(ih-bh)/2; src.size.height=bh; }
+  }
+  /* image space is unflipped: the source rectangle counts from the bottom */
+  src.origin.y=ih-(src.origin.y+src.size.height);
+  ((void (*)(Id,Sel,Rect,Rect,unsigned long,double,signed char,Id))send_msg)(n->image,
+    selector("drawInRect:fromRect:operation:fraction:respectFlipped:hints:"),dst,src,2UL,1.0,1,NULL);
+}
 static void on_reset_cursors(Id self,Sel sel) {
   (void)sel;
   for(Node *n=nodes;n;n=n->next) {
@@ -470,6 +524,8 @@ int luna_macos_open(void) {
     if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") ||
        !add_method(cls,selector("lunaToggle:"),(void *)on_toggle,"v@:@") ||
        !add_method(cls,selector("lunaMenu:"),(void *)on_menu,"v@:@") ||
+       !add_method(cls,selector("lunaSelect:"),(void *)on_select,"v@:@") ||
+       !add_method(cls,selector("lunaSlide:"),(void *)on_slide,"v@:@") ||
        !add_method(cls,selector("controlTextDidChange:"),(void *)on_change,"v@:@") ||
        !add_method(cls,selector("textDidChange:"),(void *)on_text_did_change,"v@:@") ||
        !add_method(cls,selector("lunaSelection:"),(void *)on_selection,"v@:@") ||
@@ -490,6 +546,10 @@ int luna_macos_open(void) {
     if(!add_method(deco_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
        !add_method(deco_cls,selector("hitTest:"),(void *)on_hit_test,"@@:{CGPoint=dd}")) goto fail;
     register_class(deco_cls);
+    Id image_cls=allocate_class(get_class("NSView"),"LunaImageView",0); if(!image_cls) goto fail;
+    if(!add_method(image_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
+       !add_method(image_cls,selector("drawRect:"),(void *)on_draw_image,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")) goto fail;
+    register_class(image_cls);
     class_registered=1;
   }
   target=M0(M0(get_class("LunaNativeTarget"),"alloc"),"init");
@@ -525,7 +585,7 @@ static Id host_view(Node *p,int win_id) {
   return w ? w->content : NULL;
 }
 int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
-  if(!wins || id<=0 || index<0 || find(id) || kind<1 || kind>9) return -1;
+  if(!wins || id<=0 || index<0 || find(id) || kind<1 || kind>13) return -1;
   Node *p=NULL; int win_id=0;
   if(parent<=0) {
     win_id=-parent;
@@ -536,7 +596,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
     if(!p || (p->kind!=1 && p->kind!=4 && p->kind!=6)) return -1;
     win_id=p->win_id;
     int count=0; for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) count++;
-    if(index!=count) return -1;
+    if(index>count) return -1; /* any position up to the end; frames are absolute, order is bookkeeping */
   }
   Id s=str(text,len); if(!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if(!n) return -1;
@@ -588,6 +648,35 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
       MV1(view,"setDocumentView:",inner); MV0(inner,"release");
     }
   }
+  if(kind==10) {
+    view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaImageView"),"alloc"),selector("initWithFrame:"),tiny);
+    if(view) owned=1;
+  }
+  if(kind==11) {
+    view=((Id (*)(Id,Sel,Rect,signed char))send_msg)(M0(get_class("NSPopUpButton"),"alloc"),selector("initWithFrame:pullsDown:"),tiny,0);
+    if(view) { owned=1; MV1(view,"setTarget:",target); ((void (*)(Id,Sel,Sel))send_msg)(view,selector("setAction:"),selector("lunaSelect:")); MVL(view,"setTag:",id); }
+  }
+  if(kind==12) {
+    view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSProgressIndicator"),"alloc"),selector("initWithFrame:"),tiny);
+    if(view) {
+      owned=1;
+      MVL(view,"setStyle:",0); /* NSProgressIndicatorStyleBar */
+      ((void (*)(Id,Sel,double))send_msg)(view,selector("setMinValue:"),0.0);
+      ((void (*)(Id,Sel,double))send_msg)(view,selector("setMaxValue:"),1.0);
+      MVL(view,"setIndeterminate:",0);
+    }
+  }
+  if(kind==13) {
+    view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSSlider"),"alloc"),selector("initWithFrame:"),tiny);
+    if(view) {
+      owned=1;
+      ((void (*)(Id,Sel,double))send_msg)(view,selector("setMinValue:"),0.0);
+      ((void (*)(Id,Sel,double))send_msg)(view,selector("setMaxValue:"),10000.0);
+      ((void (*)(Id,Sel,double))send_msg)(view,selector("setDoubleValue:"),0.0);
+      MVL(view,"setContinuous:",1);
+      MV1(view,"setTarget:",target); ((void (*)(Id,Sel,Sel))send_msg)(view,selector("setAction:"),selector("lunaSlide:")); MVL(view,"setTag:",id);
+    }
+  }
   if((kind!=1 && kind!=4) && !view) { free(n); return -1; }
   n->id=id;n->parent=parent;n->kind=kind;n->win_id=win_id;n->view=view;n->inner=inner;
   n->host=host_view(p,win_id);n->next=nodes;nodes=n;
@@ -602,12 +691,47 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
 }
 int luna_macos_text(int id,const unsigned char *text,int len) {
   Node *n=find(id); if(!n || !n->view || n->kind==6) return -1;
+  if(n->kind>=10) return 0; /* image, select, progress and slider show no text */
   Id s=str(text,len); if(!s) return -1;
   suppress_change=1;
   if(n->kind==9) MV1(n->inner,"setString:",s);
   else MV1(n->view,(n->kind==3 || n->kind==7 || n->kind==8) ? "setTitle:" : "setStringValue:",s);
   if(n->has_vis && (n->kind==3 || n->kind==7 || n->kind==8)) style_button_title(n);
   suppress_change=0; return 0;
+}
+
+/* One menu line, `S` or `I<TAB>id<TAB>enabled<TAB>shortcut<TAB>label`, added to an NSMenu. */
+static void append_menu_line(Id menu,char *p) {
+  if(p[0]=='S' && p[1]==0) { MV1(menu,"addItem:",M0(get_class("NSMenuItem"),"separatorItem")); return; }
+  if(!(p[0]=='I' && p[1]=='\t')) return;
+  char *t1=strchr(p+2,'\t');
+  char *t2=t1 ? strchr(t1+1,'\t') : NULL;
+  char *t3=t2 ? strchr(t2+1,'\t') : NULL;
+  if(!t1 || !t2 || !t3) return;
+  *t1=0; *t2=0; *t3=0;
+  int item_id=atoi(p+2);
+  int en=atoi(t1+1);
+  const char *sc=t2+1;
+  const char *lbl=t3+1;
+  Id mi=((Id (*)(Id,Sel,Id,Sel,Id))send_msg)(M0(get_class("NSMenuItem"),"alloc"),selector("initWithTitle:action:keyEquivalent:"),cstr(lbl),selector("lunaMenu:"),cstr(sc));
+  MV1(mi,"setTarget:",target); MVL(mi,"setTag:",item_id); MVL(mi,"setEnabled:",en?1:0);
+  MV1(menu,"addItem:",mi); MV0(mi,"release");
+}
+/* The NSMenu of a context menu payload (see luna_macos_set op 27). */
+static Id build_context_menu(const unsigned char *data,int len) {
+  char *buf=copy_cstr(data,len); if(!buf) return NULL;
+  Id menu=M0(M0(get_class("NSMenu"),"alloc"),"init");
+  if(!menu) { free(buf); return NULL; }
+  MVL(menu,"setAutoenablesItems:",0);
+  char *p=buf;
+  while(*p) {
+    char *nl=strchr(p,'\n'); if(nl) *nl=0;
+    append_menu_line(menu,p);
+    if(!nl) break;
+    p=nl+1;
+  }
+  free(buf);
+  return menu;
 }
 
 static int apply_menu(const unsigned char *data,int len) {
@@ -630,22 +754,8 @@ static int apply_menu(const unsigned char *data,int len) {
         MVL(cur_sub,"setAutoenablesItems:",0);
         MV1(top,"setSubmenu:",cur_sub); MV1(main_menu,"addItem:",top);
         MV0(cur_sub,"release"); MV0(top,"release");
-      } else if(p[0]=='S' && cur_sub) {
-        MV1(cur_sub,"addItem:",M0(get_class("NSMenuItem"),"separatorItem"));
-      } else if(p[0]=='I' && p[1]=='\t' && cur_sub) {
-        char *t1=strchr(p+2,'\t');
-        char *t2=t1 ? strchr(t1+1,'\t') : NULL;
-        char *t3=t2 ? strchr(t2+1,'\t') : NULL;
-        if(t1 && t2 && t3) {
-          *t1=0; *t2=0; *t3=0;
-          int item_id=atoi(p+2);
-          int en=atoi(t1+1);
-          const char *sc=t2+1;
-          const char *lbl=t3+1;
-          Id mi=((Id (*)(Id,Sel,Id,Sel,Id))send_msg)(M0(get_class("NSMenuItem"),"alloc"),selector("initWithTitle:action:keyEquivalent:"),cstr(lbl),selector("lunaMenu:"),cstr(sc));
-          MV1(mi,"setTarget:",target); MVL(mi,"setTag:",item_id); MVL(mi,"setEnabled:",en?1:0);
-          MV1(cur_sub,"addItem:",mi); MV0(mi,"release");
-        }
+      } else if(cur_sub) {
+        append_menu_line(cur_sub,p);
       }
       if(!nl) break;
       p=nl+1;
@@ -663,7 +773,7 @@ static void remove_nodes_for_window(int win_id) {
   while(*e) {
     Event *v=*e; int drop=0;
     if((v->kind==1 || v->kind==10 || v->kind==11) && v->id==win_id) drop=1;
-    else if(v->kind>=2 && v->kind<=9 && v->id) {
+    else if(is_node_event(v->kind) && v->id) {
       for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { drop=1; break; }
     }
     if(drop) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; }
@@ -681,7 +791,10 @@ static void remove_nodes_for_window(int win_id) {
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
  * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
- * 17 set-window-size, 18 set-visual-style, 19 set-measure-font */
+ * 17 set-window-size, 18 set-visual-style, 19 set-measure-font,
+ * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
+ * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
+ * 27 set-context-menu, 28 move */
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -721,6 +834,115 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       n->cursor=a;
       if(w && n->host) MV1(w->window,"invalidateCursorRectsForView:",n->host);
       return 0;
+    }
+  }
+  if(op>=20 && op<=28) {
+    Node *n=find(id); if(!n) return -1;
+    switch(op) {
+    case 20: { /* set-image: a=-1 clears, a,b>0 raw RGBA8, otherwise an encoded PNG/JPEG */
+      if(n->kind!=10) return -1;
+      Id img=NULL;
+      if(a==-1) {
+        /* cleared */
+      } else if(a>0 && b>0) {
+        if(a>65535 || b>65535 || (long long)a*b*4!=(long long)len) return -1;
+        typedef Id (*BmpInitFn)(Id,Sel,unsigned char **,long,long,long,long,signed char,signed char,Id,long,long);
+        Id *cs_ptr=(Id *)dlsym(appkit,"NSDeviceRGBColorSpace");
+        Id cs=(cs_ptr && *cs_ptr) ? *cs_ptr : cstr("NSDeviceRGBColorSpace");
+        Id rep=((BmpInitFn)send_msg)(M0(get_class("NSBitmapImageRep"),"alloc"),
+          selector("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"),
+          NULL,(long)a,(long)b,8L,4L,(signed char)1,(signed char)0,cs,(long)(a*4),32L);
+        if(rep) {
+          unsigned char *dst=((unsigned char *(*)(Id,Sel))send_msg)(rep,selector("bitmapData"));
+          if(dst) {
+            /* the representation holds premultiplied alpha; the protocol's pixels are not */
+            for(int i=0;i<a*b;i++) {
+              unsigned al=text[i*4+3];
+              dst[i*4+0]=(unsigned char)((text[i*4+0]*al+127)/255);
+              dst[i*4+1]=(unsigned char)((text[i*4+1]*al+127)/255);
+              dst[i*4+2]=(unsigned char)((text[i*4+2]*al+127)/255);
+              dst[i*4+3]=(unsigned char)al;
+            }
+            Size sz={(double)a,(double)b};
+            img=((Id (*)(Id,Sel,Size))send_msg)(M0(get_class("NSImage"),"alloc"),selector("initWithSize:"),sz);
+            if(img) MV1(img,"addRepresentation:",rep);
+          }
+          MV0(rep,"release");
+        }
+      } else {
+        /* ImageIO behind NSImage decodes it; unreadable data gives nil or an empty image */
+        Id data=((Id (*)(Id,Sel,const void *,unsigned long))send_msg)(get_class("NSData"),selector("dataWithBytes:length:"),text,(unsigned long)(len>0 ? len : 0));
+        if(data && len>0) {
+          Id cand=((Id (*)(Id,Sel,Id))send_msg)(M0(get_class("NSImage"),"alloc"),selector("initWithData:"),data);
+          if(cand) {
+            Id reps=M0(cand,"representations");
+            Id rep=(reps && ML0(reps,"count")>0) ? ((Id (*)(Id,Sel,unsigned long))send_msg)(reps,selector("objectAtIndex:"),0UL) : NULL;
+            long pw=rep ? ML0(rep,"pixelsWide") : 0, ph=rep ? ML0(rep,"pixelsHigh") : 0;
+            if(pw>0 && ph>0) {
+              Size sz={(double)pw,(double)ph}; /* 1 image pixel = 1 logical pixel, whatever the file's DPI says */
+              ((void (*)(Id,Sel,Size))send_msg)(cand,selector("setSize:"),sz);
+              img=cand;
+            } else MV0(cand,"release");
+          }
+        }
+      }
+      if(n->image) MV0(n->image,"release");
+      n->image=img;
+      MVL(n->view,"setNeedsDisplay:",1);
+      if(a!=-1) {
+        Size isz={0,0};
+        if(img) isz=((Size (*)(Id,Sel))send_msg)(img,selector("size"));
+        enqueue(18,id,(int)isz.width,(int)isz.height,NULL);
+      }
+      return 0; }
+    case 21:
+      if(n->kind!=10 || a<0 || a>3) return -1;
+      n->fit=a; MVL(n->view,"setNeedsDisplay:",1); return 0;
+    case 22: { /* options joined by newlines; a = how many */
+      if(n->kind!=11 || a<0) return -1;
+      char *buf=copy_cstr(text,len); if(!buf) return -1;
+      MV0(n->view,"removeAllItems");
+      Id menu=M0(n->view,"menu");
+      char *p=buf;
+      for(int i=0;i<a;i++) {
+        char *nl=strchr(p,'\n'); if(nl) *nl=0;
+        Id mi=((Id (*)(Id,Sel,Id,Sel,Id))send_msg)(M0(get_class("NSMenuItem"),"alloc"),selector("initWithTitle:action:keyEquivalent:"),cstr(p),NULL,cstr(""));
+        MV1(menu,"addItem:",mi); MV0(mi,"release");
+        if(!nl) break;
+        p=nl+1;
+      }
+      free(buf);
+      MVL(n->view,"selectItemAtIndex:",-1);
+      return 0; }
+    case 23:
+      if(n->kind!=11) return -1;
+      MVL(n->view,"selectItemAtIndex:",a); return 0;
+    case 24: {
+      if(n->kind!=12 || a<0 || a>10000) return -1;
+      MVL(n->view,"setIndeterminate:",b!=0);
+      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setDoubleValue:"),a/10000.0);
+      if(b) MV1(n->view,"startAnimation:",NULL); else MV1(n->view,"stopAnimation:",NULL);
+      return 0; }
+    case 25:
+      if(n->kind!=13 || a<1) return -1;
+      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setMaxValue:"),(double)a); return 0;
+    case 26:
+      if(n->kind!=13) return -1;
+      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setDoubleValue:"),(double)a); return 0;
+    case 27: { /* a view shows its `menu` on right click by itself; a container's decoration view does too */
+      Id target_view=n->view ? n->view : n->deco;
+      if(!target_view) return -1;
+      if(n->menu) { MV1(target_view,"setMenu:",NULL); MV0(n->menu,"release"); n->menu=NULL; }
+      if(len==0) return 0;
+      Id m=build_context_menu(text,len); if(!m) return -1;
+      MV1(target_view,"setMenu:",m);
+      n->menu=m; /* keep our reference: released with the node */
+      return 0; }
+    case 28: { /* move: order is bookkeeping here (frames are absolute) */
+      if(n->parent!=a) return -1;
+      if(n->parent<=0) return b==0 ? 0 : -1;
+      int siblings=0; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->parent==a) siblings++;
+      return (b>=0 && b<siblings) ? 0 : -1; }
     }
   }
   switch(op) {
@@ -842,7 +1064,7 @@ int luna_macos_remove(int id) {
   if(!find(id)) return -1;
   for(Node *n=nodes;n;n=n->next) if(!n->dead && descendant(n,id)) n->dead=1;
   Event **e=&head; tail=NULL;
-  while(*e) { Event *v=*e; Node *n=NULL; if(v->kind>=2 && v->kind<=9 && v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }
+  while(*e) { Event *v=*e; Node *n=NULL; if(is_node_event(v->kind) && v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }
     if(n) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; } }
   Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter");
   for(Node *n=nodes;n;n=n->next) {

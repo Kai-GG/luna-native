@@ -1,7 +1,10 @@
-# 宿主协议 v5（Host protocol v5）
+# 宿主协议 v6（Host protocol v6）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 5` (v5 adds visual styling:
+> desktop backend. Version `core.protocol_version = 6` (v6 adds the `image`,
+> `select`, `progress` and `slider` elements, per-node context menus, window
+> keyboard shortcuts and the `Move` patch that reorders mounted children in
+> place; see "控件、菜单与快捷键（v6）" below; v5 adds visual styling:
 > the `SetVisualStyle` patch, `Host::measure_styled` and shim ops 18/19; v2 added layout
 > styles, text measurement, display scale, incremental placement and the
 > `scroll` kind; v3 added checkbox, toggle and textarea elements, focus,
@@ -18,7 +21,7 @@
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **5**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **6**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -29,7 +32,7 @@
 
 ## 元素与 ID
 
-`Element { id, kind, text, children, style, checked, enabled, cursor }`（构造函数 `column/row/scroll/label/button/input/checkbox/toggle/textarea`）。
+`Element { id, kind, text, children, style, checked, enabled, cursor, ext }`（构造函数 `column/row/scroll/label/button/input/checkbox/toggle/textarea/image/select/progress/slider`）；`ext : Ext` 是 v6 的控件专属状态（图片、选项、进度/滑块值、右键菜单）。
 
 | kind | 角色 | 可有子节点 | `text` 含义 |
 | --- | --- | --- | --- |
@@ -57,7 +60,13 @@
 
 | 指令 | 语义 |
 | --- | --- |
-| `Create(id, parent, index, kind, text)` | 挂载节点。`parent <= 0` 表示窗口 `-parent` 的根节点（每个窗口只有一个根）；否则父节点必须已存在且是容器；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。**Win32 与 AppKit 垫片只接受追加（`index` 必须等于父节点当前子节点数）**，GTK 与 `MemoryHost` 接受任意位置；核心的 diff 因此只产生追加式 `Create`：在仍挂载的兄弟之前插入新节点时，其后的兄弟会先 `Remove` 再重新挂载（协议没有“移动节点”）。 |
+| `Create(id, parent, index, kind, text)` | 挂载节点。`parent <= 0` 表示窗口 `-parent` 的根节点（每个窗口只有一个根）；否则父节点必须已存在且是容器；先父后子；`index` 为在父节点子列表中的位置；`id` 不得已存在。**v6 起所有宿主都接受 `0 ≤ index ≤` 父节点当前子节点数**（此前 Win32/AppKit 只接受追加）；核心的 diff 因此把新节点直接创建在最终位置，不再为在中间插入而重建后面的兄弟。 |
+| `Move(id, parent, index)` | （v6）把已挂载的 `id` 在其父节点 `parent`（节点从不换父，换父等于 `Remove` + `Create`）的子列表中移到位置 `index`（移动后的最终下标，`0 ≤ index <` 子节点数）。原生控件**原地保留**：焦点、输入框文本、光标、滚动位置都不丢，也不产生任何事件。窗口根节点只允许 `index = 0`（空操作）。核心的 keyed `<For>` 重排只发出必需的最少 `Move`（保持顺序的最长子序列不动）。 |
+| `SetImage(id, source)` / `SetImageFit(id, fit)` | （v6，`image`）设置像素：`Empty` 清空、`Encoded(bytes)` 为完整的 PNG/JPEG 文件（宿主按魔数识别）、`Rgba(w, h, bytes)` 为非预乘 RGBA8（恰好 `w*h*4` 字节）；`fit` 为 `Contain`（默认）、`Cover`、`Fill`、`Original`（1 图像像素 = 1 逻辑像素，居中、裁剪）。宿主随后报告 `ImageDecoded(id, w, h)`；空/截断/损坏的数据报告 `0, 0` 并且什么也不画，**不会崩溃**。 |
+| `SetOptions(id, options)` / `SetSelected(id, index)` | （v6，`select`）替换全部选项（选项不含 NUL 与换行；替换后选中项重置为无，核心随后总会发 `SetSelected`），选中第 `index` 项（`-1` = 无）。程序性设置**不产生** `OptionSelected`。 |
+| `SetProgress(id, value, indeterminate)` | （v6，`progress`）`value` 在 `0.0..=1.0`；`indeterminate` 为真时显示持续的活动动画。 |
+| `SetRange(id, min, max, step)` / `SetValue(id, value)` | （v6，`slider`）范围（`max > min`，`step ≥ 0`，`0` = 连续）与当前值。核心总是先发范围再发值。程序性设置**不产生** `ValueChanged`。 |
+| `SetContextMenu(id, items)` | （v6，任意节点）设置该节点的右键菜单（空数组移除）。条目同菜单栏条目：`id = 0` 为分隔线，`label`/`shortcut`/`enabled`；用户选中报告 `MenuSelected(item.id)`。 |
 | `SetText(id, text)` | 修改 `label`/`button`/`input`/`checkbox`/`toggle`/`textarea` 的文本。对输入类控件调用**不产生**事件。容器不可用。 |
 | `SetChecked(id, checked)` | 设置 checkbox/toggle 状态；**不产生** `Toggled`。 |
 | `SetEnabled(id, enabled)` | 启用/禁用控件；被禁用的控件不再产生事件。 |
@@ -80,9 +89,9 @@
 | `Remove(id)` | 递归卸载子树，并丢弃该子树尚未交付的事件；ID 之后可复用。 |
 
 - 批次**不是事务**：失败后宿主状态未定义，运行器关闭宿主并返回 `BatchRejected`。
-- `core.update` 产生的批次先放全部 `Remove`，再放 `Create`/`SetText`，
-  所以一个 ID 换父节点时不会出现重复挂载。协议 v1 没有“移动”指令；
-  同级顺序变化被编码为“移除后按新顺序重建”。
+- `core.update` 产生的批次先放全部 `Remove`，再放 `Create`/`Move`/`SetText`，
+  所以一个 ID 换父节点时不会出现重复挂载。v6 起同级顺序变化是 `Move`：
+  只重建 kind 变了或父节点变了的节点。
 - 只传变化：未改变的节点不产生指令。
 
 ## 事件（Event）
@@ -109,6 +118,10 @@
 | `MenuSelected(item_id)` | 用户点击了原生菜单项 `item_id`。 |
 | `ClipboardRead(tag, text)` | 宿主对 `ReadClipboard(tag)` 的回复。 |
 | `DialogResult(tag, ok, value)` | 宿主对打开/保存/消息对话框的回复（取消时 `ok=false`，文件对话框确认时 `value` 为路径）。 |
+| `OptionSelected(id, index)` | （v6）用户在 `select` 里选了第 `index` 项。运行器把它记入影子树，所以应用把同一选择写回信号不会产生 `SetSelected`。 |
+| `ValueChanged(id, value)` | （v6）用户拖动/按键改变了 `slider`；`value` 已夹到范围并吸附到 `step`。同样被记入影子树，不会回写 `SetValue`。 |
+| `ImageDecoded(id, w, h)` | （v6）宿主解码了 `SetImage` 给的图片；`0, 0` 表示解码失败（此时不绘制）。 |
+| `ShortcutActivated(id)` | （v6）**由运行器合成**：紧跟在匹配窗口快捷键的 `KeyPressed` 之后交给应用；宿主不产生它。 |
 
 **Tab 与焦点遍历**：`Tab` 在核心里处理——宿主吞掉 Tab 键并只报告 `KeyPressed("Tab", mods)`，运行器按树顺序
 （`next_focus`，跳过禁用、`label` 与容器；Shift+Tab 反向）选出下一个可聚焦控件并发出 `Focus` 补丁，
@@ -154,6 +167,36 @@
   只重新运行这些绑定（`bind_visual_style`），不再请求整树提交，所以切换浅色/深色只产生 `SetVisualStyle` 补丁。
 - 各后端的映射与已知限制见 `docs/platform-hosts.md`（GTK：每个控件一个带作用域的 `GtkCssProvider`；AppKit：层背板视图、`NSFont`、
   属性化按钮标题；Win32：`HFONT`/`HBRUSH` 管理、`WM_CTLCOLOR*`、按钮自绘、容器背景/边框/圆角由宿主窗口绘制，不透明度为近似）。
+
+## 控件、菜单与快捷键（v6）
+
+**Image**。`image(id, source, fit~)`；没有 `style.width/height` 时尺寸是图片自身的像素尺寸（保持纵横比：只给一边时另一边按比例）。
+核心**不解码**，只读 PNG/JPEG 头（`image_dimensions`）得到固有尺寸，所以布局在所有目标（含 JavaScript）上一致；
+读不出头的数据固有尺寸为 0×0。解码用各平台自带的解码器，**不引入第三方 C 依赖**：GTK 用 GdkPixbuf
+（`GdkPixbufLoader`；有 HiDPI 时用 cairo surface 保持清晰）、AppKit 用 ImageIO（`NSImage initWithData:`，
+`NSView` 的 `drawRect:` 按 `fit` 绘制）、Win32 用 GDI+ 平面 API（运行时 `LoadLibrary("gdiplus.dll")`，无导入库）。
+视觉样式：背景、边框、圆角（GTK CSS；Win32 圆角裁剪）对图片有效；Win32 不对图片应用 `opacity`。
+
+**Select / Progress / Slider**。`select(id, options, selected~)`、`progress(id, value~, indeterminate~)`、
+`slider(id, value~, min~, max~, step~)`；构造函数会夹/吸附数值（进度夹到 `0..1`；滑块吸附到 `step`，不超过 `max`）。
+原生控件：GTK `GtkComboBoxText`/`GtkProgressBar`/`GtkScale`；AppKit `NSPopUpButton`/`NSProgressIndicator`/`NSSlider`；
+Win32 `COMBOBOX`（`CBS_DROPDOWNLIST`）/`msctls_progress32`/`msctls_trackbar32`。
+Win32 没有 visual style manifest，所以 `indeterminate` 的进度条由线程定时器来回扫动，外观是经典风格。
+滑块在垫片层只有整数位置 `0..=ticks`（`slider_ticks`：有 `step` 时为 `(max-min)/step`，否则 10000），
+`desktop/common` 的 `NativeHost` 负责值与位置的互换，所以三个垫片完全一样。`select` 与 `slider` 可聚焦。
+这些控件的核心侧 API：`Runtime::bind_options/bind_selected/bind_value/bind_indeterminate/bind_range/bind_image/bind_image_fit/bind_context_menu`。
+
+**右键菜单**。`Element::with_menu(items)` 或构造函数的 `menu~`；条目 ID 在窗口内唯一（与菜单栏条目一起检查）。
+GTK：顶层窗口上一个捕获阶段的 `GtkGestureMultiPress`（按钮 3）按命中的最小带菜单节点弹出常驻 `GtkMenu`（也抢在按钮/输入框之前）；
+AppKit：`NSView.menu`（容器用其装饰视图，仅在空白处接收右键）；Win32：`WM_CONTEXTMENU` + `TrackPopupMenu`（`EDIT` 被子类化以覆盖自带菜单）。
+`shortcut` 字段只是**显示**（GTK `GtkAccelLabel`、AppKit 键等价、Win32 `\tCtrl+X`）。
+
+**键盘快捷键**。`Window.shortcuts : Array[Shortcut]`（`Shortcut::new(id, key, mods~)` 或 `shortcut(id, "Mod+Shift+S")`）。
+各宿主本来就把“带 Ctrl/Alt/Cmd 的按键 + Escape/Enter/F1..F12”报告为 `KeyPressed(key, mods)`（GTK `key-press-event`、
+AppKit `NSEvent` 键盘事件、Win32 `WM_KEYDOWN`，都在控件处理之前，因此焦点在输入框里也有效）。运行器拿这个事件匹配**当前激活窗口**
+的快捷键并交付 `ShortcutActivated(id)`，所以匹配规则只在核心里写一次：`Primary` 匹配 Ctrl 或（宿主把 Cmd 报告为 primary 时）Cmd，
+其他修饰键必须精确相同。快捷键必须带 Ctrl/Alt/Meta/Mod（或是 `Escape`/`Enter`/`F1..F12`），`Tab` 不允许；非法声明由
+`validate_windows` 以 `InvalidShortcut` 拒绝。窗口菜单项的 `shortcut` 由宿主菜单自己处理，不要和声明的快捷键用同一组合。
 
 ## 视口、缩放、文本测量与布局
 
@@ -202,6 +245,7 @@
 | `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果。 |
 | `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
 | `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |
+| `set(op, id, a, b, bytes, len)`（v6 新增 op） | 20 set-image（`a=-1` 清空；`a,b>0` 为 RGBA8 宽高；否则载荷是编码文件）、21 set-image-fit（0 contain、1 cover、2 fill、3 original）、22 set-options（载荷为用 `\n` 连接的选项，`a` = 个数）、23 set-selected、24 set-progress（`a` = 值×10000，`b` = 不确定）、25 set-slider-ticks（`a` = 最大位置）、26 set-slider-position、27 set-context-menu（载荷同菜单栏条目行，无 `M` 行；空 = 清除）、28 move（`a` = 父节点，`b` = 新下标）。元素 kind 10 image、11 select、12 progress、13 slider；事件 kind 16 option-selected（`a` = 下标）、17 value-changed（`a` = 位置）、18 image-decoded（`a`,`b` = 宽高，`0,0` 失败）。 |
 | `frame(id,x,y,w,h,cw,ch)` | 摆放（逻辑像素；Win32 在内部按窗口缩放换算）；`cw/ch` 是 `scroll` 的内容尺寸，其他控件传宽高。 |
 | `measure(kind,utf8,len,max_width)` / `measure_height()` | 偏好宽度（逻辑像素，失败 -1）；随后读取高度。 |
 | `close()` | 释放。 |
@@ -226,6 +270,12 @@ MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` �
   `luna: ...` 行（`launch` 在带 `--trace` 参数时启用）。端到端脚本用这些行断言核心与后端的交互。
 
 ## 自定义宿主迁移
+
+0.4（协议 v6，控件与 `Move`）：`Patch` 新增 `Move`、`SetImage`、`SetImageFit`、`SetOptions`、`SetSelected`、`SetProgress`、`SetRange`、`SetValue`、`SetContextMenu`
+（宿主的 `match` 需要补全）；`Event` 新增 `OptionSelected`、`ValueChanged`、`ImageDecoded`、`ShortcutActivated`；`Element` 新增 `ext` 字段
+（用 `{ ..e, … }` 或构造函数的代码不受影响，手写完整字面量需要补 `ext: default_ext`）；`Window` 新增 `shortcuts`；`TreeError` 新增 `InvalidWidget`、`InvalidShortcut`；
+`Create` 现在在所有宿主上接受 `0 ≤ index ≤ 子节点数`；keyed 重排不再重建节点而是 `Move`。C 垫片 `create` 的 kind 扩到 13，`set` 增加 op 20–28，
+事件增加 kind 16–18（不改变既有函数）；`MemoryHost` 新增 `pick_option`、`slide_to`、`choose_context_item` 与 `serial_of`/`children_of`/`image_of`/`options_of`/`selected_of`/`progress_of`/`slider_of`/`context_menu_of`。
 
 0.4（协议 v5，视觉样式）：`Patch` 新增 `SetVisualStyle(id, VisualStyle, border_width)`（宿主的 `match` 需要补全）；`Style` 新增 `visual` 字段（用
 `{ ..Style::new(), … }` 构造的代码不受影响）；`Host` 新增带默认实现的 `measure_styled`；C 垫片 `set` 新增 op 18/19（不改变既有函数）；
