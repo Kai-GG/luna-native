@@ -1,0 +1,12 @@
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/desktop/common",
+  "luna-native/luna/desktop/windows",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+)

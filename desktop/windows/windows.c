@@ -36,6 +36,7 @@ typedef struct Win {
   int width, height; /* physical client pixels */
   int scale;         /* display scale in percent */
   int resized;
+  HFONT font;        /* owned: this window's default font at its own scale (windows other than 0; window 0 uses `font`) */
   struct Win *next;
 } Win;
 /* Parsed `set-visual-style` payload (protocol v5, op 18). Colours are RRGGBBAA. */
@@ -48,7 +49,7 @@ typedef struct Vis {
 } Vis;
 typedef struct Node {
   int id, parent, index, kind, win_id, cursor, dead;
-  int seq;             /* creation order: parents are painted before their children */
+  int seq;             /* creation order (bookkeeping only: painting and z-order follow the tree, see z_cmp_nodes) */
   Vis *vis;            /* NULL until the first visual style */
   HFONT hfont;         /* owned: the node's styled font, NULL = the default font */
   int owner_draw;      /* push button drawn by WM_DRAWITEM */
@@ -90,10 +91,14 @@ static HFONT mfont_h;                  /* lazily built for the current op 19 sta
 static Win *find_win(int id) { for (Win *w=wins;w;w=w->next) if(w->id==id) return w; return NULL; }
 static Win *win_for_hwnd(HWND h) { for (Win *w=wins;w;w=w->next) if(w->window==h) return w; return NULL; }
 static int win_scale(int win_id) { Win *w=find_win(win_id); return w ? w->scale : base_scale; }
+/* The default font of a window: its own at its DPI, window 0 (and unknown windows) use the shared one. */
+static HFONT win_font(int win_id) { Win *w=find_win(win_id); return (w && w->id!=0 && w->font) ? w->font : font; }
 #define PXS(v,s) MulDiv((v),(s),100)
 #define PX(v) PXS((v),base_scale)
 static int logical_ceil(int px,int s) { return (int)(((long long)px*100+s-1)/s); }
 static Node *find(int id) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->id==id) return n; return NULL; }
+/* Like `find`, but also returns a node marked dead (being removed). */
+static Node *find_raw(int id) { for (Node *n=nodes;n;n=n->next) if(n->id==id) return n; return NULL; }
 static Node *by_widget(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->widget==w) return n; return NULL; }
 static Node *by_panel(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->panel==w) return n; return NULL; }
 static char *copy_cstr(const unsigned char *s,int len) {
@@ -291,7 +296,8 @@ static int border_px(Node *n) {
 static int radius_px(Node *n) { return n->vis ? MulDiv(n->vis->radius100,win_scale(n->win_id),10000) : 0; }
 /* Does the host window paint something for this node (under its control)? */
 static int needs_paint(Node *n) {
-  if(!n->vis || n->kind==6) return 0;
+  if(!n->vis) return 0;
+  if(n->kind==6) return border_px(n)>0; /* the panel paints its own background; the host paints the border under it */
   if(n->kind==1 || n->kind==4) return n->vis->has_bg || border_px(n)>0;
   return border_px(n)>0 || radius_px(n)>0;
 }
@@ -300,6 +306,7 @@ static void frame_rect(Node *n,RECT *r) {
   int s=win_scale(n->win_id);
   Node *p=scroll_of(n);
   int ox=p ? p->scroll_x : 0, oy=p ? p->scroll_y : 0;
+  if(p) { int b=border_px(p); ox+=b; oy+=b; } /* the panel is inset by its border: its client origin is inside it */
   r->left=PXS(n->x,s)-ox; r->top=PXS(n->y,s)-oy; r->right=PXS(n->x+n->w,s)-ox; r->bottom=PXS(n->y+n->h,s)-oy;
 }
 static HFONT build_font(int s,int size100,int weight,const char *family) {
@@ -322,7 +329,7 @@ static HFONT build_font(int s,int size100,int weight,const char *family) {
 static void rebuild_font(Node *n) {
   if(!n->widget || n->kind==6) return;
   HFONT next=n->vis ? build_font(win_scale(n->win_id),n->vis->size100,n->vis->weight,n->vis->family) : NULL;
-  SendMessageW(n->widget,WM_SETFONT,(WPARAM)(next ? next : font),TRUE);
+  SendMessageW(n->widget,WM_SETFONT,(WPARAM)(next ? next : win_font(n->win_id)),TRUE);
   if(n->hfont) DeleteObject(n->hfont);
   n->hfont=next;
 }
@@ -377,8 +384,22 @@ static void draw_deco(HDC dc,Node *n) {
   if(nb) DeleteObject(nb);
   if(np) DeleteObject(np);
 }
-static int seq_cmp(const void *a,const void *b) { return (*(Node *const *)a)->seq-(*(Node *const *)b)->seq; }
-/* Paint what the nodes of one host (a window, or a scroll panel) decorate, parents first. */
+/* Tree pre-order (the order of the core's children, as sync_zorder uses): a parent sorts before its
+ * descendants, siblings by `index`. Allocation free, any depth. */
+static int z_depth(Node *n) { int d=0; for(;n;n=n->par) d++; return d; }
+static int z_cmp_nodes(Node *a,Node *b) {
+  if(a==b) return 0;
+  int da=z_depth(a), db=z_depth(b);
+  Node *x=a,*y=b;
+  while(da>db) { x=x->par; da--; }
+  while(db>da) { y=y->par; db--; }
+  if(x==y) return z_depth(a)<z_depth(b) ? -1 : 1; /* one is an ancestor of the other: the ancestor first */
+  while(x->par!=y->par) { x=x->par; y=y->par; }
+  if(x->index!=y->index) return x->index<y->index ? -1 : 1;
+  return 0;
+}
+static int z_cmp(const void *a,const void *b) { return z_cmp_nodes(*(Node *const *)a,*(Node *const *)b); }
+/* Paint what the nodes of one host (a window, or a scroll panel) decorate, in tree pre-order (parents first). */
 static void paint_decos(HDC dc,int win_id,Node *scroll) {
   int count=0;
   for(Node *n=nodes;n;n=n->next) if(!n->dead && n->win_id==win_id && needs_paint(n) && scroll_of(n)==scroll) count++;
@@ -386,7 +407,7 @@ static void paint_decos(HDC dc,int win_id,Node *scroll) {
   Node **list=malloc((size_t)count*sizeof(*list)); if(!list) return;
   int k=0;
   for(Node *n=nodes;n && k<count;n=n->next) if(!n->dead && n->win_id==win_id && needs_paint(n) && scroll_of(n)==scroll) list[k++]=n;
-  qsort(list,(size_t)k,sizeof(*list),seq_cmp);
+  qsort(list,(size_t)k,sizeof(*list),z_cmp);
   for(int i=0;i<k;i++) draw_deco(dc,list[i]);
   free(list);
 }
@@ -394,7 +415,8 @@ static void draw_button(Node *n,DRAWITEMSTRUCT *d) {
   Vis *v=n->vis; HDC dc=d->hDC; RECT r=d->rcItem;
   int s=win_scale(n->win_id), op=v ? v->opacity1000 : 1000;
   COLORREF behind=surface_behind(n);
-  COLORREF face=(v && v->has_bg) ? blend(v->bg,op,behind) : GetSysColor(COLOR_BTNFACE);
+  COLORREF face=(v && v->has_bg) ? blend(v->bg,op,behind)
+    : op<1000 ? blend(rgba_of(GetSysColor(COLOR_BTNFACE)),op,behind) : GetSysColor(COLOR_BTNFACE);
   if(d->itemState&ODS_SELECTED) face=RGB(GetRValue(face)*85/100,GetGValue(face)*85/100,GetBValue(face)*85/100);
   FillRect(dc,&r,brush_for(face));
   COLORREF fg;
@@ -425,9 +447,16 @@ static int style_msg(HWND w,UINT msg,WPARAM wp,LPARAM lp,LRESULT *out) {
     draw_button(n,d); *out=TRUE; return 1;
   }
   Node *n=by_widget((HWND)lp);
-  if(!n || !n->vis || n->kind==6) return 0;
-  Vis *v=n->vis; HDC dc=(HDC)wp;
-  int own_bg=v->has_bg, anc=has_surface_behind(n), has_back=own_bg || anc;
+  if(!n || n->kind==6) return 0;
+  /* Label-like controls draw no surface of their own: they take the one of the container behind them,
+   * styled or not. A field (input, textarea) keeps its own default surface unless it has a background. */
+  int label_like=(n->kind==2 || n->kind==7 || n->kind==8 || n->kind==13);
+  int field=(n->kind==5 || n->kind==9);
+  int anc=(!field && has_surface_behind(n));
+  if(!n->vis && !(label_like && anc)) return 0;
+  Vis dv; Vis *v=n->vis; HDC dc=(HDC)wp;
+  if(!v) { memset(&dv,0,sizeof dv); dv.opacity1000=1000; dv.align=-1; v=&dv; }
+  int own_bg=v->has_bg, has_back=own_bg || anc;
   if(!v->has_color && !has_back && v->opacity1000>=1000) return 0;
   LRESULT r=DefWindowProcW(w,msg,wp,lp); /* the default brush and DC state; overridden below */
   COLORREF back;
@@ -634,6 +663,7 @@ static void append_menu_line(HMENU menu,char *p) {
   wchar_t *wl=wide((const unsigned char *)full,(int)strlen(full));
   if(wl) { AppendMenuW(menu,MF_STRING|(en?0:MF_GRAYED),(UINT_PTR)item_id,wl); free(wl); }
 }
+#define EDIT_OLDPROC_PROP L"LunaEditOldProc"
 static LRESULT CALLBACK edit_menu_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp);
 static int set_context_menu(Node *n,const unsigned char *data,int len) {
   if(n->ctx_menu) { DestroyMenu(n->ctx_menu); n->ctx_menu=NULL; }
@@ -650,8 +680,11 @@ static int set_context_menu(Node *n,const unsigned char *data,int len) {
   free(buf);
   n->ctx_menu=m;
   /* an EDIT shows its own menu and keeps WM_CONTEXTMENU: subclass it */
-  if(n->widget && (n->kind==5 || n->kind==9) && !n->oldproc)
-    n->oldproc=(WNDPROC)SetWindowLongPtrW(n->widget,GWLP_WNDPROC,(LONG_PTR)edit_menu_proc);
+  if(n->widget && (n->kind==5 || n->kind==9) && !n->oldproc) {
+    WNDPROC old=(WNDPROC)SetWindowLongPtrW(n->widget,GWLP_WNDPROC,(LONG_PTR)edit_menu_proc);
+    if(old && SetPropW(n->widget,EDIT_OLDPROC_PROP,(HANDLE)old)) n->oldproc=old;
+    else if(old) SetWindowLongPtrW(n->widget,GWLP_WNDPROC,(LONG_PTR)old);
+  }
   return 0;
 }
 static HWND host_window(Node *p,int win_id);
@@ -683,13 +716,21 @@ static int show_context_menu(HWND host,HWND src,LPARAM lp) {
   PostMessageW(w->window,WM_NULL,0,0);
   return 1;
 }
+/* The original window procedure of a subclassed EDIT lives in a window property, not only in its node:
+ * the node can already be gone (removed or being freed) while the control is torn down, and the original
+ * procedure must still see WM_DESTROY / WM_NCDESTROY. */
 static LRESULT CALLBACK edit_menu_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
-  Node *n=by_widget(w);
-  if(n && n->oldproc) {
-    if(msg==WM_CONTEXTMENU && n->ctx_menu && show_context_menu(GetParent(w),w,lp)) return 0;
-    return CallWindowProcW(n->oldproc,w,msg,wp,lp);
+  WNDPROC old=(WNDPROC)GetPropW(w,EDIT_OLDPROC_PROP);
+  if(!old) return DefWindowProcW(w,msg,wp,lp);
+  if(msg==WM_CONTEXTMENU) {
+    Node *n=by_widget(w);
+    if(n && n->ctx_menu && show_context_menu(GetParent(w),w,lp)) return 0;
   }
-  return DefWindowProcW(w,msg,wp,lp);
+  if(msg==WM_NCDESTROY) { /* last message: unhook before the original procedure frees its state */
+    SetWindowLongPtrW(w,GWLP_WNDPROC,(LONG_PTR)old);
+    RemovePropW(w,EDIT_OLDPROC_PROP);
+  }
+  return CallWindowProcW(old,w,msg,wp,lp);
 }
 /* WM_HSCROLL from a trackbar: a user move, reported once per position. */
 static void slider_scrolled(HWND h) {
@@ -717,11 +758,28 @@ static void make_font(void) {
   if(!next) return;
   HFONT old=font; font=next;
   for(Node *n=nodes;n;n=n->next) {
-    if(n->dead || !n->widget || n->kind==6) continue;
+    if(n->dead || !n->widget || n->kind==6 || n->win_id!=0) continue; /* the other windows have their own font */
     if(n->vis) rebuild_font(n); /* styled fonts follow the DPI too */
     else SendMessageW(n->widget,WM_SETFONT,(WPARAM)font,TRUE);
   }
   drop_measure_font();
+  if(old) DeleteObject(old);
+}
+/* A window other than 0 follows its own monitor's DPI: (re)make its default font at its scale and give it
+ * to its controls (styled ones get their DPI scaled font again). */
+static void make_win_font(Win *w) {
+  if(!w || w->id==0) return;
+  LOGFONTW lf=base_lf;
+  lf.lfHeight=-MulDiv(12,w->scale,100);
+  lf.lfWidth=0;
+  HFONT next=CreateFontIndirectW(&lf);
+  if(!next) return;
+  HFONT old=w->font; w->font=next;
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || !n->widget || n->kind==6 || n->win_id!=w->id) continue;
+    if(n->vis) rebuild_font(n);
+    else SendMessageW(n->widget,WM_SETFONT,(WPARAM)next,TRUE);
+  }
   if(old) DeleteObject(old);
 }
 static void init_scale(void) {
@@ -766,17 +824,18 @@ static void poll_state(void) {
 static void place(Node *n) {
   if(!n->widget) return;
   RECT f; frame_rect(n,&f);
-  int bw=n->kind==6 ? 0 : border_px(n); /* a styled border is painted by the host: inset the control */
+  int bw=border_px(n); /* a styled border is painted by the host: inset the control */
   int w=f.right-f.left-2*bw, h=f.bottom-f.top-2*bw;
   if(w<0) w=0; if(h<0) h=0;
   if(n->kind==11) {
     /* a drop-down list takes the height of the field plus the open list; the
      * window snaps back to the closed height */
-    int field=h-PX(6); if(field<1) field=1;
+    int sc=win_scale(n->win_id);
+    int field=h-PXS(6,sc); if(field<1) field=1;
     SendMessageW(n->widget,CB_SETITEMHEIGHT,(WPARAM)-1,(LPARAM)field);
-    MoveWindow(n->widget,f.left+bw,f.top+bw,w,h+PX(220),TRUE);
+    MoveWindow(n->widget,f.left+bw,f.top+bw,w,h+PXS(220,sc),TRUE);
   } else MoveWindow(n->widget,f.left+bw,f.top+bw,w,h,TRUE);
-  if(n->kind!=6 && n->kind!=11) apply_region(n,w,h);
+  if(n->kind!=11) apply_region(n,w,h);
 }
 static void place_children(Node *scroll) {
   for(Node *c=nodes;c;c=c->next) {
@@ -788,14 +847,17 @@ static void place_children(Node *scroll) {
 static void scroll_limits(Node *n,int *max_x,int *max_y) {
   int s=win_scale(n->win_id);
   RECT c; GetClientRect(n->widget,&c);
-  int cw=PXS(n->content_w,s), ch=PXS(n->content_h,s);
+  int b2=2*border_px(n); /* the layout's content extent includes the border the panel is inset by */
+  int cw=PXS(n->content_w,s)-b2, ch=PXS(n->content_h,s)-b2;
+  if(cw<0) cw=0; if(ch<0) ch=0;
   *max_x=cw>c.right ? cw-c.right : 0; *max_y=ch>c.bottom ? ch-c.bottom : 0;
 }
 static void update_scrollbar(Node *n) {
   int s=win_scale(n->win_id);
   SCROLLINFO si; memset(&si,0,sizeof si); si.cbSize=sizeof si; si.fMask=SIF_RANGE|SIF_PAGE|SIF_POS;
   RECT c; GetClientRect(n->widget,&c);
-  si.nMin=0; si.nMax=PXS(n->content_h,s)>0 ? PXS(n->content_h,s)-1 : 0; si.nPage=(UINT)c.bottom; si.nPos=n->scroll_y;
+  int content=PXS(n->content_h,s)-2*border_px(n); if(content<0) content=0;
+  si.nMin=0; si.nMax=content>0 ? content-1 : 0; si.nPage=(UINT)c.bottom; si.nPos=n->scroll_y;
   SetScrollInfo(n->widget,SB_VERT,&si,TRUE);
 }
 static void scroll_to(Node *n,int x,int y,int report) {
@@ -859,6 +921,28 @@ static void handle_wheel(WPARAM wp,LPARAM lp) {
     h=GetParent(h);
   }
 }
+/* The node whose cursor applies at the pointer. A control with a window of its own answers for itself; on the
+ * surface of a host (window or scroll panel), the smallest container, or label (a STATIC lets the pointer through
+ * to its host), under the pointer that has a cursor. */
+static Node *cursor_node(HWND host,HWND src) {
+  if(src==host) {
+    POINT pt;
+    if(GetCursorPos(&pt) && ScreenToClient(host,&pt)) {
+      Node *best=NULL; long best_area=0;
+      for(Node *n=nodes;n;n=n->next) {
+        if(n->dead || n->cursor<=0 || (n->widget && n->kind!=2)) continue;
+        if(host_window(find(n->parent),n->win_id)!=host) continue;
+        RECT r; frame_rect(n,&r);
+        if(pt.x>=r.left && pt.x<r.right && pt.y>=r.top && pt.y<r.bottom) {
+          long area=(long)(r.right-r.left)*(r.bottom-r.top);
+          if(!best || area<best_area) { best=n; best_area=area; }
+        }
+      }
+      if(best) return best;
+    }
+  }
+  return by_widget(src);
+}
 static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
     case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: case WM_DRAWITEM: {
@@ -878,7 +962,7 @@ static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_CONTEXTMENU: if(show_context_menu(w,(HWND)wp,lp)) return 0; break;
     case WM_SETCURSOR:
       if(LOWORD(lp)==HTCLIENT) {
-        Node *n=by_widget((HWND)wp);
+        Node *n=cursor_node(w,(HWND)wp);
         if(n && n->cursor>0) { SetCursor(load_cursor(n->cursor)); return TRUE; }
       }
       break;
@@ -908,7 +992,14 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
       if(!forced_scale) {
         Win *win=win_for_hwnd(w);
         RECT *r=(RECT *)lp; int ns=(int)(HIWORD(wp)*100/96);
-        if(win) { win->scale=ns; win->resized=1; if(win->id==0) { base_scale=ns; make_font(); } }
+        if(win) {
+          int os=win->scale;
+          if(ns>0 && os>0 && ns!=os) /* scroll offsets are physical pixels: keep the same logical position */
+            for(Node *n=nodes;n;n=n->next)
+              if(!n->dead && n->kind==6 && n->win_id==win->id) { n->scroll_x=MulDiv(n->scroll_x,ns,os); n->scroll_y=MulDiv(n->scroll_y,ns,os); }
+          win->scale=ns; win->resized=1;
+          if(win->id==0) { base_scale=ns; make_font(); } else make_win_font(win);
+        }
         SetWindowPos(w,NULL,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
         PostMessageW(w,WM_APP,0,0);
       }
@@ -927,7 +1018,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_MOUSEWHEEL: handle_wheel(wp,lp); return 0;
     case WM_SETCURSOR:
       if(LOWORD(lp)==HTCLIENT) {
-        Node *n=by_widget((HWND)wp);
+        Node *n=cursor_node(w,(HWND)wp);
         if(n && n->cursor>0) { SetCursor(load_cursor(n->cursor)); return TRUE; }
       }
       break;
@@ -960,6 +1051,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
 static Win *open_win(int id,const wchar_t *title,int lw,int lh) {
   if(find_win(id)) return NULL;
   int ww=lw>0?lw:360, hh=lh>0?lh:240;
+  int initial_scale=base_scale;
   HINSTANCE instance=GetModuleHandleW(NULL);
   RECT frame={0,0,PXS(ww,base_scale),PXS(hh,base_scale)};
   adjust_for_scale(&frame,WS_OVERLAPPEDWINDOW,base_scale);
@@ -972,7 +1064,13 @@ static Win *open_win(int id,const wchar_t *title,int lw,int lh) {
     HMODULE user=GetModuleHandleW(L"user32.dll");
     GetDpiFn get=user ? (GetDpiFn)GetProcAddress(user,"GetDpiForWindow") : NULL;
     if(get) { UINT dpi=get(hwnd); if(dpi) { entry->scale=(int)(dpi*100/96); if(id==0) base_scale=entry->scale; } }
+    if(entry->scale!=initial_scale) { /* it opened on a monitor of another DPI: give it the requested logical size there */
+      RECT again={0,0,PXS(ww,entry->scale),PXS(hh,entry->scale)};
+      adjust_for_scale(&again,WS_OVERLAPPEDWINDOW,entry->scale);
+      SetWindowPos(hwnd,NULL,0,0,again.right-again.left,again.bottom-again.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+    }
   }
+  if(id!=0) make_win_font(entry); /* its own default font at its own scale (window 0's is made by luna_windows_open) */
   apply_dark_titlebar(hwnd,last_dark);
   { RECT c; GetClientRect(hwnd,&c); entry->width=c.right; entry->height=c.bottom; }
   ShowWindow(hwnd,SW_SHOW); UpdateWindow(hwnd);
@@ -1010,41 +1108,27 @@ static HWND host_window(Node *p,int win_id) {
  * child order: Create at an index and Move. Every control of one parent window
  * is placed in tree pre-order with SetWindowPos (no window is destroyed,
  * activated or loses focus). */
-typedef struct { Node *n; int len; int path[24]; } LunaZ;
-static void luna_z_fill(Node *n,LunaZ *w) {
-  int tmp[24],l=0;
-  for(Node *x=n;x && l<24;x=x->par) tmp[l++]=x->index;
-  w->n=n; w->len=l; for(int i=0;i<l;i++) w->path[i]=tmp[l-1-i];
-}
-static int luna_z_cmp(const void *a,const void *b) {
-  const LunaZ *x=(const LunaZ *)a,*y=(const LunaZ *)b; int i=0;
-  while(i<x->len && i<y->len) { if(x->path[i]!=y->path[i]) return x->path[i]<y->path[i] ? -1 : 1; i++; }
-  return x->len==y->len ? 0 : (x->len<y->len ? -1 : 1);
-}
 static void sync_zorder(Node *n,int force) {
   if(!n->widget) return;
   HWND parent=GetParent(n->widget); if(!parent) return;
-  LunaZ me; luna_z_fill(n,&me);
   int total=0,later=0;
   for(Node *x=nodes;x;x=x->next) {
     if(x->dead || !x->widget || GetParent(x->widget)!=parent) continue;
     total++;
-    if(x==n) continue;
-    LunaZ o; luna_z_fill(x,&o);
-    if(luna_z_cmp(&o,&me)>0) later++;
+    if(x!=n && z_cmp_nodes(x,n)>0) later++;
   }
   if(!later && !force) return;
-  LunaZ *all=calloc((size_t)total+1,sizeof(LunaZ)); if(!all) return;
+  Node **all=calloc((size_t)total+1,sizeof(*all)); if(!all) return;
   int k=0;
-  for(Node *x=nodes;x;x=x->next) {
+  for(Node *x=nodes;x && k<total;x=x->next) {
     if(x->dead || !x->widget || GetParent(x->widget)!=parent) continue;
-    luna_z_fill(x,&all[k]); k++;
+    all[k++]=x;
   }
-  qsort(all,(size_t)k,sizeof(LunaZ),luna_z_cmp);
+  qsort(all,(size_t)k,sizeof(*all),z_cmp);
   HWND prev=HWND_TOP;
   for(int i=0;i<k;i++) {
-    SetWindowPos(all[i].n->widget,prev,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOREDRAW);
-    prev=all[i].n->widget;
+    SetWindowPos(all[i]->widget,prev,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOREDRAW);
+    prev=all[i]->widget;
   }
   free(all);
 }
@@ -1089,7 +1173,7 @@ int luna_windows_create(int id,int parent,int index,int kind,const unsigned char
   }
   free(s);
   if((kind!=1 && kind!=4) && !child) { free(n); return -1; }
-  if(child && kind!=6 && font) SendMessageW(child,WM_SETFONT,(WPARAM)font,TRUE);
+  { HFONT df=win_font(win_id); if(child && kind!=6 && df) SendMessageW(child,WM_SETFONT,(WPARAM)df,TRUE); }
   n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->win_id=win_id; n->widget=child; n->seq=++seq_counter;
   if(kind==13) n->ticks=10000;
   if(kind==6) n->panel=child;
@@ -1215,7 +1299,7 @@ static int apply_visual(Node *n,const Vis *v) {
       ns=(ns&~(LONG_PTR)(ES_CENTER|ES_RIGHT))|(al==1 ? ES_CENTER : al==2 ? ES_RIGHT : ES_LEFT);
       if(border_px(n)>0) ns&=~(LONG_PTR)WS_BORDER; else ns|=(LONG_PTR)WS_BORDER; /* a styled border replaces the native one */
     } else if(n->kind==3) {
-      n->owner_draw = (v->has_color || v->has_bg || border_px(n)>0 || v->radius100>0 || v->align>=0) ? 1 : 0;
+      n->owner_draw = (v->has_color || v->has_bg || border_px(n)>0 || v->radius100>0 || v->align>=0 || v->opacity1000<1000) ? 1 : 0;
       ns=(ns&~(LONG_PTR)BS_TYPEMASK)|(n->owner_draw ? BS_OWNERDRAW : BS_PUSHBUTTON);
     }
     if(ns!=st) {
@@ -1224,6 +1308,9 @@ static int apply_visual(Node *n,const Vis *v) {
     }
     if(n->w || n->h) place(n);
     InvalidateRect(h,NULL,TRUE);
+  } else if(n->widget && n->kind==6) { /* a scroll panel: border inset and rounded corners */
+    if(n->w || n->h) { place(n); place_children(n); update_scrollbar(n); }
+    InvalidateRect(n->widget,NULL,TRUE);
   }
   invalidate_host(n);
   if(getenv("LUNA_VISUAL_READBACK")) {
@@ -1375,9 +1462,12 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
     while(*pp && (*pp)->id!=id) pp=&(*pp)->next;
     if(!*pp) return -1;
     Win *w=*pp; *pp=w->next;
-    remove_nodes_for_window(id);
+    /* Destroy the window while its nodes are still known (as luna_windows_close does): the subclassed
+     * EDIT controls still see their node while they are torn down. Only then free the nodes. */
     if(w->window) DestroyWindow(w->window);
+    remove_nodes_for_window(id);
     if(w->icon) DestroyIcon(w->icon);
+    if(w->font) DeleteObject(w->font);
     free(w);
     return 0; }
   case 9: { /* set-title */
@@ -1462,7 +1552,7 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
 
 static int descendant(Node *n,int id) { while(n) { if(n->id==id) return 1; n=find(n->parent); } return 0; }
 static int has_removed_ancestor(Node *n) {
-  for(Node *a=find(n->parent);a;a=find(a->parent)) if(a->dead && a->widget) return 1;
+  for(Node *a=find_raw(n->parent);a;a=find_raw(a->parent)) if(a->dead && a->widget) return 1; /* raw: `find` skips dead nodes */
   return 0;
 }
 int luna_windows_remove(int id) {
@@ -1606,9 +1696,30 @@ int luna_windows_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   if(moved && n->vis && any_deco) invalidate_host(n); /* its painted decoration moved */
   return 0;
 }
+/* The thumb height of a trackbar as this system draws it (physical px, 0 when it cannot be probed): the control
+ * needs at least that much height, or the thumb is clipped. Probed with a hidden trackbar, once per scale. */
+static int trackbar_thumb_height(HWND parent,int scale) {
+  static int cached_scale, cached_h;
+  if(cached_h>0 && cached_scale==scale) return cached_h;
+  init_common_controls();
+  HWND tb=CreateWindowExW(0,L"msctls_trackbar32",L"",WS_CHILD|0x10/*TBS_NOTICKS*/,0,0,200,100,parent,NULL,GetModuleHandleW(NULL),NULL);
+  if(!tb) return 0;
+  RECT th; memset(&th,0,sizeof th);
+  SendMessageW(tb,WM_USER+25/*TBM_GETTHUMBRECT*/,0,(LPARAM)&th);
+  DestroyWindow(tb);
+  int h=th.bottom-th.top;
+  if(h>0) { cached_scale=scale; cached_h=h; }
+  return h>0 ? h : 0;
+}
 int luna_windows_measure(int kind,const unsigned char *text,int len,int max_width) {
   Win *w0=find_win(0);
-  if(!w0 || !w0->window || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
+  if(!w0 || !w0->window || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8 && kind!=11 && kind!=12 && kind!=13)) return -1;
+  if(kind==12) { measured_height=16; return 160; } /* a progress bar has no intrinsic size: the system's bar height, default width */
+  if(kind==13) {
+    int th=trackbar_thumb_height(w0->window,base_scale);
+    int hl=th>0 ? logical_ceil(th+PXS(4,base_scale),base_scale) : 32; /* thumb plus a margin so it is never clipped */
+    measured_height=hl>24 ? hl : 24; return 160;
+  }
   wchar_t *s=wide(text,len); if(!s) return -1;
   HDC dc=GetDC(w0->window); if(!dc) { free(s); return -1; }
   if(!mfont_h) mfont_h=build_font(base_scale,mfont_size,mfont_weight,mfont_family); /* NULL = the default font */
@@ -1626,6 +1737,11 @@ int luna_windows_measure(int kind,const unsigned char *text,int len,int max_widt
   if(kind==3) { measured_height=text_h+8 > 23 ? text_h+8 : 23; return text_w+24; }
   if(kind==7) { measured_height=text_h+4 > 20 ? text_h+4 : 20; return text_w+22; }
   if(kind==8) { measured_height=text_h+8 > 23 ? text_h+8 : 23; return text_w+24; }
+  if(kind==11) { /* the closed field: the text (the longest option), its padding, the drop-down button and the edge */
+    int chrome=GetSystemMetrics(SM_CXVSCROLL)+4*GetSystemMetrics(SM_CXEDGE)+PXS(8,base_scale);
+    measured_height=text_h+8 > 23 ? text_h+8 : 23;
+    return text_w+logical_ceil(chrome,base_scale);
+  }
   measured_height=text_h+8; return 160;
 }
 int luna_windows_measure_height(void) { return measured_height; }
@@ -1634,6 +1750,7 @@ void luna_windows_close(void) {
     Win *w=wins; wins=w->next;
     if(w->window) DestroyWindow(w->window);
     if(w->icon) DestroyIcon(w->icon);
+    if(w->font) DeleteObject(w->font);
     free(w);
   }
   while(nodes) { Node *n=nodes; nodes=n->next; free_node(n); }

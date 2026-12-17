@@ -1,0 +1,119 @@
+# Win32 backend hardening (tests/windows_hardening): the shim driven directly with the
+# calls that used to crash or fall back to estimates, then (with --hold) the real
+# native controls inspected with PrintWindow. Needs an interactive desktop session.
+#  1. runs to completion: secondary window with context-menu EDITs closed over and
+#     over, native measurement of select / progress / slider, a >24 level tree
+#     created, moved and removed;
+#  2. --hold: an unstyled label inside a coloured card must paint the card colour
+#     (not the white window colour), and a styled input inside it must keep its own
+#     surface (not the card colour).
+param([Parameter(Mandatory=$true)][string]$Executable)
+$ErrorActionPreference = 'Stop'
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class LunaHard {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+  public delegate bool EnumProc(IntPtr h, IntPtr state);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr state);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder b, int max);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder b, int max);
+  [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr GetTextMsg(IntPtr h, uint msg, IntPtr w, StringBuilder text);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr hdc);
+  [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+  [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int w, int h);
+  [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+  [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr hdc, int x, int y);
+  [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
+  [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
+  public static string Text(IntPtr h) { var b = new StringBuilder(512); GetWindowText(h,b,b.Capacity); return b.ToString(); }
+  public static string ClassName(IntPtr h) { var b = new StringBuilder(128); GetClassName(h,b,b.Capacity); return b.ToString(); }
+  public static string EditText(IntPtr h) { var b = new StringBuilder(512); GetTextMsg(h,0x000D,(IntPtr)512,b); return b.ToString(); }
+  public static int ClientWidth(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Right - r.Left; }
+  public static int ClientHeight(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Bottom - r.Top; }
+  // rrggbb of a client pixel of a window, rendered with PrintWindow into a memory DC
+  public static string Pixel(IntPtr h, int x, int y) {
+    Rect r; GetClientRect(h, out r);
+    IntPtr screen = GetDC(IntPtr.Zero);
+    IntPtr mem = CreateCompatibleDC(screen);
+    IntPtr bmp = CreateCompatibleBitmap(screen, r.Right, r.Bottom);
+    IntPtr old = SelectObject(mem, bmp);
+    PrintWindow(h, mem, 1);
+    uint c = GetPixel(mem, x, y);
+    SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen);
+    if (c == 0xFFFFFFFF) return "outside";
+    return String.Format("{0:x2}{1:x2}{2:x2}", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
+  }
+}
+'@
+function Run-Tool([string[]]$ToolArgs, [string]$Log) {
+  $p = if ($ToolArgs.Count -gt 0) {
+    Start-Process -FilePath $Executable -ArgumentList $ToolArgs -PassThru -RedirectStandardOutput $Log -RedirectStandardError "$Log.err"
+  } else {
+    Start-Process -FilePath $Executable -PassThru -RedirectStandardOutput $Log -RedirectStandardError "$Log.err"
+  }
+  return $p
+}
+function Log-Text([string]$Log) {
+  try {
+    $fs = [IO.File]::Open($Log, 'Open', 'Read', 'ReadWrite')
+    try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+  } catch { '' }
+}
+$base = Join-Path ([IO.Path]::GetTempPath()) ("luna-hardening-" + [guid]::NewGuid().ToString('N'))
+
+Write-Output '== lifecycle, native measurement, deep tree'
+$log1 = "$base.1.log"
+$p = Run-Tool @() $log1
+if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output (Log-Text $log1); throw 'windows_hardening timed out' }
+$out = Log-Text $log1
+Write-Output $out
+Write-Output (Log-Text "$log1.err")
+if ($p.ExitCode -ne 0) { throw "windows_hardening exited with status $($p.ExitCode)" }
+foreach ($line in @(
+  'luna-hardening: scroll border, button opacity and cursor styles ok',
+  'luna-hardening: secondary window with context menus closes ok',
+  'luna-hardening: native measurement of select/progress/slider ok',
+  'luna-hardening: deep tree create/move/remove ok',
+  'luna-hardening: passed')) {
+  if (-not $out.Contains($line)) { throw "missing '$line'" }
+}
+
+Write-Output '== inherited surfaces (PrintWindow)'
+$log2 = "$base.2.log"
+$proc = Run-Tool @('--hold') $log2
+try {
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  while (-not (Log-Text $log2).Contains('luna-hardening: holding')) {
+    Start-Sleep -Milliseconds 100; $proc.Refresh()
+    if ($proc.HasExited) { Write-Output (Log-Text $log2); throw "windows_hardening --hold exited: $($proc.ExitCode)" }
+    if ([DateTime]::UtcNow -gt $deadline) { throw 'windows_hardening --hold never reached the hold state' }
+  }
+  $window = $proc.MainWindowHandle
+  if ($window -eq [IntPtr]::Zero) { throw 'No window in this desktop session' }
+  Start-Sleep -Milliseconds 400 # let the first paint finish
+  $kids = [System.Collections.Generic.List[IntPtr]]::new()
+  $cb = [LunaHard+EnumProc]{ param($h,$state) $kids.Add($h); return $true }
+  [void][LunaHard]::EnumChildWindows($window,$cb,[IntPtr]::Zero)
+  $label = $kids | Where-Object { ([LunaHard]::ClassName($_) -eq 'Static') -and ([LunaHard]::Text($_) -eq 'On card   ') } | Select-Object -First 1
+  $edit = $kids | Where-Object { ([LunaHard]::ClassName($_) -eq 'Edit') -and ([LunaHard]::EditText($_) -eq 'hi') } | Select-Object -First 1
+  if (-not $label -or -not $edit) { throw 'The label or the input of the card was not found' }
+  $card = '203040'
+  # the right edge of the label holds trailing spaces: only its surface is painted there
+  $lp = [LunaHard]::Pixel($label, [LunaHard]::ClientWidth($label) - 2, 1)
+  Write-Output "label surface: $lp (card $card)"
+  if ($lp -ne $card) { throw "An unstyled label inside a coloured card painted $lp instead of the card colour $card" }
+  $ep = [LunaHard]::Pixel($edit, 3, 3)
+  Write-Output "styled input surface: $ep"
+  if ($ep -eq $card) { throw 'A styled input inherited the background of its container' }
+  [void][LunaHard]::SendMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)
+  if (-not $proc.WaitForExit(10000) -or $proc.ExitCode -ne 0) { throw 'Close failed' }
+  Write-Output 'Windows backend hardening passed'
+} finally {
+  if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+}
