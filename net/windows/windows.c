@@ -155,7 +155,8 @@ static void store_headers(Req *r, const wchar_t *raw) {
     size_t len = eol ? (size_t)(eol - p) : wcslen(p);
     if (len == 0) break;
     if (!first) {
-      const wchar_t *colon = (const wchar_t *)wmemchr(p, L':', len);
+      const wchar_t *colon = NULL;
+      for (size_t i = 0; i < len; i++) if (p[i] == L':') { colon = p + i; break; }
       if (colon) {
         const wchar_t *v = colon + 1, *ve = p + len;
         while (v < ve && (*v == L' ' || *v == L'\t')) v++;
