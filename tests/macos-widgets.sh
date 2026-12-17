@@ -104,20 +104,18 @@ center=$(osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire 
   -e 'set out to (((item 1 of p) + (item 1 of s) / 2) as integer as text) & " " & (((item 2 of p) + (item 2 of s) / 2) as integer as text)' \
   -e 'exit repeat' -e 'end if' -e 'end try' -e 'end repeat' -e 'out' -e 'end tell')
 if [ -z "$center" ]; then
-  # System Events did not list the label: place the click from the host's own frame trace instead
-  # (frames are relative to the content view, whose top edge is the window's top plus the title bar)
+  # System Events does not list the styled label: place the click from the host's frame trace, anchored on a
+  # control it does list (the Reverse button): content origin = its screen position minus its logical frame.
+  bid=$(grep -F 'kind=button text="Reverse"' "$log" | tail -n 1 | sed -E 's/.*patch create id=([0-9]+) .*/\1/')
+  bframe=$(grep -F "luna: frame id=$bid " "$log" | tail -n 1)
   frame=$(grep -F 'luna: frame id=24 ' "$log" | tail -n 1)
-  [ -n "$frame" ] || { echo 'FAILED: could not find the context menu target' >&2; cat "$log" >&2; exit 1; }
-  fx=$(echo "$frame" | sed -E 's/.* x=(-?[0-9]+) .*/\1/'); fy=$(echo "$frame" | sed -E 's/.* y=(-?[0-9]+) .*/\1/')
-  fw=$(echo "$frame" | sed -E 's/.* w=([0-9]+) .*/\1/'); fh=$(echo "$frame" | sed -E 's/.* h=([0-9]+).*/\1/')
-  geo=$(osascript -e "$script" -e 'set p to position of window 1' -e 'set s to size of window 1' \
-    -e 'return ((item 1 of p) as integer as text) & " " & ((item 2 of p) as integer as text) & " " & ((item 2 of s) as integer as text)' -e 'end tell')
-  wx=${geo%% *}; rest=${geo#* }; wy=${rest%% *}; wh=${rest#* }
-  vh=$(grep -F 'luna: viewport ' "$log" | tail -n 1 | sed -E 's/.*viewport [0-9]+x([0-9]+).*/\1/')
-  [ -n "$vh" ] || vh=680
-  title=$(( wh - vh ))
-  center="$(( wx + fx + fw / 2 )) $(( wy + title + fy + fh / 2 ))"
-  echo "note: context menu target placed from the frame trace (window $geo, title bar $title)"
+  [ -n "$bid" ] && [ -n "$bframe" ] && [ -n "$frame" ] || { echo 'FAILED: could not find the context menu target' >&2; cat "$log" >&2; exit 1; }
+  num() { echo "$1" | sed -E "s/.* $2=(-?[0-9]+).*/\1/"; }
+  bpos=$(osascript -e "$script" -e 'set p to position of button "Reverse" of window 1' \
+    -e 'return ((item 1 of p) as integer as text) & " " & ((item 2 of p) as integer as text)' -e 'end tell')
+  ox=$(( ${bpos% *} - $(num "$bframe" x) )); oy=$(( ${bpos#* } - $(num "$bframe" y) ))
+  center="$(( ox + $(num "$frame" x) + $(num "$frame" w) / 2 )) $(( oy + $(num "$frame" y) + $(num "$frame" h) / 2 ))"
+  echo "note: context menu target placed from the frame trace (Reverse button at $bpos, content origin $ox,$oy)"
 fi
 echo "context menu target at $center"
 ax -e 'set frontmost to true' >/dev/null
