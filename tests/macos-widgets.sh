@@ -121,6 +121,11 @@ echo "context menu target at $center"
 ax -e 'set frontmost to true' >/dev/null
 "$tmp/input" rightclick $center
 sleep 0.8
+if ! grep -qF 'luna-menu: right mouse event type=3' "$log"; then
+  echo 'note: the right click never reached the app; trying a control-click' >&2
+  "$tmp/input" ctrlclick $center
+  sleep 0.8
+fi
 osascript -e 'tell application "System Events" to key code 125' >/dev/null
 sleep 0.2
 osascript -e 'tell application "System Events" to key code 36' >/dev/null

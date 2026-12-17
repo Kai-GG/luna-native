@@ -1288,6 +1288,10 @@ int luna_macos_poll(int timeout_ms) {
     if(ML0(event,"type")!=15) { /* 15: our own wakeup event */
       int swallow=0;
       if(ML0(event,"type")==10) swallow=key_event(event);
+      if((ML0(event,"type")==3 || ML0(event,"type")==4) && getenv("LUNA_VISUAL_READBACK")) {
+        Point lp=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
+        fprintf(stderr,"luna-menu: right mouse event type=%ld window=%s at %.0f,%.0f\n",ML0(event,"type"),M0(event,"window") ? "yes" : "none",lp.x,lp.y);
+      }
       if(!swallow) MV1(app,"sendEvent:",event);
     }
     date=M0(date_cls,"distantPast");
