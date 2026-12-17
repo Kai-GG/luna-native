@@ -46,14 +46,12 @@ test "the gallery mounts every widget and decodes its images" {
   assert_eq(host.progress_of(id_busy_bar), Some((0.0, false)))
   assert_eq(host.context_menu_of(id_menu_target).unwrap().length(), 4)
   // the host reported what it decoded; the app turned that into text
-  assert_eq(text(host, id_png_note), "png: 16x8")
-  assert_eq(text(host, id_jpeg_note), "jpeg: 32x16")
-  assert_eq(text(host, id_bad_note), "corrupt: rejected")
+  assert_eq(text(host, id_image_note), "png 16x8, jpeg 32x16, corrupt rejected")
   // an image with no size of its own is as big as its pixels
   let f = host.frame_of(id_img_natural).unwrap()
   assert_eq((f.width, f.height), (16, 8))
-  assert_eq(text(host, id_order_note), "Order: alpha,beta,gamma,delta")
-  assert_eq(row_ids(host).length(), 4)
+  assert_eq(text(host, id_order_note), "Order: alpha,beta,gamma")
+  assert_eq(row_ids(host).length(), 3)
 }
 
 ///|
@@ -102,10 +100,10 @@ test "the context menu and the shortcuts reach the app" {
   host.press_key("s", @core.mod_ctrl | @core.mod_primary)
   host.press_key("s", @core.mod_meta | @core.mod_primary) // Cmd+S on macOS
   pump(session)
-  assert_eq(text(host, id_save_note), "Saved 2 times (Mod+S, undo Mod+Shift+Z)")
+  assert_eq(text(host, id_save_note), "Saved 2 times")
   host.press_key("z", @core.mod_ctrl | @core.mod_primary | @core.mod_shift)
   pump(session)
-  assert_eq(text(host, id_save_note), "Saved 0 times (Mod+S, undo Mod+Shift+Z)")
+  assert_eq(text(host, id_save_note), "Saved 0 times")
   // the plain key handler keeps working next to the shortcuts
   host.press_key("Escape", 0)
   pump(session)
@@ -123,28 +121,24 @@ test "reordering the keyed list moves the rows and creates or removes none" {
   host.push_event(@core.Pressed(id_reverse_button))
   pump(session)
   let batch = host.batches[host.batches.length() - 1]
-  assert_false(
-    batch.any(fn(p) { p is (@core.Create(_, _, _, _, _) | @core.Remove(_)) }),
-  )
+  assert_false(batch.any(fn(p) { p is (@core.Create(_, _, _, _, _) | @core.Remove(_)) }))
   assert_true(batch.any(fn(p) { p is @core.Move(_, _, _) }))
-  assert_eq(row_ids(host), [before[3], before[2], before[1], before[0]])
-  assert_eq(text(host, id_order_note), "Order: delta,gamma,beta,alpha")
+  assert_eq(row_ids(host), [before[2], before[1], before[0]])
+  assert_eq(text(host, id_order_note), "Order: gamma,beta,alpha")
   for i, id in before {
     assert_eq(host.serial_of(id), Some(serials[i]))
     assert_eq(host.serial_of(inputs[i]), Some(input_serials[i]))
   }
   host.push_event(@core.Pressed(id_rotate_button))
   pump(session)
-  assert_eq(text(host, id_order_note), "Order: gamma,beta,alpha,delta")
-  assert_eq(row_ids(host), [before[2], before[1], before[0], before[3]])
+  assert_eq(text(host, id_order_note), "Order: beta,alpha,gamma")
+  assert_eq(row_ids(host), [before[1], before[0], before[2]])
   for i, id in before {
     assert_eq(host.serial_of(id), Some(serials[i]))
   }
   // each row still shows its own name
-  let names = row_ids(host).map(fn(id) {
-    text(host, host.children_of(id).unwrap()[1])
-  })
-  assert_eq(names, ["gamma", "beta", "alpha", "delta"])
+  let names = row_ids(host).map(fn(id) { text(host, host.children_of(id).unwrap()[1]) })
+  assert_eq(names, ["beta", "alpha", "gamma"])
 }
 
 ///|
