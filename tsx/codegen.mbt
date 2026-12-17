@@ -11,7 +11,16 @@ let container_tags : Array[(String, String)] = [
 let known_tags : Array[String] = [
   "Window", "Menu", "MenuItem", "MenuSeparator", "Column", "Row", "Scroll", "Block",
   "Grid", "Text", "Label", "Button", "Input", "Textarea", "Checkbox", "Toggle", "Switch",
-  "Spacer", "Show", "For", "Fragment",
+  "Image", "Select", "Progress", "Slider", "ContextMenu", "Shortcut", "Spacer", "Show",
+  "For", "Fragment",
+]
+
+///|
+let fit_names : Array[(String, String)] = [
+  ("contain", "@core.Contain"),
+  ("cover", "@core.Cover"),
+  ("fill", "@core.Fill"),
+  ("none", "@core.Original"),
 ]
 
 ///|
@@ -35,6 +44,9 @@ fn html_hint(tag : String) -> String? {
     "button" => Some("Button")
     "input" => Some("Input")
     "textarea" => Some("Textarea")
+    "img" => Some("Image")
+    "select" => Some("Select")
+    "progress" => Some("Progress")
     _ => None
   }
 }
@@ -181,10 +193,16 @@ fn Gen::handler(
             let out = self.attr_out(a)
             // Handlers of one-argument events may ignore the argument.
             let text = if (
-                table == "text" || table == "toggle" || table == "focus"
+                table == "text" ||
+                table == "toggle" ||
+                table == "focus" ||
+                table == "option" ||
+                table == "slide"
               ) &&
               out.text.has_prefix("fn() ") {
               "fn(_) " + substr(out.text, 5, out.text.length())
+            } else if table == "imgload" && out.text.has_prefix("fn() ") {
+              "fn(_, _) " + substr(out.text, 5, out.text.length())
             } else {
               out.text
             }
@@ -454,6 +472,104 @@ fn is_blank_text(n : Node) -> Bool {
 }
 
 ///|
+/// Split the `<ContextMenu>` children off a list of JSX children: the menu
+/// belongs to the parent element, it is not one of its children.
+fn split_context_menus(nodes : Array[Node]) -> (Array[Node], Array[ElementNode]) {
+  let kids : Array[Node] = []
+  let menus : Array[ElementNode] = []
+  for n in nodes {
+    match n {
+      Element({ tag: "ContextMenu", .. } as m) => menus.push(m)
+      _ => kids.push(n)
+    }
+  }
+  (kids, menus)
+}
+
+///|
+/// The `menu=[...]` constructor argument for the `<ContextMenu>`s of an
+/// element (more than one is an error).
+fn Gen::context_menu_arg(
+  self : Gen,
+  menus : Array[ElementNode],
+  args : Array[String],
+  sink : Array[String],
+) -> Unit {
+  if menus.length() == 0 {
+    return
+  }
+  if menus.length() > 1 {
+    self.err(menus[1].tag_off, "an element can have only one <ContextMenu>")
+  }
+  let m = menus[0]
+  self.check_attrs(m, [])
+  let items = self.menu_items(m.children, "ContextMenu", sink)
+  if items.length() > 0 {
+    args.push("menu=[\n\{items.join(",\n")},\n]")
+  }
+}
+
+///|
+fn widget_expr(
+  ctor : String,
+  id : String,
+  first : String?,
+  args : Array[String],
+) -> String {
+  let sb = StringBuilder()
+  sb.write_string("@core.\{ctor}(\{id}")
+  match first {
+    Some(f) => {
+      sb.write_string(", ")
+      sb.write_string(f)
+    }
+    None => ()
+  }
+  for a in args {
+    sb.write_string(", ")
+    sb.write_string(a)
+  }
+  sb.write_string(")")
+  sb.to_string()
+}
+
+///|
+fn Gen::no_children(self : Gen, el : ElementNode, kids : Array[Node]) -> Unit {
+  if kids.any(fn(n) { !is_blank_text(n) }) {
+    self.err(el.tag_off, "<\{el.tag}> takes no children")
+  }
+}
+
+///|
+/// A prop that is either a static skeleton argument or, when it reads
+/// reactive state, a binding: returns the argument text for the skeleton
+/// (`None` when only the binding sets it).
+fn Gen::widget_prop(
+  self : Gen,
+  el : ElementNode,
+  name : String,
+  bind : String,
+  arg : String,
+  id : String,
+  args : Array[String],
+  sink : Array[String],
+  wrap~ : String = "",
+) -> Unit {
+  match find_attr(el, name) {
+    None => ()
+    Some(a) => {
+      let out = self.attr_out(a)
+      let text = if wrap == "" { out.text } else { wrap + "(" + out.text + ")" }
+      if self.needs_binding(out) {
+        sink.push("rt.\{bind}(\{id}, fn() { \{text} })")
+      } else {
+        args.push("\{arg}=\{text}")
+      }
+    }
+  }
+}
+
+///|
 /// Generate child nodes into element expressions.
 fn Gen::gen_nodes(
   self : Gen,
@@ -689,7 +805,9 @@ fn Gen::gen_element(
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      let kids = self.gen_nodes(el.children, sink)
+      let (body, menus) = split_context_menus(el.children)
+      self.context_menu_arg(menus, args, sink)
+      let kids = self.gen_nodes(body, sink)
       let ctor = match table_lookup(container_tags, tag) {
         Some(c) => c
         None => "column"
@@ -712,7 +830,9 @@ fn Gen::gen_element(
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      let text = self.text_content(el, id, sink)
+      let (body, menus) = split_context_menus(el.children)
+      self.context_menu_arg(menus, args, sink)
+      let text = self.text_content({ ..el, children: body, }, id, sink)
       [leaf_expr("label", id, text, args)]
     }
     "Button" => {
@@ -730,7 +850,9 @@ fn Gen::gen_element(
         el, "disabled", "bind_enabled", "enabled", true, id, args, sink,
       )
       self.handler(el, ["onClick"], "press", id, sink)
-      let text = self.text_content(el, id, sink)
+      let (body, menus) = split_context_menus(el.children)
+      self.context_menu_arg(menus, args, sink)
+      let text = self.text_content({ ..el, children: body, }, id, sink)
       [leaf_expr("button", id, text, args)]
     }
     "Input" | "Textarea" => {
@@ -738,7 +860,8 @@ fn Gen::gen_element(
         "id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange",
         "onFocusChange",
       ])
-      if el.children.any(fn(n) { !is_blank_text(n) }) {
+      let (body, menus) = split_context_menus(el.children)
+      if body.any(fn(n) { !is_blank_text(n) }) {
         self.err(el.tag_off, "<\{tag}> takes no children; use value={...}")
       }
       let id = self.alloc_id(el, sink)
@@ -753,6 +876,7 @@ fn Gen::gen_element(
       )
       self.handler(el, ["onInput", "onChange"], "text", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
+      self.context_menu_arg(menus, args, sink)
       let mut text = "\"\""
       match find_attr(el, "value") {
         Some(a) => {
@@ -798,7 +922,9 @@ fn Gen::gen_element(
       )
       self.handler(el, ["onToggle", "onChange"], "toggle", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
-      let text = self.text_content(el, id, sink)
+      let (body, menus) = split_context_menus(el.children)
+      self.context_menu_arg(menus, args, sink)
+      let text = self.text_content({ ..el, children: body, }, id, sink)
       [
         leaf_expr(
           if tag == "Checkbox" {
@@ -811,6 +937,164 @@ fn Gen::gen_element(
           args,
         ),
       ]
+    }
+    "Image" => {
+      self.check_attrs(el, [
+        "id", "style", "cursor", "src", "fit", "onLoad", "onError",
+      ])
+      let (body, menus) = split_context_menus(el.children)
+      self.no_children(el, body)
+      let id = self.alloc_id(el, sink)
+      let args : Array[String] = []
+      self.style_arg(el, id, args, sink)
+      self.cursor_arg(el, id, args, sink)
+      self.context_menu_arg(menus, args, sink)
+      let mut src = "@core.Empty"
+      match find_attr(el, "src") {
+        Some(a) => {
+          let out = self.attr_out(a)
+          if self.needs_binding(out) {
+            sink.push("rt.bind_image(\{id}, fn() { \{out.text} })")
+          } else {
+            src = out.text
+          }
+        }
+        None => self.err(el.tag_off, "<Image> needs src={encodedImage(bytes)}")
+      }
+      match find_attr(el, "fit") {
+        Some({ value: Str(f), off, .. }) =>
+          match table_lookup(fit_names, f) {
+            Some(c) => args.push("fit=\{c}")
+            None =>
+              self.err(
+                off,
+                "unknown fit \"\{f}\"; expected one of \{table_names(fit_names)}",
+              )
+          }
+        Some(_) =>
+          self.widget_prop(
+            el, "fit", "bind_image_fit", "fit", id, args, sink,
+            wrap="@core.image_fit_of",
+          )
+        None => ()
+      }
+      if find_attr(el, "onLoad") is Some(_) || find_attr(el, "onError") is Some(_) {
+        self.uses["imgload"] = true
+        self.uses["imgerr"] = true
+      }
+      self.handler(el, ["onLoad"], "imgload", id, sink)
+      self.handler(el, ["onError"], "imgerr", id, sink)
+      [widget_expr("image", id, Some(src), args)]
+    }
+    "Select" => {
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "options", "selected",
+        "onChange", "onFocusChange",
+      ])
+      let (body, menus) = split_context_menus(el.children)
+      self.no_children(el, body)
+      let id = self.alloc_id(el, sink)
+      let args : Array[String] = []
+      self.style_arg(el, id, args, sink)
+      self.cursor_arg(el, id, args, sink)
+      self.context_menu_arg(menus, args, sink)
+      self.bool_arg(
+        el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
+      )
+      self.bool_arg(
+        el, "disabled", "bind_enabled", "enabled", true, id, args, sink,
+      )
+      let mut options = "[]"
+      match find_attr(el, "options") {
+        Some(a) => {
+          let out = self.attr_out(a)
+          if self.needs_binding(out) {
+            sink.push("rt.bind_options(\{id}, fn() { \{out.text} })")
+          } else {
+            options = out.text
+          }
+        }
+        None => self.err(el.tag_off, "<Select> needs options={[\"a\", \"b\"]}")
+      }
+      self.widget_prop(el, "selected", "bind_selected", "selected", id, args, sink)
+      self.handler(el, ["onChange"], "option", id, sink)
+      self.handler(el, ["onFocusChange"], "focus", id, sink)
+      [widget_expr("select", id, Some(options), args)]
+    }
+    "Progress" => {
+      self.check_attrs(el, ["id", "style", "cursor", "value", "indeterminate"])
+      let (body, menus) = split_context_menus(el.children)
+      self.no_children(el, body)
+      let id = self.alloc_id(el, sink)
+      let args : Array[String] = []
+      self.style_arg(el, id, args, sink)
+      self.cursor_arg(el, id, args, sink)
+      self.context_menu_arg(menus, args, sink)
+      self.widget_prop(el, "value", "bind_value", "value", id, args, sink)
+      self.widget_prop(
+        el, "indeterminate", "bind_indeterminate", "indeterminate", id, args, sink,
+      )
+      [widget_expr("progress", id, None, args)]
+    }
+    "Slider" => {
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "value", "min", "max",
+        "step", "onChange", "onFocusChange",
+      ])
+      let (body, menus) = split_context_menus(el.children)
+      self.no_children(el, body)
+      let id = self.alloc_id(el, sink)
+      let args : Array[String] = []
+      self.style_arg(el, id, args, sink)
+      self.cursor_arg(el, id, args, sink)
+      self.context_menu_arg(menus, args, sink)
+      self.bool_arg(
+        el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
+      )
+      self.bool_arg(
+        el, "disabled", "bind_enabled", "enabled", true, id, args, sink,
+      )
+      // min, max and step are one binding when any of them is reactive
+      let range : Array[(String, String, Bool)] = []
+      let mut range_dynamic = false
+      for p in [("min", "0.0"), ("max", "1.0"), ("step", "0.0")] {
+        match find_attr(el, p.0) {
+          Some(a) => {
+            let out = self.attr_out(a)
+            if self.needs_binding(out) {
+              range_dynamic = true
+            }
+            range.push((p.0, out.text, self.needs_binding(out)))
+          }
+          None => range.push((p.0, p.1, false))
+        }
+      }
+      if range_dynamic {
+        sink.push(
+          "rt.bind_range(\{id}, fn() { (\{range[0].1}, \{range[1].1}, \{range[2].1}) })",
+        )
+      } else {
+        for r in range {
+          if find_attr(el, r.0) is Some(_) {
+            args.push("\{r.0}=\{r.1}")
+          }
+        }
+      }
+      self.widget_prop(el, "value", "bind_value", "value", id, args, sink)
+      self.handler(el, ["onChange"], "slide", id, sink)
+      self.handler(el, ["onFocusChange"], "focus", id, sink)
+      [widget_expr("slider", id, None, args)]
+    }
+    "ContextMenu" | "Shortcut" => {
+      self.err(
+        el.tag_off,
+        if tag == "ContextMenu" {
+          "<ContextMenu> belongs inside the element it opens on right click, e.g. <Text>...<ContextMenu>...</ContextMenu></Text>"
+        } else {
+          "<Shortcut> is only allowed directly inside <Window>"
+        },
+      )
+      []
     }
     _ => {
       let hint = match html_hint(tag) {

@@ -42,15 +42,10 @@ test "a subtree is created below an existing parent" {
 }
 
 ///|
-test "reordered siblings are removed then remounted" {
+test "reordered siblings are moved, not remounted" {
   let a = column(1, [label(2, "a"), label(3, "b")])
   let b = column(1, [label(3, "b"), label(2, "a")])
-  assert_eq(update(a, b), [
-    Remove(3),
-    Remove(2),
-    Create(3, 1, 0, "label", "b"),
-    Create(2, 1, 1, "label", "a"),
-  ])
+  assert_eq(update(a, b), [Move(3, 1, 0)])
 }
 
 ///|

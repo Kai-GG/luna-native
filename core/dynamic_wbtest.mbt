@@ -195,36 +195,45 @@ test "for_each: reordering remounts rows but keeps their scopes alive" {
 }
 
 ///|
-/// The Win32 and AppKit backends create children by appending: a `Create`
-/// under a parent must have `index == current child count`. Replay the
-/// container's direct-child patches of a batch against that rule.
-fn assert_append_only(
+/// Hosts take a `Create` at the final index of the child among its siblings
+/// (any position up to the current child count) and `Move` reorders in
+/// place: replay the container's direct-child patches of a batch against a
+/// model of the host's child list.
+fn replay_children(
   batch : Array[Patch],
   row_ids : Array[Int32],
   parent : Int32,
-) -> Unit raise {
-  let mut count = row_ids.length()
-  let direct : @hashset.HashSet[Int32] = @hashset.HashSet(row_ids)
+) -> Array[Int32] raise {
+  let cur = row_ids.copy()
   for p in batch {
     match p {
       Remove(id) =>
-        if direct.contains(id) {
-          direct.remove(id)
-          count -= 1
+        match cur.search(id) {
+          Some(i) => ignore(cur.remove(i))
+          None => ()
         }
       Create(id, par, index, _, _) =>
         if par == parent {
-          assert_eq(index, count)
-          count += 1
-          direct.insert(id)
+          assert_true(index >= 0 && index <= cur.length())
+          cur.insert(index, id)
         }
+      Move(id, par, index) => {
+        assert_eq(par, parent)
+        match cur.search(id) {
+          Some(i) => ignore(cur.remove(i))
+          None => fail("move of an unmounted child")
+        }
+        assert_true(index >= 0 && index <= cur.length())
+        cur.insert(index, id)
+      }
       _ => ()
     }
   }
+  cur
 }
 
 ///|
-test "for_each: inserting in front of mounted rows only ever appends" {
+test "for_each: inserting in front of mounted rows creates only the new rows" {
   let (session, app, host) = start_todos(3)
   let mw = session.mounted.get(0).unwrap()
   let before = mw.win.root.children[1].children.map(fn(c) { c.id })
@@ -241,7 +250,12 @@ test "for_each: inserting in front of mounted rows only ever appends" {
   app.items.set(next)
   assert_eq(session.flush(), Ok(true))
   let batch = host.batches[host.batches.length() - 1]
-  assert_append_only(batch, before, 3)
+  // No mounted row is removed, moved or recreated: three rows are created.
+  assert_false(batch.any(fn(p) { p is (Remove(_) | Move(_, _, _)) }))
+  assert_eq(creates_of(batch), 9)
+  let order = replay_children(batch, before, 3)
+  let container0 = session.mounted.get(0).unwrap().win.root.children[1]
+  assert_eq(order, container0.children.map(fn(c) { c.id }))
   // rows still carry their scopes and text, in the new order
   let container = session.mounted.get(0).unwrap().win.root.children[1]
   assert_eq(container.children.length(), 6)

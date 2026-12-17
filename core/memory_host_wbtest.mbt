@@ -6,7 +6,7 @@ test "the memory host enforces the contract" {
   let h = MemoryHost::new()
   assert_false(Host::apply(h, [Create(0, 0, 0, "column", "")]))
   let h = MemoryHost::new()
-  assert_false(Host::apply(h, [Create(1, 0, 0, "slider", "")]))
+  assert_false(Host::apply(h, [Create(1, 0, 0, "bogus", "")]))
   let h = MemoryHost::new()
   assert_false(Host::apply(h, [Create(1, 0, 0, "label", "a\u{0}")]))
   let h = MemoryHost::new()

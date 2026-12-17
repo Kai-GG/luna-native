@@ -49,6 +49,8 @@ pub(all) struct Element {
   checked : Bool
   enabled : Bool
   cursor : String
+  /// Widget-specific state (image, select, progress, slider, context menu).
+  ext : Ext
 }
 
 ///|
@@ -58,6 +60,7 @@ pub fn column(
   children : Array[Element],
   style~ : Style = Style::new(),
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -68,6 +71,7 @@ pub fn column(
     checked: false,
     enabled: true,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -78,6 +82,7 @@ pub fn row(
   children : Array[Element],
   style~ : Style = Style::new(),
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -88,6 +93,7 @@ pub fn row(
     checked: false,
     enabled: true,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -99,6 +105,7 @@ pub fn scroll(
   children : Array[Element],
   style~ : Style = Style::new(),
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -109,6 +116,7 @@ pub fn scroll(
     checked: false,
     enabled: true,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -120,6 +128,7 @@ pub fn grid(
   children : Array[Element],
   style~ : Style = Style::new(),
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   let effective_style = if style.display == Flex {
     { ..style, display: Grid, }
@@ -135,6 +144,7 @@ pub fn grid(
     checked: false,
     enabled: true,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -146,6 +156,7 @@ pub fn block(
   children : Array[Element],
   style~ : Style = Style::new(),
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   let effective_style = if style.display == Flex {
     { ..style, display: Block, }
@@ -161,6 +172,7 @@ pub fn block(
     checked: false,
     enabled: true,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -172,6 +184,7 @@ pub fn label(
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -182,6 +195,7 @@ pub fn label(
     checked: false,
     enabled,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -193,6 +207,7 @@ pub fn button(
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -203,6 +218,7 @@ pub fn button(
     checked: false,
     enabled,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -214,6 +230,7 @@ pub fn input(
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -224,6 +241,7 @@ pub fn input(
     checked: false,
     enabled,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -235,6 +253,7 @@ pub fn textarea(
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -245,6 +264,7 @@ pub fn textarea(
     checked: false,
     enabled,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -257,6 +277,7 @@ pub fn checkbox(
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -267,6 +288,7 @@ pub fn checkbox(
     checked,
     enabled,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -279,6 +301,7 @@ pub fn toggle(
   style~ : Style = Style::new(),
   enabled~ : Bool = true,
   cursor~ : String = "",
+  menu~ : Array[MenuItem] = [],
 ) -> Element {
   {
     id,
@@ -289,6 +312,7 @@ pub fn toggle(
     checked,
     enabled,
     cursor,
+    ext: ext_of_menu(menu),
   }
 }
 
@@ -306,6 +330,10 @@ pub(all) enum TreeError {
   DuplicateWindow(Int32)
   InvalidIcon(Int32)
   InvalidMenu(Int32, String)
+  /// A widget's own state is invalid (image data, options, range, context menu).
+  InvalidWidget(Int32, String)
+  /// A keyboard shortcut of window `win` is invalid.
+  InvalidShortcut(Int32, String)
 }
 
 ///|
@@ -321,7 +349,11 @@ fn is_known_kind(kind : String) -> Bool {
   kind == kind_input ||
   kind == kind_checkbox ||
   kind == kind_toggle ||
-  kind == kind_textarea
+  kind == kind_textarea ||
+  kind == kind_image ||
+  kind == kind_select ||
+  kind == kind_progress ||
+  kind == kind_slider
 }
 
 ///|
@@ -331,7 +363,9 @@ fn is_focusable(kind : String) -> Bool {
   kind == kind_input ||
   kind == kind_checkbox ||
   kind == kind_toggle ||
-  kind == kind_textarea
+  kind == kind_textarea ||
+  kind == kind_select ||
+  kind == kind_slider
 }
 
 ///|
@@ -424,6 +458,12 @@ fn validate_node(
   if node.children.length() > 0 && !is_container(node.kind) {
     return Err(LeafHasChildren(node.id))
   }
+  if !physical_equal(node.ext, default_ext) {
+    match validate_ext(node) {
+      Some(e) => return Err(e)
+      None => ()
+    }
+  }
   for child in node.children {
     match validate_node(child, seen) {
       Err(e) => return Err(e)
@@ -509,5 +549,8 @@ pub fn describe_tree_error(error : TreeError) -> String {
     DuplicateWindow(id) => "window \{id} is declared twice"
     InvalidIcon(id) => "window \{id} has an invalid RGBA icon"
     InvalidMenu(id, reason) => "window \{id} has an invalid menu: \{reason}"
+    InvalidWidget(id, reason) => "element \{id} is invalid: \{reason}"
+    InvalidShortcut(id, reason) =>
+      "window \{id} has an invalid shortcut: \{reason}"
   }
 }

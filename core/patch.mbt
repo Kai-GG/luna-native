@@ -17,6 +17,16 @@
 /// in logical pixels (0 unless a border colour is set). It follows `Create` for
 /// any node that is not visually plain and is re-sent, whole, whenever either
 /// part changes; it never changes layout.
+///
+/// Protocol v6 adds `Move(id, parent, index)`, which moves a mounted node to
+/// position `index` among the children of `parent` (its current parent: nodes
+/// never change parent, they are removed and created instead) without
+/// recreating it, so a keyed reorder keeps every native widget with its
+/// focus, caret and scroll position; and the state of the new widgets:
+/// `SetImage`/`SetImageFit` (`image`), `SetOptions`/`SetSelected` (`select`),
+/// `SetProgress` (`progress`), `SetRange`/`SetValue` (`slider`) and
+/// `SetContextMenu` (any node). `Create` may now insert at any `index` up to
+/// the parent's child count on every host.
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -40,6 +50,15 @@ pub(all) enum Patch {
   MessageDialog(Int32, String, String, Bool)
   SetWindowSize(Int32, Int32, Int32)
   SetVisualStyle(Int32, VisualStyle, Double)
+  Move(Int32, Int32, Int32)
+  SetImage(Int32, ImageSource)
+  SetImageFit(Int32, ImageFit)
+  SetOptions(Int32, Array[String])
+  SetSelected(Int32, Int32)
+  SetProgress(Int32, Double, Bool)
+  SetRange(Int32, Double, Double, Double)
+  SetValue(Int32, Double)
+  SetContextMenu(Int32, Array[MenuItem])
 }
 
 ///|
@@ -64,6 +83,9 @@ fn mount(
   if !node.style.is_visually_plain() {
     let (v, bw) = node.style.visual_state()
     out.push(SetVisualStyle(node.id, v, bw))
+  }
+  if !physical_equal(node.ext, default_ext) {
+    mount_ext(node, out)
   }
   for i = 0; i < node.children.length(); i = i + 1 {
     mount(node.children[i], node.id, i, out)
@@ -119,70 +141,152 @@ fn diff_node(
       out.push(SetVisualStyle(next.id, nv, nw))
     }
   }
+  diff_ext(next.id, next.kind, old.ext, next.ext, out)
+  diff_children(old, next, removes, out)
+}
+
+///|
+/// The longest increasing subsequence of `seq` (strictly increasing values):
+/// which of the kept children can stay where they are.
+fn lis_flags(seq : Array[Int32]) -> Array[Bool] {
+  let n = seq.length()
+  let keep : Array[Bool] = Array::make(n, false)
+  if n == 0 {
+    return keep
+  }
+  // tails[k] = index into seq of the smallest tail of an increasing
+  // subsequence of length k + 1; prev links rebuild the winner.
+  let tails : Array[Int32] = []
+  let prev : Array[Int32] = Array::make(n, -1)
+  for i = 0; i < n; i = i + 1 {
+    let mut lo = 0
+    let mut hi = tails.length()
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if seq[tails[mid]] < seq[i] {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    if lo > 0 {
+      prev[i] = tails[lo - 1]
+    }
+    if lo == tails.length() {
+      tails.push(i)
+    } else {
+      tails[lo] = i
+    }
+  }
+  let mut k = tails[tails.length() - 1]
+  while k >= 0 {
+    keep[k] = true
+    k = prev[k]
+  }
+  keep
+}
+
+///|
+/// Reconcile the child lists of two versions of one mounted container.
+/// Children are matched by ID and kind: those that vanished are removed (into
+/// `removes`, which runs first so an ID may move between parents), the new
+/// ones are created at their final index, and kept ones that changed order
+/// are moved (`Move`), only as many as needed: the longest run of kept
+/// children that is already in order stays untouched.
+fn diff_children(
+  old : Element,
+  next : Element,
+  removes : Array[Patch],
+  out : Array[Patch],
+) -> Unit {
   let old_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
   for c in old.children {
     old_by_id[c.id] = c
   }
-  let next_ids : @hashset.HashSet[Int32] = @hashset.HashSet([])
+  let kept_pos : @hashmap.HashMap[Int32, Int32] = @hashmap.HashMap([])
+  let next_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
   for c in next.children {
-    next_ids.insert(c.id)
+    next_by_id[c.id] = c
   }
-  // Children kept in place keep their relative order, or the parent's
-  // children are remounted: protocol v1 has no move instruction.
-  let kept_old : Array[Int32] = []
+  // Position among the surviving old children of each kept child.
+  let mut survivors = 0
   for c in old.children {
-    match next.children.search_by(fn(n) { same_node(n, c) }) {
-      Some(_) => kept_old.push(c.id)
+    let kept = match next_by_id.get(c.id) {
+      Some(n) => same_node(c, n)
+      None => false
+    }
+    if kept {
+      kept_pos[c.id] = survivors
+      survivors = survivors + 1
+    } else {
+      removes.push(Remove(c.id))
+    }
+  }
+  // The kept children in their new order, as old positions.
+  let seq : Array[Int32] = []
+  let seq_ids : Array[Int32] = []
+  for c in next.children {
+    match kept_pos.get(c.id) {
+      Some(p) => {
+        seq.push(p)
+        seq_ids.push(c.id)
+      }
       None => ()
     }
   }
-  let kept_next : Array[Int32] = []
-  for c in next.children {
-    match old_by_id.get(c.id) {
-      Some(o) if same_node(o, c) => kept_next.push(c.id)
-      _ => ()
+  let stay_flags = lis_flags(seq)
+  let stays : @hashset.HashSet[Int32] = @hashset.HashSet([])
+  for i = 0; i < seq_ids.length(); i = i + 1 {
+    if stay_flags[i] {
+      stays.insert(seq_ids[i])
     }
   }
-  let reordered = kept_old != kept_next
-  // The native backends of Win32 and AppKit create children by appending
-  // (`index` must equal the parent's current child count), so a new child
-  // may only be created before nothing that stays mounted. When a new child
-  // sits in front of a kept one (an insertion in the middle of a keyed list),
-  // the kept children from that position on are remounted as well.
-  let mut tail_from = if reordered { 0 } else { next.children.length() }
-  if !reordered {
-    let mut first_new = -1
-    for i = 0; i < next.children.length(); i = i + 1 {
-      let c = next.children[i]
-      let kept = match old_by_id.get(c.id) {
-        Some(o) => same_node(o, c)
-        None => false
-      }
-      if !kept {
-        if first_new < 0 {
-          first_new = i
-        }
-      } else if first_new >= 0 {
-        tail_from = first_new
-        break
-      }
-    }
-  }
+  // The host's child list as it is after the removals; Create and Move keep
+  // it in step so every index is the final position at the time it applies.
+  let cur : Array[Int32] = []
   for c in old.children {
-    if !next_ids.contains(c.id) {
-      removes.push(Remove(c.id))
+    if kept_pos.contains(c.id) {
+      cur.push(c.id)
     }
   }
   for i = 0; i < next.children.length(); i = i + 1 {
     let c = next.children[i]
-    match old_by_id.get(c.id) {
-      Some(o) if same_node(o, c) && i < tail_from =>
-        diff_node(o, c, removes, out)
+    match kept_pos.get(c.id) {
       Some(_) => {
-        removes.push(Remove(c.id))
-        mount(c, next.id, i, out)
+        match old_by_id.get(c.id) {
+          Some(o) => diff_node(o, c, removes, out)
+          None => ()
+        }
+        if !stays.contains(c.id) {
+          // Immediately after the child that precedes it in `next`.
+          match cur.search(c.id) {
+            Some(at) => ignore(cur.remove(at))
+            None => ()
+          }
+          let index = if i == 0 {
+            0
+          } else {
+            match cur.search(next.children[i - 1].id) {
+              Some(p) => p + 1
+              None => cur.length()
+            }
+          }
+          cur.insert(index, c.id)
+          out.push(Move(c.id, next.id, index))
+        }
       }
-      None => mount(c, next.id, i, out)
+      None => {
+        let index = if i == 0 {
+          0
+        } else {
+          match cur.search(next.children[i - 1].id) {
+            Some(p) => p + 1
+            None => cur.length()
+          }
+        }
+        cur.insert(index, c.id)
+        mount(c, next.id, index, out)
+      }
     }
   }
 }
@@ -209,9 +313,10 @@ pub fn update_window(
 ///|
 /// The batch that turns the mounted tree `old` into `next`. Elements are
 /// matched by ID and kind. A changed text becomes `SetText`; new elements are
-/// created, vanished ones removed, and a node whose kind changed, or whose
-/// siblings were reordered, is removed and mounted again. All removals come
-/// first, so an ID that moves to another parent is never mounted twice.
+/// created, vanished ones removed, reordered siblings moved in place
+/// (`Move`), and a node whose kind changed is removed and mounted again. All
+/// removals come first, so an ID that moves to another parent is never
+/// mounted twice.
 pub fn update(old : Element, next : Element) -> Array[Patch] {
   update_window(0, old, next)
 }
@@ -222,7 +327,7 @@ pub fn update(old : Element, next : Element) -> Array[Patch] {
 pub fn changes_structure(patches : Array[Patch]) -> Bool {
   patches.any(fn(p) {
     match p {
-      Create(_, _, _, _, _) | Remove(_) => true
+      Create(_, _, _, _, _) | Remove(_) | Move(_, _, _) => true
       _ => false
     }
   })

@@ -191,6 +191,9 @@ fn dsl_call_target(name : String) -> String? {
     "palette" => Some("rt.palette")
     "isDark" => Some("rt.is_dark")
     // colour constructors for dynamic style values
+    // image sources for <Image src={...}>
+    "encodedImage" => Some("@core.Encoded")
+    "rgbaImage" => Some("@core.Rgba")
     "rgb" => Some("@core.Color::rgb")
     "rgba" => Some("@core.Color::rgba")
     _ => None

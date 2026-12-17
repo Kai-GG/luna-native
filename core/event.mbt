@@ -19,6 +19,15 @@
 ///   that the runner moves focus on `Tab`.
 /// - `Composition(id, preedit)`: the text an input method is composing
 ///   (empty when it ends); `TextChanged` follows when it is committed.
+/// - `OptionSelected(id, index)`: the user chose option `index` of a `select`
+///   (never reported for a `SetSelected` patch).
+/// - `ValueChanged(id, value)`: the user moved a `slider`; `value` is already
+///   clamped and snapped to the slider's step (never reported for `SetValue`).
+/// - `ImageDecoded(id, width, height)`: the host decoded the image of an
+///   `image` element after a `SetImage`; `0, 0` means it could not (empty,
+///   truncated or unsupported data), in which case nothing is drawn.
+/// - `ShortcutActivated(id)`: synthesized by the runner (see `Shortcut`)
+///   right after the `KeyPressed` event of a declared shortcut.
 #derive(Eq, Debug)
 pub(all) enum Event {
   Closed
@@ -48,6 +57,10 @@ pub(all) enum Event {
   ClipboardRead(Int32, String)
   /// Response to a file or message dialog: `(tag, accepted, path_or_empty)`.
   DialogResult(Int32, Bool, String)
+  OptionSelected(Int32, Int32)
+  ValueChanged(Int32, Double)
+  ImageDecoded(Int32, Int32, Int32)
+  ShortcutActivated(Int32)
 }
 
 ///|

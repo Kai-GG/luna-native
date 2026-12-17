@@ -15,7 +15,15 @@ pub(open) trait Shim {
   ///  7 open-window, 8 close-window, 9 set-title, 10 set-icon (RGBA bytes),
   /// 11 set-menu, 12 set-clipboard, 13 read-clipboard, 14 open-file-dialog,
   /// 15 save-file-dialog, 16 message-dialog, 17 set-window-size,
-  /// 18 set-visual-style (see `encode_visual`), 19 set-measure-font.
+  /// 18 set-visual-style (see `encode_visual`), 19 set-measure-font,
+  /// 20 set-image (`a` x `b` raw RGBA8 when both are positive, `a == -1`
+  /// clears the image, otherwise the payload is an encoded PNG/JPEG), 21 set-image-fit
+  /// (`a`: 0 contain, 1 cover, 2 fill, 3 original), 22 set-options (payload:
+  /// the options joined by `\n`), 23 set-selected (`a`: index or -1),
+  /// 24 set-progress (`a`: fraction * 10000, `b`: 1 if indeterminate),
+  /// 25 set-slider-ticks (`a`: the highest position), 26 set-slider-position
+  /// (`a`), 27 set-context-menu (payload: `encode_menu_items`, empty clears),
+  /// 28 move (`a`: parent, `b`: the new index among its children).
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
   /// Block for the next event and return its kind (see `next_typed_event`).
@@ -61,6 +69,9 @@ impl Shim with fn try_next(_) {
 /// multiple windows).
 pub struct NativeHost[S] {
   shim : S
+  /// `(min, max, step)` of each mounted slider: the shim only knows integer
+  /// positions, this adapter converts to and from the protocol's values.
+  priv sliders : @hashmap.HashMap[Int32, (Double, Double, Double)]
 }
 
 ///|
@@ -68,7 +79,7 @@ pub struct NativeHost[S] {
 /// display is missing.
 pub fn[S : Shim] NativeHost::open(shim : S) -> NativeHost[S]? {
   if shim.open() {
-    Some({ shim, })
+    Some({ shim, sliders: @hashmap.HashMap([]), })
   } else {
     None
   }
@@ -86,6 +97,10 @@ fn kind_code(kind : String) -> Int32 {
     "checkbox" => 7
     "toggle" => 8
     "textarea" => 9
+    "image" => 10
+    "select" => 11
+    "progress" => 12
+    "slider" => 13
     _ => 0
   }
 }
@@ -173,6 +188,38 @@ pub fn encode_visual(v : @core.VisualStyle) -> String {
 }
 
 ///|
+fn encode_menu_item(item : @core.MenuItem, out : StringBuilder) -> Unit {
+  if item.id == 0 {
+    out.write_string("S\n")
+  } else {
+    let en = if item.enabled { "1" } else { "0" }
+    out.write_string("I\t\{item.id}\t\{en}\t\{item.shortcut}\t\{item.label}\n")
+  }
+}
+
+///|
+/// The payload of shim `set` op 27: one line per item, `S` for a separator or
+/// `I<TAB>id<TAB>enabled<TAB>shortcut<TAB>label`, like the lines of a menu
+/// bar's menu (see `encode_menus`) but without the `M` title lines.
+pub fn encode_menu_items(items : Array[@core.MenuItem]) -> String {
+  let out = StringBuilder()
+  for item in items {
+    encode_menu_item(item, out)
+  }
+  out.to_string()
+}
+
+///|
+fn fit_code(fit : @core.ImageFit) -> Int32 {
+  match fit {
+    Contain => 0
+    Cover => 1
+    Fill => 2
+    Original => 3
+  }
+}
+
+///|
 fn encode_menus(menus : Array[@core.Menu]) -> String {
   let out = StringBuilder()
   for m in menus {
@@ -199,6 +246,52 @@ pub fn[S : Shim] NativeHost::apply_one(
 ) -> Bool {
   let none = @utf8.encode("")
   let rc = match patch {
+    Move(id, parent, index) => self.shim.set(28, id, parent, index, none, 0)
+    SetImage(id, src) =>
+      match src {
+        Empty => self.shim.set(20, id, -1, 0, none, 0)
+        Encoded(data) => self.shim.set(20, id, 0, 0, data, data.length())
+        Rgba(w, h, data) => self.shim.set(20, id, w, h, data, data.length())
+      }
+    SetImageFit(id, fit) => self.shim.set(21, id, fit_code(fit), 0, none, 0)
+    SetOptions(id, options) => {
+      let b = @utf8.encode(options.join("\n"))
+      self.shim.set(22, id, options.length(), 0, b, b.length())
+    }
+    SetSelected(id, index) => self.shim.set(23, id, index, 0, none, 0)
+    SetProgress(id, value, indeterminate) =>
+      self.shim.set(
+        24,
+        id,
+        (value * 10000.0 + 0.5).to_int(),
+        b2i(indeterminate),
+        none,
+        0,
+      )
+    SetRange(id, min, max, step) =>
+      if !(min - min == 0.0 && max - max == 0.0 && max > min && step >= 0.0 && step - step == 0.0) {
+        -1
+      } else {
+        self.sliders[id] = (min, max, step)
+        self.shim.set(25, id, @core.slider_ticks(min, max, step), 0, none, 0)
+      }
+    SetValue(id, value) =>
+      match self.sliders.get(id) {
+        Some((min, max, step)) =>
+          self.shim.set(
+            26,
+            id,
+            @core.slider_position(value, min, max, step),
+            0,
+            none,
+            0,
+          )
+        None => -1
+      }
+    SetContextMenu(id, items) => {
+      let b = @utf8.encode(encode_menu_items(items))
+      self.shim.set(27, id, 0, 0, b, b.length())
+    }
     Create(id, parent, index, kind, text) => {
       let b = @utf8.encode(text)
       self.shim.create(id, parent, index, kind_code(kind), b, b.length())
@@ -207,7 +300,10 @@ pub fn[S : Shim] NativeHost::apply_one(
       let b = @utf8.encode(text)
       self.shim.text(id, b, b.length())
     }
-    Remove(id) => self.shim.remove(id)
+    Remove(id) => {
+      self.sliders.remove(id)
+      self.shim.remove(id)
+    }
     SetChecked(id, checked) => self.shim.set(1, id, b2i(checked), 0, none, 0)
     SetEnabled(id, enabled) => self.shim.set(2, id, b2i(enabled), 0, none, 0)
     Focus(id) => self.shim.set(3, id, 0, 0, none, 0)
@@ -315,6 +411,14 @@ fn[S : Shim] NativeHost::decode_event(
     13 => MenuSelected(id)
     14 => ClipboardRead(id, self.event_text())
     15 => DialogResult(id, a != 0, self.event_text())
+    16 => OptionSelected(id, a)
+    17 =>
+      match self.sliders.get(id) {
+        Some((min, max, step)) =>
+          ValueChanged(id, @core.slider_value_at(a, min, max, step))
+        None => ValueChanged(id, 0.0)
+      }
+    18 => ImageDecoded(id, a, b)
     _ => Closed
   }
 }

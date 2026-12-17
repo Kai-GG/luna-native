@@ -23,15 +23,16 @@ test "validation rejects each broken invariant" {
   assert_eq(
     validate({
       id: 1,
-      kind: "slider",
+      kind: "bogus",
       text: "",
       children: [],
       style: Style::new(),
       checked: false,
       enabled: true,
       cursor: "",
+      ext: default_ext,
     }),
-    Err(UnknownKind(1, "slider")),
+    Err(UnknownKind(1, "bogus")),
   )
   assert_eq(
     validate({
@@ -43,6 +44,7 @@ test "validation rejects each broken invariant" {
       checked: false,
       enabled: true,
       cursor: "",
+      ext: default_ext,
     }),
     Err(LeafHasChildren(1)),
   )

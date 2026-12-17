@@ -1,12 +1,13 @@
 /* GTK 3 runtime binding: no GTK headers or development package needed.
  *
- * Exports the luna_gtk_* shim ABI (protocol v5) described in docs/host-protocol.md.
+ * Exports the luna_gtk_* shim ABI (protocol v6) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
- * 7 checkbox, 8 toggle, 9 textarea.
+ * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
+ * 13 slider.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
  * 5 focus, 6 selection, 7 scrolled, 8 key, 9 composition, 10 close-requested,
  * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
- * 15 dialog-result. */
+ * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded. */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@ typedef struct Win {
   Widget *box;
   Widget *menubar;
   Widget *surface;
+  void *gesture;    /* capture-phase right-button gesture that shows context menus */
   int width, height, resized;
   struct Win *next;
 } Win;
@@ -37,6 +39,13 @@ typedef struct Node {
   Widget *deco;     /* column/row: an empty box that paints the container's background and border */
   void *provider;   /* this node's own GtkCssProvider (visual style), created on first use */
   int sel_start, sel_end; /* last reported selection, UTF-16 units */
+  void *pixbuf;     /* image: the decoded original (a reference) */
+  void *shown;      /* image: the scaled / cropped pixbuf currently displayed */
+  int fit, fw, fh;  /* image: fit mode (0 contain, 1 cover, 2 fill, 3 original), last frame size */
+  int ticks, indeterminate; /* slider: highest position; progress: pulsing */
+  unsigned pulse;   /* progress: GLib timer id while indeterminate */
+  Widget *menu;     /* context menu (a GtkMenu kept for the node's life) */
+  int menu_items;   /* its selectable items */
   struct Node *next;
 } Node;
 typedef struct Event { int kind, id, a, b; char *text; struct Event *next; } Event;
@@ -112,6 +121,38 @@ static char *(*file_chooser_filename)(Widget *);
 static int (*dialog_run)(Widget *);
 static void *(*settings_default)(void);
 static void *(*pixbuf_new)(int,int,int,int,int);
+static void *(*gesture_new)(Widget *);
+static void (*gesture_button)(void *,unsigned), (*controller_phase)(void *,int);
+static int (*gesture_state)(void *,int);
+static void *(*pbloader_new)(void);
+static int (*pbloader_write)(void *,const unsigned char *,unsigned long,void **);
+static int (*pbloader_close)(void *,void **);
+static void *(*pbloader_get)(void *);
+static int (*pixbuf_width)(void *), (*pixbuf_height)(void *), (*pixbuf_channels)(void *);
+static void *(*pixbuf_scale)(void *,int,int,int), *(*pixbuf_sub)(void *,int,int,int,int);
+static void (*g_error_free_fn)(void *);
+static void *(*g_object_ref_fn)(void *);
+static Widget *(*image_new)(void), *(*combo_new)(void), *(*progress_new)(void), *(*scale_new)(int,double,double,double), *(*menuitem_plain_new)(void), *(*accel_label_new)(const char *);
+static void (*image_clear)(Widget *), (*image_set_pixbuf)(Widget *,void *), (*image_set_surface)(Widget *,void *);
+static void *(*surface_from_pixbuf)(void *,int,void *);
+static void (*surface_destroy)(void *);
+static void (*combo_append)(Widget *,const char *), (*combo_remove_all)(Widget *), (*combo_set_active)(Widget *,int);
+static int (*combo_get_active)(Widget *);
+static void (*progress_fraction)(Widget *,double), (*progress_pulse)(Widget *);
+static double (*progress_get_fraction)(Widget *);
+static void (*scale_draw_value)(Widget *,int), (*range_set_range)(Widget *,double,double), (*range_set_value)(Widget *,double), (*range_increments)(Widget *,double,double), (*range_round)(Widget *,int);
+static double (*range_get_value)(Widget *);
+static void (*accel_label_set_accel)(Widget *,unsigned,unsigned), (*accel_label_widget)(Widget *,Widget *), (*menuitem_activate)(Widget *), (*label_set_xalign_fn)(Widget *,float);
+static void (*menu_popup_at_pointer)(Widget *,void *), (*menu_popup_legacy)(Widget *,void *,void *,void *,void *,unsigned,unsigned);
+static int (*translate_coords)(Widget *,Widget *,int,int,int *,int *);
+static void (*gdk_window_origin)(void *,int *,int *);
+static unsigned (*unicode_to_keyval)(unsigned);
+static void *(*container_children)(Widget *);
+static unsigned (*glist_length)(void *);
+static void *(*glist_nth)(void *,unsigned);
+static void (*glist_free)(void *);
+static unsigned (*timeout_add_fn)(unsigned,int (*)(void *),void *);
+static int (*source_remove_fn)(unsigned);
 static unsigned char *(*pixbuf_pixels)(void *);
 static int (*pixbuf_rowstride)(void *);
 
@@ -127,7 +168,7 @@ static void (*style_get_color)(void *,int,void *);
 static void (*style_get_font)(void *,int,void *,...);
 static int (*pango_size_fn)(void *), (*pango_abs_fn)(void *);
 static void (*pango_fd_free)(void *);
-static Widget *probe_label, *probe_button, *probe_entry, *probe_check, *probe_toggle;
+static Widget *probe_label, *probe_button, *probe_entry, *probe_check, *probe_toggle, *probe_combo, *probe_progress, *probe_scale;
 /* The font set by shim op 19 for the next luna_gtk_measure calls (size*100, weight, family). */
 static int mfont_size, mfont_weight;
 static char mfont_family[128];
@@ -188,6 +229,8 @@ static int u16_to_cp(const char *s, int u16) {
   }
   return cp;
 }
+/* Events whose `id` is a node (the others carry a window, menu item or tag). */
+static int is_node_event(int kind) { return (kind>=2 && kind<=9) || kind==16 || kind==17 || kind==18; }
 static void enqueue(int kind, int id, int a, int b, const char *text) {
   Event *e=calloc(1,sizeof(*e));
   if (!e) { closed=1; return; }
@@ -317,6 +360,186 @@ static int on_key(Widget *w, KeyEvent *k, void *data) {
   return swallow;
 }
 
+
+/* ---- Widgets of protocol v6: image, select, progress, slider; context menus ---- */
+static void on_combo_changed(Widget *w, void *data) {
+  if (suppress_change) return;
+  int i=combo_get_active(w);
+  enqueue(16,ID(data),i,0,NULL);
+}
+static void on_range_changed(Widget *w, void *data) {
+  if (suppress_change) return;
+  double v=range_get_value(w);
+  enqueue(17,ID(data),(int)(v+0.5),0,NULL);
+}
+static int on_pulse(void *data) {
+  Node *n=find(ID(data));
+  if (!n || n->kind!=12 || !n->indeterminate || !n->widget) { if (n) n->pulse=0; return 0; }
+  progress_pulse(n->widget);
+  return 1;
+}
+/* Decode a complete PNG / JPEG file with GdkPixbuf. NULL when the data is
+ * empty, truncated or not an image: the caller shows nothing. */
+static void *decode_image(const unsigned char *data, int len) {
+  if (len<=0) return NULL;
+  void *ld=pbloader_new(); if (!ld) return NULL;
+  void *err=NULL;
+  int ok=pbloader_write(ld,data,(unsigned long)len,&err);
+  if (err) { g_error_free_fn(err); err=NULL; }
+  int closed_ok=pbloader_close(ld,&err); /* completes the decode; fails on truncated data */
+  if (err) { g_error_free_fn(err); err=NULL; }
+  void *pb=(ok && closed_ok) ? pbloader_get(ld) : NULL;
+  if (pb) g_object_ref_fn(pb);
+  g_object_unref_fn(ld);
+  return pb;
+}
+static int min_int(int a,int b) { return a<b ? a : b; }
+static int round_div(double v) { int i=(int)(v+0.5); return i<1 ? 1 : i; }
+/* Fit the original pixbuf into the node's last frame (`fw` x `fh` logical
+ * pixels, `scale` device pixels each) and hand the result to the GtkImage. */
+static void refresh_image(Node *n) {
+  if (!n->widget || n->kind!=10) return;
+  if (n->shown) { g_object_unref_fn(n->shown); n->shown=NULL; }
+  if (!n->pixbuf || n->fw<=0 || n->fh<=0) { image_clear(n->widget); return; }
+  int sc=scale_factor(n->widget); if (sc<1) sc=1;
+  int iw=pixbuf_width(n->pixbuf), ih=pixbuf_height(n->pixbuf);
+  int dw=n->fw*sc, dh=n->fh*sc;
+  void *out=NULL;
+  if (n->fit==2) {
+    out=pixbuf_scale(n->pixbuf,dw,dh,2);
+  } else if (n->fit==0 || n->fit==1) {
+    double rx=(double)dw/iw, ry=(double)dh/ih;
+    double r = n->fit==0 ? (rx<ry ? rx : ry) : (rx>ry ? rx : ry);
+    int sw=round_div(iw*r), sh=round_div(ih*r);
+    void *scaled=pixbuf_scale(n->pixbuf,sw,sh,2);
+    if (scaled && (sw>dw || sh>dh)) {
+      int cw=min_int(sw,dw), ch=min_int(sh,dh);
+      void *crop=pixbuf_sub(scaled,(sw-cw)/2,(sh-ch)/2,cw,ch);
+      if (crop) { g_object_ref_fn(crop); g_object_unref_fn(scaled); scaled=crop; }
+    }
+    out=scaled;
+  } else {
+    void *scaled = sc>1 ? pixbuf_scale(n->pixbuf,iw*sc,ih*sc,2) : g_object_ref_fn(n->pixbuf);
+    if (scaled) {
+      int sw=iw*sc, sh=ih*sc;
+      if (sw>dw || sh>dh) {
+        int cw=min_int(sw,dw), ch=min_int(sh,dh);
+        void *crop=pixbuf_sub(scaled,(sw-cw)/2,(sh-ch)/2,cw,ch);
+        if (crop) { g_object_ref_fn(crop); g_object_unref_fn(scaled); scaled=crop; }
+      }
+    }
+    out=scaled;
+  }
+  if (!out) { image_clear(n->widget); return; }
+  n->shown=out;
+  if (sc>1 && image_set_surface && surface_from_pixbuf && surface_destroy) {
+    void *surf=surface_from_pixbuf(out,sc,NULL);
+    if (surf) { image_set_surface(n->widget,surf); surface_destroy(surf); return; }
+  }
+  image_set_pixbuf(n->widget,out);
+}
+static int set_image(Node *n,int a,int b,const unsigned char *data,int len) {
+  void *pb=NULL;
+  if (a==-1) {
+    /* cleared */
+  } else if (a>0 && b>0) {
+    if (a>65535 || b>65535 || (long long)a*b*4!=(long long)len) return -1;
+    pb=pixbuf_new(0,1,8,a,b); if (!pb) return -1;
+    unsigned char *dst=pixbuf_pixels(pb); int stride=pixbuf_rowstride(pb);
+    for (int y=0; y<b; y++) memcpy(dst+(size_t)y*(size_t)stride,data+(size_t)y*(size_t)a*4,(size_t)a*4);
+  } else {
+    pb=decode_image(data,len);
+  }
+  if (n->pixbuf) g_object_unref_fn(n->pixbuf);
+  n->pixbuf=pb;
+  refresh_image(n);
+  if (a!=-1) enqueue(18,n->id,pb ? pixbuf_width(pb) : 0,pb ? pixbuf_height(pb) : 0,NULL);
+  return 0;
+}
+static int utf8_first(const char *s) {
+  const unsigned char *p=(const unsigned char *)s;
+  if (!p[0]) return 0;
+  if (p[0]<0x80) return p[0];
+  if (p[0]<0xE0 && p[1]) return ((p[0]&0x1F)<<6)|(p[1]&0x3F);
+  if (p[0]<0xF0 && p[1] && p[2]) return ((p[0]&0x0F)<<12)|((p[1]&0x3F)<<6)|(p[2]&0x3F);
+  if (p[1] && p[2] && p[3]) return ((p[0]&0x07)<<18)|((p[1]&0x3F)<<12)|((p[2]&0x3F)<<6)|(p[3]&0x3F);
+  return 0;
+}
+/* One menu line, `S` or `I<TAB>id<TAB>enabled<TAB>shortcut<TAB>label`, appended
+ * to a menu shell; returns 1 for a selectable item. The shortcut (a key that
+ * goes with Ctrl) is shown by an accelerator label; the core handles the key. */
+static int append_menu_line(Widget *shell, char *p) {
+  if (p[0]=='S' && p[1]==0) { menushell_append(shell,sep_menuitem_new()); return 0; }
+  if (!(p[0]=='I' && p[1]=='\t')) return 0;
+  char *t1=strchr(p+2,'\t');
+  char *t2=t1 ? strchr(t1+1,'\t') : NULL;
+  char *t3=t2 ? strchr(t2+1,'\t') : NULL;
+  if (!t1 || !t2 || !t3) return 0;
+  int item_id=atoi(p+2), en=atoi(t1+1);
+  const char *lbl=t3+1; *t3=0;
+  const char *sc=t2+1;
+  Widget *mi=menuitem_plain_new(); if (!mi) return 0;
+  Widget *al=accel_label_new(lbl);
+  if (al) {
+    if (label_xalign) label_xalign(al,0.0f);
+    container_add(mi,al);
+    accel_label_widget(al,mi);
+    unsigned cp=(unsigned)utf8_first(sc);
+    if (cp) { unsigned kv=unicode_to_keyval(cp); if (kv) accel_label_set_accel(al,kv,4); }
+  }
+  widget_sensitive(mi,en!=0);
+  signal_connect(mi,"activate",(void (*)(void))on_menu_activate,(void *)(intptr_t)item_id,NULL,0);
+  menushell_append(shell,mi);
+  return 1;
+}
+static int set_context_menu(Node *n,const unsigned char *data,int len) {
+  if (n->menu) { destroy(n->menu); n->menu=NULL; n->menu_items=0; }
+  if (len==0) return 0;
+  char *buf=copy_text(data,len); if (!buf) return -1;
+  Widget *m=menu_new(); if (!m) { free(buf); return -1; }
+  char *p=buf;
+  while (*p) {
+    char *nl=strchr(p,'\n'); if (nl) *nl=0;
+    n->menu_items+=append_menu_line(m,p);
+    if (!nl) break;
+    p=nl+1;
+  }
+  free(buf);
+  show_all(m);
+  n->menu=m;
+  return 0;
+}
+/* The smallest node with a context menu under window point (x, y). */
+static Node *menu_node_at(int win_id,double x,double y) {
+  Win *win=find_win(win_id); if (!win || !win->window) return NULL;
+  Node *best=NULL; long best_area=0;
+  for (Node *n=nodes; n; n=n->next) {
+    if (n->kind<=0 || n->win_id!=win_id || !n->menu) continue;
+    Widget *w=n->widget ? n->widget : n->deco; if (!w) continue;
+    int tx=0,ty=0;
+    if (!translate_coords(w,win->window,0,0,&tx,&ty)) continue;
+    Allocation a; get_allocation(w,&a);
+    if (x>=tx && x<tx+a.width && y>=ty && y<ty+a.height) {
+      long area=(long)a.width*a.height;
+      if (!best || area<best_area) { best=n; best_area=area; }
+    }
+  }
+  return best;
+}
+static void popup_context_menu(Node *n) {
+  if (menu_popup_at_pointer) menu_popup_at_pointer(n->menu,NULL);
+  else if (menu_popup_legacy) menu_popup_legacy(n->menu,NULL,NULL,NULL,NULL,3,0);
+}
+/* A capture-phase gesture on the top level sees the right button before any
+ * control does (a button or an entry would otherwise swallow it). */
+static void on_right_press(void *gesture,int n_press,double x,double y,void *data) {
+  (void)n_press;
+  Node *n=menu_node_at(ID(data),x,y);
+  if (!n) { gesture_state(gesture,2); return; }
+  gesture_state(gesture,1);
+  popup_context_menu(n);
+}
+
 static Win *open_win(int id, const char *title, int w, int h) {
   if (find_win(id)) return NULL;
   int ww = w>0 ? w : 360, wh = h>0 ? h : 240;
@@ -339,6 +562,15 @@ static Win *open_win(int id, const char *title, int w, int h) {
   signal_connect(win,"notify::scale-factor",(void (*)(void))on_scale,data,NULL,0);
   signal_connect(win,"notify::is-active",(void (*)(void))on_active,data,NULL,0);
   signal_connect(win,"key-press-event",(void (*)(void))on_key,data,NULL,0);
+  if (gesture_new && gesture_button && controller_phase && gesture_state) {
+    void *g=gesture_new(win);
+    if (g) {
+      gesture_button(g,3);
+      controller_phase(g,1); /* GTK_PHASE_CAPTURE */
+      signal_connect(g,"pressed",(void (*)(void))on_right_press,data,NULL,0);
+      entry->gesture=g;
+    }
+  }
   return entry;
 }
 
@@ -399,6 +631,36 @@ int luna_gtk_open(void) {
     LOAD(lib,file_chooser_set_name,"gtk_file_chooser_set_current_name"); LOAD(lib,file_chooser_filename,"gtk_file_chooser_get_filename");
     LOAD(lib,dialog_run,"gtk_dialog_run"); LOAD(lib,settings_default,"gtk_settings_get_default");
     LOAD(pixbuf_lib,pixbuf_new,"gdk_pixbuf_new"); LOAD(pixbuf_lib,pixbuf_pixels,"gdk_pixbuf_get_pixels"); LOAD(pixbuf_lib,pixbuf_rowstride,"gdk_pixbuf_get_rowstride");
+    LOAD(pixbuf_lib,pbloader_new,"gdk_pixbuf_loader_new"); LOAD(pixbuf_lib,pbloader_write,"gdk_pixbuf_loader_write");
+    LOAD(pixbuf_lib,pbloader_close,"gdk_pixbuf_loader_close"); LOAD(pixbuf_lib,pbloader_get,"gdk_pixbuf_loader_get_pixbuf");
+    LOAD(pixbuf_lib,pixbuf_width,"gdk_pixbuf_get_width"); LOAD(pixbuf_lib,pixbuf_height,"gdk_pixbuf_get_height"); LOAD(pixbuf_lib,pixbuf_channels,"gdk_pixbuf_get_n_channels");
+    LOAD(pixbuf_lib,pixbuf_scale,"gdk_pixbuf_scale_simple"); LOAD(pixbuf_lib,pixbuf_sub,"gdk_pixbuf_new_subpixbuf");
+    LOAD(glib,g_error_free_fn,"g_error_free"); LOAD(gobj,g_object_ref_fn,"g_object_ref");
+    LOAD(glib,glist_length,"g_list_length"); LOAD(glib,glist_nth,"g_list_nth_data"); LOAD(glib,glist_free,"g_list_free");
+    LOAD(glib,timeout_add_fn,"g_timeout_add"); LOAD(glib,source_remove_fn,"g_source_remove");
+    LOAD(lib,image_new,"gtk_image_new"); LOAD(lib,image_clear,"gtk_image_clear"); LOAD(lib,image_set_pixbuf,"gtk_image_set_from_pixbuf");
+    *(void **)(&image_set_surface)=dlsym(lib,"gtk_image_set_from_surface");
+    *(void **)(&surface_from_pixbuf)=dlsym(gdk,"gdk_cairo_surface_create_from_pixbuf");
+    { void *cairo=dlopen("libcairo.so.2",RTLD_NOW|RTLD_LOCAL); if (cairo) *(void **)(&surface_destroy)=dlsym(cairo,"cairo_surface_destroy"); }
+    LOAD(lib,combo_new,"gtk_combo_box_text_new"); LOAD(lib,combo_append,"gtk_combo_box_text_append_text");
+    LOAD(lib,combo_remove_all,"gtk_combo_box_text_remove_all"); LOAD(lib,combo_set_active,"gtk_combo_box_set_active"); LOAD(lib,combo_get_active,"gtk_combo_box_get_active");
+    LOAD(lib,progress_new,"gtk_progress_bar_new"); LOAD(lib,progress_fraction,"gtk_progress_bar_set_fraction"); LOAD(lib,progress_pulse,"gtk_progress_bar_pulse");
+    LOAD(lib,progress_get_fraction,"gtk_progress_bar_get_fraction");
+    LOAD(lib,scale_new,"gtk_scale_new_with_range"); LOAD(lib,scale_draw_value,"gtk_scale_set_draw_value");
+    LOAD(lib,range_set_range,"gtk_range_set_range"); LOAD(lib,range_set_value,"gtk_range_set_value"); LOAD(lib,range_get_value,"gtk_range_get_value");
+    LOAD(lib,range_increments,"gtk_range_set_increments"); LOAD(lib,range_round,"gtk_range_set_round_digits");
+    LOAD(lib,menuitem_plain_new,"gtk_menu_item_new"); LOAD(lib,accel_label_new,"gtk_accel_label_new");
+    LOAD(lib,accel_label_set_accel,"gtk_accel_label_set_accel"); LOAD(lib,accel_label_widget,"gtk_accel_label_set_accel_widget");
+    LOAD(lib,menuitem_activate,"gtk_menu_item_activate");
+    *(void **)(&menu_popup_at_pointer)=dlsym(lib,"gtk_menu_popup_at_pointer");
+    *(void **)(&menu_popup_legacy)=dlsym(lib,"gtk_menu_popup");
+    LOAD(lib,translate_coords,"gtk_widget_translate_coordinates"); LOAD(lib,container_children,"gtk_container_get_children");
+    LOAD(gdk,gdk_window_origin,"gdk_window_get_origin"); LOAD(gdk,unicode_to_keyval,"gdk_unicode_to_keyval");
+    /* gestures (GTK 3.14+): optional, context menus are simply unavailable without them */
+    *(void **)(&gesture_new)=dlsym(lib,"gtk_gesture_multi_press_new");
+    *(void **)(&gesture_button)=dlsym(lib,"gtk_gesture_single_set_button");
+    *(void **)(&controller_phase)=dlsym(lib,"gtk_event_controller_set_propagation_phase");
+    *(void **)(&gesture_state)=dlsym(lib,"gtk_gesture_set_state");
     LOAD(lib,css_provider_new,"gtk_css_provider_new"); LOAD(lib,css_provider_load,"gtk_css_provider_load_from_data");
     LOAD(lib,widget_style_context,"gtk_widget_get_style_context"); LOAD(lib,style_add_provider,"gtk_style_context_add_provider");
     LOAD(lib,style_add_class,"gtk_style_context_add_class"); LOAD(lib,style_remove_class,"gtk_style_context_remove_class");
@@ -545,10 +807,10 @@ static int apply_visual(Node *n, const Vis *v) {
   if (!prov) return -1;
   char css[4096]; int k=0; size_t cap=sizeof css;
   char col[48], bg[48], bc[48], fnt[512];
-  int is_text = n->kind==2 || n->kind==3 || n->kind==5 || n->kind==7 || n->kind==8 || n->kind==9;
+  int is_text = n->kind==2 || n->kind==3 || n->kind==5 || n->kind==7 || n->kind==8 || n->kind==9 || n->kind==11;
   css_font(fnt,sizeof fnt,v->size100,v->weight,v->family); fnt[sizeof fnt-1]=0;
   /* the node's box */
-  const char *nn = n->kind==2 ? "label" : n->kind==3 || n->kind==8 ? "button" : n->kind==5 ? "entry" : n->kind==7 ? "checkbutton" : n->kind==6 || n->kind==9 ? "scrolledwindow" : "box";
+  const char *nn = n->kind==2 ? "label" : n->kind==3 || n->kind==8 ? "button" : n->kind==5 ? "entry" : n->kind==7 ? "checkbutton" : n->kind==6 || n->kind==9 ? "scrolledwindow" : n->kind==10 ? "image" : n->kind==11 ? "combobox" : n->kind==12 ? "progressbar" : n->kind==13 ? "scale" : "box";
   /* The theme restyles controls per state (:backdrop in an inactive window,
    * :hover, :active ...) with more specific selectors than a bare class, so the
    * same declarations are given for each state. */
@@ -595,6 +857,12 @@ static void tag_node_classes(Node *n) {
 }
 static void free_node(Node *n) {
   if (n->provider) g_object_unref_fn(n->provider);
+  if (n->pixbuf) g_object_unref_fn(n->pixbuf);
+  if (n->shown) g_object_unref_fn(n->shown);
+  if (n->pulse) source_remove_fn(n->pulse);
+  /* a context menu is a top level: destroy it with its node (a node whose
+   * window went away has no menu left to touch) */
+  if (n->menu) destroy(n->menu);
   free(n);
 }
 
@@ -613,7 +881,7 @@ static Widget *host_layout(Node *p, int win_id) {
 }
 
 int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
-  if (!wins || id<=0 || index<0 || find(id) || kind<1 || kind>9) return -1;
+  if (!wins || id<=0 || index<0 || find(id) || kind<1 || kind>13) return -1;
   Node *p=NULL; int win_id=0;
   if (parent<=0) {
     win_id=-parent;
@@ -623,6 +891,8 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
     p=find(parent);
     if (!p || (p->kind!=1 && p->kind!=4 && p->kind!=6)) return -1;
     win_id=p->win_id;
+    int children=0; for (Node *x=nodes; x; x=x->next) if (x->kind>0 && x->parent==parent) children++;
+    if (index>children) return -1; /* any position up to the end; the layout is absolute, order is bookkeeping */
   }
   char *s=copy_text(text,len); if (!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if (!n) { free(s); return -1; }
@@ -667,6 +937,21 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
       on_focus(inner,id);
     }
     break;
+  case 10: w=image_new(); break;
+  case 11:
+    w=combo_new();
+    if (w) { signal_connect(w,"changed",(void (*)(void))on_combo_changed,data,NULL,0); on_focus(w,id); }
+    break;
+  case 12: w=progress_new(); break;
+  case 13:
+    w=scale_new(0,0.0,10000.0,1.0);
+    if (w) {
+      scale_draw_value(w,0); range_round(w,0);
+      signal_connect(w,"value-changed",(void (*)(void))on_range_changed,data,NULL,0);
+      on_focus(w,id);
+      n->ticks=10000;
+    }
+    break;
   default: break;
   }
   free(s);
@@ -690,6 +975,7 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
 
 int luna_gtk_text(int id,const unsigned char *text,int len) {
   Node *n=find(id); if (!n || n->kind==1 || n->kind==4 || n->kind==6) return -1;
+  if (n->kind>=10) return 0; /* image, select, progress and slider show no text */
   char *s=copy_text(text,len); if (!s) return -1;
   suppress_change=1;
   if (n->kind==2) label_set(n->widget,s);
@@ -716,21 +1002,8 @@ static int apply_menu(Win *w, const unsigned char *data, int len) {
       cur_sub=menu_new();
       menuitem_submenu(top,cur_sub);
       menushell_append(bar,top);
-    } else if (p[0]=='S' && cur_sub) {
-      menushell_append(cur_sub,sep_menuitem_new());
-    } else if (p[0]=='I' && p[1]=='\t' && cur_sub) {
-      char *t1=strchr(p+2,'\t');
-      char *t2=t1 ? strchr(t1+1,'\t') : NULL;
-      char *t3=t2 ? strchr(t2+1,'\t') : NULL;
-      if (t1 && t2 && t3) {
-        int item_id=atoi(p+2);
-        int en=atoi(t1+1);
-        const char *lbl=t3+1;
-        Widget *mi=menuitem_new(lbl);
-        widget_sensitive(mi,en!=0);
-        signal_connect(mi,"activate",(void (*)(void))on_menu_activate,(void *)(intptr_t)item_id,NULL,0);
-        menushell_append(cur_sub,mi);
-      }
+    } else if (cur_sub) {
+      append_menu_line(cur_sub,p);
     }
     if (!nl) break;
     p=nl+1;
@@ -749,7 +1022,7 @@ static void remove_nodes_for_window(int win_id) {
     Event *e=*event;
     int drop=0;
     if ((e->kind==1 || e->kind==10 || e->kind==11) && e->id==win_id) drop=1;
-    else if (e->kind>=2 && e->kind<=9 && e->id) {
+    else if (is_node_event(e->kind) && e->id) {
       Node *n=find(e->id);
       if (n && n->kind<0) drop=1;
     }
@@ -763,7 +1036,10 @@ static void remove_nodes_for_window(int win_id) {
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
  * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
- * 17 set-window-size, 18 set-visual-style, 19 set-measure-font */
+ * 17 set-window-size, 18 set-visual-style, 19 set-measure-font,
+ * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
+ * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
+ * 27 set-context-menu, 28 move */
 int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if (op>=1 && op<=6) {
     Node *n=find(id); if (!n) return -1;
@@ -804,6 +1080,55 @@ int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
       n->cursor=a; apply_cursor_node(n); return 0;
     }
   }
+  if (op>=20 && op<=28) {
+    Node *n=find(id); if (!n) return -1;
+    switch (op) {
+    case 20: if (n->kind!=10) return -1; return set_image(n,a,b,text,len);
+    case 21:
+      if (n->kind!=10 || a<0 || a>3) return -1;
+      n->fit=a; refresh_image(n); return 0;
+    case 22: { /* options joined by newlines; a = how many */
+      if (n->kind!=11 || a<0) return -1;
+      char *buf=copy_text(text,len); if (!buf) return -1;
+      suppress_change=1;
+      combo_remove_all(n->widget);
+      char *p=buf;
+      for (int i=0; i<a; i++) {
+        char *nl=strchr(p,'\n'); if (nl) *nl=0;
+        combo_append(n->widget,p);
+        if (!nl) break;
+        p=nl+1;
+      }
+      suppress_change=0;
+      free(buf); return 0; }
+    case 23:
+      if (n->kind!=11) return -1;
+      suppress_change=1; combo_set_active(n->widget,a); suppress_change=0; return 0;
+    case 24:
+      if (n->kind!=12 || a<0 || a>10000) return -1;
+      n->indeterminate=b!=0;
+      progress_fraction(n->widget,a/10000.0);
+      if (b && !n->pulse) n->pulse=timeout_add_fn(80,on_pulse,(void *)(intptr_t)id);
+      else if (!b && n->pulse) { source_remove_fn(n->pulse); n->pulse=0; }
+      return 0;
+    case 25:
+      if (n->kind!=13 || a<1) return -1;
+      n->ticks=a;
+      suppress_change=1;
+      range_set_range(n->widget,0.0,(double)a);
+      range_increments(n->widget,a>=1000 ? a/100 : 1,a>=10 ? a/10 : 1);
+      suppress_change=0; return 0;
+    case 26:
+      if (n->kind!=13) return -1;
+      suppress_change=1; range_set_value(n->widget,(double)a); suppress_change=0; return 0;
+    case 27: return set_context_menu(n,text,len);
+    case 28: { /* move: order is bookkeeping here (placement is absolute) */
+      if (n->parent!=a) return -1;
+      if (n->parent<=0) return b==0 ? 0 : -1;
+      int siblings=0; for (Node *x=nodes; x; x=x->next) if (x->kind>0 && x->parent==a) siblings++;
+      return (b>=0 && b<siblings) ? 0 : -1; }
+    }
+  }
   switch (op) {
   case 18: { /* set-visual-style: a=border width*100, payload = encode_visual line */
     Node *n=find(id); if (!n) return -1;
@@ -833,6 +1158,7 @@ int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
     if (!*pp) return -1;
     Win *w=*pp; *pp=w->next;
     remove_nodes_for_window(id);
+    if (w->gesture) g_object_unref_fn(w->gesture);
     if (w->window) destroy(w->window);
     free(w);
     return 0; }
@@ -921,7 +1247,7 @@ int luna_gtk_remove(int id) {
   Event **event=&head; tail=NULL;
   while (*event) {
     Event *e=*event;
-    Node *n=(e->kind>=2 && e->kind<=9 && e->id) ? find(e->id) : NULL;
+    Node *n=(is_node_event(e->kind) && e->id) ? find(e->id) : NULL;
     if (n && n->kind<0) { *event=e->next; free(e->text); free(e); }
     else { tail=e; event=&e->next; }
   }
@@ -1067,9 +1393,28 @@ int luna_gtk_metric(int win_id, int kind) {
 }
 int luna_gtk_scale(void) { return luna_gtk_metric(0,2); }
 int luna_gtk_measure(int kind,const unsigned char *text,int len,int max_width) {
-  if (!wins || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
+  if (!wins || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8 && kind!=11 && kind!=12 && kind!=13)) return -1;
   char *s=copy_text(text,len); if (!s) return -1;
   Widget *w=NULL; int minw=0,natw=0,minh=0,nath=0;
+  if (kind>=11) {
+    /* a select is as wide as its longest option; a progress bar and a slider
+     * have a native height but take their width from the layout (160 by default) */
+    if (kind==11) {
+      if (!probe_combo) { probe_combo=combo_new(); if (probe_combo) widget_show(probe_combo); }
+      w=probe_combo; if (w) { suppress_change=1; combo_remove_all(w); combo_append(w,s); combo_set_active(w,0); suppress_change=0; }
+    } else if (kind==12) {
+      if (!probe_progress) { probe_progress=progress_new(); if (probe_progress) widget_show(probe_progress); }
+      w=probe_progress;
+    } else {
+      if (!probe_scale) { probe_scale=scale_new(0,0.0,10000.0,1.0); if (probe_scale) { scale_draw_value(probe_scale,0); widget_show(probe_scale); } }
+      w=probe_scale;
+    }
+    free(s); if (!w) return -1;
+    pref_width(w,&minw,&natw);
+    pref_height_for_width(w,natw,&minh,&nath);
+    measured_height=nath;
+    return kind==11 ? natw : 160;
+  }
   if (kind==2) { if (!probe_label) { probe_label=label_new(""); if (probe_label) { prepare_label(probe_label); widget_show(probe_label); } } w=probe_label; if (w) label_set(w,s); }
   else if (kind==3) { if (!probe_button) { probe_button=button_new(""); if (probe_button) widget_show(probe_button); } w=probe_button; if (w) button_set(w,s); }
   else if (kind==7) { if (!probe_check) { probe_check=check_new(""); if (probe_check) widget_show(probe_check); } w=probe_check; if (w) button_set(w,s); }
@@ -1128,6 +1473,7 @@ int luna_gtk_frame(int id,int x,int y,int width,int height,int content_width,int
   if(n->widget) {
     fixed_move(n->host,n->widget,x,y); size_request(n->widget,width,height);
     if (n->kind==6) layout_size(n->inner,(unsigned)content_width,(unsigned)content_height);
+    if (n->kind==10 && (n->fw!=width || n->fh!=height)) { n->fw=width; n->fh=height; refresh_image(n); }
   } else if (n->deco) {
     fixed_move(n->host,n->deco,x,y); size_request(n->deco,width,height);
   }
@@ -1141,6 +1487,7 @@ void luna_gtk_close(void) {
   }
   while (wins) {
     Win *w=wins; wins=w->next;
+    if (w->gesture) g_object_unref_fn(w->gesture);
     if (w->window) destroy(w->window);
     free(w);
   }
@@ -1148,7 +1495,7 @@ void luna_gtk_close(void) {
   while (head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
   closed=0; /* a later open() (or a loop-only caller) starts from a clean state */
-  probe_label=probe_button=probe_entry=probe_check=probe_toggle=NULL;
+  probe_label=probe_button=probe_entry=probe_check=probe_toggle=probe_combo=probe_progress=probe_scale=NULL;
   mfont_size=mfont_weight=0; mfont_family[0]=0;
   /* GTK retains global callbacks and types; keep its library loaded for process life. */
 }
@@ -1240,3 +1587,57 @@ int luna_gtk_test_style(int id,int what) {
   }
   return -1;
 }
+
+
+/* ---- Test support for the widgets of protocol v6 ---- */
+long luna_gtk_test_handle(int id) { Node *n=find(id); return n ? (long)(n->widget ? n->widget : n->deco) : 0; }
+/* what: 0 original width, 1 original height, 2 shown width, 3 shown height,
+ * 4 has a displayed image (0/1) */
+int luna_gtk_test_image(int id,int what) {
+  Node *n=find(id); if (!n || n->kind!=10) return -1;
+  switch (what) {
+  case 0: return n->pixbuf ? pixbuf_width(n->pixbuf) : 0;
+  case 1: return n->pixbuf ? pixbuf_height(n->pixbuf) : 0;
+  case 2: return n->shown ? pixbuf_width(n->shown) : 0;
+  case 3: return n->shown ? pixbuf_height(n->shown) : 0;
+  case 4: return n->shown ? 1 : 0;
+  }
+  return -1;
+}
+/* RGBA of a pixel of the displayed (fitted) pixbuf as 0xrrggbbaa, or -1. */
+long luna_gtk_test_image_pixel(int id,int x,int y) {
+  Node *n=find(id); if (!n || n->kind!=10 || !n->shown) return -1;
+  int w=pixbuf_width(n->shown), h=pixbuf_height(n->shown);
+  if (x<0 || y<0 || x>=w || y>=h) return -1;
+  int stride=pixbuf_rowstride(n->shown);
+  const unsigned char *p=pixbuf_pixels(n->shown)+(size_t)y*(size_t)stride;
+  int ch=pixbuf_channels(n->shown);
+  const unsigned char *q=p+(size_t)x*(size_t)ch;
+  return ((long)q[0]<<24)|((long)q[1]<<16)|((long)q[2]<<8)|(ch==4 ? q[3] : 255);
+}
+/* simulate the user choosing an option / dragging to a position */
+int luna_gtk_test_choose(int id,int index) { Node *n=find(id); if (!n || n->kind!=11) return -1; combo_set_active(n->widget,index); return 0; }
+int luna_gtk_test_active(int id) { Node *n=find(id); if (!n || n->kind!=11) return -2; return combo_get_active(n->widget); }
+int luna_gtk_test_slide(int id,int pos) { Node *n=find(id); if (!n || n->kind!=13) return -1; range_set_value(n->widget,(double)pos); return 0; }
+int luna_gtk_test_position(int id) { Node *n=find(id); if (!n || n->kind!=13) return -1; return (int)(range_get_value(n->widget)+0.5); }
+int luna_gtk_test_ticks(int id) { Node *n=find(id); if (!n || n->kind!=13) return -1; return n->ticks; }
+/* progress fraction * 10000, or -1; what 1: indeterminate (pulsing) */
+int luna_gtk_test_progress(int id,int what) {
+  Node *n=find(id); if (!n || n->kind!=12) return -1;
+  if (what==1) return n->indeterminate && n->pulse ? 1 : 0;
+  return (int)(progress_get_fraction(n->widget)*10000.0+0.5);
+}
+/* the context menu: its selectable item count (what 0), or activate its k-th
+ * child, separators included, as a click would (what 1) */
+int luna_gtk_test_menu(int id,int what,int k) {
+  Node *n=find(id); if (!n) return -1;
+  if (what==0) return n->menu ? n->menu_items : 0;
+  if (!n->menu) return -1;
+  void *kids=container_children(n->menu);
+  int count=(int)glist_length(kids), r=-1;
+  if (k>=0 && k<count) { menuitem_activate(glist_nth(kids,(unsigned)k)); r=0; }
+  glist_free(kids);
+  return r;
+}
+/* Which node's context menu a right click at window point (x, y) opens, or 0. */
+int luna_gtk_test_menu_at(int win_id,int x,int y) { Node *n=menu_node_at(win_id,(double)x,(double)y); return n ? n->id : 0; }

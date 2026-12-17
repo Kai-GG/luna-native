@@ -118,6 +118,7 @@ priv struct WindowOut {
   height : String?
   icon : String?
   menus : Array[String]
+  shortcuts : Array[String]
 }
 
 ///|
@@ -138,17 +139,17 @@ fn Gen::static_attr(self : Gen, el : ElementNode, name : String) -> String? {
 }
 
 ///|
-fn Gen::gen_menu(self : Gen, el : ElementNode, sink : Array[String]) -> String {
-  self.check_attrs(el, ["title"])
-  let title = match self.static_attr(el, "title") {
-    Some(t) => t
-    None => {
-      self.err(el.tag_off, "<Menu> needs a title")
-      "\"\""
-    }
-  }
+/// The `@core.menu_item(...)` expressions of the `<MenuItem>` and
+/// `<MenuSeparator>` children of a `<Menu>` or `<ContextMenu>`; `what` names
+/// the parent in diagnostics.
+fn Gen::menu_items(
+  self : Gen,
+  nodes : Array[Node],
+  what : String,
+  sink : Array[String],
+) -> Array[String] {
   let items : Array[String] = []
-  for n in el.children {
+  for n in nodes {
     match n {
       Element({ tag: "MenuItem", .. } as it) => {
         self.check_attrs(it, [
@@ -182,17 +183,114 @@ fn Gen::gen_menu(self : Gen, el : ElementNode, sink : Array[String]) -> String {
       Element(e) =>
         self.err(
           e.tag_off,
-          "only <MenuItem> and <MenuSeparator> may appear inside <Menu>",
+          "only <MenuItem> and <MenuSeparator> may appear inside <\{what}>",
         )
       Text(s, off) =>
         if s != "" {
-          self.err(off, "text is not allowed inside <Menu>")
+          self.err(off, "text is not allowed inside <\{what}>")
         }
       Expr(_, off) | Render(_, _, off) =>
-        self.err(off, "unexpected expression inside <Menu>")
+        self.err(off, "unexpected expression inside <\{what}>")
     }
   }
+  items
+}
+
+///|
+fn Gen::gen_menu(self : Gen, el : ElementNode, sink : Array[String]) -> String {
+  self.check_attrs(el, ["title"])
+  let title = match self.static_attr(el, "title") {
+    Some(t) => t
+    None => {
+      self.err(el.tag_off, "<Menu> needs a title")
+      "\"\""
+    }
+  }
+  let items = self.menu_items(el.children, "Menu", sink)
   "@core.menu(\{title}, [\n\{items.join(",\n")},\n])"
+}
+
+///|
+/// `<Shortcut keys="Mod+S" onTrigger={...} />` of a window: the chord is
+/// checked here, so a typo is a `file:line:col` error and not a run-time one.
+fn Gen::gen_shortcut(
+  self : Gen,
+  el : ElementNode,
+  sink : Array[String],
+) -> String? {
+  self.check_attrs(el, ["keys", "onTrigger", "onPress"])
+  if el.children.any(fn(n) { !is_blank_text(n) }) {
+    self.err(el.tag_off, "<Shortcut> takes no children")
+  }
+  let keys = match find_attr(el, "keys") {
+    Some({ value: Str(k), off, .. }) =>
+      match check_shortcut(k) {
+        Some(msg) => {
+          self.err(off, msg)
+          return None
+        }
+        None => k
+      }
+    Some({ off, .. }) => {
+      self.err(off, "keys must be a string literal such as keys=\"Mod+S\"")
+      return None
+    }
+    None => {
+      self.err(el.tag_off, "<Shortcut> needs keys=\"Mod+S\"")
+      return None
+    }
+  }
+  let id = self.alloc_static_id()
+  if find_attr(el, "onTrigger") is None && find_attr(el, "onPress") is None {
+    self.err(el.tag_off, "<Shortcut> needs an onTrigger={() => ...} handler")
+  }
+  self.handler(el, ["onTrigger", "onPress"], "shortcut", id.to_string(), sink)
+  Some("@core.shortcut(\{id}, \{mbt_string(keys)})")
+}
+
+///|
+/// Why a chord text cannot be a shortcut (`None` if it can): the same rules
+/// as `core.validate_windows` applies to the parsed shortcut.
+fn check_shortcut(spec : String) -> String? {
+  let parts : Array[String] = []
+  for p in spec.split("+") {
+    parts.push(p.trim(chars=" ").to_owned().to_lower())
+  }
+  if parts.length() == 0 || parts[parts.length() - 1] == "" {
+    return Some("shortcut \"\{spec}\" has no key; write e.g. \"Mod+S\"")
+  }
+  let mut has_modifier = false
+  for i = 0; i < parts.length() - 1; i = i + 1 {
+    match parts[i] {
+      "mod" | "primary" | "cmdorctrl" | "commandorcontrol" | "ctrl" | "control"
+      | "alt" | "option" | "meta" | "cmd" | "command" | "super" | "win" =>
+        has_modifier = true
+      "shift" => ()
+      other =>
+        return Some(
+          "unknown modifier '\{other}' in shortcut \"\{spec}\"; use Mod, Ctrl, Alt, Shift or Meta",
+        )
+    }
+  }
+  let key = parts[parts.length() - 1]
+  let named = key == "escape" ||
+    key == "esc" ||
+    key == "enter" ||
+    key == "return" ||
+    ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"].contains(
+      key,
+    )
+  if !named && key.to_array().length() != 1 {
+    return Some(
+      "unsupported key '\{key}' in shortcut \"\{spec}\"; use one character, Escape, Enter or F1..F12",
+    )
+  }
+  if !named && !has_modifier {
+    return Some(
+      "shortcut \"\{spec}\" needs Mod, Ctrl, Alt or Meta: a plain character key is not reported by the window",
+    )
+  }
+  None
 }
 
 ///|
@@ -212,10 +310,16 @@ fn Gen::gen_window(
     None => ()
   }
   let menus : Array[String] = []
+  let shortcuts : Array[String] = []
   let body : Array[Node] = []
   for n in el.children {
     match n {
       Element({ tag: "Menu", .. } as m) => menus.push(self.gen_menu(m, sink))
+      Element({ tag: "Shortcut", .. } as sc) =>
+        match self.gen_shortcut(sc, sink) {
+          Some(e) => shortcuts.push(e)
+          None => ()
+        }
       Text(s, off) =>
         if s != "" {
           self.err(off, "text is not allowed directly inside <Window>")
@@ -242,6 +346,7 @@ fn Gen::gen_window(
     height: self.static_attr(el, "height"),
     icon: self.static_attr(el, "icon"),
     menus,
+    shortcuts,
   })
 }
 
@@ -460,6 +565,11 @@ fn Gen::emit(
       ("toggle", "(Bool) -> Unit"),
       ("focus", "(Bool) -> Unit"),
       ("menu", "() -> Unit"),
+      ("option", "(Int) -> Unit"),
+      ("slide", "(Double) -> Unit"),
+      ("imgload", "(Int, Int) -> Unit"),
+      ("imgerr", "() -> Unit"),
+      ("shortcut", "() -> Unit"),
       ("keys", ""),
     ] {
     if self.uses.get(t.0) == Some(true) {
@@ -512,6 +622,9 @@ fn Gen::emit(
     if w.menus.length() > 0 {
       args.push("menus=[\n\{w.menus.join(",\n")},\n]")
     }
+    if w.shortcuts.length() > 0 {
+      args.push("shortcuts=[\n\{w.shortcuts.join(",\n")},\n]")
+    }
     let root = if w.id == 0 { "@core.App::view(self)" } else { w.root }
     let a = if args.length() > 0 { ", " + args.join(", ") } else { "" }
     wexprs.push("@core.Window::new(\{w.id}, \{w.title}, \{root}\{a})")
@@ -556,6 +669,23 @@ fn Gen::emit(
         "menu" =>
           arms.write_string(
             "MenuSelected(id) => match self.menu.get(id) {\nSome(f) => f()\nNone => ()\n}\n",
+          )
+        "option" =>
+          arms.write_string(
+            "OptionSelected(id, index) => match self.option.get(id) {\nSome(f) => f(index)\nNone => ()\n}\n",
+          )
+        "slide" =>
+          arms.write_string(
+            "ValueChanged(id, value) => match self.slide.get(id) {\nSome(f) => f(value)\nNone => ()\n}\n",
+          )
+        "imgload" =>
+          arms.write_string(
+            "ImageDecoded(id, w, h) => if w > 0 {\nmatch self.imgload.get(id) {\nSome(f) => f(w, h)\nNone => ()\n}\n} else {\nmatch self.imgerr.get(id) {\nSome(f) => f()\nNone => ()\n}\n}\n",
+          )
+        "imgerr" => ()
+        "shortcut" =>
+          arms.write_string(
+            "ShortcutActivated(id) => match self.shortcut.get(id) {\nSome(f) => f()\nNone => ()\n}\n",
           )
         _ =>
           arms.write_string(

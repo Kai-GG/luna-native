@@ -10,6 +10,14 @@ priv struct NodeOverride {
   mut checked : Bool?
   mut enabled : Bool?
   mut cursor : String?
+  mut options : Array[String]?
+  mut selected : Int32?
+  mut value : Double?
+  mut indeterminate : Bool?
+  mut range : (Double, Double, Double)?
+  mut image : ImageSource?
+  mut fit : ImageFit?
+  mut menu : Array[MenuItem]?
   mut children : Array[Element]?
   /// The child list last merged into the mounted tree; a child that is
   /// still `physical_equal` to its entry here is kept as mounted.
@@ -25,6 +33,14 @@ fn NodeOverride::new() -> NodeOverride {
     checked: None,
     enabled: None,
     cursor: None,
+    options: None,
+    selected: None,
+    value: None,
+    indeterminate: None,
+    range: None,
+    image: None,
+    fit: None,
+    menu: None,
     children: None,
     installed: None,
   }
@@ -180,6 +196,163 @@ pub fn Runtime::bind_cursor(
       let ov = self.override_of(id)
       if ov.cursor != Some(cursor) {
         ov.cursor = Some(cursor)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the options of a `select`. The chosen index is left alone unless it
+/// no longer exists, so bind `bind_selected` too when the list can shrink.
+pub fn Runtime::bind_options(
+  self : Runtime,
+  id : Int32,
+  f : () -> Array[String],
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let options = f()
+      let ov = self.override_of(id)
+      if ov.options != Some(options) {
+        ov.options = Some(options)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the chosen option of a `select` (`-1` = none). A user's choice is
+/// recorded by the runner, so setting the signal to what the user picked
+/// sends nothing back to the control.
+pub fn Runtime::bind_selected(
+  self : Runtime,
+  id : Int32,
+  f : () -> Int32,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let selected = f()
+      let ov = self.override_of(id)
+      if ov.selected != Some(selected) {
+        ov.selected = Some(selected)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the value of a `progress` (`0.0..=1.0`, clamped) or a `slider`
+/// (clamped and snapped to its range and step).
+pub fn Runtime::bind_value(
+  self : Runtime,
+  id : Int32,
+  f : () -> Double,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let value = f()
+      let ov = self.override_of(id)
+      if ov.value != Some(value) {
+        ov.value = Some(value)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind whether a `progress` shows activity instead of a fraction.
+pub fn Runtime::bind_indeterminate(
+  self : Runtime,
+  id : Int32,
+  f : () -> Bool,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let v = f()
+      let ov = self.override_of(id)
+      if ov.indeterminate != Some(v) {
+        ov.indeterminate = Some(v)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the `(min, max, step)` of a `slider`.
+pub fn Runtime::bind_range(
+  self : Runtime,
+  id : Int32,
+  f : () -> (Double, Double, Double),
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let r = f()
+      let ov = self.override_of(id)
+      if ov.range != Some(r) {
+        ov.range = Some(r)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the pixels of an `image`: a change sends one `SetImage` and, when the
+/// natural size changed, relayouts the image's ancestors only.
+pub fn Runtime::bind_image(
+  self : Runtime,
+  id : Int32,
+  f : () -> ImageSource,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let src = f()
+      let ov = self.override_of(id)
+      if ov.image != Some(src) {
+        ov.image = Some(src)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind how an `image` fits its frame.
+pub fn Runtime::bind_image_fit(
+  self : Runtime,
+  id : Int32,
+  f : () -> ImageFit,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let fit = f()
+      let ov = self.override_of(id)
+      if ov.fit != Some(fit) {
+        ov.fit = Some(fit)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the context menu of any element (an empty list removes it).
+pub fn Runtime::bind_context_menu(
+  self : Runtime,
+  id : Int32,
+  f : () -> Array[MenuItem],
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let items = f()
+      let ov = self.override_of(id)
+      if ov.menu != Some(items) {
+        ov.menu = Some(items)
         self.touch_ui(id)
       }
     }),
@@ -361,6 +534,7 @@ fn apply_overlay(
     Some(o) =>
       {
         ..node,
+        ext: ext_with_override(node.kind, node.ext, o),
         text: o.text.unwrap_or(node.text),
         style: match o.visual {
           Some(v) => { ..o.style.unwrap_or(node.style), visual: v, }
@@ -383,4 +557,50 @@ fn Runtime::overlay_windows(
     return windows
   }
   windows.map(fn(w) { { ..w, root: apply_overlay(self.reactive.ui, w.root), } })
+}
+
+///|
+/// The widget state `ext` with a node's bound values applied (the very same
+/// `ext` when none of them is set). Bound values are normalized the way the
+/// constructors do: a progress fraction is clamped, a slider value clamped and
+/// snapped, a selection outside the options means none.
+fn ext_with_override(kind : String, ext : Ext, o : NodeOverride) -> Ext {
+  if o.options is None &&
+    o.selected is None &&
+    o.value is None &&
+    o.indeterminate is None &&
+    o.range is None &&
+    o.image is None &&
+    o.fit is None &&
+    o.menu is None {
+    return ext
+  }
+  let options = o.options.unwrap_or(ext.options)
+  let (min, max, step) = match o.range {
+    Some(r) => r
+    None => (ext.min, ext.max, ext.step)
+  }
+  let raw = match o.value {
+    Some(v) => v
+    None => ext.value
+  }
+  let value = if kind == kind_progress {
+    clamp_double(raw, 0.0, 1.0)
+  } else if kind == kind_slider {
+    snap_slider_value(raw, min, max, step)
+  } else {
+    raw
+  }
+  {
+    image: o.image.unwrap_or(ext.image),
+    fit: o.fit.unwrap_or(ext.fit),
+    options,
+    selected: clamp_selected(options, o.selected.unwrap_or(ext.selected)),
+    value,
+    indeterminate: o.indeterminate.unwrap_or(ext.indeterminate),
+    min,
+    max,
+    step,
+    menu: o.menu.unwrap_or(ext.menu),
+  }
 }

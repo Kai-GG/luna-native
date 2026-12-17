@@ -244,6 +244,13 @@ fn validate_override(
       }
     None => ()
   }
+  let ext = ext_with_override(node.kind, node.ext, ov)
+  if !physical_equal(ext, node.ext) {
+    match validate_ext({ ..node, ext, }) {
+      Some(e) => return Some(e)
+      None => ()
+    }
+  }
   None
 }
 
@@ -332,6 +339,23 @@ fn[H, A] Session::commit_bindings(
         layout = true
       }
       next = { ..next, style: target_style, }
+    }
+    let next_ext = ext_with_override(node.kind, node.ext, ov)
+    if !physical_equal(next_ext, node.ext) && next_ext != node.ext {
+      diff_ext(id, node.kind, node.ext, next_ext, out.patches)
+      let (ow, oh) = intrinsic_of(node)
+      next = { ..next, ext: next_ext, }
+      let (nw, nh) = intrinsic_of(next)
+      if ow != nw || oh != nh {
+        if session.set_node_intrinsic(id, nw, nh) {
+          layout = true
+        }
+      }
+      if node.kind == kind_select &&
+        next_ext.options != node.ext.options &&
+        session.set_node_text(id, measure_text_of(next)) {
+        layout = true
+      }
     }
     match ov.children {
       Some(raw) =>

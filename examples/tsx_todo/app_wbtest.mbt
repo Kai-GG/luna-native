@@ -270,44 +270,62 @@ test "filters re-key the list without recreating surviving rows" {
 }
 
 ///|
-/// Win32 and AppKit create children by appending only (`index` equals the
-/// parent's current child count). Replay every batch after the first mount
-/// against that rule for the row container.
-fn assert_rows_append_only(host : @core.MemoryHost, from : Int32) -> Unit raise {
-  let mut count = 0
+/// Replay every batch against a model of the host's child list of the row
+/// container (id 25): a `Create` goes in at an index up to the current child
+/// count, a `Move` takes a mounted child to a new position, and a row that is
+/// still shown is never removed and created again.
+fn replay_rows(host : @core.MemoryHost, from : Int32) -> Array[Int32] raise {
   let rows : Array[Int32] = []
   for i in 0..<host.batches.length() {
+    let removed_here : Array[Int32] = []
     for p in host.batches[i] {
       match p {
         Remove(id) =>
-          if rows.contains(id) {
-            rows.retain(fn(r) { r != id })
-            count -= 1
+          match rows.search(id) {
+            Some(at) => {
+              ignore(rows.remove(at))
+              removed_here.push(id)
+            }
+            None => ()
           }
         Create(id, 25, index, _, _) => {
+          assert_true(index >= 0 && index <= rows.length())
+          rows.insert(index, id)
           if i >= from {
-            assert_eq(index, count)
+            // a row seen before is not recreated, a new one has a new id
+            assert_false(removed_here.contains(id))
           }
-          rows.push(id)
-          count += 1
+        }
+        Move(id, 25, index) => {
+          match rows.search(id) {
+            Some(at) => ignore(rows.remove(at))
+            None => fail("move of a row that is not mounted")
+          }
+          assert_true(index >= 0 && index <= rows.length())
+          rows.insert(index, id)
         }
         _ => ()
       }
     }
   }
+  rows
 }
 
 ///|
-test "re-adding rows after a filter only ever appends to the list" {
+test "re-adding rows after a filter creates them in place, without remounting the others" {
   let (session, host) = start()
   let n = host.batches.length()
   step(session, host, Pressed(21)) // Open: the done row leaves
   step(session, host, Pressed(20)) // All: it comes back in front of the others
   assert_eq(row_texts(host).length(), 3)
-  assert_rows_append_only(host, n)
+  let rows = replay_rows(host, n)
+  assert_eq(rows, host.children_of(25).unwrap())
+  // coming back to "All" removes nothing: the batch only creates the row
+  let all_batch = host.batches[host.batches.length() - 1]
+  assert_false(all_batch.any(fn(p) { p is (@core.Remove(_) | @core.Move(_, _, _)) }))
   step(session, host, Pressed(22)) // Done
   step(session, host, Pressed(20)) // All
-  assert_rows_append_only(host, n)
+  assert_eq(replay_rows(host, n), host.children_of(25).unwrap())
   assert_eq(session.stats().full_commits, 0)
 }
 
