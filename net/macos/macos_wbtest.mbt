@@ -1,0 +1,113 @@
+///|
+async test "get" {
+  guard supported() else { return }
+  @testkit.scenario_get(NativeHttpClient::new())
+}
+
+///|
+async test "post headers body" {
+  guard supported() else { return }
+  @testkit.scenario_post_headers_body(NativeHttpClient::new())
+}
+
+///|
+async test "large body" {
+  guard supported() else { return }
+  @testkit.scenario_large_body(NativeHttpClient::new())
+}
+
+///|
+async test "methods" {
+  guard supported() else { return }
+  @testkit.scenario_methods(NativeHttpClient::new())
+}
+
+///|
+async test "error statuses" {
+  guard supported() else { return }
+  @testkit.scenario_error_statuses(NativeHttpClient::new())
+}
+
+///|
+async test "redirects" {
+  guard supported() else { return }
+  @testkit.scenario_redirects(NativeHttpClient::new())
+}
+
+///|
+async test "redirect loop" {
+  guard supported() else { return }
+  @testkit.scenario_redirect_loop(NativeHttpClient::new())
+}
+
+///|
+async test "cross origin strip" {
+  guard supported() else { return }
+  @testkit.scenario_cross_origin_strip(NativeHttpClient::new())
+}
+
+///|
+async test "max response bytes" {
+  guard supported() else { return }
+  @testkit.scenario_max_response_bytes(NativeHttpClient::new())
+}
+
+///|
+async test "timeout" {
+  guard supported() else { return }
+  @testkit.scenario_timeout(NativeHttpClient::new())
+}
+
+///|
+async test "connection refused" {
+  guard supported() else { return }
+  @testkit.scenario_connection_refused(NativeHttpClient::new())
+}
+
+///|
+async test "bad urls" {
+  guard supported() else { return }
+  @testkit.scenario_bad_urls(NativeHttpClient::new())
+}
+
+///|
+async test "no cookie leak" {
+  guard supported() else { return }
+  @testkit.scenario_no_cookie_leak(NativeHttpClient::new())
+}
+
+///|
+async test "non blocking" {
+  guard supported() else { return }
+  @testkit.scenario_non_blocking(NativeHttpClient::new())
+}
+
+///|
+async test "task cancel" {
+  guard supported() else { return }
+  @testkit.scenario_task_cancel(NativeHttpClient::new())
+}
+
+///|
+async test "token cancel" {
+  guard supported() else { return }
+  @testkit.scenario_token_cancel(NativeHttpClient::new())
+}
+
+///|
+async test "no leaks" {
+  guard supported() else { return }
+  @testkit.scenario_no_leaks(NativeHttpClient::new(), live_requests)
+}
+
+///|
+async test "tls rejects a self-signed certificate" {
+  guard supported() else { return }
+  @testkit.scenario_tls_self_signed_rejected(NativeHttpClient::new())
+}
+
+///|
+async test "real https to a public site (system trust store)" {
+  guard supported() else { return }
+  @testkit.scenario_real_https(NativeHttpClient::new())
+}

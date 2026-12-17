@@ -1,0 +1,12 @@
+import {
+  "luna-native/luna/net/linux" @net_linux,
+  "luna-native/luna/net/testkit",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+  link: { "native": { "cc-link-flags": "-ldl -lpthread" } },
+)

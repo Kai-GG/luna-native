@@ -1,0 +1,11 @@
+import {
+  "luna-native/luna/net/macos" @net_macos,
+  "luna-native/luna/net/testkit",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+)
