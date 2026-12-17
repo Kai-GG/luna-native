@@ -67,6 +67,7 @@ pub fn format_visual(v : VisualStyle, border_width : Double) -> String {
 }
 
 ///|
+
 ///|
 fn format_options(options : Array[String]) -> String {
   options.map(quote).join(",")
@@ -214,6 +215,19 @@ pub impl[H : Host] Host for TracingHost[H] with fn next_event(self) {
   let event = self.inner.next_event()
   (self.log)("luna: event \{format_event(event)}")
   event
+}
+
+///|
+/// The non-blocking read the async runner uses (`desktop/common`'s
+/// `run_async`): forwarded, and traced when an event was ready.
+pub impl[H : Host] Host for TracingHost[H] with fn try_next_event(self) {
+  match self.inner.try_next_event() {
+    Some(event) => {
+      (self.log)("luna: event \{format_event(event)}")
+      Some(event)
+    }
+    None => None
+  }
 }
 
 ///|

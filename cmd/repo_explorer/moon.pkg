@@ -1,0 +1,14 @@
+import {
+  "luna-native/luna/examples/repo_explorer" @app,
+  "luna-native/luna/desktop/gtk",
+  "luna-native/luna/net/linux" @httpc,
+  "luna-native/luna/core",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+  link: { "native": { "cc-link-flags": "-ldl -lpthread" } },
+)

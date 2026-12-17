@@ -1,0 +1,29 @@
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/net",
+  "moonbitlang/core/json",
+}
+
+#cfg(target="native")
+import {
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/string",
+} for "wbtest"
+
+options(
+  targets: {
+    "services.mbt": [ "native" ],
+    "services_wbtest.mbt": [ "native" ],
+    "fixture_server.mbt": [ "native" ],
+  },
+)

@@ -287,11 +287,13 @@ pub impl @external_loop_integration.ExternalEventLoop for WinLoop with fn termin
 ///|
 /// Run `app` in the Win32 window as an async task: open the host, register
 /// this backend's event loop with `moonbitlang/core/async` and drive the app
-/// until it ends (see `@common.run_async` for the `tasks` contract). Call it
+/// until it ends (see `@common.run_async` for the `tasks` contract; `trace`
+/// logs every patch and event). Call it
 /// from `async fn main`, before any other async work.
 pub async fn[A : @core.App] run_app(
   app : A,
   tasks~ : async (@async.TaskGroup) -> Unit = fn(_) { () },
+  trace? : (String) -> Unit,
 ) -> Result[Unit, @core.RunError] {
   let event_loop = WinLoop::new()
   let host = match open_host() {
@@ -299,5 +301,16 @@ pub async fn[A : @core.App] run_app(
     None => raise @common.HostUnavailable("Win32 could not create a window")
   }
   @async.set_external_event_loop(event_loop)
-  @common.run_async(host, app, event_loop.signal(), tasks~)
+  // With `trace`, every batch, frame list and event is reported as a
+  // `luna: ...` line (see `core.TracingHost`), as `launch --trace` does.
+  match trace {
+    Some(log) =>
+      @common.run_async(
+        @core.TracingHost::new(host, log),
+        app,
+        event_loop.signal(),
+        tasks~,
+      )
+    None => @common.run_async(host, app, event_loop.signal(), tasks~)
+  }
 }
