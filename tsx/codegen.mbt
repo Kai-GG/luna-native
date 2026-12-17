@@ -223,11 +223,12 @@ fn Gen::style_arg(
   args : Array[String],
   sink : Array[String],
   extra_grow~ : Bool = false,
+  kind~ : String = "column",
 ) -> Unit {
   let out : StyleOut = match find_attr(el, "style") {
     Some(a) =>
       match a.value {
-        Expr(toks) => self.lower_style(toks)
+        Expr(toks) => self.lower_style(toks, scroll=kind == "scroll")
         _ => {
           self.err(
             a.off,
@@ -245,6 +246,18 @@ fn Gen::style_arg(
     return
   }
   if out.is_dynamic() {
+    // `grid()` / `block()` only turn a default `Flex` display into Grid / Block
+    // at construction; a rebuilt dynamic style must keep that display.
+    let display = match kind {
+      "grid" => Some("@core.Display::Grid")
+      "block" => Some("@core.Display::Block")
+      _ => None
+    }
+    match display {
+      Some(d) if !out.fields.any(fn(f) { f.name == "display" }) =>
+        out.fields.push({ name: "display", expr: d, dynamic: false, })
+      _ => ()
+    }
     let skeleton = out.render(false)
     if skeleton != "@core.Style::new()" {
       args.push("style=\{skeleton}")
@@ -681,7 +694,7 @@ fn Gen::gen_show(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   let id = self.alloc_id(el, sink)
   let kind = self.container_kind(el)
   let args : Array[String] = []
-  self.style_arg(el, id, args, sink)
+  self.style_arg(el, id, args, sink, kind~)
   self.cursor_arg(el, id, args, sink)
   let body = el.children.filter(fn(n) { !is_blank_text(n) })
   let when_out : ExprOut = match find_attr(el, "when") {
@@ -754,7 +767,7 @@ fn Gen::gen_for(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   let id = self.alloc_id(el, sink)
   let kind = self.container_kind(el)
   let args : Array[String] = []
-  self.style_arg(el, id, args, sink)
+  self.style_arg(el, id, args, sink, kind~)
   self.cursor_arg(el, id, args, sink)
   let each_out : ExprOut = match find_attr(el, "each") {
     Some(a) => self.attr_out(a)
@@ -857,15 +870,15 @@ fn Gen::gen_element(
       self.check_attrs(el, ["id", "style", "cursor"])
       let id = self.alloc_id(el, sink)
       let args : Array[String] = []
-      self.style_arg(el, id, args, sink)
-      self.cursor_arg(el, id, args, sink)
-      let (body, menus) = split_context_menus(el.children)
-      self.context_menu_arg(menus, args, sink)
-      let kids = self.gen_nodes(body, sink)
       let ctor = match table_lookup(container_tags, tag) {
         Some(c) => c
         None => "column"
       }
+      self.style_arg(el, id, args, sink, kind=ctor)
+      self.cursor_arg(el, id, args, sink)
+      let (body, menus) = split_context_menus(el.children)
+      self.context_menu_arg(menus, args, sink)
+      let kids = self.gen_nodes(body, sink)
       [container_expr(ctor, id, kids, args)]
     }
     "Spacer" => {

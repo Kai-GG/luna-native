@@ -105,7 +105,7 @@ pub impl @core.App for Gallery with fn view(_) {
     @core.button(13, "Grow"),
     @core.block(14, [], style={ ..@core.Style::new(), height: @core.px(4.0), margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } }),
     @core.label(15, "Swatch", style={ ..@core.Style::new(), border: { left: @core.lp_px(2.0), right: @core.lp_px(2.0), top: @core.lp_px(2.0), bottom: @core.lp_px(2.0) }, visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(255, 0, 0, 128)), border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center) } }),
-    @core.block(16, [], style={ ..@core.Style::new(), height: @core.px(4.0) }),
+    @core.block(16, [], style={ ..@core.Style::new(), height: @core.px(4.0), display: @core.Display::Block }),
     @core.label(17, "Static visual", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(37, 99, 235)), font_weight: Some(@core.FontWeight::Semibold) } }),
     @core.column(18, []),
     @core.column(19, []),
@@ -174,9 +174,9 @@ pub impl @core.App for Gallery with fn setup(self) {
   self.press[11] = fn() { items.update(fn(l) { l.filter(fn(i) { i != l.length() }) }) }
   self.press[12] = fn() { open.set(!open.get()) }
   self.press[13] = fn() { ratio.set(ratio.get() + 10.0) }
-  rt.bind_style(14, fn() { { ..@core.Style::new(), width: @core.pct(ratio.get()), height: @core.px(4.0), display: if open.get() { @core.Display::Flex } else { @core.Display::None }, min_width: if wide.get() { @core.lpa_px(120.0) } else { @core.lpa_pct(50.0) }, margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } } })
+  rt.bind_style(14, fn() { { ..@core.Style::new(), width: @core.pct(ratio.get()), height: @core.px(4.0), display: if open.get() { @core.Display::Flex } else { @core.Display::None }, min_width: if wide.get() { @core.lpa_px(120.0) } else { @core.lpa_pct(0.5) }, margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } } })
   rt.bind_visual_style(15, fn() { { color: Some(@core.Color::rgba(255, 0, 0, 128)), background_color: if wide.get() { Some(@core.Color::rgb(34, 51, 68)) } else { Some(rt.palette().card) }, border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_size: if wide.get() { Some(18.0) } else { Some(12.0) }, font_weight: if wide.get() { Some(@core.FontWeight::Bold) } else { Some(@core.FontWeight::Normal) }, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center), opacity: if open.get() { 1.0 } else { 0.5 } } })
-  rt.bind_style(16, fn() { { ..@core.Style::new(), height: @core.px(4.0), width: @core.pct(ratio.get()), visual: { ..@core.VisualStyle::new(), background_color: if rt.is_dark() { Some(@core.Color::rgb(255, 255, 255)) } else { Some(@core.Color::rgb(0, 0, 0)) } } } })
+  rt.bind_style(16, fn() { { ..@core.Style::new(), height: @core.px(4.0), width: @core.pct(ratio.get()), display: @core.Display::Block, visual: { ..@core.VisualStyle::new(), background_color: if rt.is_dark() { Some(@core.Color::rgb(255, 255, 255)) } else { Some(@core.Color::rgb(0, 0, 0)) } } } })
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:93:12
   rt.show(18, fn() { open.get() }, fn() {
     // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:94:14 <Card>

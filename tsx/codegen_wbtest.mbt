@@ -173,3 +173,37 @@ test "theme helpers read the runtime theme reactively" {
   assert_true(has(code, "rt.is_dark()"))
   assert_true(has(code, "rt.bind_visual_style("))
 }
+
+///|
+test "dynamic <Grid> / <Block> / kind-grid styles keep their display" {
+  let body = "  const [w, setW] = createSignal(10.0)\n"
+  let grid = gen(
+    body, "<Column><Grid id=\"g\" style={{ gap: w() }}><Label>x</Label></Grid><Button onClick={() => setW(1.0)}>b</Button></Column>",
+  )
+  assert_true(has(grid, "@core.grid("))
+  assert_true(has(grid, "rt.bind_style("))
+  assert_true(has(grid, "display: @core.Display::Grid } })"))
+  let block = gen(
+    body, "<Column><Block style={{ ...base(), width: w() }} /><Button onClick={() => setW(1.0)}>b</Button></Column>",
+  )
+  assert_true(has(block, "display: @core.Display::Block } })"))
+  let show = gen(
+    body, "<Column><Show when={w() > 1.0} kind=\"grid\" style={{ gap: w() }}><Label>x</Label></Show><Button onClick={() => setW(1.0)}>b</Button></Column>",
+  )
+  assert_true(has(show, "display: @core.Display::Grid } })"))
+  let for_ = gen(
+    body, "<Column><For each={[1, 2]} key={i => i} kind=\"block\" style={{ gap: w() }}>{i => <Label>{`${i()}`}</Label>}</For><Button onClick={() => setW(1.0)}>b</Button></Column>",
+  )
+  assert_true(has(for_, "display: @core.Display::Block } })"))
+  // an explicit display wins, and plain Columns / Rows are untouched
+  let explicit = gen(
+    body, "<Column><Grid style={{ display: \"flex\", gap: w() }} /><Button onClick={() => setW(1.0)}>b</Button></Column>",
+  )
+  assert_true(has(explicit, "display: @core.Display::Flex"))
+  assert_false(has(explicit, "Display::Grid }"))
+  let column = gen(
+    body, "<Column><Column style={{ gap: w() }} /><Button onClick={() => setW(1.0)}>b</Button></Column>",
+  )
+  assert_false(has(column, "Display::Grid"))
+  assert_false(has(column, "Display::Block"))
+}

@@ -26,6 +26,94 @@ pub let id_grow : Int32
 
 pub let id_inspector : Int32
 
+pub let id_lay_abs : Int32
+
+pub let id_lay_abs_child : Int32
+
+pub let id_lay_abs_parent : Int32
+
+pub let id_lay_bump : Int32
+
+pub let id_lay_dyn_block : Int32
+
+pub let id_lay_dyn_block_child : Int32
+
+pub let id_lay_dyn_grid : Int32
+
+pub let id_lay_dyn_grid_a : Int32
+
+pub let id_lay_dyn_grid_b : Int32
+
+pub let id_lay_for_grid : Int32
+
+pub let id_lay_inset_left : Int32
+
+pub let id_lay_inset_left_child : Int32
+
+pub let id_lay_inset_left_parent : Int32
+
+pub let id_lay_minmax_grid : Int32
+
+pub let id_lay_minmax_grid_a : Int32
+
+pub let id_lay_minmax_grid_b : Int32
+
+pub let id_lay_pct_gap : Int32
+
+pub let id_lay_pct_gap_a : Int32
+
+pub let id_lay_pct_gap_b : Int32
+
+pub let id_lay_pct_grid : Int32
+
+pub let id_lay_pct_grid_a : Int32
+
+pub let id_lay_pct_grid_b : Int32
+
+pub let id_lay_pct_pad : Int32
+
+pub let id_lay_pct_pad_child : Int32
+
+pub let id_lay_pct_width : Int32
+
+pub let id_lay_rel : Int32
+
+pub let id_lay_rel_parent : Int32
+
+pub let id_lay_root : Int32
+
+pub let id_lay_scroll_root : Int32
+
+pub let id_lay_scroll_x : Int32
+
+pub let id_lay_scroll_x_child : Int32
+
+pub let id_lay_show_grid : Int32
+
+pub let id_lay_spread_block : Int32
+
+pub let id_lay_spread_block_child : Int32
+
+pub let id_lay_spread_gap : Int32
+
+pub let id_lay_spread_gap_a : Int32
+
+pub let id_lay_spread_gap_b : Int32
+
+pub let id_lay_spread_grid : Int32
+
+pub let id_lay_spread_grid_a : Int32
+
+pub let id_lay_spread_grid_b : Int32
+
+pub let id_lay_spread_pad : Int32
+
+pub let id_lay_spread_pad_child : Int32
+
+pub let id_lay_spread_pad_dyn : Int32
+
+pub let id_lay_spread_pad_dyn_child : Int32
+
 pub let id_list : Int32
 
 pub let id_lookup : Int32
@@ -50,6 +138,10 @@ pub let id_text : Int32
 
 pub let id_wide : Int32
 
+pub fn lay_card() -> @core.Style
+
+pub fn lay_grid_base() -> @core.Style
+
 // Errors
 
 // Types and methods
@@ -58,6 +150,12 @@ pub struct Gallery {
 }
 pub fn Gallery::new() -> Self
 pub impl @core.App for Gallery
+
+pub struct Layout {
+  // private fields
+}
+pub fn Layout::new() -> Self
+pub impl @core.App for Layout
 
 // Type aliases
 
