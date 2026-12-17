@@ -100,15 +100,15 @@ pub async fn[C : @net.HttpClient] scenario_real_https(client : C) -> Unit raise 
     for url in ["https://example.com/", "https://www.iana.org/"] {
       let r = try_send(client, @net.HttpRequest::new(Get, url, timeout_ms=20000))
       match r {
-        Ok(resp) => {
+        Done(resp) => {
           assert_eq(resp.status, 200)
           assert_eq(resp.url, url)
           assert_true(resp.body.length() > 100)
           assert_true(resp.text().contains("<html") || resp.text().contains("<!doctype") || resp.text().contains("<!DOCTYPE"))
           return
         }
-        Err(Tls(m)) => fail("TLS failure talking to \{url}: \{m}")
-        Err(e) => last = "\{url}: \{e}"
+        Failed(Tls(m)) => fail("TLS failure talking to \{url}: \{m}")
+        Failed(e) => last = "\{url}: \{e}"
       }
     }
   }

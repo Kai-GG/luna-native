@@ -58,6 +58,16 @@ extern "C" fn shim_release(h : @native.Handle) = "luna_net_linux_release"
 extern "C" fn shim_live() -> Int = "luna_net_linux_live"
 
 ///|
+extern "C" fn shim_supported() -> Int = "luna_net_linux_supported"
+
+///|
+/// True when this package was built for the OS it targets. On any other OS the
+/// C shim is a stub that always fails, so callers (and the tests) check this first.
+pub fn supported() -> Bool {
+  shim_supported() != 0
+}
+
+///|
 /// How many native requests are still alive (not yet released by both the caller
 /// and the worker thread). Zero when idle; tests use it to prove nothing leaks.
 pub fn live_requests() -> Int {

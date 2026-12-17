@@ -1,4 +1,10 @@
 ///|
+enum Outcome {
+  Done(HttpResponse)
+  Failed(HttpError)
+}
+
+///|
 fn sent(mock : MockHttpClient) -> Array[String] {
   mock.requests().map(r => "\{r.method.name()} \{r.url}")
 }
@@ -9,29 +15,37 @@ fn hdr(r : HttpRequest, name : String) -> String {
 }
 
 ///|
+fn status_of(o : Outcome) -> Int {
+  match o {
+    Done(r) => r.status
+    Failed(_) => -1
+  }
+}
+
+///|
+fn len_of(o : Outcome) -> Int {
+  match o {
+    Done(r) => r.body.length()
+    Failed(_) => -1
+  }
+}
+
+///|
 async fn run(
   mock : MockHttpClient,
   req : HttpRequest,
   cancel? : CancelToken = CancelToken::new(),
-) -> Result[HttpResponse, HttpError] {
-  try Ok(send(mock, req, cancel~)) catch {
-    e => Err(e)
+) -> Outcome {
+  try Done(send(mock, req, cancel~)) catch {
+    e => Failed(e)
   }
 }
 
 ///|
-fn err_of(r : Result[HttpResponse, HttpError]) -> HttpError? {
+fn err_of(r : Outcome) -> HttpError? {
   match r {
-    Err(e) => Some(e)
-    Ok(_) => None
-  }
-}
-
-///|
-fn status_of(r : Result[HttpResponse, HttpError]) -> Int {
-  match r {
-    Ok(r) => r.status
-    Err(_) => -1
+    Failed(e) => Some(e)
+    Done(_) => None
   }
 }
 
@@ -262,7 +276,7 @@ async test "Follow(n) allows exactly n redirects" {
     .redirect("http://h/1", "/2", status=302)
     .on("http://h/2", 200)
   let ok = run(mock, HttpRequest::new(Get, "http://h/0", redirect=Follow(2)))
-  assert_eq(ok.unwrap().status, 200)
+  assert_eq(status_of(ok), 200)
   let too_few = run(
     mock,
     HttpRequest::new(Get, "http://h/0", redirect=Follow(1)),
@@ -304,7 +318,7 @@ async test "max_response_bytes is enforced on every hop" {
   let small = HttpRequest::new(Get, "http://h/a", max_response_bytes=10)
   assert_eq(err_of(run(mock, small)), Some(ResponseTooLarge))
   let exact = HttpRequest::new(Get, "http://h/a", max_response_bytes=11)
-  assert_eq(run(mock, exact).unwrap().body.length(), 11)
+  assert_eq(len_of(run(mock, exact)), 11)
   let zero = HttpRequest::new(Get, "http://h/a", max_response_bytes=-5)
   assert_eq(err_of(run(mock, zero)), Some(ResponseTooLarge))
 }
@@ -332,7 +346,7 @@ async test "header injection is rejected" {
   ] {
     match err_of(run(mock, HttpRequest::get("http://h/", headers=[bad]))) {
       Some(Network(_)) => ()
-      other => abort("header \{bad}: expected Network, got \{other}")
+      _ => abort("header \{bad.0}: expected a Network error")
     }
   }
   assert_eq(mock.request_count(), 0)
@@ -346,7 +360,7 @@ async test "no route and handler errors propagate" {
   assert_eq(err_of(run(mock, HttpRequest::get("http://h/t"))), Some(Timeout))
   match err_of(run(mock, HttpRequest::get("http://h/other"))) {
     Some(Network(m)) => assert_true(m.contains("no route"))
-    other => abort("expected Network, got \{other}")
+    _ => abort("expected a Network error")
   }
   let tls = MockHttpClient::new().route("https://h/", _ => raise Tls("untrusted"))
   assert_eq(

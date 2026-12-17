@@ -13,12 +13,14 @@
  * to a pipe the MoonBit side waits on through core/async; cancel aborts the
  * transfer through curl_multi_wakeup and signals the same pipe immediately. */
 #define _GNU_SOURCE
+#include <stdint.h>
+
+#ifdef __linux__
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -419,3 +421,25 @@ void luna_net_linux_release(void *h) { req_unref((Req *)h); }
 
 /* Test hook: requests not yet fully released (MoonBit side and worker). */
 int luna_net_linux_live(void) { return atomic_load(&live_reqs); }
+int luna_net_linux_supported(void) { return 1; }
+
+#else /* !__linux__: the symbols exist so every platform links; they never run */
+void *luna_net_linux_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
+                           const uint8_t *headers, int hlen, const uint8_t *body, int blen,
+                           int has_body, int timeout_ms, int max_bytes) {
+  (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
+  (void)has_body; (void)timeout_ms; (void)max_bytes;
+  return 0;
+}
+int luna_net_linux_valid(void *h) { (void)h; return 0; }
+int luna_net_linux_fd(void *h) { (void)h; return -1; }
+void luna_net_linux_cancel(void *h) { (void)h; }
+void luna_net_linux_close_gate(void *h) { (void)h; }
+int luna_net_linux_status(void *h) { (void)h; return 1; }
+int luna_net_linux_http_status(void *h) { (void)h; return 0; }
+int luna_net_linux_part_len(void *h, int part) { (void)h; (void)part; return 0; }
+int luna_net_linux_part_copy(void *h, int part, uint8_t *dst, int cap) { (void)h; (void)part; (void)dst; (void)cap; return 0; }
+void luna_net_linux_release(void *h) { (void)h; }
+int luna_net_linux_live(void) { return 0; }
+int luna_net_linux_supported(void) { return 0; }
+#endif

@@ -1,4 +1,12 @@
 ///|
+/// The result of one request, as data (a request that fails is an expected
+/// outcome in most of these scenarios).
+pub(all) enum Outcome {
+  Done(@net.HttpResponse)
+  Failed(@net.HttpError)
+}
+
+///|
 /// Integration scenarios for any native `HttpClient` (Linux, macOS, Windows).
 /// Each platform's tests call the same functions with its own client, so the
 /// three backends are held to one specification. They use only 127.0.0.1
@@ -7,20 +15,20 @@ async fn[C : @net.HttpClient] try_send(
   client : C,
   req : @net.HttpRequest,
   cancel? : @net.CancelToken = @net.CancelToken::new(),
-) -> Result[@net.HttpResponse, @net.HttpError] {
-  try Ok(@net.send(client, req, cancel~)) catch {
-    e => Err(e)
+) -> Outcome {
+  try Done(@net.send(client, req, cancel~)) catch {
+    e => Failed(e)
   }
 }
 
 ///|
 fn expect_err(
-  r : Result[@net.HttpResponse, @net.HttpError],
+  r : Outcome,
   what : String,
 ) -> @net.HttpError raise {
   match r {
-    Err(e) => e
-    Ok(v) => fail("\{what}: expected an error, got status \{v.status}")
+    Failed(e) => e
+    Done(v) => fail("\{what}: expected an error, got status \{v.status}")
   }
 }
 
@@ -350,7 +358,7 @@ pub async fn[C : @net.HttpClient] scenario_no_leaks(client : C, live : () -> Int
   with_server(srv => {
     for i in 0..<60 {
       let r = try_send(client, @net.HttpRequest::get(srv.url("/status/\{[200, 404, 500, 418, 503][i % 5]}")))
-      assert_true(r is Ok(_))
+      assert_true(r is Done(_))
     }
     for _ in 0..<10 {
       let token = @net.CancelToken::new()
@@ -371,7 +379,7 @@ pub async fn[C : @net.HttpClient] scenario_no_leaks(client : C, live : () -> Int
     let port = closed_port()
     for _ in 0..<10 {
       let r = try_send(client, @net.HttpRequest::get("http://127.0.0.1:\{port}/"))
-      assert_true(r is Err(_))
+      assert_true(r is Failed(_))
     }
     // workers that were abandoned by a cancel finish on their own; give them time
     let mut waited = 0
