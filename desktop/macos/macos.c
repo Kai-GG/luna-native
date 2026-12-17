@@ -50,6 +50,7 @@ typedef struct Node {
   Id menu;   /* the context menu (an NSMenu, retained) */
   int ord;   /* position among the siblings (the order the core keeps) */
   struct Node *par; /* the parent node (NULL for a window root); outlives its children */
+  int slide_last;    /* slider: the last integer position known to the core (set by SetSliderPosition or reported), so a drag reports each position once */
   struct Node *next;
 } Node;
 typedef struct Event { int kind,id,a,b; char *text; struct Event *next; } Event;
@@ -58,15 +59,16 @@ static Id app,target,pool;
 static Win *wins;
 static Node *nodes;
 static Event *head,*tail;
-static int closed, suppress_change, focused_id, last_dark, observing_theme;
+static int closed, suppress_change, suppress_scroll, in_key_equivalent, focused_id, last_dark, observing_theme;
 static Event cur;
 /* Foreign-thread wakeup state; see luna_macos_wakeup. Guarded by wake_lock. */
 static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
 static int wake_pending;
 static Id wake_app;     /* set while the loop is armed; guarded by wake_lock */
 static int class_registered;
-static Id probe_label,probe_button,probe_entry,probe_check,probe_toggle;
-static Id probe_deffont[10];
+#define PROBE_KINDS 14
+static Id probe_view[PROBE_KINDS];    /* measurement probes by element kind (retained) */
+static Id probe_deffont[PROBE_KINDS];
 static int mfont_size,mfont_weight;
 static char mfont_family[128];
 static int measured_height;
@@ -168,6 +170,10 @@ static void on_toggle(Id self,Sel sel,Id sender) {
 }
 static void on_menu(Id self,Sel sel,Id sender) {
   (void)self;(void)sel;
+  /* A menu item's shortcut is display only (as with the GTK accelerator label and the Win32 menu text): the core
+   * matches the chord from the KeyPressed event, so a Cmd+key that AppKit routes to a menu item through its key
+   * equivalent must not also report MenuSelected. */
+  if(in_key_equivalent) return;
   enqueue(13,(int)ML0(sender,"tag"),0,0,NULL);
 }
 static void on_select(Id self,Sel sel,Id sender) {
@@ -177,7 +183,10 @@ static void on_select(Id self,Sel sel,Id sender) {
 static void on_slide(Id self,Sel sel,Id sender) {
   (void)self;(void)sel;
   double v=((double (*)(Id,Sel))send_msg)(sender,selector("doubleValue"));
-  enqueue(17,(int)ML0(sender,"tag"),(int)(v+0.5),0,NULL);
+  int pos=(int)(v+0.5);
+  Node *n=node_for_view(sender);
+  if(n) { if(n->slide_last==pos) return; n->slide_last=pos; } /* a drag across one position reports it once */
+  enqueue(17,(int)ML0(sender,"tag"),pos,0,NULL);
 }
 static void report_text(Node *n,Id view_or_editor_text) {
   const char *text=utf8(view_or_editor_text);
@@ -227,6 +236,7 @@ static void on_selection(Id self,Sel sel,Id note) {
 }
 static void on_scrolled(Id self,Sel sel,Id note) {
   (void)self;(void)sel;
+  if(suppress_scroll) return; /* ScrollTo from the core is not a user scroll: no echo */
   Id clip=M0(note,"object");
   for(Node *n=nodes;n;n=n->next) if(!n->dead && n->kind==6 && M0(n->view,"contentView")==clip) {
     Rect b=rect_of(clip,"bounds");
@@ -349,10 +359,14 @@ static void on_draw_image(Id self,Sel sel,Rect dirty) {
 }
 static void on_reset_cursors(Id self,Sel sel) {
   (void)sel;
-  for(Node *n=nodes;n;n=n->next) {
-    if(!n->dead && n->cursor>0 && n->host==self && n->view) {
-      Rect r=rect_of(n->view,"frame");
-      ((void (*)(Id,Sel,Rect,Id))send_msg)(self,selector("addCursorRect:cursor:"),r,cursor_for(n->cursor));
+  /* Containers (their decoration view) first, so the controls on top of them win where the rectangles overlap. */
+  for(int pass=0;pass<2;pass++) {
+    for(Node *n=nodes;n;n=n->next) {
+      Id outer = pass==0 ? (n->view ? NULL : n->deco) : n->view;
+      if(!n->dead && n->cursor>0 && n->host==self && outer) {
+        Rect r=rect_of(outer,"frame");
+        ((void (*)(Id,Sel,Rect,Id))send_msg)(self,selector("addCursorRect:cursor:"),r,cursor_for(n->cursor));
+      }
     }
   }
 }
@@ -450,7 +464,7 @@ static void style_button_title(Node *n) {
   if(!k_color || !k_font || !k_para) return;
   Id keys[3], vals[3]; int c=0;
   Id para=M0(M0(get_class("NSMutableParagraphStyle"),"alloc"),"init");
-  ((void (*)(Id,Sel,long))send_msg)(para,selector("setAlignment:"),v->align<0 ? 2L : ns_align(v->align));
+  ((void (*)(Id,Sel,long))send_msg)(para,selector("setAlignment:"),v->align<0 ? (n->kind==7 ? 0L : 2L) : ns_align(v->align)); /* default: a checkbox's label is left aligned, a button's centred */
   keys[c]=*k_para; vals[c]=para; c++;
   keys[c]=*k_font; vals[c]=font ? font : n->deffont; c++;
   keys[c]=*k_color; vals[c]=v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),"controlTextColor"); c++;
@@ -464,7 +478,8 @@ static void apply_visual(Node *n,const Vis *v) {
   if(!outer) return;
   if(!n->vis) n->vis=calloc(1,sizeof(Vis));
   if(n->vis) { *n->vis=*v; n->has_vis=1; }
-  int deco = v->has_bg || (v->has_bc && v->bw100>0) || v->radius100>0;
+  int border = v->has_bc && v->bw100>0;
+  int deco = v->has_bg || border || v->radius100>0;
   /* layer decoration */
   if(deco || n->kind==1 || n->kind==4) MVL(outer,"setWantsLayer:",1);
   Id layer=((signed char (*)(Id,Sel))send_msg)(outer,selector("wantsLayer")) ? M0(outer,"layer") : NULL;
@@ -474,6 +489,8 @@ static void apply_visual(Node *n,const Vis *v) {
     ((void (*)(Id,Sel,double))send_msg)(layer,selector("setBorderWidth:"),(v->has_bc && v->bw100>0) ? (double)v->bw100/100.0 : 0.0);
     ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBorderColor:"),v->has_bc ? cg_color(v->bc) : NULL);
     ((void (*)(Id,Sel,double))send_msg)(layer,selector("setCornerRadius:"),(double)v->radius100/100.0);
+    /* a corner radius must clip the content too (an image, the text of a text area), not only the background */
+    MVL(layer,"setMasksToBounds:",v->radius100>0 ? 1 : 0);
   }
   (void)own_bg;
   ((void (*)(Id,Sel,double))send_msg)(outer,selector("setAlphaValue:"),(double)v->opacity1000/1000.0);
@@ -485,18 +502,35 @@ static void apply_visual(Node *n,const Vis *v) {
     MV1(n->view,"setFont:",font ? font : n->deffont);
     MV1(n->view,"setTextColor:",v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),n->kind==2 ? "labelColor" : "controlTextColor"));
     ((void (*)(Id,Sel,long))send_msg)(n->view,selector("setAlignment:"),ns_align(v->align<0 ? 0 : v->align));
-    if(n->kind==5) MVL(n->view,"setDrawsBackground:",v->has_bg ? 0 : 1); /* the layer is the background; the cell must not cover it */
+    if(n->kind==5) {
+      MVL(n->view,"setDrawsBackground:",v->has_bg ? 0 : 1); /* the layer is the background; the cell must not cover it */
+      /* a custom border or background replaces the native bezel (else both are drawn) */
+      if(v->has_bg || border) { MVL(n->view,"setBezeled:",0); MVL(n->view,"setBordered:",0); }
+      else MVL(n->view,"setBezeled:",1);
+    }
     break; }
   case 9: {
     font=make_font(n->deffont,v->size100,v->weight,v->family);
     MV1(n->inner,"setFont:",font ? font : n->deffont);
     MV1(n->inner,"setTextColor:",v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),"textColor"));
-    if(v->has_bg) { MV1(n->inner,"setBackgroundColor:",ns_color(v->bg)); MVL(n->inner,"setDrawsBackground:",1); }
-    else { MV1(n->inner,"setBackgroundColor:",M0(get_class("NSColor"),"textBackgroundColor")); }
+    /* the text view only covers its own (content-sized) area: the scroll view paints the same colour around it */
+    if(v->has_bg) {
+      MV1(n->inner,"setBackgroundColor:",ns_color(v->bg)); MVL(n->inner,"setDrawsBackground:",1);
+      MV1(n->view,"setBackgroundColor:",ns_color(v->bg)); MVL(n->view,"setDrawsBackground:",1);
+    } else {
+      MV1(n->inner,"setBackgroundColor:",M0(get_class("NSColor"),"textBackgroundColor"));
+      MV1(n->view,"setBackgroundColor:",M0(get_class("NSColor"),"textBackgroundColor")); MVL(n->view,"setDrawsBackground:",1);
+    }
+    MVL(n->view,"setBorderType:",border ? 0 : 2); /* NSNoBorder when the layer draws the border, else NSBezelBorder */
     ((void (*)(Id,Sel,long))send_msg)(n->inner,selector("setAlignment:"),ns_align(v->align<0 ? 0 : v->align));
     break; }
+  case 11:
+    /* the pop-up button: font only (its title colour and alignment belong to the system's menu cell) */
+    font=make_font(n->deffont,v->size100,v->weight,v->family);
+    MV1(n->view,"setFont:",font ? font : n->deffont);
+    break;
   case 3: case 7: case 8:
-    if(n->kind==3) MVL(n->view,"setBordered:",v->has_bg ? 0 : 1);
+    if(n->kind==3) MVL(n->view,"setBordered:",(v->has_bg || border) ? 0 : 1); /* the layer is the face of a filled or outlined button */
     style_button_title(n);
     break;
   }
@@ -508,6 +542,23 @@ static void apply_visual(Node *n,const Vis *v) {
   }
 }
 
+/* The protocol's RGBA8 pixels are straight; an NSBitmapImageRep holds premultiplied alpha. */
+static void premultiply_rgba(unsigned char *dst,const unsigned char *src,long pixels) {
+  for(long i=0;i<pixels;i++) {
+    unsigned al=src[i*4+3];
+    dst[i*4+0]=(unsigned char)((src[i*4+0]*al+127)/255);
+    dst[i*4+1]=(unsigned char)((src[i*4+1]*al+127)/255);
+    dst[i*4+2]=(unsigned char)((src[i*4+2]*al+127)/255);
+    dst[i*4+3]=(unsigned char)al;
+  }
+}
+/* A selection that setSelectedRange: accepts: both ends inside `text` (an NSString, UTF-16 length), start <= end. */
+static Range clamp_range(int a,int b,Id text) {
+  long len=text ? ML0(text,"length") : 0;
+  long s=a<0 ? 0 : (a>len ? len : a), e=b<0 ? 0 : (b>len ? len : b);
+  Range r; r.location=(unsigned long)(s<e ? s : e); r.length=(unsigned long)(s<e ? e-s : s-e);
+  return r;
+}
 static Win *open_win(int id,const char *title,int w,int h) {
   if(find_win(id)) return NULL;
   int ww=w>0?w:360, hh=h>0?h:240;
@@ -585,6 +636,10 @@ int luna_macos_open(void) {
   app=M0(get_class("NSApplication"),"sharedApplication");
   ((int (*)(Id,Sel,long))send_msg)(app,selector("setActivationPolicy:"),0);
   MV0(app,"finishLaunching");
+  /* A 10 Hz heartbeat: luna_macos_wakeup covers the async scheduler (it posts an NSEvent), but two things reach this
+   * backend without any NSEvent and would otherwise sit unnoticed in a blocked poll(-1): a focus change made through
+   * Accessibility (System Events `set focused`) and the KVO callback of a system appearance change.
+   * Each poll ends with poll_focus() and a ready_now() check. */
   ((void (*)(Id,Sel,double,double))send_msg)(get_class("NSEvent"),selector("startPeriodicEventsAfterDelay:withPeriod:"),0.1,0.1);
   if(!open_win(0,"Luna Native",360,240)) goto fail;
   { Id nc=M0(get_class("NSNotificationCenter"),"defaultCenter");
@@ -609,7 +664,7 @@ fail:
 }
 
 static Id host_view(Node *p,int win_id) {
-  while(p) { if(p->kind==6) return p->inner; p=find(p->parent); }
+  while(p) { if(p->kind==6) return p->inner; p=p->par; }
   Win *w=find_win(win_id);
   return w ? w->content : NULL;
 }
@@ -620,21 +675,23 @@ static int descendant(Node *n,int id);
  * order (Create at an index, Move). `ord` is the position among the siblings;
  * `sync_order` sorts the host's subviews into pre-order without removing any
  * of them (a removed first responder would lose focus and its text). */
-typedef struct { Id view; Node *node; int len; int path[24]; int rank; } VN;
+typedef struct { Id view; Node *node; int rank; } VN;
 static VN *sort_vn; static int sort_vn_n;
 static int has_outer(Node *n) { return n->view || n->deco; }
 static Id outer_view(Node *n) { return n->view ? n->view : n->deco; }
-static void fill_path(Node *n,VN *v) {
-  int tmp[24],l=0;
-  for(Node *x=n;x && l<24;x=x->par) tmp[l++]=x->ord;
-  v->len=l; for(int i=0;i<l;i++) v->path[i]=tmp[l-1-i];
+static int node_depth(const Node *n) { int d=0; for(;n;n=n->par) d++; return d; }
+/* Pre-order of two nodes of one tree: compares the `ord` path from the root, an ancestor before its descendants.
+ * Walks the parent links, so a tree of any depth sorts correctly (no fixed-size path). */
+static int node_cmp(const Node *a,const Node *b) {
+  if(a==b) return 0;
+  int da=node_depth(a),db=node_depth(b),a_deeper=da>db;
+  while(da>db) { a=a->par; da--; }
+  while(db>da) { b=b->par; db--; }
+  if(a==b) return a_deeper ? 1 : -1; /* one is an ancestor of the other: it comes first */
+  while(a->par!=b->par) { a=a->par; b=b->par; }
+  return a->ord==b->ord ? 0 : (a->ord<b->ord ? -1 : 1);
 }
-static int path_cmp(const VN *a,const VN *b) {
-  int i=0;
-  while(i<a->len && i<b->len) { if(a->path[i]!=b->path[i]) return a->path[i]<b->path[i] ? -1 : 1; i++; }
-  return a->len==b->len ? 0 : (a->len<b->len ? -1 : 1);
-}
-static int vn_by_path(const void *a,const void *b) { return path_cmp((const VN *)a,(const VN *)b); }
+static int vn_by_path(const void *a,const void *b) { return node_cmp(((const VN *)a)->node,((const VN *)b)->node); }
 static int vn_by_view(const void *a,const void *b) { Id x=((const VN *)a)->view,y=((const VN *)b)->view; return x<y ? -1 : (x>y); }
 static long view_order(Id a,Id b,void *ctx) {
   (void)ctx;
@@ -647,21 +704,19 @@ static long view_order(Id a,Id b,void *ctx) {
 /* Reorder the subviews of `n`'s host unless `n` is already the last one in pre-order. */
 static void sync_order(Node *n,int force) {
   if(!has_outer(n) || !n->host) return;
-  VN me; memset(&me,0,sizeof me); fill_path(n,&me);
   int total=0,later=0;
   for(Node *x=nodes;x;x=x->next) {
     if(x->dead || x->host!=n->host || !has_outer(x)) continue;
     total++;
     if(x==n) continue;
-    VN o; memset(&o,0,sizeof o); fill_path(x,&o);
-    if(path_cmp(&o,&me)>0) later++;
+    if(node_cmp(x,n)>0) later++;
   }
   if(!later && !force) return;
   VN *all=calloc((size_t)total+1,sizeof(VN)); if(!all) return;
   int k=0;
   for(Node *x=nodes;x;x=x->next) {
     if(x->dead || x->host!=n->host || !has_outer(x)) continue;
-    all[k].view=outer_view(x); all[k].node=x; fill_path(x,&all[k]); k++;
+    all[k].view=outer_view(x); all[k].node=x; k++;
   }
   qsort(all,(size_t)k,sizeof(VN),vn_by_path);
   for(int i=0;i<k;i++) all[i].rank=i;
@@ -774,7 +829,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   if(parent>0) shift_siblings(parent,index,1<<30,1,NULL);
   n->host=host_view(p,win_id);n->next=nodes;nodes=n;
   if(view) { MV1(n->host,"addSubview:",view); if(owned) MV0(view,"release"); }
-  if(kind==2 || kind==5 || kind==3 || kind==7 || kind==8) { n->deffont=M0(view,"font"); if(n->deffont) M0(n->deffont,"retain"); }
+  if(kind==2 || kind==5 || kind==3 || kind==7 || kind==8 || kind==11) { n->deffont=M0(view,"font"); if(n->deffont) M0(n->deffont,"retain"); }
   if(kind==9 && inner) { n->deffont=M0(inner,"font"); if(n->deffont) M0(n->deffont,"retain"); }
   if(!view && (kind==1 || kind==4)) {
     n->deco=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaDecoView"),"alloc"),selector("initWithFrame:"),tiny);
@@ -900,7 +955,8 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
     case 2:
       if(!n->view || n->kind==6) return -1;
       if(n->kind==9) { MVL(n->inner,"setEditable:",a?1:0); MVL(n->inner,"setSelectable:",a?1:0); }
-      else MVL(n->view,"setEnabled:",a?1:0);
+      else if(n->kind==10 || n->kind==12) return 0; /* a plain NSView (image, progress bar): no setEnabled:, sending it throws */
+      else MVL(n->view,"setEnabled:",a?1:0); /* label, button, input, checkbox, toggle, select, slider: NSControls */
       return 0;
     case 3:
       if(!n->view || !w || n->kind==2 || n->kind==6) return -1;
@@ -908,12 +964,16 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       poll_focus(); return 0;
     case 4: {
       if(!n->view || !w) return -1;
-      Range r; r.location=(unsigned long)(a<b?a:b); r.length=(unsigned long)(a<b?b-a:a-b);
-      if(n->kind==9) { ((void (*)(Id,Sel,Range))send_msg)(n->inner,selector("setSelectedRange:"),r); return 0; }
+      /* An out-of-range NSRange makes setSelectedRange: throw NSRangeException: clamp both ends to the text (UTF-16 units). */
+      if(n->kind==9) {
+        Range r=clamp_range(a,b,M0(n->inner,"string"));
+        ((void (*)(Id,Sel,Range))send_msg)(n->inner,selector("setSelectedRange:"),r); return 0;
+      }
       if(n->kind==5) {
         Id editor=M0(n->view,"currentEditor");
         if(!editor) { MV1(w->window,"makeFirstResponder:",n->view); poll_focus(); editor=M0(n->view,"currentEditor"); }
         if(!editor) return -1;
+        Range r=clamp_range(a,b,M0(editor,"string"));
         ((void (*)(Id,Sel,Range))send_msg)(editor,selector("setSelectedRange:"),r); return 0;
       }
       return -1; }
@@ -921,8 +981,10 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       if(!n->view || n->kind!=6) return -1;
       Id clip=M0(n->view,"contentView");
       Point pt={(double)a,(double)b};
+      suppress_scroll=1; /* the bounds-changed notification is posted synchronously: not a user scroll, not reported */
       ((void (*)(Id,Sel,Point))send_msg)(clip,selector("scrollToPoint:"),pt);
-      MV1(n->view,"reflectScrolledClipView:",clip); return 0; }
+      MV1(n->view,"reflectScrolledClipView:",clip);
+      suppress_scroll=0; return 0; }
     case 6:
       if(a<0 || a>7) return -1;
       n->cursor=a;
@@ -949,14 +1011,7 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
         if(rep) {
           unsigned char *dst=((unsigned char *(*)(Id,Sel))send_msg)(rep,selector("bitmapData"));
           if(dst) {
-            /* the representation holds premultiplied alpha; the protocol's pixels are not */
-            for(int i=0;i<a*b;i++) {
-              unsigned al=text[i*4+3];
-              dst[i*4+0]=(unsigned char)((text[i*4+0]*al+127)/255);
-              dst[i*4+1]=(unsigned char)((text[i*4+1]*al+127)/255);
-              dst[i*4+2]=(unsigned char)((text[i*4+2]*al+127)/255);
-              dst[i*4+3]=(unsigned char)al;
-            }
+            premultiply_rgba(dst,text,(long)a*b); /* the representation holds premultiplied alpha; the protocol's pixels are not */
             Size sz={(double)a,(double)b};
             img=((Id (*)(Id,Sel,Size))send_msg)(M0(get_class("NSImage"),"alloc"),selector("initWithSize:"),sz);
             if(img) MV1(img,"addRepresentation:",rep);
@@ -1008,9 +1063,10 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       free(buf);
       MVL(n->view,"selectItemAtIndex:",-1);
       return 0; }
-    case 23:
+    case 23: { /* an index outside the items (or -1) selects none: selectItemAtIndex: throws on an invalid one */
       if(n->kind!=11) return -1;
-      MVL(n->view,"selectItemAtIndex:",a); return 0;
+      long count=ML0(n->view,"numberOfItems");
+      MVL(n->view,"selectItemAtIndex:",(a>=0 && a<count) ? (long)a : -1L); return 0; }
     case 24: {
       if(n->kind!=12 || a<0 || a>10000) return -1;
       MVL(n->view,"setIndeterminate:",b!=0);
@@ -1019,10 +1075,13 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       return 0; }
     case 25:
       if(n->kind!=13 || a<1) return -1;
-      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setMaxValue:"),(double)a); return 0;
+      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setMaxValue:"),(double)a);
+      n->slide_last=(int)(((double (*)(Id,Sel))send_msg)(n->view,selector("doubleValue"))+0.5); /* the range may have clamped the position */
+      return 0;
     case 26:
       if(n->kind!=13) return -1;
-      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setDoubleValue:"),(double)a); return 0;
+      ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setDoubleValue:"),(double)a);
+      n->slide_last=(int)(((double (*)(Id,Sel))send_msg)(n->view,selector("doubleValue"))+0.5); return 0;
     case 27: { /* a view shows its `menu` on right click by itself; a container's decoration view does too */
       Id target_view=n->view ? n->view : n->deco;
       if(!target_view) return -1;
@@ -1096,7 +1155,7 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       NULL,(long)a,(long)b,8L,4L,(signed char)1,(signed char)0,cs,(long)(a*4),32L);
     if(!rep) return -1;
     unsigned char *dst=((unsigned char *(*)(Id,Sel))send_msg)(rep,selector("bitmapData"));
-    if(dst) memcpy(dst,text,(size_t)len);
+    if(dst) premultiply_rgba(dst,text,(long)a*b);
     Size sz={(double)a,(double)b};
     Id img=((Id (*)(Id,Sel,Size))send_msg)(M0(get_class("NSImage"),"alloc"),selector("initWithSize:"),sz);
     if(!img) { MV0(rep,"release"); return -1; }
@@ -1156,10 +1215,11 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
 }
 
 static int has_removed_ancestor(Node *n) {
-  for(Node *a=find(n->parent);a;a=find(a->parent)) if(a->dead && a->view) return 1;
+  /* walk the parent links: find() skips the dead nodes this is looking for */
+  for(Node *a=n->par;a;a=a->par) if(a->dead && a->view) return 1;
   return 0;
 }
-static int descendant(Node *n,int id) { while(n) { if(n->id==id) return 1; n=find(n->parent); } return 0; }
+static int descendant(Node *n,int id) { for(;n;n=n->par) if(n->id==id) return 1; return 0; }
 int luna_macos_remove(int id) {
   Node *gone=find(id); if(!gone) return -1;
   if(gone->parent>0) shift_siblings(gone->parent,gone->ord+1,1<<30,-1,gone);
@@ -1290,7 +1350,12 @@ int luna_macos_poll(int timeout_ms) {
         Point lp=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
         fprintf(stderr,"luna-menu: right mouse event type=%ld window=%s at %.0f,%.0f\n",ML0(event,"type"),M0(event,"window") ? "yes" : "none",lp.x,lp.y);
       }
-      if(!swallow) MV1(app,"sendEvent:",event);
+      if(!swallow) {
+        /* a Cmd+key that a menu item claims as its key equivalent runs on_menu inside sendEvent: (see there) */
+        in_key_equivalent = ML0(event,"type")==10 && (ML0(event,"modifierFlags") & 0x100000);
+        MV1(app,"sendEvent:",event);
+        in_key_equivalent=0;
+      }
     }
     date=M0(date_cls,"distantPast");
   }
@@ -1337,26 +1402,51 @@ int luna_macos_metric(int win_id,int kind) {
 }
 int luna_macos_scale(void) { return luna_macos_metric(0,2); }
 static int ceil_px(double v) { int i=(int)v; return v>(double)i ? i+1 : i; }
+/* The size of a control that is not sized by text (progress bar, slider): its intrinsic height, or the fitting
+ * size when AppKit reports none (NSViewNoIntrinsicMetric is -1). */
+static int probe_height(Id view,int fallback) {
+  Size sz=((Size (*)(Id,Sel))send_msg)(view,selector("intrinsicContentSize"));
+  if(sz.height<=0) sz=((Size (*)(Id,Sel))send_msg)(view,selector("fittingSize"));
+  return sz.height>0 ? ceil_px(sz.height) : fallback;
+}
 int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width) {
-  if(!wins || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
+  if(!wins || kind<2 || kind>=PROBE_KINDS || kind==4 || kind==6 || kind==9 || kind==10) return -1;
   Id s=str(text,len); if(!s) return -1;
-  Id *slot=kind==2?&probe_label:kind==3?&probe_button:kind==7?&probe_check:kind==8?&probe_toggle:&probe_entry;
+  Id *slot=&probe_view[kind];
   if(!*slot) {
-    Id view=NULL;
+    Id view=NULL; Rect f={{0,0},{1,1}};
     if(kind==2) view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("wrappingLabelWithString:"),s);
-    else if(kind==3 || kind==8) view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,NULL,NULL);
+    else if(kind==3 || kind==8) {
+      view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,NULL,NULL);
+      if(view && kind==8) MVL(view,"setButtonType:",1); /* a toggle is a push-on/push-off button, as a real one */
+    }
     else if(kind==7) view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("checkboxWithTitle:target:action:"),s,NULL,NULL);
-    else { Rect f={{0,0},{1,1}}; view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSTextField"),"alloc"),selector("initWithFrame:"),f); }
+    else if(kind==5) { view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSTextField"),"alloc"),selector("initWithFrame:"),f); if(view) view=M0(view,"autorelease"); }
+    else if(kind==11) { view=((Id (*)(Id,Sel,Rect,signed char))send_msg)(M0(get_class("NSPopUpButton"),"alloc"),selector("initWithFrame:pullsDown:"),f,0); if(view) view=M0(view,"autorelease"); }
+    else if(kind==12) {
+      view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSProgressIndicator"),"alloc"),selector("initWithFrame:"),f);
+      if(view) { view=M0(view,"autorelease"); MVL(view,"setStyle:",0); MVL(view,"setIndeterminate:",0); }
+    }
+    else if(kind==13) { view=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("NSSlider"),"alloc"),selector("initWithFrame:"),f); if(view) view=M0(view,"autorelease"); }
     if(!view) return -1;
-    if(kind!=5) M0(view,"retain");
+    M0(view,"retain"); /* the probe outlives the autorelease pool of this call; released by luna_macos_close */
     *slot=view;
-    probe_deffont[kind]=M0(view,"font"); if(probe_deffont[kind]) M0(probe_deffont[kind],"retain");
+    if(kind!=12 && kind!=13) { probe_deffont[kind]=M0(view,"font"); if(probe_deffont[kind]) M0(probe_deffont[kind],"retain"); }
   }
   Id view=*slot;
+  if(kind==12) { measured_height=probe_height(view,16); return 160; }
+  if(kind==13) { measured_height=probe_height(view,24); return 160; }
   /* The font of the requested style (or the control's own): the cell's size follows it. */
   { Id f=make_font(probe_deffont[kind],mfont_size,mfont_weight,mfont_family);
     MV1(view,"setFont:",f ? f : probe_deffont[kind]); }
-  MV1(view,(kind==3 || kind==7 || kind==8)?"setTitle:":"setStringValue:",s);
+  if(kind==11) {
+    /* the pop-up button is as wide as its longest item (the text asked for), plus the arrows */
+    MV0(view,"removeAllItems");
+    ((void (*)(Id,Sel,Id))send_msg)(view,selector("addItemWithTitle:"),s);
+    MVL(view,"selectItemAtIndex:",0);
+  } else {
+    MV1(view,(kind==3 || kind==7 || kind==8)?"setTitle:":"setStringValue:",s);
+  }
   Id cell=M0(view,"cell"); if(!cell) return -1;
   Size sz=((Size (*)(Id,Sel))send_msg)(cell,selector("cellSize"));
   if(kind==2 && max_width>0 && sz.width>(double)max_width) {
@@ -1374,12 +1464,26 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   if(n->view) {
     Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r);
     if(n->kind==6) { Rect d={{0,0},{cw,ch}}; ((void (*)(Id,Sel,Rect))send_msg)(n->inner,selector("setFrame:"),d); }
+    if(n->kind==9 && n->inner) {
+      /* The text view fills the visible area (so its background shows and a click anywhere in it lands in the text)
+       * and still grows with its text: minSize is the visible size, sizeToFit applies it. */
+      Size cs=((Size (*)(Id,Sel))send_msg)(n->view,selector("contentSize"));
+      if(cs.width>0 && cs.height>0) {
+        ((void (*)(Id,Sel,Size))send_msg)(n->inner,selector("setMinSize:"),cs);
+        Rect d={{0,0},{cs.width,cs.height}}; ((void (*)(Id,Sel,Rect))send_msg)(n->inner,selector("setFrame:"),d);
+        MV0(n->inner,"sizeToFit");
+      }
+    }
     if(n->cursor>0) {
       Win *win=find_win(n->win_id);
       if(win && win->window && n->host) MV1(win->window,"invalidateCursorRectsForView:",n->host);
     }
   } else if(n->deco) {
     Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->deco,selector("setFrame:"),r);
+    if(n->cursor>0) {
+      Win *win=find_win(n->win_id);
+      if(win && win->window && n->host) MV1(win->window,"invalidateCursorRectsForView:",n->host);
+    }
   }
   return 0;
 }
@@ -1387,8 +1491,11 @@ void luna_macos_close(void) {
   while(nodes) { Node *n=nodes; nodes=n->next; if(n->kind==5 && n->view) MV1(n->view,"setDelegate:",NULL); if(n->kind==9 && n->inner) MV1(n->inner,"setDelegate:",NULL); free_node(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
-  probe_label=probe_button=probe_entry=probe_check=probe_toggle=NULL;
-  for(int i=0;i<10;i++) { if(probe_deffont[i]) MV0(probe_deffont[i],"release"); probe_deffont[i]=NULL; }
+  for(int i=0;i<PROBE_KINDS;i++) {
+    if(probe_view[i]) MV0(probe_view[i],"release");
+    if(probe_deffont[i]) MV0(probe_deffont[i],"release");
+    probe_view[i]=NULL; probe_deffont[i]=NULL;
+  }
   mfont_size=mfont_weight=0; mfont_family[0]=0;
   focused_id=0;
   if(appkit) MV0(get_class("NSEvent"),"stopPeriodicEvents");

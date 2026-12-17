@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs tests/macos_hardening (the AppKit backend driven through the shim ABI with
+# the calls that used to raise an uncaught Objective-C exception): SetEnabled on an
+# image and a progress bar, SetSelected / SetSelection out of range, native
+# measurement of select / progress / slider, and a component tree deeper than 24
+# levels. The tool exits non-zero (or dies on an NSException) on failure.
+set -eu
+exe=${1:?Pass absolute path to macos_hardening.exe}
+out=$(mktemp "${TMPDIR:-/tmp}/luna-hardening.XXXXXX")
+trap 'rm -f "$out"' EXIT HUP INT TERM
+status=0
+perl -e 'alarm 90; exec @ARGV' "$exe" >"$out" 2>&1 || status=$?
+cat "$out"
+[ "$status" -eq 0 ] || { echo "FAILED: macos_hardening exited with status $status" >&2; exit 1; }
+for line in \
+  'luna-hardening: set-enabled on image/progress ok' \
+  'luna-hardening: out-of-range set-selected ok' \
+  'luna-hardening: out-of-range set-selection ok' \
+  'luna-hardening: native measurement of select/progress/slider ok' \
+  'luna-hardening: deep tree create/remove ok' \
+  'luna-hardening: passed'; do
+  grep -qF "$line" "$out" || { echo "FAILED: missing '$line'" >&2; exit 1; }
+done
+echo 'macOS backend hardening passed'
