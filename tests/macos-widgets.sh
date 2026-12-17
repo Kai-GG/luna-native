@@ -104,11 +104,18 @@ center=$(osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire 
   -e 'set out to (((item 1 of p) + (item 1 of s) / 2) as integer as text) & " " & (((item 2 of p) + (item 2 of s) / 2) as integer as text)' \
   -e 'exit repeat' -e 'end if' -e 'end try' -e 'end repeat' -e 'out' -e 'end tell')
 if [ -z "$center" ]; then
-  echo 'FAILED: could not find the context menu target; accessibility dump:' >&2
-  osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents of window 1)' -e 'try' \
-    -e 'set out to out & (role of e) & " | " & (value of e as text) & " | " & (title of e as text) & linefeed' -e 'end try' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
-  grep -F 'Right-click' "$log" >&2 || true
-  exit 1
+  # System Events did not list the label: place the click from the host's own frame trace instead
+  # (frames are relative to the content view, whose top edge is the window's top plus the title bar)
+  frame=$(grep -F 'luna: frame id=24 ' "$log" | tail -n 1)
+  [ -n "$frame" ] || { echo 'FAILED: could not find the context menu target' >&2; cat "$log" >&2; exit 1; }
+  fx=$(echo "$frame" | sed -E 's/.* x=(-?[0-9]+) .*/\1/'); fy=$(echo "$frame" | sed -E 's/.* y=(-?[0-9]+) .*/\1/')
+  fw=$(echo "$frame" | sed -E 's/.* w=([0-9]+) .*/\1/'); fh=$(echo "$frame" | sed -E 's/.* h=([0-9]+).*/\1/')
+  geo=$(osascript -e "$script" -e 'set p to position of window 1' -e 'set s to size of window 1' \
+    -e 'return ((item 1 of p) as integer as text) & " " & ((item 2 of p) as integer as text) & " " & ((item 2 of s) as integer as text)' -e 'end tell')
+  wx=${geo%% *}; rest=${geo#* }; wy=${rest%% *}; wh=${rest#* }
+  title=$(( wh - 680 ))
+  center="$(( wx + fx + fw / 2 )) $(( wy + title + fy + fh / 2 ))"
+  echo "note: context menu target placed from the frame trace (window $geo, title bar $title)"
 fi
 echo "context menu target at $center"
 ax -e 'set frontmost to true' >/dev/null

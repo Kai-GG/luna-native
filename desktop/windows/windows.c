@@ -58,7 +58,8 @@ typedef struct Node {
   int x, y, w, h;      /* last logical frame, relative to the content origin */
   int scroll_x, scroll_y, content_w, content_h; /* scroll: physical offset, logical extent */
   int sel_start, sel_end;
-  void *gimg;          /* image: the decoded GDI+ bitmap (self contained 32bpp ARGB) */
+  void *gimg;          /* image: the decoded GDI+ bitmap (32bpp ARGB) */
+  unsigned char *gpix; /* image: the pixel buffer a raw RGBA bitmap reads from (GDI+ keeps pointing at it) */
   int img_w, img_h, fit; /* image: its pixel size; 0 contain, 1 cover, 2 fill, 3 original */
   HMENU ctx_menu;      /* the context menu (owned) */
   WNDPROC oldproc;     /* an EDIT subclassed to show the context menu */
@@ -499,7 +500,8 @@ static void gdip_close(void) {
 }
 static void dispose_image(Node *n) {
   if(n->gimg && gdip.ready) gdip.dispose(n->gimg);
-  n->gimg=NULL; n->img_w=n->img_h=0;
+  free(n->gpix);
+  n->gimg=NULL; n->gpix=NULL; n->img_w=n->img_h=0;
 }
 /* Make a self contained 32bpp ARGB copy of `src` and dispose `src`; NULL when
  * the image cannot be decoded (the copy reads, and so validates, every pixel). */
@@ -524,15 +526,17 @@ static void *decode_encoded(const unsigned char *data,int len) {
   IStream_Release(st); /* also frees the memory (delete on release) */
   return copy;
 }
-static void *decode_rgba(int w,int h,const unsigned char *rgba) {
+/* A bitmap made from scan0 keeps reading the caller's buffer (cloning it does not copy the pixels),
+ * so the BGRA buffer is returned in `*pixels` and lives as long as the bitmap. */
+static void *decode_rgba(int w,int h,const unsigned char *rgba,unsigned char **pixels) {
+  *pixels=NULL;
   if(gdip_init()!=0) return NULL;
   unsigned char *bgra=malloc((size_t)w*(size_t)h*4); if(!bgra) return NULL;
   for(int i=0;i<w*h;i++) { bgra[i*4+0]=rgba[i*4+2]; bgra[i*4+1]=rgba[i*4+1]; bgra[i*4+2]=rgba[i*4+0]; bgra[i*4+3]=rgba[i*4+3]; }
   void *bmp=NULL;
-  if(gdip.from_scan0(w,h,w*4,0x0026200A,bgra,&bmp)!=0) bmp=NULL;
-  void *copy=finish_bitmap(bmp); /* the copy owns its pixels: the buffer can go */
-  free(bgra);
-  return copy;
+  if(gdip.from_scan0(w,h,w*4,0x0026200A,bgra,&bmp)!=0 || !bmp) { free(bgra); return NULL; }
+  *pixels=bgra;
+  return bmp;
 }
 static void paint_image(Node *n,HDC dc) {
   RECT rc; GetClientRect(n->widget,&rc);
@@ -1278,18 +1282,18 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
     switch(op) {
     case 20: { /* set-image: a=-1 clears, a,b>0 raw RGBA8, otherwise an encoded PNG/JPEG */
       if(n->kind!=10 || !n->widget) return -1;
-      void *img=NULL; UINT iw=0, ih=0;
+      void *img=NULL; UINT iw=0, ih=0; unsigned char *pix=NULL;
       if(a==-1) {
         /* cleared */
       } else if(a>0 && b>0) {
         if(a>65535 || b>65535 || (long long)a*b*4!=(long long)len) return -1;
-        img=decode_rgba(a,b,text);
+        img=decode_rgba(a,b,text,&pix);
       } else {
         img=decode_encoded(text,len);
       }
       if(img) { gdip.width(img,&iw); gdip.height(img,&ih); }
       dispose_image(n);
-      n->gimg=img; n->img_w=(int)iw; n->img_h=(int)ih;
+      n->gimg=img; n->gpix=pix; n->img_w=(int)iw; n->img_h=(int)ih;
       InvalidateRect(n->widget,NULL,FALSE);
       if(a!=-1) enqueue(18,id,(int)iw,(int)ih,NULL);
       return 0; }
