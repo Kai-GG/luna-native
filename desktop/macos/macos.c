@@ -1,7 +1,7 @@
 /* AppKit binding through the Objective-C runtime (no headers or SDK needed at
  * build time beyond libc).
  *
- * Exports the luna_macos_* shim ABI v4 described in docs/host-protocol.md.
+ * Exports the luna_macos_* shim ABI (protocol v5) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
@@ -29,11 +29,20 @@ typedef struct Win {
   int width, height, resized;
   struct Win *next;
 } Win;
+typedef struct Vis {
+  int has_color,has_bg,has_bc;
+  unsigned color,bg,bc; /* 0xrrggbbaa */
+  int size100,weight,align,radius100,opacity1000,bw100;
+  char family[128];
+} Vis;
 typedef struct Node {
   int id,parent,kind,win_id,cursor,dead;
   Id view;   /* placed with setFrame: (the scroll view for scroll and textarea) */
   Id inner;  /* scroll: the flipped document view; textarea: the NSTextView */
   Id host;   /* the view this node was added to */
+  Id deco;   /* column/row: an empty layer-backed view that paints the container's background and border */
+  Id deffont; /* the control's font as created (retained), restored when a style sets no font */
+  int has_vis; struct Vis *vis; /* the last visual style applied (kept to re-apply after SetText) */
   int composing, sel_start, sel_end;
   struct Node *next;
 } Node;
@@ -51,6 +60,9 @@ static int wake_pending;
 static Id wake_app;     /* set while the loop is armed; guarded by wake_lock */
 static int class_registered;
 static Id probe_label,probe_button,probe_entry,probe_check,probe_toggle;
+static Id probe_deffont[10];
+static int mfont_size,mfont_weight;
+static char mfont_family[128];
 static int measured_height;
 static void *send_msg;
 #if defined(__x86_64__)
@@ -69,12 +81,18 @@ static int (*add_method)(Id,Sel,void *,const char *);
 #define ML0(obj,name) ((long (*)(Id,Sel))send_msg)(obj,selector(name))
 static Win *find_win(int id) { for(Win *w=wins;w;w=w->next) if(w->id==id) return w; return NULL; }
 static Win *win_for_nswindow(Id nw) { for(Win *w=wins;w;w=w->next) if(w->window==nw) return w; return NULL; }
+static void free_node(struct Node *n);
 static Node *find(int id) { for(Node *n=nodes;n;n=n->next) if(!n->dead && n->id==id) return n; return NULL; }
 static char *copy_cstr(const unsigned char *s,int len) {
   if(len<0 || memchr(s,0,(size_t)len)) return NULL;
   char *p=malloc((size_t)len+1); if(!p) return NULL;
   if(len>0) memcpy(p,s,(size_t)len);
   p[len]=0; return p;
+}
+static void free_node(Node *n) {
+  if(n->deffont) MV0(n->deffont,"release");
+  free(n->vis);
+  free(n);
 }
 static Id str(const unsigned char *s,int len) {
   if(len<0 || memchr(s,0,(size_t)len)) return NULL;
@@ -248,6 +266,8 @@ static Id cursor_for(int code) {
   }
 }
 static signed char on_flipped(Id self,Sel sel) { (void)self;(void)sel; return 1; }
+/* A container's decoration view never takes the mouse: the controls it sits under do. */
+static Id on_hit_test(Id self,Sel sel,Point p) { (void)self;(void)sel;(void)p; return NULL; }
 static void on_reset_cursors(Id self,Sel sel) {
   (void)sel;
   for(Node *n=nodes;n;n=n->next) {
@@ -255,6 +275,157 @@ static void on_reset_cursors(Id self,Sel sel) {
       Rect r=rect_of(n->view,"frame");
       ((void (*)(Id,Sel,Rect,Id))send_msg)(self,selector("addCursorRect:cursor:"),r,cursor_for(n->cursor));
     }
+  }
+}
+
+
+/* ---- Visual style (protocol v5, set op 18) ----
+ *
+ * Every view that can show a background is layer backed (wantsLayer = YES):
+ * background colour, border width/colour and corner radius go to its CALayer,
+ * opacity to alphaValue. Text colour, NSFont (size / weight / family) and
+ * alignment go to the control itself (NSTextField, NSTextView) or, for an
+ * NSButton, into its attributedTitle (re-applied after every SetText, since
+ * setTitle: would drop it). Containers have no view of their own in this
+ * backend, so each column/row owns an empty "LunaDecoView" (hit-test
+ * transparent) that is added before its children and framed with the container.
+ * NSButton's bezel is drawn above a layer background, so a plain push button
+ * with a background colour is made borderless (the layer then is its face);
+ * a toggle or checkbox keeps its bezel and only gets text styling and layer
+ * decoration around it. */
+static int parse_color(const char *f,int *has,unsigned *out) {
+  if(f[0]=='-' && f[1]==0) { *has=0; *out=0; return 0; }
+  if(strlen(f)!=8) return -1;
+  unsigned v=0;
+  for(int i=0;i<8;i++) {
+    int c=f[i],d;
+    if(c>='0' && c<='9') d=c-'0'; else if(c>='a' && c<='f') d=c-'a'+10; else if(c>='A' && c<='F') d=c-'A'+10; else return -1;
+    v=(v<<4)|(unsigned)d;
+  }
+  *has=1; *out=v; return 0;
+}
+static int split_tabs(char *line,char **fields,int max) {
+  int n=0; char *p=line;
+  while(n<max) {
+    fields[n++]=p;
+    char *t=strchr(p,'\t');
+    if(!t) break;
+    *t=0; p=t+1;
+  }
+  return n;
+}
+static int parse_visual(const unsigned char *text,int len,int bw100,Vis *v) {
+  char *buf=copy_cstr(text,len); if(!buf) return -1;
+  char *f[10]; int n=split_tabs(buf,f,10);
+  int ok = n==10 && strcmp(f[0],"v1")==0
+    && parse_color(f[1],&v->has_color,&v->color)==0
+    && parse_color(f[2],&v->has_bg,&v->bg)==0
+    && parse_color(f[3],&v->has_bc,&v->bc)==0;
+  if(ok) {
+    v->size100=atoi(f[4]); v->weight=atoi(f[5]); v->align=atoi(f[6]);
+    v->radius100=atoi(f[7]); v->opacity1000=atoi(f[8]); v->bw100=bw100;
+    size_t k=0;
+    for(const char *c=f[9];*c && k<sizeof v->family-1;c++) v->family[k++]=*c;
+    v->family[k]=0;
+  }
+  free(buf);
+  return ok ? 0 : -1;
+}
+static Id ns_color(unsigned c) {
+  return ((Id (*)(Id,Sel,double,double,double,double))send_msg)(get_class("NSColor"),selector("colorWithSRGBRed:green:blue:alpha:"),
+    (double)((c>>24)&255)/255.0,(double)((c>>16)&255)/255.0,(double)((c>>8)&255)/255.0,(double)(c&255)/255.0);
+}
+static void *cg_color(unsigned c) { return ((void *(*)(Id,Sel))send_msg)(ns_color(c),selector("CGColor")); }
+static double point_size(Id font) { return font ? ((double (*)(Id,Sel))send_msg)(font,selector("pointSize")) : 13.0; }
+/* An NSFont for size*100 / weight / family; `base` supplies the size when none is given. NULL = default. */
+static Id make_font(Id base,int size100,int weight,const char *family) {
+  int named = family[0] && strcmp(family,"system")!=0 && strcmp(family,"sans-serif")!=0;
+  if(size100<=0 && weight<=0 && !named) return NULL;
+  double size = size100>0 ? (double)size100/100.0 : point_size(base);
+  double w = weight>=700 ? 0.4 : weight>=600 ? 0.3 : weight>=500 ? 0.23 : 0.0; /* NSFontWeightBold/Semibold/Medium/Regular */
+  Id cls=get_class("NSFont"), font=NULL;
+  if(strcmp(family,"monospace")==0) {
+    if(((signed char (*)(Id,Sel,Sel))send_msg)(cls,selector("respondsToSelector:"),selector("monospacedSystemFontOfSize:weight:")))
+      font=((Id (*)(Id,Sel,double,double))send_msg)(cls,selector("monospacedSystemFontOfSize:weight:"),size,w);
+    if(!font) font=((Id (*)(Id,Sel,double))send_msg)(cls,selector("userFixedPitchFontOfSize:"),size);
+  } else if(named) {
+    Id mgr=M0(get_class("NSFontManager"),"sharedFontManager");
+    long mw = weight>=700 ? 9 : weight>=600 ? 8 : weight>=500 ? 6 : 5; /* NSFontManager's 0..15 weight scale */
+    Id fam=cstr(family);
+    if(fam) font=((Id (*)(Id,Sel,Id,unsigned long,long,double))send_msg)(mgr,selector("fontWithFamily:traits:weight:size:"),fam,0UL,mw,size);
+  }
+  if(!font) font=((Id (*)(Id,Sel,double,double))send_msg)(cls,selector("systemFontOfSize:weight:"),size,w);
+  return font;
+}
+static long ns_align(int a) { return a==1 ? 2 : a==2 ? 1 : 0; } /* NSTextAlignment: left 0, right 1, center 2 */
+/* The attributed title of a button for the node's current style. */
+static void style_button_title(Node *n) {
+  if(!n->has_vis || !n->vis) return;
+  Vis *v=n->vis;
+  Id title=M0(n->view,"title");
+  Id font = make_font(n->deffont,v->size100,v->weight,v->family);
+  if(!v->has_color && !font && v->align<0) { MV1(n->view,"setTitle:",title); return; }
+  Id *k_color=(Id *)dlsym(appkit,"NSForegroundColorAttributeName");
+  Id *k_font=(Id *)dlsym(appkit,"NSFontAttributeName");
+  Id *k_para=(Id *)dlsym(appkit,"NSParagraphStyleAttributeName");
+  if(!k_color || !k_font || !k_para) return;
+  Id keys[3], vals[3]; int c=0;
+  Id para=M0(M0(get_class("NSMutableParagraphStyle"),"alloc"),"init");
+  ((void (*)(Id,Sel,long))send_msg)(para,selector("setAlignment:"),v->align<0 ? 2L : ns_align(v->align));
+  keys[c]=*k_para; vals[c]=para; c++;
+  keys[c]=*k_font; vals[c]=font ? font : n->deffont; c++;
+  keys[c]=*k_color; vals[c]=v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),"controlTextColor"); c++;
+  Id dict=((Id (*)(Id,Sel,Id *,Id *,unsigned long))send_msg)(get_class("NSDictionary"),selector("dictionaryWithObjects:forKeys:count:"),vals,keys,(unsigned long)c);
+  Id as=((Id (*)(Id,Sel,Id,Id))send_msg)(M0(get_class("NSAttributedString"),"alloc"),selector("initWithString:attributes:"),title,dict);
+  if(as) { MV1(n->view,"setAttributedTitle:",as); MV0(as,"release"); }
+  MV0(para,"release");
+}
+static void apply_visual(Node *n,const Vis *v) {
+  Id outer = n->view ? n->view : n->deco;
+  if(!outer) return;
+  if(!n->vis) n->vis=calloc(1,sizeof(Vis));
+  if(n->vis) { *n->vis=*v; n->has_vis=1; }
+  int deco = v->has_bg || (v->has_bc && v->bw100>0) || v->radius100>0;
+  /* layer decoration */
+  if(deco || n->kind==1 || n->kind==4) MVL(outer,"setWantsLayer:",1);
+  Id layer=((signed char (*)(Id,Sel))send_msg)(outer,selector("wantsLayer")) ? M0(outer,"layer") : NULL;
+  int own_bg = (n->kind==9 || n->kind==5 || n->kind==2);
+  if(layer) {
+    ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBackgroundColor:"),v->has_bg && n->kind!=9 ? cg_color(v->bg) : NULL);
+    ((void (*)(Id,Sel,double))send_msg)(layer,selector("setBorderWidth:"),(v->has_bc && v->bw100>0) ? (double)v->bw100/100.0 : 0.0);
+    ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBorderColor:"),v->has_bc ? cg_color(v->bc) : NULL);
+    ((void (*)(Id,Sel,double))send_msg)(layer,selector("setCornerRadius:"),(double)v->radius100/100.0);
+  }
+  (void)own_bg;
+  ((void (*)(Id,Sel,double))send_msg)(outer,selector("setAlphaValue:"),(double)v->opacity1000/1000.0);
+  /* text */
+  Id font=NULL;
+  switch(n->kind) {
+  case 2: case 5: {
+    font=make_font(n->deffont,v->size100,v->weight,v->family);
+    MV1(n->view,"setFont:",font ? font : n->deffont);
+    MV1(n->view,"setTextColor:",v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),n->kind==2 ? "labelColor" : "controlTextColor"));
+    ((void (*)(Id,Sel,long))send_msg)(n->view,selector("setAlignment:"),ns_align(v->align<0 ? 0 : v->align));
+    if(n->kind==5) MVL(n->view,"setDrawsBackground:",v->has_bg ? 0 : 1); /* the layer is the background; the cell must not cover it */
+    break; }
+  case 9: {
+    font=make_font(n->deffont,v->size100,v->weight,v->family);
+    MV1(n->inner,"setFont:",font ? font : n->deffont);
+    MV1(n->inner,"setTextColor:",v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),"textColor"));
+    if(v->has_bg) { MV1(n->inner,"setBackgroundColor:",ns_color(v->bg)); MVL(n->inner,"setDrawsBackground:",1); }
+    else { MV1(n->inner,"setBackgroundColor:",M0(get_class("NSColor"),"textBackgroundColor")); }
+    ((void (*)(Id,Sel,long))send_msg)(n->inner,selector("setAlignment:"),ns_align(v->align<0 ? 0 : v->align));
+    break; }
+  case 3: case 7: case 8:
+    if(n->kind==3) MVL(n->view,"setBordered:",v->has_bg ? 0 : 1);
+    style_button_title(n);
+    break;
+  }
+  if(getenv("LUNA_VISUAL_READBACK")) {
+    double sz = n->kind==9 ? point_size(M0(n->inner,"font")) : (n->kind==2 || n->kind==5) ? point_size(M0(n->view,"font")) : 0.0;
+    double alpha=((double (*)(Id,Sel))send_msg)(outer,selector("alphaValue"));
+    fprintf(stderr,"luna-visual: id=%d layer=%d opacity=%.3f font=%.1f\n",n->id,layer?1:0,alpha,sz);
+    fflush(stderr);
   }
 }
 
@@ -315,6 +486,10 @@ int luna_macos_open(void) {
     if(!add_method(flipped_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
        !add_method(flipped_cls,selector("resetCursorRects"),(void *)on_reset_cursors,"v@:")) goto fail;
     register_class(flipped_cls);
+    Id deco_cls=allocate_class(get_class("NSView"),"LunaDecoView",0); if(!deco_cls) goto fail;
+    if(!add_method(deco_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
+       !add_method(deco_cls,selector("hitTest:"),(void *)on_hit_test,"@@:{CGPoint=dd}")) goto fail;
+    register_class(deco_cls);
     class_registered=1;
   }
   target=M0(M0(get_class("LunaNativeTarget"),"alloc"),"init");
@@ -417,6 +592,12 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   n->id=id;n->parent=parent;n->kind=kind;n->win_id=win_id;n->view=view;n->inner=inner;
   n->host=host_view(p,win_id);n->next=nodes;nodes=n;
   if(view) { MV1(n->host,"addSubview:",view); if(owned) MV0(view,"release"); }
+  if(kind==2 || kind==5 || kind==3 || kind==7 || kind==8) { n->deffont=M0(view,"font"); if(n->deffont) M0(n->deffont,"retain"); }
+  if(kind==9 && inner) { n->deffont=M0(inner,"font"); if(n->deffont) M0(n->deffont,"retain"); }
+  if(!view && (kind==1 || kind==4)) {
+    n->deco=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaDecoView"),"alloc"),selector("initWithFrame:"),tiny);
+    if(n->deco) { MVL(n->deco,"setWantsLayer:",1); MV1(n->host,"addSubview:",n->deco); MV0(n->deco,"release"); }
+  }
   return 0;
 }
 int luna_macos_text(int id,const unsigned char *text,int len) {
@@ -425,6 +606,7 @@ int luna_macos_text(int id,const unsigned char *text,int len) {
   suppress_change=1;
   if(n->kind==9) MV1(n->inner,"setString:",s);
   else MV1(n->view,(n->kind==3 || n->kind==7 || n->kind==8) ? "setTitle:" : "setStringValue:",s);
+  if(n->has_vis && (n->kind==3 || n->kind==7 || n->kind==8)) style_button_title(n);
   suppress_change=0; return 0;
 }
 
@@ -493,13 +675,13 @@ static void remove_nodes_for_window(int win_id) {
     if(n->kind==9) MV1(n->inner,"setDelegate:",NULL);
     if(n->kind==6) ((void (*)(Id,Sel,Id,Id,Id))send_msg)(nc,selector("removeObserver:name:object:"),target,NULL,M0(n->view,"contentView"));
   }
-  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free_node(n); } else p=&n->next; }
 }
 
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
  * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
- * 17 set-window-size */
+ * 17 set-window-size, 18 set-visual-style, 19 set-measure-font */
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -542,6 +724,17 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
     }
   }
   switch(op) {
+  case 18: { /* set-visual-style: a=border width*100, payload = encode_visual line */
+    Node *n=find(id); if(!n) return -1;
+    Vis v; memset(&v,0,sizeof v);
+    if(parse_visual(text,len,a,&v)!=0) return -1;
+    apply_visual(n,&v);
+    return 0; }
+  case 19: { /* set-measure-font: a=size*100 (0 = default), b=weight, payload = family */
+    char *f=copy_cstr(text,len); if(!f) return -1;
+    mfont_size=a; mfont_weight=b;
+    snprintf(mfont_family,sizeof mfont_family,"%s",f);
+    free(f); return 0; }
   case 7: { /* open-window */
     if(id<=0) return -1;
     char *t=copy_cstr(text,len); if(!t) return -1;
@@ -661,10 +854,11 @@ int luna_macos_remove(int id) {
     n->composing=0;
   }
   for(Node *n=nodes;n;n=n->next) {
-    if(!n->dead || !n->view || has_removed_ancestor(n)) continue;
-    MV0(n->view,"removeFromSuperview");
+    Id outer=n->view ? n->view : n->deco;
+    if(!n->dead || !outer || has_removed_ancestor(n)) continue;
+    MV0(outer,"removeFromSuperview");
   }
-  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free_node(n); } else p=&n->next; }
   return 0;
 }
 static int key_event(Id event) {
@@ -829,8 +1023,12 @@ int luna_macos_measure(int kind,const unsigned char *text,int len,int max_width)
     if(!view) return -1;
     if(kind!=5) M0(view,"retain");
     *slot=view;
+    probe_deffont[kind]=M0(view,"font"); if(probe_deffont[kind]) M0(probe_deffont[kind],"retain");
   }
   Id view=*slot;
+  /* The font of the requested style (or the control's own): the cell's size follows it. */
+  { Id f=make_font(probe_deffont[kind],mfont_size,mfont_weight,mfont_family);
+    MV1(view,"setFont:",f ? f : probe_deffont[kind]); }
   MV1(view,(kind==3 || kind==7 || kind==8)?"setTitle:":"setStringValue:",s);
   Id cell=M0(view,"cell"); if(!cell) return -1;
   Size sz=((Size (*)(Id,Sel))send_msg)(cell,selector("cellSize"));
@@ -853,14 +1051,18 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
       Win *win=find_win(n->win_id);
       if(win && win->window && n->host) MV1(win->window,"invalidateCursorRectsForView:",n->host);
     }
+  } else if(n->deco) {
+    Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->deco,selector("setFrame:"),r);
   }
   return 0;
 }
 void luna_macos_close(void) {
-  while(nodes) { Node *n=nodes; nodes=n->next; if(n->kind==5 && n->view) MV1(n->view,"setDelegate:",NULL); if(n->kind==9 && n->inner) MV1(n->inner,"setDelegate:",NULL); free(n); }
+  while(nodes) { Node *n=nodes; nodes=n->next; if(n->kind==5 && n->view) MV1(n->view,"setDelegate:",NULL); if(n->kind==9 && n->inner) MV1(n->inner,"setDelegate:",NULL); free_node(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
   probe_label=probe_button=probe_entry=probe_check=probe_toggle=NULL;
+  for(int i=0;i<10;i++) { if(probe_deffont[i]) MV0(probe_deffont[i],"release"); probe_deffont[i]=NULL; }
+  mfont_size=mfont_weight=0; mfont_family[0]=0;
   focused_id=0;
   if(appkit) MV0(get_class("NSEvent"),"stopPeriodicEvents");
   if(observing_theme && app && target) {

@@ -14,7 +14,8 @@ pub(open) trait Shim {
   ///  1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
   ///  7 open-window, 8 close-window, 9 set-title, 10 set-icon (RGBA bytes),
   /// 11 set-menu, 12 set-clipboard, 13 read-clipboard, 14 open-file-dialog,
-  /// 15 save-file-dialog, 16 message-dialog, 17 set-window-size.
+  /// 15 save-file-dialog, 16 message-dialog, 17 set-window-size,
+  /// 18 set-visual-style (see `encode_visual`), 19 set-measure-font.
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
   /// Block for the next event and return its kind (see `next_typed_event`).
@@ -126,6 +127,52 @@ fn concat_bytes(a : Bytes, b : Bytes) -> Bytes {
 }
 
 ///|
+fn round_x100(v : Double) -> Int32 {
+  (v * 100.0 + 0.5).to_int()
+}
+
+///|
+fn color_field(c : @core.Color?) -> String {
+  match c {
+    Some(c) => c.to_rgba_hex()
+    None => "-"
+  }
+}
+
+///|
+/// The payload of shim `set` op 18 (`SetVisualStyle`): one UTF-8 line of
+/// tab-separated fields,
+/// `v1 <color> <bg> <border-color> <size*100> <weight> <align> <radius*100>
+/// <opacity*1000> <family>`; colours are `rrggbbaa` hex or `-` (unset),
+/// `size*100` is 0 for the platform default, `weight` is 0 (default) or
+/// 400/500/600/700, `align` is 0 start / 1 center / 2 end / -1 (unset) and
+/// `family` is empty for the default. The border width travels in `a`
+/// (logical px * 100). Hosts apply the whole line every time: a field that is
+/// unset resets that property to the platform default.
+pub fn encode_visual(v : @core.VisualStyle) -> String {
+  let size = match v.font_size {
+    Some(s) => round_x100(s)
+    None => 0
+  }
+  let weight = match v.font_weight {
+    Some(w) => w.to_int()
+    None => 0
+  }
+  let align = match v.text_align {
+    Some(Start) => 0
+    Some(Center) => 1
+    Some(End) => 2
+    None => -1
+  }
+  let family = match v.font_family {
+    Some(f) => f
+    None => ""
+  }
+  let opacity = (v.opacity * 1000.0 + 0.5).to_int()
+  "v1\t\{color_field(v.color)}\t\{color_field(v.background_color)}\t\{color_field(v.border_color)}\t\{size}\t\{weight}\t\{align}\t\{round_x100(v.border_radius)}\t\{opacity}\t\{family}"
+}
+
+///|
 fn encode_menus(menus : Array[@core.Menu]) -> String {
   let out = StringBuilder()
   for m in menus {
@@ -210,6 +257,10 @@ pub fn[S : Shim] NativeHost::apply_one(
       let b2 = @utf8.encode(message)
       let both = concat_bytes(b1, b2)
       self.shim.set(16, tag, b2i(confirm), b1.length(), both, both.length())
+    }
+    SetVisualStyle(id, visual, border_width) => {
+      let b = @utf8.encode(encode_visual(visual))
+      self.shim.set(18, id, round_x100(border_width), 0, b, b.length())
     }
   }
   rc == 0
@@ -393,5 +444,45 @@ pub impl[S : Shim] @core.Host for NativeHost[S] with fn measure(
     @core.estimate_metrics(kind, text, max_width)
   } else {
     (w, self.shim.measure_height())
+  }
+}
+
+///|
+/// Measure with a font: the shim is told the font (`set` op 19: `a` = size *
+/// 100, `b` = weight, payload = family), measures, and the font is reset so
+/// unstyled measurements are unaffected. A shim that does not know op 19 makes
+/// this fall back to the deterministic estimate.
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn measure_styled(
+  self,
+  kind,
+  text,
+  max_width,
+  font,
+) {
+  if font.is_default() {
+    return @core.Host::measure(self, kind, text, max_width)
+  }
+  let none = @utf8.encode("")
+  let fam = @utf8.encode(font.family)
+  if self.shim.set(
+      19,
+      0,
+      round_x100(font.size),
+      font.weight.to_int(),
+      fam,
+      fam.length(),
+    ) <
+    0 {
+    return @core.estimate_metrics_styled(kind, text, max_width, font)
+  }
+  let k = kind_code(kind)
+  let b = @utf8.encode(text)
+  let w = self.shim.measure(k, b, b.length(), max_width)
+  let h = if w < 0 { 0 } else { self.shim.measure_height() }
+  ignore(self.shim.set(19, 0, 0, 0, none, 0))
+  if w < 0 {
+    @core.estimate_metrics_styled(kind, text, max_width, font)
+  } else {
+    (w, h)
   }
 }

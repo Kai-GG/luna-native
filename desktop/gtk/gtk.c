@@ -1,6 +1,6 @@
 /* GTK 3 runtime binding: no GTK headers or development package needed.
  *
- * Exports the luna_gtk_* shim ABI v4 described in docs/host-protocol.md.
+ * Exports the luna_gtk_* shim ABI (protocol v5) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
@@ -34,12 +34,14 @@ typedef struct Node {
   Widget *widget;   /* placed in a layout by luna_gtk_frame (scrolled window for scroll/textarea) */
   Widget *inner;    /* scroll: the GtkLayout that holds its children; textarea: the GtkTextView */
   Widget *host;     /* the layout this node's widget lives in */
+  Widget *deco;     /* column/row: an empty box that paints the container's background and border */
+  void *provider;   /* this node's own GtkCssProvider (visual style), created on first use */
   int sel_start, sel_end; /* last reported selection, UTF-16 units */
   struct Node *next;
 } Node;
 typedef struct Event { int kind, id, a, b; char *text; struct Event *next; } Event;
 
-static void *lib, *gdk, *glib, *gobj, *pixbuf_lib;
+static void *lib, *gdk, *glib, *gobj, *pixbuf_lib, *pango_lib;
 static Win *wins;
 static Node *nodes;
 static Event *head, *tail;
@@ -113,7 +115,25 @@ static void *(*pixbuf_new)(int,int,int,int,int);
 static unsigned char *(*pixbuf_pixels)(void *);
 static int (*pixbuf_rowstride)(void *);
 
+static void *(*css_provider_new)(void);
+static int (*css_provider_load)(void *,const char *,long,void **);
+static void *(*widget_style_context)(Widget *);
+static void (*style_add_provider)(void *,void *,unsigned), (*style_add_class)(void *,const char *), (*style_remove_class)(void *,const char *);
+static void (*widget_opacity)(Widget *,double);
+static double (*widget_get_opacity)(Widget *);
+static void (*label_justify)(Widget *,int), (*entry_alignment)(Widget *,float), (*tv_justify)(Widget *,int);
+static Widget *(*bin_child)(Widget *);
+static void (*style_get_color)(void *,int,void *);
+static void (*style_get_font)(void *,int,void *,...);
+static int (*pango_size_fn)(void *), (*pango_abs_fn)(void *);
+static void (*pango_fd_free)(void *);
 static Widget *probe_label, *probe_button, *probe_entry, *probe_check, *probe_toggle;
+/* The font set by shim op 19 for the next luna_gtk_measure calls (size*100, weight, family). */
+static int mfont_size, mfont_weight;
+static char mfont_family[128];
+static void *(*widget_pango_layout)(Widget *,const char *);
+static void *(*pfd_new)(void), (*pfd_set_family)(void *,const char *), (*pfd_set_weight)(void *,int), (*pfd_set_abs_size)(void *,double);
+static void (*playout_set_font)(void *,void *), (*playout_set_width)(void *,int), (*playout_set_wrap)(void *,int), (*playout_pixel_size)(void *,int *,int *);
 static int measured_height;
 
 static const char *cursor_names[8] = {
@@ -379,6 +399,28 @@ int luna_gtk_open(void) {
     LOAD(lib,file_chooser_set_name,"gtk_file_chooser_set_current_name"); LOAD(lib,file_chooser_filename,"gtk_file_chooser_get_filename");
     LOAD(lib,dialog_run,"gtk_dialog_run"); LOAD(lib,settings_default,"gtk_settings_get_default");
     LOAD(pixbuf_lib,pixbuf_new,"gdk_pixbuf_new"); LOAD(pixbuf_lib,pixbuf_pixels,"gdk_pixbuf_get_pixels"); LOAD(pixbuf_lib,pixbuf_rowstride,"gdk_pixbuf_get_rowstride");
+    LOAD(lib,css_provider_new,"gtk_css_provider_new"); LOAD(lib,css_provider_load,"gtk_css_provider_load_from_data");
+    LOAD(lib,widget_style_context,"gtk_widget_get_style_context"); LOAD(lib,style_add_provider,"gtk_style_context_add_provider");
+    LOAD(lib,style_add_class,"gtk_style_context_add_class"); LOAD(lib,style_remove_class,"gtk_style_context_remove_class");
+    LOAD(lib,widget_opacity,"gtk_widget_set_opacity"); LOAD(lib,widget_get_opacity,"gtk_widget_get_opacity");
+    LOAD(lib,label_justify,"gtk_label_set_justify"); LOAD(lib,entry_alignment,"gtk_entry_set_alignment");
+    LOAD(lib,tv_justify,"gtk_text_view_set_justification"); LOAD(lib,bin_child,"gtk_bin_get_child");
+    LOAD(lib,style_get_color,"gtk_style_context_get_color"); LOAD(lib,style_get_font,"gtk_style_context_get");
+    pango_lib=dlopen("libpango-1.0.so.0",RTLD_NOW|RTLD_LOCAL);
+    if (pango_lib) {
+      *(void **)(&pango_size_fn)=dlsym(pango_lib,"pango_font_description_get_size");
+      *(void **)(&pango_abs_fn)=dlsym(pango_lib,"pango_font_description_get_size_is_absolute");
+      *(void **)(&pango_fd_free)=dlsym(pango_lib,"pango_font_description_free");
+      *(void **)(&pfd_new)=dlsym(pango_lib,"pango_font_description_new");
+      *(void **)(&pfd_set_family)=dlsym(pango_lib,"pango_font_description_set_family");
+      *(void **)(&pfd_set_weight)=dlsym(pango_lib,"pango_font_description_set_weight");
+      *(void **)(&pfd_set_abs_size)=dlsym(pango_lib,"pango_font_description_set_absolute_size");
+      *(void **)(&playout_set_font)=dlsym(pango_lib,"pango_layout_set_font_description");
+      *(void **)(&playout_set_width)=dlsym(pango_lib,"pango_layout_set_width");
+      *(void **)(&playout_set_wrap)=dlsym(pango_lib,"pango_layout_set_wrap");
+      *(void **)(&playout_pixel_size)=dlsym(pango_lib,"pango_layout_get_pixel_size");
+    }
+    *(void **)(&widget_pango_layout)=dlsym(lib,"gtk_widget_create_pango_layout");
     if (!init_check(NULL,NULL)) goto fail;
   }
   closed=0;
@@ -393,6 +435,167 @@ int luna_gtk_open(void) {
 fail:
   if (lib) { dlclose(lib); lib=NULL; }
   return -1;
+}
+
+
+/* ---- Visual style (protocol v5, set op 18) ----
+ *
+ * Every node gets its own GtkCssProvider (created on first use, attached to
+ * the node's GtkStyleContext once, reloaded in place on every update, so an
+ * update replaces the old rules and a later "plain" style empties it; the
+ * provider is unreferenced when the node is freed and the widget's context
+ * releases its own reference when the widget is destroyed). Rules select a
+ * per-node class, .luna-s<id>, so nothing leaks to other widgets or to the
+ * application's own CSS. Containers have no native widget of their own in this
+ * backend, so each column/row owns an empty GtkBox (n->deco), created before
+ * its children and moved/resized by luna_gtk_frame, that paints the
+ * container's background, border and radius underneath the children. */
+typedef struct {
+  int has_color, has_bg, has_bc;
+  unsigned color, bg, bc; /* 0xrrggbbaa */
+  int size100, weight, align, radius100, opacity1000, bw100;
+  char family[128];
+} Vis;
+#define PROVIDER_PRIORITY_APPLICATION 600
+
+static int parse_color(const char *f, int *has, unsigned *out) {
+  if (f[0]=='-' && (f[1]==0)) { *has=0; *out=0; return 0; }
+  if (strlen(f)!=8) return -1;
+  unsigned v=0;
+  for (int i=0; i<8; i++) {
+    int c=f[i], d;
+    if (c>='0' && c<='9') d=c-'0'; else if (c>='a' && c<='f') d=c-'a'+10; else if (c>='A' && c<='F') d=c-'A'+10; else return -1;
+    v=(v<<4)|(unsigned)d;
+  }
+  *has=1; *out=v; return 0;
+}
+/* Split `line` in place on tabs into at most `max` fields. */
+static int split_tabs(char *line, char **fields, int max) {
+  int n=0; char *p=line;
+  while (n<max) {
+    fields[n++]=p;
+    char *t=strchr(p,'\t');
+    if (!t) break;
+    *t=0; p=t+1;
+  }
+  return n;
+}
+static int parse_visual(const unsigned char *text, int len, int bw100, Vis *v) {
+  char *buf=copy_text(text,len); if (!buf) return -1;
+  char *f[10]; int n=split_tabs(buf,f,10);
+  int ok = n==10 && strcmp(f[0],"v1")==0
+    && parse_color(f[1],&v->has_color,&v->color)==0
+    && parse_color(f[2],&v->has_bg,&v->bg)==0
+    && parse_color(f[3],&v->has_bc,&v->bc)==0;
+  if (ok) {
+    v->size100=atoi(f[4]); v->weight=atoi(f[5]); v->align=atoi(f[6]);
+    v->radius100=atoi(f[7]); v->opacity1000=atoi(f[8]); v->bw100=bw100;
+    size_t k=0;
+    for (const char *c=f[9]; *c && k<sizeof v->family-1; c++) {
+      /* the family goes between CSS quotes: drop anything that could end them */
+      if (*c=='"' || *c=='\\' || *c=='{' || *c=='}' || *c==';' || *c=='\n') continue;
+      v->family[k++]=*c;
+    }
+    v->family[k]=0;
+  }
+  free(buf);
+  return ok ? 0 : -1;
+}
+static int css_color(char *out, size_t cap, unsigned c) {
+  return snprintf(out,cap,"rgba(%u,%u,%u,%.3f)",(c>>24)&255,(c>>16)&255,(c>>8)&255,(double)(c&255)/255.0);
+}
+/* The font-* declarations for a size/weight/family; returns bytes written. */
+static int css_font(char *out, size_t cap, int size100, int weight, const char *family) {
+  int n=0;
+  if (cap) out[0]=0;
+  if (size100>0) n+=snprintf(out+n,cap-(size_t)n,"font-size:%.2fpx;",size100/100.0);
+  if (weight>0) n+=snprintf(out+n,cap-(size_t)n,"font-weight:%d;",weight);
+  if (family[0] && strcmp(family,"system")!=0) {
+    if (strcmp(family,"monospace")==0 || strcmp(family,"sans-serif")==0 || strcmp(family,"serif")==0)
+      n+=snprintf(out+n,cap-(size_t)n,"font-family:%s;",family);
+    else n+=snprintf(out+n,cap-(size_t)n,"font-family:\"%s\";",family);
+  }
+  return n;
+}
+static void *style_provider_for(Widget *w, Widget *also, void **slot) {
+  if (*slot) return *slot;
+  void *p=css_provider_new(); if (!p) return NULL;
+  style_add_provider(widget_style_context(w),p,PROVIDER_PRIORITY_APPLICATION);
+  /* a provider only styles the widget it is added to: a composite control's inner widget needs it too */
+  if (also) style_add_provider(widget_style_context(also),p,PROVIDER_PRIORITY_APPLICATION);
+  *slot=p; return p;
+}
+static void set_text_align(Node *n, int align) {
+  /* unset (-1) restores each control's own default alignment */
+  float x = align==1 ? 0.5f : align==2 ? 1.0f : align==0 ? 0.0f : -1.0f;
+  int just = align==1 ? 2 : align==2 ? 1 : 0;
+  Widget *label=NULL;
+  if (n->kind==2) { label=n->widget; if (x<0) x=0.0f; }
+  else if (n->kind==3 || n->kind==8) { label=bin_child(n->widget); if (x<0) x=0.5f; }
+  else if (n->kind==7) { label=bin_child(n->widget); if (x<0) x=0.0f; }
+  else if (n->kind==5) { entry_alignment(n->widget,x<0 ? 0.0f : x); return; }
+  else if (n->kind==9) { tv_justify(n->inner,just); return; }
+  if (label && label_xalign) { label_xalign(label,x); label_justify(label,just); }
+}
+/* Build the CSS of one node and load it into its provider. */
+static int apply_visual(Node *n, const Vis *v) {
+  Widget *outer = n->widget ? n->widget : n->deco;
+  if (!outer) return 0; /* nothing native to paint (not created yet) */
+  void *prov=style_provider_for(outer,n->kind==9 ? n->inner : NULL,&n->provider);
+  if (!prov) return -1;
+  char css[4096]; int k=0; size_t cap=sizeof css;
+  char col[48], bg[48], bc[48], fnt[512];
+  int is_text = n->kind==2 || n->kind==3 || n->kind==5 || n->kind==7 || n->kind==8 || n->kind==9;
+  css_font(fnt,sizeof fnt,v->size100,v->weight,v->family); fnt[sizeof fnt-1]=0;
+  /* the node's box */
+  const char *nn = n->kind==2 ? "label" : n->kind==3 || n->kind==8 ? "button" : n->kind==5 ? "entry" : n->kind==7 ? "checkbutton" : n->kind==6 || n->kind==9 ? "scrolledwindow" : "box";
+  /* The theme restyles controls per state (:backdrop in an inactive window,
+   * :hover, :active ...) with more specific selectors than a bare class, so the
+   * same declarations are given for each state. */
+  char sel[640];
+  snprintf(sel,sizeof sel,"%s.luna-s%d,%s.luna-s%d:backdrop,%s.luna-s%d:hover,%s.luna-s%d:active,%s.luna-s%d:checked,%s.luna-s%d:focus",nn,n->id,nn,n->id,nn,n->id,nn,n->id,nn,n->id,nn,n->id);
+  /* no theme transition: a style patch takes effect at once, like on the other backends */
+  k+=snprintf(css+k,cap-(size_t)k,"%s{transition:none;",sel);
+  if (v->has_bg && n->kind!=9) { css_color(bg,sizeof bg,v->bg); k+=snprintf(css+k,cap-(size_t)k,"background-color:%s;background-image:none;",bg); }
+  if (v->has_bc && v->bw100>0) {
+    css_color(bc,sizeof bc,v->bc);
+    k+=snprintf(css+k,cap-(size_t)k,"border-style:solid;border-width:%.2fpx;border-color:%s;",v->bw100/100.0,bc);
+  }
+  if (v->radius100>0) k+=snprintf(css+k,cap-(size_t)k,"border-radius:%.2fpx;",v->radius100/100.0);
+  if (is_text && n->kind!=9) {
+    if (v->has_color) { css_color(col,sizeof col,v->color); k+=snprintf(css+k,cap-(size_t)k,"color:%s;",col); }
+    k+=snprintf(css+k,cap-(size_t)k,"%s",fnt);
+  }
+  k+=snprintf(css+k,cap-(size_t)k,"}");
+  if (n->kind==9) {
+    /* a text view paints its text area in a "text" sub-node */
+    k+=snprintf(css+k,cap-(size_t)k,"textview.luna-s%d-in{%s}textview.luna-s%d-in text,textview.luna-s%d-in:backdrop text{",n->id,fnt,n->id,n->id);
+    if (v->has_color) { css_color(col,sizeof col,v->color); k+=snprintf(css+k,cap-(size_t)k,"color:%s;",col); }
+    if (v->has_bg) { css_color(bg,sizeof bg,v->bg); k+=snprintf(css+k,cap-(size_t)k,"background-color:%s;",bg); }
+    k+=snprintf(css+k,cap-(size_t)k,"}");
+    if (v->has_bg) { css_color(bg,sizeof bg,v->bg); k+=snprintf(css+k,cap-(size_t)k,".luna-s%d{background-color:%s;}",n->id,bg); }
+  }
+  if (k>=(int)cap-1) return -1;
+  css_provider_load(prov,css,-1,NULL);
+  set_text_align(n,v->align);
+  double op=v->opacity1000/1000.0;
+  widget_opacity(outer,op<0 ? 0 : op>1 ? 1 : op);
+  return 0;
+}
+static void tag_node_classes(Node *n) {
+  Widget *outer = n->widget ? n->widget : n->deco;
+  if (!outer) return;
+  char cls[32];
+  snprintf(cls,sizeof cls,"luna-s%d",n->id);
+  style_add_class(widget_style_context(outer),cls);
+  if (n->kind==9 && n->inner) {
+    snprintf(cls,sizeof cls,"luna-s%d-in",n->id);
+    style_add_class(widget_style_context(n->inner),cls);
+  }
+}
+static void free_node(Node *n) {
+  if (n->provider) g_object_unref_fn(n->provider);
+  free(n);
 }
 
 static void prepare_label(Widget *w) {
@@ -470,6 +673,11 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
   if (!w && kind!=1 && kind!=4) { free(n); return -1; }
   n->id=id; n->parent=parent; n->kind=kind; n->win_id=win_id; n->widget=w; n->inner=inner;
   n->host=host_layout(p,win_id); n->next=nodes; nodes=n;
+  if (!w && (kind==1 || kind==4)) {
+    n->deco=box_new(1,0);
+    if (n->deco) { fixed_put(n->host,n->deco,0,0); widget_show(n->deco); }
+  }
+  tag_node_classes(n);
   if (w) {
     Widget *cw = kind==9 ? inner : w;
     signal_connect(cw,"realize",(void (*)(void))on_realize_cursor,data,NULL,0);
@@ -549,13 +757,13 @@ static void remove_nodes_for_window(int win_id) {
     else { tail=e; event=&e->next; }
   }
   Node **p=&nodes;
-  while (*p) { Node *n=*p; if (n->kind<0) { *p=n->next; free(n); } else p=&n->next; }
+  while (*p) { Node *n=*p; if (n->kind<0) { *p=n->next; free_node(n); } else p=&n->next; }
 }
 
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
  * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
- * 17 set-window-size */
+ * 17 set-window-size, 18 set-visual-style, 19 set-measure-font */
 int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if (op>=1 && op<=6) {
     Node *n=find(id); if (!n) return -1;
@@ -597,6 +805,20 @@ int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
     }
   }
   switch (op) {
+  case 18: { /* set-visual-style: a=border width*100, payload = encode_visual line */
+    Node *n=find(id); if (!n) return -1;
+    Vis v; memset(&v,0,sizeof v);
+    if (parse_visual(text,len,a,&v)!=0) return -1;
+    return apply_visual(n,&v); }
+  case 19: { /* set-measure-font: a=size*100 (0 = default), b=weight, payload = family */
+    char *f=copy_text(text,len); if (!f) return -1;
+    mfont_size=a; mfont_weight=b;
+    size_t k=0;
+    for (const char *c=f; *c && k<sizeof mfont_family-1; c++) {
+      if (*c=='"' || *c=='\\' || *c=='{' || *c=='}' || *c==';' || *c=='\n') continue;
+      mfont_family[k++]=*c;
+    }
+    mfont_family[k]=0; free(f); return 0; }
   case 7: { /* open-window */
     if (id<=0) return -1;
     char *t=copy_text(text,len); if (!t) return -1;
@@ -704,15 +926,16 @@ int luna_gtk_remove(int id) {
     else { tail=e; event=&e->next; }
   }
   for (Node *n=nodes; n; n=n->next) {
-    if (n->kind>=0 || !n->widget) continue;
+    Widget *outer = n->widget ? n->widget : n->deco;
+    if (n->kind>=0 || !outer) continue;
     int covered=0;
     for (Node *a=find(n->parent); a; a=find(a->parent)) if (a->kind<0 && a->widget) { covered=1; break; }
-    if (!covered) destroy(n->widget);
+    if (!covered) destroy(outer);
   }
   Node **p=&nodes;
   while (*p) {
     Node *n=*p;
-    if (n->kind<0) { *p=n->next; free(n); } else p=&n->next;
+    if (n->kind<0) { *p=n->next; free_node(n); } else p=&n->next;
   }
   return 0;
 }
@@ -857,7 +1080,45 @@ int luna_gtk_measure(int kind,const unsigned char *text,int len,int max_width) {
   int width=natw;
   if (kind==2 && max_width>0 && natw>max_width) width = max_width<minw ? minw : max_width;
   pref_height_for_width(w,width,&minh,&nath);
-  measured_height=nath; return width;
+  measured_height=nath;
+  if ((mfont_size>0 || mfont_weight>0 || (mfont_family[0] && strcmp(mfont_family,"system")!=0))
+      && widget_pango_layout && pfd_new && playout_set_font && playout_pixel_size) {
+    /* A non-default font: the native chrome (padding, border, indicator) is
+     * what the default-font measurement has beyond its text; the text itself
+     * is measured with Pango in the requested font and added back. */
+    char *txt=copy_text(text,len);
+    if (txt) {
+      void *base=widget_pango_layout(w,txt);
+      void *styled=widget_pango_layout(w,txt);
+      void *fd=pfd_new();
+      if (base && styled && fd) {
+        if (mfont_family[0] && strcmp(mfont_family,"system")!=0) pfd_set_family(fd,mfont_family);
+        if (mfont_weight>0) pfd_set_weight(fd,mfont_weight);
+        if (mfont_size>0) pfd_set_abs_size(fd,mfont_size*1024.0/100.0);
+        int bw=0,bh=0,sw=0,sh=0,nh_nat=0,dummy=0;
+        playout_pixel_size(base,&bw,&bh);
+        pref_height_for_width(w,natw,&dummy,&nh_nat);
+        int chrome_w=natw-bw, chrome_h=nh_nat-bh;
+        if (chrome_w<0) chrome_w=0;
+        if (chrome_h<0) chrome_h=0;
+        playout_set_font(styled,fd);
+        playout_pixel_size(styled,&sw,&sh);
+        if (kind==2 && max_width>0 && sw>max_width-chrome_w && playout_set_width && playout_set_wrap) {
+          playout_set_width(styled,(max_width-chrome_w>1 ? max_width-chrome_w : 1)*1024);
+          playout_set_wrap(styled,2);
+          playout_pixel_size(styled,&sw,&sh);
+        }
+        width=chrome_w+sw;
+        measured_height=chrome_h+sh;
+        if (kind==2 && max_width>0 && width>max_width) width=max_width;
+      }
+      if (fd && pango_fd_free) pango_fd_free(fd);
+      if (base) g_object_unref_fn(base);
+      if (styled) g_object_unref_fn(styled);
+      free(txt);
+    }
+  }
+  return width;
 }
 int luna_gtk_measure_height(void) { return measured_height; }
 int luna_gtk_width(void) { return luna_gtk_metric(0,0); }
@@ -867,6 +1128,8 @@ int luna_gtk_frame(int id,int x,int y,int width,int height,int content_width,int
   if(n->widget) {
     fixed_move(n->host,n->widget,x,y); size_request(n->widget,width,height);
     if (n->kind==6) layout_size(n->inner,(unsigned)content_width,(unsigned)content_height);
+  } else if (n->deco) {
+    fixed_move(n->host,n->deco,x,y); size_request(n->deco,width,height);
   }
   return 0;
 }
@@ -881,10 +1144,12 @@ void luna_gtk_close(void) {
     if (w->window) destroy(w->window);
     free(w);
   }
-  while (nodes) { Node *n=nodes; nodes=n->next; free(n); }
+  while (nodes) { Node *n=nodes; nodes=n->next; free_node(n); }
   while (head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
+  closed=0; /* a later open() (or a loop-only caller) starts from a clean state */
   probe_label=probe_button=probe_entry=probe_check=probe_toggle=NULL;
+  mfont_size=mfont_weight=0; mfont_family[0]=0;
   /* GTK retains global callbacks and types; keep its library loaded for process life. */
 }
 int luna_gtk_test_click(int id) { Node *n=find(id); if (!n || n->kind!=3) return -1; button_clicked(n->widget); return 0; }
@@ -926,4 +1191,52 @@ int luna_gtk_test_set_prefer_dark(int dark) {
   if (!st || !g_object_set_fn) return -1;
   g_object_set_fn(st,"gtk-application-prefer-dark-theme",dark?1:0,NULL);
   return 0;
+}
+
+/* Test support for the visual style: read back what GTK's style engine computed
+ * for a node (so a test proves the CSS really applies), `what`:
+ * 0..3 text colour r,g,b,a (0..255), 4..7 background colour r,g,b,a,
+ * 8 border colour r,g,b,a at 8..11, 12 opacity*1000, 13 font px*100,
+ * 14 font weight, 15 label x-alignment*1000. */
+int luna_gtk_test_style(int id,int what) {
+  Node *n=find(id); if (!n) return -1;
+  Widget *outer = n->widget ? n->widget : n->deco;
+  if (!outer) return -1;
+  void *ctx=widget_style_context(outer);
+  double rgba[4]={0,0,0,0};
+  if (what>=100) { /* the colour of the text child of a button (what-100 = channel) */
+    Widget *lbl = (n->kind==3 || n->kind==7 || n->kind==8) ? bin_child(n->widget) : n->widget;
+    style_get_color(widget_style_context(lbl),0,rgba); return (int)(rgba[what-100]*255.0+0.5); }
+  if (what>=0 && what<=3) { style_get_color(ctx,0,rgba); return (int)(rgba[what]*255.0+0.5); }
+  if (what>=4 && what<=7) {
+    void (*bgf)(void *,int,void *)=(void (*)(void *,int,void *))dlsym(lib,"gtk_style_context_get_background_color");
+    if (!bgf) return -1; bgf(ctx,0,rgba); return (int)(rgba[what-4]*255.0+0.5); }
+  if (what>=8 && what<=11) {
+    void (*bcf)(void *,int,void *)=(void (*)(void *,int,void *))dlsym(lib,"gtk_style_context_get_border_color");
+    if (!bcf) return -1; bcf(ctx,0,rgba); return (int)(rgba[what-8]*255.0+0.5); }
+  if (what==12) return (int)(widget_get_opacity(outer)*1000.0+0.5);
+  if (what==13 || what==14) {
+    void *fd=NULL;
+    /* a textarea's font is set on its inner text view, not on the scrolled window around it */
+    style_get_font(n->kind==9 && n->inner ? widget_style_context(n->inner) : ctx,0,"font",&fd,NULL);
+    if (!fd) return -1;
+    int r=-1;
+    if (what==13 && pango_size_fn) {
+      double px=pango_size_fn(fd)/1024.0;
+      if (!(pango_abs_fn && pango_abs_fn(fd))) px=px*96.0/72.0;
+      r=(int)(px*100.0+0.5);
+    } else if (what==14) {
+      int (*wf)(void *)=(int (*)(void *))dlsym(pango_lib,"pango_font_description_get_weight");
+      r=wf ? wf(fd) : -1;
+    }
+    if (pango_fd_free) pango_fd_free(fd);
+    return r;
+  }
+  if (what==15) {
+    Widget *label = n->kind==2 ? n->widget : (n->kind==3 || n->kind==7 || n->kind==8) ? bin_child(n->widget) : NULL;
+    float (*gx)(Widget *)=(float (*)(Widget *))dlsym(lib,"gtk_label_get_xalign");
+    if (!label || !gx) return -1;
+    return (int)(gx(label)*1000.0f+0.5f);
+  }
+  return -1;
 }

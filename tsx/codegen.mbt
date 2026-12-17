@@ -215,15 +215,15 @@ fn Gen::style_arg(
             a.off,
             "style must be an object: style={{ width: 100, padding: 8 }}",
           )
-          { base: None, base_dynamic: false, fields: [], }
+          { base: None, base_dynamic: false, fields: [], visual: [], }
         }
       }
-    None => { base: None, base_dynamic: false, fields: [], }
+    None => { base: None, base_dynamic: false, fields: [], visual: [], }
   }
   if extra_grow && !out.fields.any(fn(f) { f.name == "flex_grow" }) {
     out.fields.push({ name: "flex_grow", expr: "1.0", dynamic: false, })
   }
-  if out.base is None && out.fields.length() == 0 {
+  if out.base is None && out.fields.length() == 0 && out.visual.length() == 0 {
     return
   }
   if out.is_dynamic() {
@@ -231,7 +231,12 @@ fn Gen::style_arg(
     if skeleton != "@core.Style::new()" {
       args.push("style=\{skeleton}")
     }
-    sink.push("rt.bind_style(\{id}, fn() { \{out.render(true)} })")
+    if out.visual_only_dynamic() {
+      // only colours / fonts / opacity change: the layout style is not rebuilt
+      sink.push("rt.bind_visual_style(\{id}, fn() { \{out.render_visual()} })")
+    } else {
+      sink.push("rt.bind_style(\{id}, fn() { \{out.render(true)} })")
+    }
   } else {
     args.push("style=\{out.render(true)}")
   }

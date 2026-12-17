@@ -22,13 +22,51 @@ fn estimate_char_width(c : Char) -> Int32 {
 }
 
 ///|
+/// The logical font size the fallback metrics are calibrated for (the 8
+/// px/char, 16 px/line figures below are for this size).
+pub let estimate_base_font_size : Double = 13.0
+
+///|
+fn scale_by_font(v : Int32, size : Double) -> Int32 {
+  let scaled = v.to_double() * size / estimate_base_font_size
+  let whole = scaled.to_int()
+  if whole.to_double() < scaled {
+    whole + 1
+  } else {
+    whole
+  }
+}
+
+///|
 /// Deterministic text metrics that need no platform: 8 logical pixels per
 /// ASCII character, 16 per East Asian wide character or emoji, 9 otherwise,
-/// and 16 per line. `max_width > 0` wraps between characters when a line
-/// would be wider; `\n` always starts a line. The result is `(width of the
-/// widest line, height)`. `MemoryHost` and tests use it; native hosts report
-/// what their own text engine measures instead.
+/// and 16 per line, for the 13 px default font. `max_width > 0` wraps between
+/// characters when a line would be wider; `\n` always starts a line. The
+/// result is `(width of the widest line, height)`. `MemoryHost` and tests use
+/// it; native hosts report what their own text engine measures instead.
 pub fn estimate_text(text : String, max_width : Int32) -> (Int32, Int32) {
+  estimate_text_styled(text, max_width, FontSpec::default())
+}
+
+///|
+/// `estimate_text` for a font: glyph widths and the line height scale with
+/// `font.size / 13`, and semibold/bold text is one pixel wider per character.
+pub fn estimate_text_styled(
+  text : String,
+  max_width : Int32,
+  font : FontSpec,
+) -> (Int32, Int32) {
+  let styled = !font.is_default()
+  let size = if font.size > 0.0 { font.size } else { estimate_base_font_size }
+  let extra = match font.weight {
+    Semibold | Bold => 1
+    _ => 0
+  }
+  let line_height = if styled {
+    scale_by_font(estimate_line_height, size)
+  } else {
+    estimate_line_height
+  }
   let mut widest = 0
   let mut line = 0
   let mut lines = 1
@@ -41,7 +79,8 @@ pub fn estimate_text(text : String, max_width : Int32) -> (Int32, Int32) {
       lines = lines + 1
       continue
     }
-    let w = estimate_char_width(c)
+    let base = estimate_char_width(c)
+    let w = if styled { scale_by_font(base, size) + extra } else { base }
     if max_width > 0 && line > 0 && line + w > max_width {
       if line > widest {
         widest = line
@@ -54,7 +93,7 @@ pub fn estimate_text(text : String, max_width : Int32) -> (Int32, Int32) {
   if line > widest {
     widest = line
   }
-  (widest, lines * estimate_line_height)
+  (widest, lines * line_height)
 }
 
 ///|
@@ -66,21 +105,45 @@ pub fn estimate_metrics(
   text : String,
   max_width : Int32,
 ) -> (Int32, Int32) {
+  estimate_metrics_styled(kind, text, max_width, FontSpec::default())
+}
+
+///|
+/// `estimate_metrics` for a font (see `estimate_text_styled`). Every control's
+/// height follows the font's line height; an input's width does not.
+pub fn estimate_metrics_styled(
+  kind : String,
+  text : String,
+  max_width : Int32,
+  font : FontSpec,
+) -> (Int32, Int32) {
+  let lh = if font.is_default() {
+    estimate_line_height
+  } else {
+    scale_by_font(
+      estimate_line_height,
+      if font.size > 0.0 {
+        font.size
+      } else {
+        estimate_base_font_size
+      },
+    )
+  }
   if kind == kind_button {
-    let (w, h) = estimate_text(text, 0)
+    let (w, h) = estimate_text_styled(text, 0, font)
     (w + 24, if h + 12 > 28 { h + 12 } else { 28 })
   } else if kind == kind_input {
-    (160, 28)
+    (160, if lh + 12 > 28 { lh + 12 } else { 28 })
   } else if kind == kind_checkbox || kind == kind_toggle {
-    let (w, h) = estimate_text(text, 0)
+    let (w, h) = estimate_text_styled(text, 0, font)
     if kind == kind_checkbox {
       (w + 24, if h > 20 { h } else { 20 })
     } else {
       (w + 24, if h + 12 > 28 { h + 12 } else { 28 })
     }
   } else if kind == kind_textarea {
-    (240, 4 * estimate_line_height + 12)
+    (240, 4 * lh + 12)
   } else {
-    estimate_text(text, max_width)
+    estimate_text_styled(text, max_width, font)
   }
 }

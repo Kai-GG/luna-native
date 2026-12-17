@@ -183,3 +183,81 @@ test "the CSS grid places spanning cells" {
   assert_eq(tf.width, 40)
   assert_true(tf.height >= wf.height)
 }
+
+///|
+test "static visual properties are part of the skeleton" {
+  let (session, host) = start()
+  // `tag` has only literal visual properties: no binding, mounted with the node.
+  let tag = host.visual_of(id_tag).unwrap()
+  assert_eq(tag.color, Some(@core.Color::rgb(37, 99, 235)))
+  assert_eq(tag.font_weight, Some(@core.FontWeight::Semibold))
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "reactive visual properties lower to bind_visual_style" {
+  let (session, host) = start()
+  let swatch = host.visual_of(id_swatch).unwrap()
+  // static and reactive properties of one style object are merged
+  assert_eq(swatch.color, Some(@core.Color::rgba(255, 0, 0, 128)))
+  assert_eq(swatch.border_color, Some(@core.Color::rgb(170, 187, 204)))
+  assert_eq(swatch.border_radius, 4.0)
+  assert_eq(swatch.font_family, Some("monospace"))
+  assert_eq(swatch.text_align, Some(@core.TextAlignment::Center))
+  assert_eq(swatch.font_size, Some(12.0))
+  assert_eq(swatch.font_weight, Some(@core.FontWeight::Normal))
+  assert_eq(swatch.opacity, 1.0)
+  assert_eq(swatch.background_color, Some(@core.ThemePalette::of(Light).card))
+  // The layout border width is the one from `borderWidth: 2`.
+  assert_eq(host.border_width_of(id_swatch), Some(2.0))
+  let n = host.batches.length()
+  press(session, host, id_flip)
+  let flipped = host.visual_of(id_swatch).unwrap()
+  assert_eq(flipped.opacity, 0.5)
+  assert_true(host.batches.length() > n)
+  press(session, host, id_flip)
+  assert_eq(host.visual_of(id_swatch).unwrap().opacity, 1.0)
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "a reactive font size relayouts, a reactive colour does not" {
+  let (session, host) = start()
+  let h0 = host.frame_of(id_swatch).unwrap().height
+  let styled0 = host.styled_measure_calls
+  host.toggle(id_wide)
+  pump(session)
+  let after = host.visual_of(id_swatch).unwrap()
+  assert_eq(after.font_size, Some(18.0))
+  assert_eq(after.font_weight, Some(@core.FontWeight::Bold))
+  assert_eq(after.background_color, Some(@core.Color::rgb(34, 51, 68)))
+  // the larger font was measured with the new font and made the label taller
+  assert_true(host.styled_measure_calls > styled0)
+  assert_true(host.frame_of(id_swatch).unwrap().height > h0)
+  assert_eq(session.stats().full_commits, 0)
+  assert_eq(session.stats().view_evals, 1)
+}
+
+///|
+test "theme helpers follow the system theme" {
+  let (session, host) = start()
+  assert_eq(
+    host.visual_of(id_chip).unwrap().background_color,
+    Some(@core.Color::rgb(0, 0, 0)),
+  )
+  host.push_event(ThemeChanged(Dark))
+  pump(session)
+  assert_eq(
+    host.visual_of(id_chip).unwrap().background_color,
+    Some(@core.Color::rgb(255, 255, 255)),
+  )
+  assert_eq(
+    host.visual_of(id_swatch).unwrap().background_color,
+    Some(@core.ThemePalette::of(Dark).card),
+  )
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+  assert_eq(session.runtime().reactive_errors(), [])
+}

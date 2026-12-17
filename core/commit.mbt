@@ -17,6 +17,9 @@ pub(all) struct SessionStats {
   taffy_nodes_synced : Int32
   /// Calls to `Host::measure` (cache misses of the text measurement cache).
   measure_calls : Int32
+  /// Taffy layout passes run in total (mount, resizes, full and incremental
+  /// commits). A change that is only visual must not move it.
+  layouts : Int32
 }
 
 ///|
@@ -226,6 +229,10 @@ fn validate_override(
     Some(s) => if has_negative(s) { return Some(NegativeStyle(id)) }
     None => ()
   }
+  match ov.visual {
+    Some(v) => if v.border_radius < 0.0 { return Some(NegativeStyle(id)) }
+    None => ()
+  }
   match ov.cursor {
     Some(c) => if !is_known_cursor(c) { return Some(UnknownCursor(id, c)) }
     None => ()
@@ -301,20 +308,30 @@ fn[H, A] Session::commit_bindings(
       }
       _ => ()
     }
-    match ov.style {
-      Some(s) if s != node.style => {
-        // The children of a flex `scroll` container are laid out differently
-        // from those of any other container: sync the window in full then.
-        if node.kind == kind_scroll &&
-          (node.style.display == Flex) != (s.display == Flex) {
-          full = true
-        }
-        if session.set_node_style(id, s) {
-          layout = true
-        }
-        next = { ..next, style: s, }
+    let target_style = match (ov.style, ov.visual) {
+      (None, None) => node.style
+      (Some(s), None) => s
+      (None, Some(v)) => { ..node.style, visual: v, }
+      (Some(s), Some(v)) => { ..s, visual: v, }
+    }
+    if !physical_equal(target_style, node.style) && target_style != node.style {
+      // The children of a flex `scroll` container are laid out differently
+      // from those of any other container: sync the window in full then.
+      if node.kind == kind_scroll &&
+        (node.style.display == Flex) != (target_style.display == Flex) {
+        full = true
       }
-      _ => ()
+      // Only what changed is sent: the visual patch when the painted state
+      // differs, and Taffy only hears about layout properties or text metrics.
+      let (old_v, old_w) = node.style.visual_state()
+      let (new_v, new_w) = target_style.visual_state()
+      if old_v != new_v || old_w != new_w {
+        out.patches.push(SetVisualStyle(id, new_v, new_w))
+      }
+      if session.set_node_style(id, target_style) {
+        layout = true
+      }
+      next = { ..next, style: target_style, }
     }
     match ov.children {
       Some(raw) =>

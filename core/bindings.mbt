@@ -6,6 +6,7 @@
 priv struct NodeOverride {
   mut text : String?
   mut style : Style?
+  mut visual : VisualStyle?
   mut checked : Bool?
   mut enabled : Bool?
   mut cursor : String?
@@ -20,6 +21,7 @@ fn NodeOverride::new() -> NodeOverride {
   {
     text: None,
     style: None,
+    visual: None,
     checked: None,
     enabled: None,
     cursor: None,
@@ -97,6 +99,30 @@ pub fn Runtime::bind_style(self : Runtime, id : Int32, f : () -> Style) -> Unit 
       let ov = self.override_of(id)
       if ov.style != Some(style) {
         ov.style = Some(style)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind only the visual part (colours, font, radius, opacity) of element `id`;
+/// the layout style stays whatever the view or `bind_style` says. A change
+/// that touches no text metric (everything but `font_size`, `font_weight`,
+/// `font_family`) sends one `SetVisualStyle` and nothing else: Taffy is not
+/// told, nothing is remeasured or relaid out. A font change re-measures the
+/// node's text and relayouts the dirty path only. Use it for theme colours.
+pub fn Runtime::bind_visual_style(
+  self : Runtime,
+  id : Int32,
+  f : () -> VisualStyle,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let visual = f().normalize()
+      let ov = self.override_of(id)
+      if ov.visual != Some(visual) {
+        ov.visual = Some(visual)
         self.touch_ui(id)
       }
     }),
@@ -336,7 +362,10 @@ fn apply_overlay(
       {
         ..node,
         text: o.text.unwrap_or(node.text),
-        style: o.style.unwrap_or(node.style),
+        style: match o.visual {
+          Some(v) => { ..o.style.unwrap_or(node.style), visual: v, }
+          None => o.style.unwrap_or(node.style)
+        },
         checked: o.checked.unwrap_or(node.checked),
         enabled: o.enabled.unwrap_or(node.enabled),
         cursor: o.cursor.unwrap_or(node.cursor),

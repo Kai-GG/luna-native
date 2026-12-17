@@ -48,11 +48,17 @@ pub fn edges_xy(Double, Double) -> @taffy.Rect[@taffy.LengthPercentage]
 
 pub fn edges_zero() -> @taffy.Rect[@taffy.LengthPercentage]
 
+pub let estimate_base_font_size : Double
+
 pub let estimate_line_height : Int32
 
 pub fn estimate_metrics(String, String, Int32) -> (Int32, Int32)
 
+pub fn estimate_metrics_styled(String, String, Int32, FontSpec) -> (Int32, Int32)
+
 pub fn estimate_text(String, Int32) -> (Int32, Int32)
+
+pub fn estimate_text_styled(String, Int32, FontSpec) -> (Int32, Int32)
 
 pub fn event_from_id(Int32) -> Event
 
@@ -61,6 +67,8 @@ pub let first_dynamic_id : Int32
 pub fn format_event(Event) -> String
 
 pub fn format_patch(Patch) -> String
+
+pub fn format_visual(VisualStyle, Double) -> String
 
 pub fn gap_all(Double) -> @taffy.Size[@taffy.LengthPercentage]
 
@@ -107,6 +115,8 @@ pub let kind_toggle : String
 pub fn label(Int32, String, style? : Style, enabled? : Bool, cursor? : String) -> Element
 
 pub fn layout(Element, Int32, Int32) -> Array[Frame]
+
+pub fn layout_styled(Element, Int32, Int32, (String, String, Int32, FontSpec) -> (Int32, Int32)) -> Array[Frame]
 
 pub fn layout_with(Element, Int32, Int32, (String, String, Int32) -> (Int32, Int32)) -> Array[Frame]
 
@@ -193,6 +203,21 @@ pub fn with_text(Element, Int32, String) -> Element
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Color {
+  r : Int32
+  g : Int32
+  b : Int32
+  a : Int32
+}
+pub fn Color::hex(String) -> Self?
+pub fn Color::rgb(Int32, Int32, Int32) -> Self
+pub fn Color::rgba(Int32, Int32, Int32, Int32) -> Self
+pub fn Color::to_hex(Self) -> String
+pub fn Color::to_rgba_hex(Self) -> String
+pub fn Color::transparent() -> Self
+pub impl Show for Color
+
 pub struct Completer[T] {
   // private fields
 }
@@ -243,6 +268,27 @@ pub(all) enum Event {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct FontSpec {
+  size : Double
+  weight : FontWeight
+  family : String
+}
+pub fn FontSpec::default() -> Self
+pub fn FontSpec::is_default(Self) -> Bool
+pub fn FontSpec::key(Self) -> String
+pub fn FontSpec::of(VisualStyle) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FontWeight {
+  Normal
+  Medium
+  Semibold
+  Bold
+}
+pub fn FontWeight::from_int(Int32) -> Self
+pub fn FontWeight::to_int(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Frame {
   id : Int32
   x : Int32
@@ -286,7 +332,10 @@ pub struct MemoryHost {
   mut current_theme : Theme
   mut clipboard : String
   mut measure_calls : Int32
+  mut styled_measure_calls : Int32
+  mut visual_patches : Int32
 }
+pub fn MemoryHost::border_width_of(Self, Int32) -> Double?
 pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
 pub fn MemoryHost::clipboard_text(Self) -> String
 pub fn MemoryHost::compose(Self, Int32, String) -> Unit
@@ -323,6 +372,7 @@ pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
 pub fn MemoryHost::user_focus(Self, Int32) -> Unit
 pub fn MemoryHost::user_scroll(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::user_select(Self, Int32, Int32, Int32) -> Unit
+pub fn MemoryHost::visual_of(Self, Int32) -> VisualStyle?
 pub fn MemoryHost::window_count(Self) -> Int32
 pub impl Host for MemoryHost
 
@@ -373,6 +423,7 @@ pub(all) enum Patch {
   SaveFileDialog(Int32, String, String)
   MessageDialog(Int32, String, String, Bool)
   SetWindowSize(Int32, Int32, Int32)
+  SetVisualStyle(Int32, VisualStyle, Double)
 }
 
 pub struct Resource[T] {
@@ -409,6 +460,7 @@ pub fn Runtime::bind_cursor(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_enabled(Self, Int32, () -> Bool) -> Unit
 pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
 pub fn Runtime::bind_text(Self, Int32, () -> String) -> Unit
+pub fn Runtime::bind_visual_style(Self, Int32, () -> VisualStyle) -> Unit
 pub fn Runtime::cancel_close(Self) -> Unit
 pub fn Runtime::clear_reactive_errors(Self) -> Unit
 pub fn Runtime::commit_count(Self) -> Int32
@@ -425,6 +477,7 @@ pub fn Runtime::flush(Self) -> Unit
 pub fn Runtime::focus(Self, Int32) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(Self, Int32, () -> Array[T], (T) -> K, (() -> T) -> Element) -> Unit
 pub fn Runtime::has_pending_effects(Self) -> Bool
+pub fn Runtime::is_dark(Self) -> Bool
 pub fn Runtime::is_dirty(Self) -> Bool
 pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
 pub fn Runtime::new() -> Self
@@ -433,6 +486,7 @@ pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
 pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
 pub fn Runtime::owner(Self) -> Owner?
+pub fn Runtime::palette(Self) -> ThemePalette
 pub fn Runtime::quit(Self) -> Unit
 pub fn Runtime::reactive_errors(Self) -> Array[String]
 pub fn Runtime::read_clipboard(Self, Int32) -> Unit
@@ -466,6 +520,7 @@ pub(all) struct SessionStats {
   binding_patches : Int32
   taffy_nodes_synced : Int32
   measure_calls : Int32
+  layouts : Int32
 }
 
 pub struct Signal[T] {
@@ -526,18 +581,49 @@ pub(all) struct Style {
   grid_template_row_names : Array[Array[String]]
   grid_row : @taffy.Line[@taffy.GridPlacement]
   grid_column : @taffy.Line[@taffy.GridPlacement]
+  visual : VisualStyle
 }
 pub fn Style::flex(Int32) -> Self
 pub fn Style::grid(Array[@taffy.GridTemplateComponent], rows? : Array[@taffy.GridTemplateComponent], gap? : @taffy.Size[@taffy.LengthPercentage]) -> Self
+pub fn Style::is_visually_plain(Self) -> Bool
+pub fn Style::layout_changed(Self, Self) -> Bool
+pub fn Style::layout_eq(Self, Self) -> Bool
 pub fn Style::new() -> Self
 pub fn Style::tall(Int32) -> Self
+pub fn Style::update_visual(Self, (VisualStyle) -> VisualStyle) -> Self
+pub fn Style::visual_border_width(Self) -> Double
+pub fn Style::visual_state(Self) -> (VisualStyle, Double)
 pub fn Style::wide(Int32) -> Self
+pub fn Style::with_visual(Self, VisualStyle) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TextAlignment {
+  Start
+  Center
+  End
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Theme {
   Light
   Dark
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ThemePalette {
+  theme : Theme
+  surface : Color
+  card : Color
+  text : Color
+  muted : Color
+  border : Color
+  accent : Color
+  on_accent : Color
+  danger : Color
+  on_danger : Color
+  input : Color
+}
+pub fn ThemePalette::of(Theme) -> Self
 
 pub struct TracingHost[H] {
   inner : H
@@ -560,6 +646,22 @@ pub(all) enum TreeError {
   InvalidIcon(Int32)
   InvalidMenu(Int32, String)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VisualStyle {
+  color : Color?
+  background_color : Color?
+  font_size : Double?
+  font_weight : FontWeight?
+  font_family : String?
+  text_align : TextAlignment?
+  border_color : Color?
+  border_radius : Double
+  opacity : Double
+}
+pub fn VisualStyle::is_plain(Self) -> Bool
+pub fn VisualStyle::new() -> Self
+pub fn VisualStyle::normalize(Self) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Window {
@@ -663,6 +765,7 @@ pub(open) trait Host {
   fn protocol_version(Self) -> Int32 = _
   fn scale_percent(Self) -> Int32 = _
   fn measure(Self, String, String, Int32) -> (Int32, Int32) = _
+  fn measure_styled(Self, String, String, Int32, FontSpec) -> (Int32, Int32) = _
   fn window_viewport(Self, Int32) -> (Int32, Int32) = _
   fn window_scale_percent(Self, Int32) -> Int32 = _
   fn theme(Self) -> Theme = _

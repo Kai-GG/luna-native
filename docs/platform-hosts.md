@@ -128,6 +128,29 @@ the shared trait or the non-native fallback builds.
   - 原生文件对话框（`GtkFileChooserDialog` 保存取消）在 Linux CI 中端到端验证；macOS `NSOpenPanel`/`NSSavePanel` 与 Win32 `GetOpenFileNameW`/`GetSaveFileNameW` 已实现并编译，自动化主要对原生消息框（`NSAlert`/`MessageBoxW`）做端到端弹窗与确认验证。
   - 光标视觉形状与 macOS Dock 图标外观依赖人眼/桌面合成器观察，自动化只验证补丁接收与原生句柄/状态（Linux `gtk_window_get_icon`、Windows `WM_GETICON`）。
 
+## 0.4：视觉样式（协议 v5）
+
+C 垫片新增 `set` op 18（`SetVisualStyle`）与 19（测量字体），载荷格式见 [`host-protocol.md`](host-protocol.md#视觉样式v5)。三个后端都**不**读取应用层的主题：
+它们只应用核心发来的颜色，系统外观变化仍通过 `ThemeChanged` 报告。
+
+- **GTK 3**：每个节点一个 `GtkCssProvider`，只含该控件的类名选择器（`.luna-s<id>`，包含 `:hover`/`:active`/`:disabled`/`:checked` 状态选择器与 `transition: none`），
+  样式表在原 provider 上原地重载，节点移除时 `free_node` 解除并释放，所以全局没有冲突，300 次重新样式化与 50 次重挂载后 provider 数量不增长（白盒测试断言）。
+  应用的是文本色、背景、字号/字重/字体族、边框、圆角、`opacity`（控件整体）以及按 `GtkLabel`/`GtkEntry`/`GtkTextView` 区别的 `xalign`/`justify`；`textarea`
+  还给内部 `text` 子节点写规则。容器是普通 `GtkBox`，没有背景，所以每个容器在创建时带一个内层装饰盒（随 `frame` 移动/缩放，`remove` 时销毁外层控件）；
+  **限制**：容器的 `opacity` 只淡化装饰盒，不淡化子节点。测量用 Pango（`luna_gtk_measure` 为样式化测量设置字体描述）。
+- **AppKit**：所有可能画背景的视图设置 `wantsLayer = YES`，背景/边框/圆角写入 `CALayer`，不透明度用 `alphaValue`；`NSTextField`/`NSTextView` 设置 `NSFont`、
+  `textColor`、`alignment`，`NSButton` 经属性化标题（`SetText` 后重新应用，因为 `setTitle:` 会丢掉它）；容器各有一个空的、`hitTest:` 返回 nil 的 `LunaDecoView`。
+  `luna_macos_measure` 用与样式相同的 `NSFont` 测量。**限制**：`NSButton` 的 bezel 画在图层背景之上，所以带背景色的普通按钮被设为无边框（图层即按钮表面），
+  toggle 与 checkbox 保留 bezel，只加文本样式与图层装饰；部署目标仍是 `MACOSX_DEPLOYMENT_TARGET=13.0`。已在 Linux 上做了 C 语法检查，真机视觉未验证。
+- **Win32**：节点保存样式状态与自己的 `HFONT`（`CreateFontIndirectW`，按窗口 DPI 缩放，重新样式化/移除/关闭时释放），画刷放在 32 项的有界缓存里（关闭时释放）。
+  文本色与背景经 `WM_CTLCOLORSTATIC/EDIT/BTN`（输入框的禁用态也走 `STATIC`）；带颜色或背景的普通按钮改为 `BS_OWNERDRAW`（`WM_DRAWITEM`），因为主题化按钮忽略 `WM_CTLCOLORBTN`；
+  容器的背景、边框与圆角由宿主窗口/滚动面板在 `WM_ERASEBKGND` 里按创建顺序绘制（`RoundRect`，两类窗口都带 `WS_CLIPCHILDREN`），带边框的控件缩进边框宽度并用 `SetWindowRgn` 裁成圆角；
+  `SS_LEFT/CENTER/RIGHT` 与 `ES_*` 做对齐；`measure` 选入同一个字体。已用 mingw 在 Linux 上做了编译检查，并有 CI 端到端读回（字体像素高度/字重、自绘、GDI 计数），但没有真机视觉验证。
+  **不透明度是近似**：进程清单没有声明支持分层子窗口，所以不能逐控件淡化；`opacity` 会把 Luna 自己绘制的颜色（文本、背景、边框）按透明度混合到节点后面的表面上，
+  原生控件外观（主题化复选框的方框、toggle 的表面）不会被淡化，容器的不透明度也不淡化子节点。主题化复选框/开关忽略 `SetTextColor`，所以它们的文本色可能不生效。
+  `ES_CENTER/ES_RIGHT` 在创建后修改对输入框是尽力而为。
+- **共同限制**：边框宽度取四边最大值（统一宽度）；没有逐边/逐角样式；没有样式继承。
+
 ## 0.3：异步 I/O 事件循环（`ExternalEventLoop`，协议版本仍为 4）
 
 三个后端的原生事件泵都改成单步 `poll(timeout)`，供 `moonbitlang/core/async` 的调度器在主线程上调用；原来的阻塞 `next()` 现在是

@@ -167,7 +167,7 @@ test "CSS grid" {
 test "other keyword properties" {
   inspect(
     st("{ boxSizing: 'content-box', direction: 'rtl', textAlign: 'center' }"),
-    content="{ ..@core.Style::new(), box_sizing: @core.BoxSizing::ContentBox, direction: @core.Direction::Rtl, text_align: @core.TextAlign::LegacyCenter }",
+    content="{ ..@core.Style::new(), box_sizing: @core.BoxSizing::ContentBox, direction: @core.Direction::Rtl, visual: { ..@core.VisualStyle::new(), text_align: Some(@core.TextAlignment::Center) } }",
   )
 }
 
@@ -225,5 +225,274 @@ test "style errors name the property" {
   inspect(
     st("{ padding: { top: 1 } }"),
     content="t.tsx:1:3: error: style values cannot be objects; use padding: 8 or padding: \"4px 8px\", or paddingTop / paddingLeft ...",
+  )
+}
+
+///|
+/// Like `st`, but the value of the `bind_visual_style` binding.
+fn stv(text : String) -> String {
+  let src = Src::new("t.tsx", text)
+  let g = Gen::new(src, Map([]))
+  let scope = Scope::new(None)
+  scope.bind_name("w", Signal, "w")
+  scope.bind_name("on", Signal, "on")
+  g.scope = scope
+  let toks = Lexer::new(src, 0).lex_stmt() catch {
+    Fail(d) => return d.to_string()
+  }
+  let out = g.lower_style(toks)
+  let diags = g.diags.map(fn(d) { d.to_string() }).join("\n")
+  if diags != "" {
+    return diags
+  }
+  "visual_only=\{out.visual_only_dynamic()} \{out.render_visual()}"
+}
+
+///|
+test "static visual properties" {
+  inspect(
+    st(
+      "{ color: '#fff', backgroundColor: '#2563eb', borderColor: '#11223344', borderRadius: 8, opacity: 0.5 }",
+    ),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(255, 255, 255)), background_color: Some(@core.Color::rgb(37, 99, 235)), border_color: Some(@core.Color::rgba(17, 34, 51, 68)), border_radius: 8.0, opacity: 0.5 } }
+    ),
+  )
+  inspect(
+    st(
+      "{ fontSize: 18, fontWeight: 'bold', fontFamily: 'monospace', textAlign: 'right' }",
+    ),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold), font_family: Some("monospace"), text_align: Some(@core.TextAlignment::End) } }
+    ),
+  )
+  inspect(
+    st(
+      "{ fontSize: '14px', fontWeight: 600, fontFamily: \"'Inter', sans-serif\" }",
+    ),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(14.0), font_weight: Some(@core.FontWeight::Semibold), font_family: Some("Inter") } }
+    ),
+  )
+  // layout and visual properties side by side
+  inspect(
+    st("{ padding: 8, color: 'transparent', borderWidth: 1 }"),
+    content=(
+      #|{ ..@core.Style::new(), padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(0, 0, 0, 0)) } }
+    ),
+  )
+}
+
+///|
+test "colour literal forms" {
+  inspect(
+    st("{ color: '#abc' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(170, 187, 204)) } }
+    ),
+  )
+  inspect(
+    st("{ color: '#abcd' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(170, 187, 204, 221)) } }
+    ),
+  )
+  inspect(
+    st("{ color: '#AABBCC' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(170, 187, 204)) } }
+    ),
+  )
+  inspect(
+    st("{ color: 'rgb(10, 20, 30)' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(10, 20, 30)) } }
+    ),
+  )
+  inspect(
+    st("{ color: 'rgba(10, 20, 30, 0.5)' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(10, 20, 30, 128)) } }
+    ),
+  )
+  inspect(
+    st("{ color: 'rgb(100%, 0%, 50%)' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(255, 0, 128)) } }
+    ),
+  )
+  inspect(
+    st("{ color: 'rgb(10 20 30 / 25%)' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(10, 20, 30, 64)) } }
+    ),
+  )
+  inspect(
+    st("{ color: 'white', backgroundColor: 'black' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(255, 255, 255)), background_color: Some(@core.Color::rgb(0, 0, 0)) } }
+    ),
+  )
+}
+
+///|
+test "dynamic visual values and theme helpers" {
+  inspect(
+    st("{ opacity: on ? 1 : 0.4, color: '#fff' }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), opacity: if on { 1.0 } else { 0.4 }, color: Some(@core.Color::rgb(255, 255, 255)) } } | static: { ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(255, 255, 255)) } }
+    ),
+  )
+  inspect(
+    stv("{ opacity: on ? 1 : 0.4, color: '#fff', padding: 4 }"),
+    content=(
+      #|visual_only=true { ..@core.VisualStyle::new(), opacity: if on { 1.0 } else { 0.4 }, color: Some(@core.Color::rgb(255, 255, 255)) }
+    ),
+  )
+  inspect(
+    stv("{ opacity: on ? 1 : 0.4, color: '#fff' }"),
+    content=(
+      #|visual_only=true { ..@core.VisualStyle::new(), opacity: if on { 1.0 } else { 0.4 }, color: Some(@core.Color::rgb(255, 255, 255)) }
+    ),
+  )
+  inspect(
+    st("{ color: on ? '#111' : '#eee', backgroundColor: palette().card }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: if on { Some(@core.Color::rgb(17, 17, 17)) } else { Some(@core.Color::rgb(238, 238, 238)) }, background_color: Some(rt.palette().card) } } | static: @core.Style::new()
+    ),
+  )
+  inspect(
+    st("{ backgroundColor: rgb(1, 2, 3) }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), background_color: Some(@core.Color::rgb(1, 2, 3)) } }
+    ),
+  )
+  inspect(
+    st("{ fontSize: w * 2, borderRadius: w }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(w * 2), border_radius: w } } | static: @core.Style::new()
+    ),
+  )
+  inspect(
+    st("{ fontWeight: on ? 700 : 400 }"),
+    content=(
+      #|{ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: if on { Some(@core.FontWeight::Bold) } else { Some(@core.FontWeight::Normal) } } } | static: @core.Style::new()
+    ),
+  )
+}
+
+///|
+test "visual properties merge into a spread style" {
+  inspect(
+    st("{ ...base(), color: '#fff', padding: 2 }"),
+    content=(
+      #|@core.Style::update_visual({ ..base(), padding: @core.edges_all(2.0) }, fn(v) { { ..v, color: Some(@core.Color::rgb(255, 255, 255)) } })
+    ),
+  )
+}
+
+///|
+test "visual diagnostics carry the position" {
+  inspect(
+    st("{ color: '#12' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid colour for style property 'color': "#12" has 2 hex digits; a hex colour has 3, 4, 6 or 8 (#rgb, #rgba, #rrggbb, #rrggbbaa)
+    ),
+  )
+  inspect(
+    st("{ color: '#12g456' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid colour for style property 'color': "#12g456" has the non-hex digit 'g'
+    ),
+  )
+  inspect(
+    st("{ padding: 1, backgroundColor: 'rgb(300, 0, 0)' }"),
+    content=(
+      #|t.tsx:1:15: error: invalid colour for style property 'backgroundColor': "rgb(300, 0, 0)": red channel 300 is out of range (expected 0..255 or 0%..100%)
+    ),
+  )
+  inspect(
+    st("{ color: 'rgb(1, 2)' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid colour for style property 'color': "rgb(1, 2)" takes 3 channels and an optional alpha, found 2 values
+    ),
+  )
+  inspect(
+    st("{ borderColor: 'rgba(1, 2, 3, 1.5)' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid colour for style property 'borderColor': "rgba(1, 2, 3, 1.5)": alpha 1.5 is out of range (expected 0..1 or 0%..100%)
+    ),
+  )
+  inspect(
+    st("{ color: 'salmon' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid colour for style property 'color': "salmon" is not a colour; expected "#rgb", "#rrggbb", "#rrggbbaa", "rgb(r, g, b)", "rgba(r, g, b, a)" or "transparent"
+    ),
+  )
+  inspect(
+    st("{ color: 5 }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'color' needs a colour string such as "#2563eb" or "rgb(37, 99, 235)", or a Color expression such as palette().card
+    ),
+  )
+  inspect(
+    st("{ textAlign: 'justify' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid value "justify" for style property 'textAlign'; expected one of "start", "left", "center", "end", "right"
+    ),
+  )
+  inspect(
+    st("{ fontWeight: 'heavy' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid value "heavy" for style property 'fontWeight'; expected "normal", "medium", "semibold", "bold" or a number from 100 to 900
+    ),
+  )
+  inspect(
+    st("{ fontWeight: 950 }"),
+    content=(
+      #|t.tsx:1:3: error: invalid value "950" for style property 'fontWeight'; expected "normal", "medium", "semibold", "bold" or a number from 100 to 900
+    ),
+  )
+  inspect(
+    st("{ opacity: 1.5 }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'opacity' must be between 0 and 1 (got 1.5)
+    ),
+  )
+  inspect(
+    st("{ opacity: -0.1 }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'opacity' must be between 0 and 1 (got -0.1)
+    ),
+  )
+  inspect(
+    st("{ fontSize: 0 }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'fontSize' must be greater than 0 and at most 1000 (got 0)
+    ),
+  )
+  inspect(
+    st("{ fontSize: '12em' }"),
+    content=(
+      #|t.tsx:1:3: error: invalid value "12em" for style property 'fontSize'; expected a number or "12px"
+    ),
+  )
+  inspect(
+    st("{ borderRadius: -4 }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'borderRadius' must not be negative (got -4)
+    ),
+  )
+  inspect(
+    st("{ fontFamily: '' }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'fontFamily' must not be empty
+    ),
+  )
+  inspect(
+    st("{ fontFamily: 3 }"),
+    content=(
+      #|t.tsx:1:3: error: style property 'fontFamily' needs a string such as "monospace" or "Inter"
+    ),
   )
 }

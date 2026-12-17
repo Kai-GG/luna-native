@@ -49,16 +49,25 @@ pub let id_grow : Int32 = 13
 pub let id_bar : Int32 = 14
 
 ///|
-pub let id_panel : Int32 = 15
+pub let id_swatch : Int32 = 15
 
 ///|
-pub let id_list : Int32 = 16
+pub let id_chip : Int32 = 16
 
 ///|
-pub let id_grid : Int32 = 17
+pub let id_tag : Int32 = 17
 
 ///|
-pub let id_inspector : Int32 = 22
+pub let id_panel : Int32 = 18
+
+///|
+pub let id_list : Int32 = 19
+
+///|
+pub let id_grid : Int32 = 20
+
+///|
+pub let id_inspector : Int32 = 25
 
 ///|
 pub struct Gallery {
@@ -95,12 +104,15 @@ pub impl @core.App for Gallery with fn view(_) {
     @core.button(12, "Flip", cursor=@core.cursor_pointer),
     @core.button(13, "Grow"),
     @core.block(14, [], style={ ..@core.Style::new(), height: @core.px(4.0), margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } }),
-    @core.column(15, []),
-    @core.column(16, []),
-    @core.grid(17, [
-      @core.label(18, "wide cell", style={ ..@core.Style::new(), grid_column: { start: @core.GridPlacement::Line(1), end: @core.GridPlacement::Span(2) } }),
-      @core.label(19, "tall", style={ ..@core.Style::new(), grid_column: { start: @core.GridPlacement::Line(3), end: @core.GridPlacement::Auto }, grid_row: { start: @core.GridPlacement::Span(2), end: @core.GridPlacement::Auto } }),
-      @core.column(20, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+    @core.label(15, "Swatch", style={ ..@core.Style::new(), border: { left: @core.lp_px(2.0), right: @core.lp_px(2.0), top: @core.lp_px(2.0), bottom: @core.lp_px(2.0) }, visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(255, 0, 0, 128)), border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center) } }),
+    @core.block(16, [], style={ ..@core.Style::new(), height: @core.px(4.0) }),
+    @core.label(17, "Static visual", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(37, 99, 235)), font_weight: Some(@core.FontWeight::Semibold) } }),
+    @core.column(18, []),
+    @core.column(19, []),
+    @core.grid(20, [
+      @core.label(21, "wide cell", style={ ..@core.Style::new(), grid_column: { start: @core.GridPlacement::Line(1), end: @core.GridPlacement::Span(2) } }),
+      @core.label(22, "tall", style={ ..@core.Style::new(), grid_column: { start: @core.GridPlacement::Line(3), end: @core.GridPlacement::Auto }, grid_row: { start: @core.GridPlacement::Span(2), end: @core.GridPlacement::Auto } }),
+      @core.column(23, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
     ], style={ ..@core.Style::new(), grid_template_columns: [@core.track_repeat(@core.RepetitionCount::Count(2), [@core.TrackSizingFunction::fr(1.0)]), @core.track_px(40.0)], grid_template_rows: [@core.track_auto(), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Length(10.0), @core.MaxTrackSizingFunction::Fr(1.0)))], gap: { width: @core.lp_px(8.0), height: @core.lp_px(4.0) } }),
   ], style={ ..@core.Style::new(), padding: @core.edges_all(8.0), gap: @core.gap_all(6.0) })
 }
@@ -109,8 +121,8 @@ pub impl @core.App for Gallery with fn view(_) {
 pub impl @core.App for Gallery with fn windows(self) {
   [
     @core.Window::new(0, "Gallery", @core.App::view(self), width=500, height=400),
-    @core.Window::new(1, "Inspector", @core.column(21, [
-      @core.label(22, ""),
+    @core.Window::new(1, "Inspector", @core.column(24, [
+      @core.label(25, ""),
     ], style={ ..@core.Style::new(), padding: @core.edges_all(4.0) }), width=200, height=120),
   ]
 }
@@ -152,7 +164,9 @@ pub impl @core.App for Gallery with fn setup(self) {
   self.press[12] = fn() { open.set(!open.get()) }
   self.press[13] = fn() { ratio.set(ratio.get() + 10.0) }
   rt.bind_style(14, fn() { { ..@core.Style::new(), width: @core.pct(ratio.get()), height: @core.px(4.0), display: if open.get() { @core.Display::Flex } else { @core.Display::None }, min_width: if wide.get() { @core.lpa_px(120.0) } else { @core.lpa_pct(50.0) }, margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } } })
-  rt.show(15, fn() { open.get() }, fn() {
+  rt.bind_visual_style(15, fn() { { color: Some(@core.Color::rgba(255, 0, 0, 128)), background_color: if wide.get() { Some(@core.Color::rgb(34, 51, 68)) } else { Some(rt.palette().card) }, border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_size: if wide.get() { Some(18.0) } else { Some(12.0) }, font_weight: if wide.get() { Some(@core.FontWeight::Bold) } else { Some(@core.FontWeight::Normal) }, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center), opacity: if open.get() { 1.0 } else { 0.5 } } })
+  rt.bind_style(16, fn() { { ..@core.Style::new(), height: @core.px(4.0), width: @core.pct(ratio.get()), visual: { ..@core.VisualStyle::new(), background_color: if rt.is_dark() { Some(@core.Color::rgb(255, 255, 255)) } else { Some(@core.Color::rgb(0, 0, 0)) } } } })
+  rt.show(18, fn() { open.get() }, fn() {
     let _id1 = rt.new_id()
     let _id2 = rt.new_id()
     rt.bind_text(_id2, fn() { "\{"\{"Panel"} (\{(if wide.get() { "wide" } else { "narrow" })})"}" })
@@ -192,7 +206,7 @@ pub impl @core.App for Gallery with fn setup(self) {
       let _id11 = rt.new_id()
       @core.label(_id11, "closed")
   })
-  rt.for_each(16, fn() { items.get() }, fn(i) { i }, fn(item) {
+  rt.for_each(19, fn() { items.get() }, fn(i) { i }, fn(item) {
     let _id12 = rt.new_id()
     let _id13 = rt.new_id()
     rt.bind_text(_id13, fn() { "item \{item()}" })
@@ -206,7 +220,7 @@ pub impl @core.App for Gallery with fn setup(self) {
       @core.column(_id14, []),
     ])
   })
-  rt.bind_text(22, fn() { "count \{count.get()}" })
+  rt.bind_text(25, fn() { "count \{count.get()}" })
 }
 
 ///|

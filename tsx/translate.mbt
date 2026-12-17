@@ -186,6 +186,13 @@ fn dsl_call_target(name : String) -> String? {
     "createEffect" => Some("rt.create_effect")
     "createRenderEffect" => Some("rt.create_render_effect")
     "createMemo" => Some("rt.create_memo")
+    // theme tokens: reading them inside a binding subscribes to the system theme
+    "theme" => Some("rt.theme")
+    "palette" => Some("rt.palette")
+    "isDark" => Some("rt.is_dark")
+    // colour constructors for dynamic style values
+    "rgb" => Some("@core.Color::rgb")
+    "rgba" => Some("@core.Color::rgba")
     _ => None
   }
 }
@@ -818,7 +825,12 @@ fn Gen::tr_ident(
         (name, 0)
       } else {
         match (dsl_call_target(name), next) {
-          (Some(target), Some(Group(o, _, _))) if o.text == "(" => (target, 0)
+          (Some(target), Some(Group(o, _, _))) if o.text == "(" => {
+            if name == "theme" || name == "palette" || name == "isDark" {
+              self.reactive = true
+            }
+            (target, 0)
+          }
           _ => (name, 0)
         }
       }

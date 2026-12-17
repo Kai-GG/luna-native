@@ -128,3 +128,48 @@ test "parse errors surface through compile with positions" {
     }
   }
 }
+
+///|
+test "visual-only reactive styles lower to bind_visual_style" {
+  let code = gen(
+    "  const [on, setOn] = createSignal(false)\n", "<Column><Label style={{ padding: 4, color: on() ? '#fff' : palette().text, fontSize: 14 }}>x</Label></Column>",
+  )
+  assert_true(has(code, "rt.bind_visual_style("))
+  assert_false(has(code, "rt.bind_style("))
+  // the static layout and the static visual part are in the skeleton
+  assert_true(has(code, "padding: @core.edges_all(4.0)"))
+  assert_true(has(code, "font_size: Some(14.0)"))
+  assert_true(has(code, "rt.palette().text"))
+  assert_false(has(code, "ERROR"))
+}
+
+///|
+test "a reactive layout property with visual ones keeps bind_style" {
+  let code = gen(
+    "  const [on, setOn] = createSignal(false)\n", "<Column><Label style={{ padding: on() ? 8 : 4, backgroundColor: '#eee' }}>x</Label></Column>",
+  )
+  assert_true(has(code, "rt.bind_style("))
+  assert_false(has(code, "bind_visual_style"))
+  assert_true(
+    has(code, "background_color: Some(@core.Color::rgb(238, 238, 238))"),
+  )
+}
+
+///|
+test "a fully static visual style needs no binding" {
+  let code = gen(
+    "", "<Column><Label style={{ color: '#2563eb', borderRadius: 6 }}>x</Label></Column>",
+  )
+  assert_false(has(code, "bind_visual_style"))
+  assert_false(has(code, "bind_style"))
+  assert_true(has(code, "border_radius: 6.0"))
+}
+
+///|
+test "theme helpers read the runtime theme reactively" {
+  let code = gen(
+    "", "<Column><Label style={{ opacity: isDark() ? 1 : 0.8 }}>x</Label></Column>",
+  )
+  assert_true(has(code, "rt.is_dark()"))
+  assert_true(has(code, "rt.bind_visual_style("))
+}

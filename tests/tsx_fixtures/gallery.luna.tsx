@@ -71,6 +71,25 @@ export default function Gallery() {
               margin: "auto",
             }}
           />
+          <Text
+            id="swatch"
+            style={{
+              color: "rgba(255, 0, 0, 0.5)",
+              backgroundColor: wide() ? "#223344" : palette().card,
+              borderColor: "#abc",
+              borderWidth: 2,
+              borderRadius: 4,
+              fontSize: wide() ? 18 : 12,
+              fontWeight: wide() ? "bold" : 400,
+              fontFamily: "monospace",
+              textAlign: "center",
+              opacity: open() ? 1 : 0.5,
+            }}
+          >
+            Swatch
+          </Text>
+          <Block id="chip" style={{ height: 4, width: pct(ratio()), backgroundColor: isDark() ? "#ffffff" : rgb(0, 0, 0) }} />
+          <Text id="tag" style={{ color: "#2563eb", fontWeight: "semibold" }}>Static visual</Text>
           <Show id="panel" when={open()} fallback={<Text>closed</Text>}>
             <Card title="Panel" tone={wide() ? "wide" : "narrow"}>
               <Clicker label="First" />

@@ -195,8 +195,11 @@ test "adding a task patches the new row and the counters only" {
   step(session, host, Pressed(id_add))
   assert_eq(patches_since(host, n), [
     "set-text id=10 text=\"3\"", "set-text id=7 text=\"4\"", "set-text id=15 text=\"[##--------]\"",
-    "create id=1073741834 parent=25 index=3 kind=row text=\"\"", "create id=1073741835 parent=1073741834 index=0 kind=checkbox text=\"Buy milk\"",
+    "create id=1073741834 parent=25 index=3 kind=row text=\"\"", "set-visual id=1073741834 color=- bg=#ffffff font=-/-/- align=- border=-/0 radius=6 opacity=1",
+    "create id=1073741835 parent=1073741834 index=0 kind=checkbox text=\"Buy milk\"",
+    "set-visual id=1073741835 color=#111827 bg=- font=-/-/- align=- border=-/0 radius=0 opacity=1",
     "create id=1073741836 parent=1073741834 index=1 kind=button text=\"Delete\"",
+    "set-visual id=1073741836 color=#ffffff bg=#dc2626 font=-/-/- align=- border=-/0 radius=6 opacity=1",
     "set-text id=17 text=\"\"", "set-enabled id=18 enabled=false",
   ])
   assert_eq(row_texts(host).length(), 4)
@@ -384,4 +387,112 @@ test "the generated app reports no reactive errors" {
   step(session, host, Pressed(id_add))
   step(session, host, Pressed(node_id(host, "button", "Delete")))
   assert_eq(session.runtime().reactive_errors(), [])
+}
+
+///|
+test "the card, typography and button styles are mounted as visual patches" {
+  let (session, host) = start()
+  let light = @core.ThemePalette::of(Light)
+  // The title: 24px bold in the text colour (a bind_visual_style binding).
+  let title = host.visual_of(4).unwrap()
+  assert_eq(title.font_size, Some(24.0))
+  assert_eq(title.font_weight, Some(@core.FontWeight::Bold))
+  assert_eq(title.color, Some(light.text))
+  // The root column paints the surface; the stat cards are bordered cards.
+  assert_eq(
+    host.visual_of(id_root).unwrap().background_color,
+    Some(light.surface),
+  )
+  let card = host.visual_of(6).unwrap()
+  assert_eq(card.background_color, Some(light.card))
+  assert_eq(card.border_color, Some(light.border))
+  assert_eq(card.border_radius, 8.0)
+  // The border colour agrees with the layout border width (no double count).
+  assert_eq(host.border_width_of(6), Some(1.0))
+  // The primary and danger buttons.
+  let add = host.visual_of(id_add).unwrap()
+  assert_eq(add.background_color, Some(light.accent))
+  assert_eq(add.color, Some(light.on_accent))
+  let delete = node_id(host, "button", "Delete")
+  assert_eq(
+    host.visual_of(delete).unwrap().background_color,
+    Some(light.danger),
+  )
+  // The progress bar is monospace and muted.
+  let progress = host.visual_of(15).unwrap()
+  assert_eq(progress.font_family, Some("monospace"))
+  assert_eq(progress.color, Some(light.muted))
+  // Completed rows are muted, open ones use the text colour.
+  let done = node_id(host, "checkbox", "Write the TSX compiler")
+  let open = node_id(host, "checkbox", "Compile it to MoonBit")
+  assert_eq(host.visual_of(done).unwrap().color, Some(light.muted))
+  assert_eq(host.visual_of(open).unwrap().color, Some(light.text))
+  // The active filter button is the accent, the others are cards.
+  assert_eq(host.visual_of(20).unwrap().background_color, Some(light.accent))
+  assert_eq(host.visual_of(21).unwrap().background_color, Some(light.card))
+  // Mounting evaluated the view once and diffed nothing.
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "switching light to dark restyles in place without relayout" {
+  let (session, host) = start()
+  let layouts = session.stats().layouts
+  let measures = session.stats().measure_calls
+  let n = host.batches.length()
+  step(session, host, ThemeChanged(Dark))
+  let dark = @core.ThemePalette::of(Dark)
+  let patches = patches_since(host, n)
+  // Only set-visual patches: nothing is created, removed, measured or moved.
+  assert_true(patches.length() > 10)
+  assert_true(patches.all(fn(p) { p.has_prefix("set-visual ") }))
+  assert_eq(
+    host.visual_of(id_root).unwrap().background_color,
+    Some(dark.surface),
+  )
+  assert_eq(host.visual_of(4).unwrap().color, Some(dark.text))
+  assert_eq(host.visual_of(id_add).unwrap().background_color, Some(dark.accent))
+  let done = node_id(host, "checkbox", "Write the TSX compiler")
+  assert_eq(host.visual_of(done).unwrap().color, Some(dark.muted))
+  // The proof: no view evaluation, no tree diff, no layout, no measurement.
+  let st = session.stats()
+  assert_eq(st.view_evals, 1)
+  assert_eq(st.full_commits, 0)
+  assert_eq(st.layouts, layouts)
+  assert_eq(st.measure_calls, measures)
+  // And back again.
+  step(session, host, ThemeChanged(Light))
+  assert_eq(
+    host.visual_of(id_root).unwrap().background_color,
+    Some(@core.ThemePalette::of(Light).surface),
+  )
+  assert_eq(session.stats().full_commits, 0)
+  assert_eq(session.stats().layouts, layouts)
+}
+
+///|
+test "a row added in dark mode is styled with the dark palette" {
+  let (session, host) = start()
+  step(session, host, ThemeChanged(Dark))
+  host.type_text(id_draft, "Water plants")
+  pump(session)
+  step(session, host, Pressed(id_add))
+  let cb = node_id(host, "checkbox", "Water plants")
+  let dark = @core.ThemePalette::of(Dark)
+  assert_eq(host.visual_of(cb).unwrap().color, Some(dark.text))
+  assert_eq(session.stats().view_evals, 1)
+  assert_eq(session.stats().full_commits, 0)
+}
+
+///|
+test "toggling a task re-mutes its label with a visual patch only" {
+  let (session, host) = start()
+  let cb = node_id(host, "checkbox", "Compile it to MoonBit")
+  let light = @core.ThemePalette::of(Light)
+  assert_eq(host.visual_of(cb).unwrap().color, Some(light.text))
+  host.toggle(cb)
+  pump(session)
+  assert_eq(host.visual_of(cb).unwrap().color, Some(light.muted))
+  assert_eq(session.stats().full_commits, 0)
 }

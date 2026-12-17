@@ -189,10 +189,12 @@ fn Runtime::set_theme_value(self : Runtime, theme : Theme) -> Unit {
   if self.current_theme != theme {
     self.current_theme = theme
     match self.reactive.theme_signal {
+      // Whatever read `theme()` (a binding, memo or the view itself) is
+      // subscribed to this signal, so nothing else needs asking: a binding
+      // restyles incrementally and only a view that read it is re-evaluated.
       Some(sig) => sig.set(theme)
       None => ()
     }
-    self.request_commit()
   }
 }
 
