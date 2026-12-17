@@ -77,6 +77,7 @@ static void *send_stret;
 static Id (*get_class)(const char *);
 static Sel (*selector)(const char *);
 static Id (*allocate_class)(Id,const char *,size_t);
+static Id (*set_class)(Id,Id);
 static void (*register_class)(Id);
 static int (*add_method)(Id,Sel,void *,const char *);
 
@@ -298,6 +299,8 @@ static Id on_hit_test(Id self,Sel sel,Point p) {
   }
   return NULL;
 }
+/* A label shows its context menu on a right click: a plain non-selectable NSTextField returns none from menuForEvent:. */
+static Id on_label_menu(Id self,Sel sel,Id event) { (void)sel;(void)event; return M0(self,"menu"); }
 /* An image view: draws the node's NSImage inside its bounds by the node's fit. */
 static void on_draw_image(Id self,Sel sel,Rect dirty) {
   (void)sel;(void)dirty;
@@ -518,7 +521,7 @@ int luna_macos_open(void) {
 #if defined(__x86_64__)
     LOAD(send_stret,objc,"objc_msgSend_stret");
 #endif
-    LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod");
+    LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod"); LOAD(set_class,objc,"object_setClass");
   }
   pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
   if(!class_registered) {
@@ -552,6 +555,9 @@ int luna_macos_open(void) {
     if(!add_method(image_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
        !add_method(image_cls,selector("drawRect:"),(void *)on_draw_image,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")) goto fail;
     register_class(image_cls);
+    Id label_cls=allocate_class(get_class("NSTextField"),"LunaLabel",0); if(!label_cls) goto fail;
+    if(!add_method(label_cls,selector("menuForEvent:"),(void *)on_label_menu,"@@:@")) goto fail;
+    register_class(label_cls);
     class_registered=1;
   }
   target=M0(M0(get_class("LunaNativeTarget"),"alloc"),"init");
@@ -668,6 +674,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   if(kind==2) {
     view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("wrappingLabelWithString:"),s);
     if(view) ((void (*)(Id,Sel,int))send_msg)(view,selector("setSelectable:"),0);
+    if(view) set_class(view,get_class("LunaLabel"));
   }
   if(kind==3 || kind==8) {
     view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,target,selector(kind==8 ? "lunaToggle:" : "lunaClick:"));
