@@ -23,35 +23,35 @@ pub(open) trait Shim {
   /// to contain no CR, LF or NUL). `timeout_ms <= 0` means no timeout.
   /// `max_bytes` caps the response body. Returns a handle for which `valid` is
   /// true (failures such as a missing library are reported through `status`).
-  start(
+  fn start(
     Self,
     verb : Bytes,
     url : Bytes,
     headers : Bytes,
     body : Bytes,
     has_body : Bool,
-    timeout_ms : Int,
-    max_bytes : Int,
+    timeout_ms : Int32,
+    max_bytes : Int32,
   ) -> Handle
-  valid(Self, Handle) -> Bool
+  fn valid(Self, Handle) -> Bool
   /// The read end of the completion pipe. Ownership passes to the caller, who
   /// closes it (through `@raw_fd.RawFd::close`).
-  fd(Self, Handle) -> @types.Fd
+  fn fd(Self, Handle) -> @types.Fd
   /// Abort the request and wake the waiter immediately. Idempotent.
-  cancel(Self, Handle) -> Unit
+  fn cancel(Self, Handle) -> Unit
   /// Make sure nothing will write to the pipe any more (waits for a write that
   /// is in flight). Call before closing `fd`.
-  close_gate(Self, Handle) -> Unit
+  fn close_gate(Self, Handle) -> Unit
   /// 0 ok, 1 network, 2 tls, 3 timeout, 4 cancelled, 5 response too large,
   /// 6 invalid url, 7 unsupported scheme.
-  status(Self, Handle) -> Int
-  http_status(Self, Handle) -> Int
+  fn status(Self, Handle) -> Int32
+  fn http_status(Self, Handle) -> Int32
   /// Length of a result part: 0 error message, 1 response headers
   /// (`Name\nValue\n` repeated), 2 body.
-  part_len(Self, Handle, Int) -> Int
+  fn part_len(Self, Handle, Int32) -> Int32
   /// Copy a result part into `dst` (at most its length); returns bytes copied.
-  part_copy(Self, Handle, Int, FixedArray[Byte]) -> Int
-  release(Self, Handle) -> Unit
+  fn part_copy(Self, Handle, Int32, FixedArray[Byte]) -> Int32
+  fn release(Self, Handle) -> Unit
 }
 
 ///|
@@ -98,7 +98,7 @@ fn parse_headers(blob : Bytes) -> Array[(String, String)] {
 }
 
 ///|
-fn[S : Shim] fetch_part(shim : S, h : Handle, part : Int) -> Bytes {
+fn[S : Shim] fetch_part(shim : S, h : Handle, part : Int32) -> Bytes {
   let n = shim.part_len(h, part)
   if n <= 0 {
     return b""
@@ -134,12 +134,16 @@ pub async fn[S : Shim] NativeClient::execute_once(
     body,
     req.body is Some(_),
     req.timeout_ms,
-    if req.max_response_bytes < 0 { 0 } else { req.max_response_bytes },
+    if req.max_response_bytes < 0 {
+      0
+    } else {
+      req.max_response_bytes
+    },
   )
   if !shim.valid(h) {
     raise Network("out of memory starting request")
   }
-  let fd = try @raw_fd.RawFd(shim.fd(h)) catch {
+  let fd = @raw_fd.RawFd(shim.fd(h)) catch {
     e => {
       shim.cancel(h)
       shim.close_gate(h)
@@ -176,7 +180,7 @@ pub async fn[S : Shim] NativeClient::execute_once(
       let status = shim.http_status(h)
       let headers = parse_headers(fetch_part(shim, h, 1))
       let body = fetch_part(shim, h, 2)
-      { status, url: req.url, headers, body }
+      { status, url: req.url, headers, body, }
     }
     2 => raise Tls(@utf8.decode_lossy(fetch_part(shim, h, 0)))
     3 => raise Timeout
@@ -189,7 +193,7 @@ pub async fn[S : Shim] NativeClient::execute_once(
 }
 
 ///|
-pub impl[S : Shim] @net.HttpClient for NativeClient[S] with execute(
+pub impl[S : Shim] @net.HttpClient for NativeClient[S] with fn execute(
   self,
   req,
   cancel,

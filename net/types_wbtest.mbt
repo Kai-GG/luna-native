@@ -15,7 +15,9 @@ test "request defaults" {
   assert_eq(r.redirect, Follow(10))
   assert_eq(r.max_response_bytes, 16 * 1024 * 1024)
   assert_true(r.body is None)
-  let p = HttpRequest::post("http://h/", b"x", headers=[("Content-Type", "text/plain")])
+  let p = HttpRequest::post("http://h/", b"x", headers=[
+    ("Content-Type", "text/plain"),
+  ])
   assert_eq(p.method, Post)
   assert_eq(p.header("content-TYPE"), Some("text/plain"))
   assert_eq(p.header("accept"), None)

@@ -1,13 +1,13 @@
 ///|
 fn must(s : String) -> Url {
-  try Url::parse(s) catch {
+  Url::parse(s) catch {
     e => abort("parse \{s}: \{e}")
   }
 }
 
 ///|
 fn resolved(base : String, r : String) -> String {
-  try must(base).resolve(r).to_string() catch {
+  must(base).resolve(r).to_string() catch {
     e => "error \{e}"
   }
 }
@@ -56,7 +56,7 @@ test "parse rejects malformed URLs" {
     "http://exa mple.com/", "http://hé/", "http://[::1]x/", "1http://h/",
   ]
   for s in bad {
-    match (try Ok(Url::parse(s)) catch { e => Err(e) }) {
+    match (Ok(Url::parse(s)) catch { e => Err(e) }) {
       Err(InvalidUrl) => ()
       Err(e) => abort("\{s}: expected InvalidUrl, got \{e}")
       Ok(u) => abort("\{s}: expected InvalidUrl, parsed \{u}")
@@ -66,11 +66,12 @@ test "parse rejects malformed URLs" {
 
 ///|
 test "parse rejects non-http schemes" {
-  for s in [
-    "ftp://h/x", "file:///etc/passwd", "javascript:alert(1)", "data:text/plain,hi",
-    "mailto:a@b.c", "ws://h/", "HTTPS+x://h/",
-  ] {
-    match (try Ok(Url::parse(s)) catch { e => Err(e) }) {
+  for
+    s in [
+      "ftp://h/x", "file:///etc/passwd", "javascript:alert(1)", "data:text/plain,hi",
+      "mailto:a@b.c", "ws://h/", "HTTPS+x://h/",
+    ] {
+    match (Ok(Url::parse(s)) catch { e => Err(e) }) {
       Err(UnsupportedScheme) => ()
       Err(e) => abort("\{s}: expected UnsupportedScheme, got \{e}")
       Ok(u) => abort("\{s}: expected UnsupportedScheme, parsed \{u}")
@@ -120,7 +121,10 @@ test "resolve: relative paths, queries and dot segments" {
 ///|
 test "resolve refuses non-http targets and garbage" {
   assert_eq(resolved("http://h/", "ftp://o/x"), "error UnsupportedScheme")
-  assert_eq(resolved("http://h/", "javascript:alert(1)"), "error UnsupportedScheme")
+  assert_eq(
+    resolved("http://h/", "javascript:alert(1)"),
+    "error UnsupportedScheme",
+  )
   assert_eq(resolved("http://h/", "mailto:a@b.c"), "error UnsupportedScheme")
   assert_eq(resolved("http://h/", "http://u:p@o/"), "error InvalidUrl")
   assert_eq(resolved("http://h/", "a b"), "error InvalidUrl")

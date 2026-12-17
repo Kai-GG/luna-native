@@ -8,7 +8,7 @@ pub struct Url {
   /// Lower-case; IPv6 literals keep their brackets.
   host : String
   /// The explicit port, or 80 / 443 by default.
-  port : Int
+  port : Int32
   /// Always starts with `/`.
   path : String
   /// Without the leading `?`.
@@ -16,7 +16,7 @@ pub struct Url {
 }
 
 ///|
-fn default_port(scheme : String) -> Int {
+fn default_port(scheme : String) -> Int32 {
   if scheme == "https" {
     443
   } else {
@@ -40,7 +40,7 @@ pub fn Url::to_string(self : Url) -> String {
 }
 
 ///|
-pub impl Show for Url with output(self, logger) {
+pub impl Show for Url with fn output(self, logger) {
   logger.write_string(self.to_string())
 }
 
@@ -65,13 +65,17 @@ fn is_scheme_start(c : Char) -> Bool {
 
 ///|
 fn is_scheme_char(c : Char) -> Bool {
-  is_scheme_start(c) || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
+  is_scheme_start(c) ||
+  (c >= '0' && c <= '9') ||
+  c == '+' ||
+  c == '-' ||
+  c == '.'
 }
 
 ///|
 /// The length of a leading `scheme:` (including the colon), or 0 if the text
 /// does not start with a scheme.
-fn scheme_prefix_len(s : String) -> Int {
+fn scheme_prefix_len(s : String) -> Int32 {
   let mut i = 0
   for c in s {
     if i == 0 {
@@ -89,7 +93,7 @@ fn scheme_prefix_len(s : String) -> Int {
 }
 
 ///|
-fn hex_digit(n : Int) -> Char {
+fn hex_digit(n : Int32) -> Char {
   if n < 10 {
     (48 + n).unsafe_to_char()
   } else {
@@ -143,7 +147,10 @@ fn valid_host(host : String) -> Bool {
       return false
     }
     for c in host[1:host.length() - 1] {
-      if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == ':' || c == '.') {
+      if !((c >= '0' && c <= '9') ||
+        (c >= 'a' && c <= 'f') ||
+        c == ':' ||
+        c == '.') {
         return false
       }
     }
@@ -158,7 +165,7 @@ fn valid_host(host : String) -> Bool {
 }
 
 ///|
-fn parse_port(s : String) -> Int? {
+fn parse_port(s : String) -> Int32? {
   if s.length() == 0 || s.length() > 5 {
     return None
   }
@@ -285,7 +292,7 @@ pub fn Url::parse(text : String) -> Url raise HttpError {
   }
   let (path, query) = split_path_query(rest)
   let path = if path.length() == 0 { "/" } else { encode_non_ascii(path) }
-  { scheme, host, port, path: remove_dot_segments(path), query }
+  { scheme, host, port, path: remove_dot_segments(path), query, }
 }
 
 ///|
@@ -342,7 +349,7 @@ pub fn Url::resolve(base : Url, reference : String) -> Url raise HttpError {
     return Url::parse(reference)
   }
   if reference.has_prefix("?") {
-    return { ..base, query: Some(encode_non_ascii(reference[1:].to_owned())) }
+    return { ..base, query: Some(encode_non_ascii(reference[1:].to_owned())), }
   }
   let (path, query) = split_path_query(reference)
   let path = encode_non_ascii(path)
@@ -355,5 +362,5 @@ pub fn Url::resolve(base : Url, reference : String) -> Url raise HttpError {
     }
     dir + path
   }
-  { ..base, path: remove_dot_segments(merged), query }
+  { ..base, path: remove_dot_segments(merged), query, }
 }

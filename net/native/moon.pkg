@@ -2,7 +2,7 @@ import {
   "luna-native/luna/net",
   "moonbitlang/core/async/raw_fd",
   "moonbitlang/core/async/types",
-  "moonbitlang/core/encoding/utf8" @utf8,
+  "moonbitlang/core/encoding/utf8",
 }
 
 options(

@@ -50,21 +50,21 @@ pub fn HttpMethod::parse(s : String) -> HttpMethod {
 /// itself so the caller can inspect `Location`.
 #derive(Eq, Debug)
 pub(all) enum RedirectPolicy {
-  Follow(Int)
+  Follow(Int32)
   Manual
 }
 
 ///|
 /// Default for `HttpRequest::timeout_ms`: 30 seconds (per hop).
-pub let default_timeout_ms : Int = 30000
+pub let default_timeout_ms : Int32 = 30000
 
 ///|
 /// Default for `HttpRequest::max_response_bytes`: 16 MiB.
-pub let default_max_response_bytes : Int = 16 * 1024 * 1024
+pub let default_max_response_bytes : Int32 = 16 * 1024 * 1024
 
 ///|
 /// Default number of redirects followed.
-pub let default_max_redirects : Int = 10
+pub let default_max_redirects : Int32 = 10
 
 ///|
 /// A request. `timeout_ms` bounds each single hop (connect through the last
@@ -75,29 +75,29 @@ pub(all) struct HttpRequest {
   url : String
   headers : Array[(String, String)]
   body : Bytes?
-  timeout_ms : Int
+  timeout_ms : Int32
   redirect : RedirectPolicy
-  max_response_bytes : Int
+  max_response_bytes : Int32
 }
 
 ///|
 pub fn HttpRequest::new(
   method : HttpMethod,
   url : String,
-  headers? : Array[(String, String)] = [],
-  body? : Bytes? = None,
-  timeout_ms? : Int = default_timeout_ms,
-  redirect? : RedirectPolicy = Follow(default_max_redirects),
-  max_response_bytes? : Int = default_max_response_bytes,
+  headers~ : Array[(String, String)] = [],
+  body~ : Bytes? = None,
+  timeout_ms~ : Int32 = default_timeout_ms,
+  redirect~ : RedirectPolicy = Follow(default_max_redirects),
+  max_response_bytes~ : Int32 = default_max_response_bytes,
 ) -> HttpRequest {
-  { method, url, headers, body, timeout_ms, redirect, max_response_bytes }
+  { method, url, headers, body, timeout_ms, redirect, max_response_bytes, }
 }
 
 ///|
 /// `GET url` with the defaults.
 pub fn HttpRequest::get(
   url : String,
-  headers? : Array[(String, String)] = [],
+  headers~ : Array[(String, String)] = [],
 ) -> HttpRequest {
   HttpRequest::new(Get, url, headers~)
 }
@@ -107,7 +107,7 @@ pub fn HttpRequest::get(
 pub fn HttpRequest::post(
   url : String,
   body : Bytes,
-  headers? : Array[(String, String)] = [],
+  headers~ : Array[(String, String)] = [],
 ) -> HttpRequest {
   HttpRequest::new(Post, url, headers~, body=Some(body))
 }
@@ -123,7 +123,7 @@ pub fn HttpRequest::header(self : HttpRequest, name : String) -> String? {
 /// `HttpError`s. `url` is the URL that produced it (after any followed
 /// redirects). Header names keep the case the server sent.
 pub(all) struct HttpResponse {
-  status : Int
+  status : Int32
   url : String
   headers : Array[(String, String)]
   body : Bytes
@@ -131,12 +131,12 @@ pub(all) struct HttpResponse {
 
 ///|
 pub fn HttpResponse::new(
-  status : Int,
+  status : Int32,
   url~ : String = "",
   headers~ : Array[(String, String)] = [],
   body~ : Bytes = b"",
 ) -> HttpResponse {
-  { status, url, headers, body }
+  { status, url, headers, body, }
 }
 
 ///|
@@ -188,7 +188,7 @@ pub(all) suberror HttpError {
 }
 
 ///|
-pub impl Show for HttpError with output(self, logger) {
+pub impl Show for HttpError with fn output(self, logger) {
   logger.write_string(
     match self {
       InvalidUrl => "InvalidUrl"

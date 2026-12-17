@@ -2,7 +2,7 @@
 /// Start the self-signed TLS server (a short Python script written to a temp
 /// directory; `python3`, or `python` on Windows, is on every CI image) and run
 /// `f` with its port. The process is killed afterwards.
-pub async fn with_tls_server(f : async (Int) -> Unit) -> Unit raise {
+pub async fn with_tls_server(f : async (Int32) -> Unit) -> Unit {
   let dir = @fs.tmpdir(prefix="luna-net-tls-")
   defer @fs.remove(dir, recursive=true, allow_missing=true)
   @fs.write_text("\{dir}/cert.pem", test_cert_pem)
@@ -50,7 +50,7 @@ pub async fn with_tls_server(f : async (Int) -> Unit) -> Unit raise {
 }
 
 ///|
-fn parse_port_line(l : String) -> Int {
+fn parse_port_line(l : String) -> Int32 {
   let mut n = 0
   let mut seen = false
   for c in l {
@@ -74,10 +74,13 @@ fn parse_port_line(l : String) -> Int {
 /// response is ever delivered.
 pub async fn[C : @net.HttpClient] scenario_tls_self_signed_rejected(
   client : C,
-) -> Unit raise {
+) -> Unit {
   with_tls_server(port => {
     for host in ["127.0.0.1", "localhost"] {
-      let r = try_send(client, @net.HttpRequest::new(Get, "https://\{host}:\{port}/", timeout_ms=15000))
+      let r = try_send(
+        client,
+        @net.HttpRequest::new(Get, "https://\{host}:\{port}/", timeout_ms=15000),
+      )
       match expect_err(r, "self-signed \{host}") {
         Tls(_) => ()
         e => fail("self-signed cert at \{host}: expected Tls, got \{e}")
@@ -91,20 +94,27 @@ pub async fn[C : @net.HttpClient] scenario_tls_self_signed_rejected(
 /// system trust store. Needs outbound network access; retried a few times so a
 /// transient DNS or connection hiccup does not fail the suite, while a
 /// certificate or handshake failure (`Tls`) fails immediately.
-pub async fn[C : @net.HttpClient] scenario_real_https(client : C) -> Unit raise {
+pub async fn[C : @net.HttpClient] scenario_real_https(client : C) -> Unit {
   let mut last = "never tried"
   for attempt in 0..<4 {
     if attempt > 0 {
       @async.sleep(1500)
     }
     for url in ["https://example.com/", "https://www.iana.org/"] {
-      let r = try_send(client, @net.HttpRequest::new(Get, url, timeout_ms=20000))
+      let r = try_send(
+        client,
+        @net.HttpRequest::new(Get, url, timeout_ms=20000),
+      )
       match r {
         Done(resp) => {
           assert_eq(resp.status, 200)
           assert_eq(resp.url, url)
           assert_true(resp.body.length() > 100)
-          assert_true(resp.text().contains("<html") || resp.text().contains("<!doctype") || resp.text().contains("<!DOCTYPE"))
+          assert_true(
+            resp.text().contains("<html") ||
+            resp.text().contains("<!doctype") ||
+            resp.text().contains("<!DOCTYPE"),
+          )
           return
         }
         Failed(Tls(m)) => fail("TLS failure talking to \{url}: \{m}")

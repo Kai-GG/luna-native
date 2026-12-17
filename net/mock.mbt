@@ -7,13 +7,15 @@
 /// assert which method, URL, headers and body the redirect engine produced.
 /// A request with no matching route fails with `Network("mock: no route ...")`.
 pub struct MockHttpClient {
-  routes : Array[(HttpMethod?, String, (HttpRequest) -> HttpResponse raise HttpError)]
+  routes : Array[
+    (HttpMethod?, String, (HttpRequest) -> HttpResponse raise HttpError),
+  ]
   log : Array[HttpRequest]
 }
 
 ///|
 pub fn MockHttpClient::new() -> MockHttpClient {
-  { routes: [], log: [] }
+  { routes: [], log: [], }
 }
 
 ///|
@@ -23,9 +25,9 @@ pub fn MockHttpClient::route(
   self : MockHttpClient,
   url : String,
   handler : (HttpRequest) -> HttpResponse raise HttpError,
-  only? : HttpMethod? = None,
+  only~ : HttpMethod? = None,
 ) -> MockHttpClient {
-  let key = try Url::parse(url).to_string() catch { _ => url }
+  let key = Url::parse(url).to_string() catch { _ => url }
   self.routes.push((only, key, handler))
   self
 }
@@ -35,10 +37,10 @@ pub fn MockHttpClient::route(
 pub fn MockHttpClient::on(
   self : MockHttpClient,
   url : String,
-  status : Int,
-  headers? : Array[(String, String)] = [],
-  body? : Bytes = b"",
-  only? : HttpMethod? = None,
+  status : Int32,
+  headers~ : Array[(String, String)] = [],
+  body~ : Bytes = b"",
+  only~ : HttpMethod? = None,
 ) -> MockHttpClient {
   self.route(url, _ => HttpResponse::new(status, headers~, body~), only~)
 }
@@ -49,8 +51,8 @@ pub fn MockHttpClient::redirect(
   self : MockHttpClient,
   url : String,
   location : String,
-  status? : Int = 302,
-  only? : HttpMethod? = None,
+  status~ : Int32 = 302,
+  only~ : HttpMethod? = None,
 ) -> MockHttpClient {
   self.on(url, status, headers=[("Location", location)], only~)
 }
@@ -63,12 +65,12 @@ pub fn MockHttpClient::requests(self : MockHttpClient) -> Array[HttpRequest] {
 
 ///|
 /// The number of requests seen so far.
-pub fn MockHttpClient::request_count(self : MockHttpClient) -> Int {
+pub fn MockHttpClient::request_count(self : MockHttpClient) -> Int32 {
   self.log.length()
 }
 
 ///|
-pub impl HttpClient for MockHttpClient with execute(self, req, cancel) {
+pub impl HttpClient for MockHttpClient with fn execute(self, req, cancel) {
   if cancel.is_cancelled() {
     raise Cancelled
   }
@@ -82,7 +84,7 @@ pub impl HttpClient for MockHttpClient with execute(self, req, cancel) {
     }
     if method_ok && r.1 == key {
       let resp = (r.2)(req)
-      return { ..resp, url: key }
+      return { ..resp, url: key, }
     }
   }
   raise Network("mock: no route for \{req.method.name()} \{key}")

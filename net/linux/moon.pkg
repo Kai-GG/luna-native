@@ -1,6 +1,6 @@
 import {
   "luna-native/luna/net",
-  "luna-native/luna/net/native" @native,
+  "luna-native/luna/net/native",
   "moonbitlang/core/async/types",
 }
 
@@ -11,6 +11,6 @@ options(
 )
 
 import {
-  "luna-native/luna/net/testkit" @testkit,
+  "luna-native/luna/net/testkit",
   "moonbitlang/core/async",
 } for "wbtest"

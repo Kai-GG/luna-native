@@ -15,7 +15,7 @@ fn hdr(r : HttpRequest, name : String) -> String {
 }
 
 ///|
-fn status_of(o : Outcome) -> Int {
+fn status_of(o : Outcome) -> Int32 {
   match o {
     Done(r) => r.status
     Failed(_) => -1
@@ -23,7 +23,7 @@ fn status_of(o : Outcome) -> Int {
 }
 
 ///|
-fn len_of(o : Outcome) -> Int {
+fn len_of(o : Outcome) -> Int32 {
   match o {
     Done(r) => r.body.length()
     Failed(_) => -1
@@ -34,9 +34,9 @@ fn len_of(o : Outcome) -> Int {
 async fn run(
   mock : MockHttpClient,
   req : HttpRequest,
-  cancel? : CancelToken = CancelToken::new(),
+  cancel~ : CancelToken = CancelToken::new(),
 ) -> Outcome {
-  try Done(send(mock, req, cancel~)) catch {
+  Done(send(mock, req, cancel~)) catch {
     e => Failed(e)
   }
 }
@@ -108,13 +108,9 @@ async test "relative Location forms resolve against the current URL" {
     .on("http://other.test/z", 200)
   let r = send(mock, HttpRequest::get("http://h/a/b/c"))
   assert_eq(r.url, "http://other.test/z")
-  assert_eq(
-    sent(mock),
-    [
-      "GET http://h/a/b/c", "GET http://h/a/d", "GET http://h/a/e?x=1",
-      "GET http://other.test/z",
-    ],
-  )
+  assert_eq(sent(mock), [
+    "GET http://h/a/b/c", "GET http://h/a/d", "GET http://h/a/e?x=1", "GET http://other.test/z",
+  ])
 }
 
 ///|
@@ -123,15 +119,11 @@ async test "303 and POST-after-301/302 become GET without a body" {
     let mock = MockHttpClient::new()
       .redirect("http://h/form", "/done", status~)
       .on("http://h/done", 200)
-    let req = HttpRequest::post(
-      "http://h/form",
-      b"payload",
-      headers=[
-        ("Content-Type", "text/plain"),
-        ("Content-Length", "7"),
-        ("X-Keep", "1"),
-      ],
-    )
+    let req = HttpRequest::post("http://h/form", b"payload", headers=[
+      ("Content-Type", "text/plain"),
+      ("Content-Length", "7"),
+      ("X-Keep", "1"),
+    ])
     ignore(send(mock, req))
     let hop = mock.requests()[1]
     assert_eq(hop.method, Get)
@@ -147,22 +139,12 @@ async test "PUT after 301/302 keeps method and body; 303 turns it into GET" {
   let keep = MockHttpClient::new()
     .redirect("http://h/p", "/q", status=301)
     .on("http://h/q", 200)
-  ignore(
-    send(
-      keep,
-      HttpRequest::new(Put, "http://h/p", body=Some(b"b")),
-    ),
-  )
+  ignore(send(keep, HttpRequest::new(Put, "http://h/p", body=Some(b"b"))))
   assert_eq(keep.requests()[1].method, Put)
   let see_other = MockHttpClient::new()
     .redirect("http://h/p", "/q", status=303)
     .on("http://h/q", 200)
-  ignore(
-    send(
-      see_other,
-      HttpRequest::new(Put, "http://h/p", body=Some(b"b")),
-    ),
-  )
+  ignore(send(see_other, HttpRequest::new(Put, "http://h/p", body=Some(b"b"))))
   assert_eq(see_other.requests()[1].method, Get)
   let head = MockHttpClient::new()
     .redirect("http://h/p", "/q", status=303)
@@ -177,11 +159,9 @@ async test "307 and 308 preserve method, body and headers" {
     let mock = MockHttpClient::new()
       .redirect("http://h/a", "/b", status~)
       .on("http://h/b", 200)
-    let req = HttpRequest::post(
-      "http://h/a",
-      b"again",
-      headers=[("Content-Type", "application/json")],
-    )
+    let req = HttpRequest::post("http://h/a", b"again", headers=[
+      ("Content-Type", "application/json"),
+    ])
     ignore(send(mock, req))
     let hop = mock.requests()[1]
     assert_eq(hop.method, Post)
@@ -198,10 +178,10 @@ async test "same-origin redirects keep Authorization and Cookie" {
   ignore(
     send(
       mock,
-      HttpRequest::get(
-        "http://h/a",
-        headers=[("Authorization", "Bearer t"), ("Cookie", "s=1")],
-      ),
+      HttpRequest::get("http://h/a", headers=[
+        ("Authorization", "Bearer t"),
+        ("Cookie", "s=1"),
+      ]),
     ),
   )
   let hop = mock.requests()[1]
@@ -218,15 +198,12 @@ async test "cross-origin redirect strips credentials for the rest of the chain" 
     .redirect("http://a.test/3", "https://a.test/4", status=307)
     .redirect("https://a.test/4", "https://a.test:8443/5", status=307)
     .on("https://a.test:8443/5", 200)
-  let req = HttpRequest::get(
-    "http://a.test/1",
-    headers=[
-      ("Authorization", "Bearer secret"),
-      ("cookie", "sid=1"),
-      ("PROXY-AUTHORIZATION", "Basic x"),
-      ("Accept", "*/*"),
-    ],
-  )
+  let req = HttpRequest::get("http://a.test/1", headers=[
+    ("Authorization", "Bearer secret"),
+    ("cookie", "sid=1"),
+    ("PROXY-AUTHORIZATION", "Basic x"),
+    ("Accept", "*/*"),
+  ])
   let r = send(mock, req)
   assert_eq(r.url, "https://a.test:8443/5")
   let hops = mock.requests()
@@ -306,7 +283,11 @@ async test "redirect to a non-http scheme is refused" {
       Some(UnsupportedScheme),
     )
   }
-  let bad = MockHttpClient::new().redirect("http://h/a", "http://[bad/", status=302)
+  let bad = MockHttpClient::new().redirect(
+    "http://h/a",
+    "http://[bad/",
+    status=302,
+  )
   assert_eq(err_of(run(bad, HttpRequest::get("http://h/a"))), Some(InvalidUrl))
 }
 
@@ -337,13 +318,14 @@ async test "invalid URL and scheme are reported before any request" {
 ///|
 async test "header injection is rejected" {
   let mock = MockHttpClient::new().on("http://h/", 200)
-  for bad in [
-    ("X-A", "v\r\nX-B: evil"),
-    ("X-A", "v\nx"),
-    ("X A", "v"),
-    ("", "v"),
-    ("X:A", "v"),
-  ] {
+  for
+    bad in [
+      ("X-A", "v\r\nX-B: evil"),
+      ("X-A", "v\nx"),
+      ("X A", "v"),
+      ("", "v"),
+      ("X:A", "v"),
+    ] {
     match err_of(run(mock, HttpRequest::get("http://h/", headers=[bad]))) {
       Some(Network(_)) => ()
       _ => abort("header \{bad.0}: expected a Network error")
@@ -362,7 +344,9 @@ async test "no route and handler errors propagate" {
     Some(Network(m)) => assert_true(m.contains("no route"))
     _ => abort("expected a Network error")
   }
-  let tls = MockHttpClient::new().route("https://h/", _ => raise Tls("untrusted"))
+  let tls = MockHttpClient::new().route("https://h/", _ => {
+    raise Tls("untrusted")
+  })
   assert_eq(
     err_of(run(tls, HttpRequest::get("https://h/"))),
     Some(Tls("untrusted")),

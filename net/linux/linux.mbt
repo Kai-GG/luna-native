@@ -9,20 +9,20 @@ pub enum LinuxShim {
 #borrow(verb, url, headers, body)
 extern "C" fn shim_start(
   verb : Bytes,
-  verb_len : Int,
+  verb_len : Int32,
   url : Bytes,
-  url_len : Int,
+  url_len : Int32,
   headers : Bytes,
-  headers_len : Int,
+  headers_len : Int32,
   body : Bytes,
-  body_len : Int,
-  has_body : Int,
-  timeout_ms : Int,
-  max_bytes : Int,
+  body_len : Int32,
+  has_body : Int32,
+  timeout_ms : Int32,
+  max_bytes : Int32,
 ) -> @native.Handle = "luna_net_linux_start"
 
 ///|
-extern "C" fn shim_valid(h : @native.Handle) -> Int = "luna_net_linux_valid"
+extern "C" fn shim_valid(h : @native.Handle) -> Int32 = "luna_net_linux_valid"
 
 ///|
 extern "C" fn shim_fd(h : @native.Handle) -> @types.Fd = "luna_net_linux_fd"
@@ -34,31 +34,31 @@ extern "C" fn shim_cancel(h : @native.Handle) = "luna_net_linux_cancel"
 extern "C" fn shim_close_gate(h : @native.Handle) = "luna_net_linux_close_gate"
 
 ///|
-extern "C" fn shim_status(h : @native.Handle) -> Int = "luna_net_linux_status"
+extern "C" fn shim_status(h : @native.Handle) -> Int32 = "luna_net_linux_status"
 
 ///|
-extern "C" fn shim_http_status(h : @native.Handle) -> Int = "luna_net_linux_http_status"
+extern "C" fn shim_http_status(h : @native.Handle) -> Int32 = "luna_net_linux_http_status"
 
 ///|
-extern "C" fn shim_part_len(h : @native.Handle, part : Int) -> Int = "luna_net_linux_part_len"
+extern "C" fn shim_part_len(h : @native.Handle, part : Int32) -> Int32 = "luna_net_linux_part_len"
 
 ///|
 #borrow(dst)
 extern "C" fn shim_part_copy(
   h : @native.Handle,
-  part : Int,
+  part : Int32,
   dst : FixedArray[Byte],
-  cap : Int,
-) -> Int = "luna_net_linux_part_copy"
+  cap : Int32,
+) -> Int32 = "luna_net_linux_part_copy"
 
 ///|
 extern "C" fn shim_release(h : @native.Handle) = "luna_net_linux_release"
 
 ///|
-extern "C" fn shim_live() -> Int = "luna_net_linux_live"
+extern "C" fn shim_live() -> Int32 = "luna_net_linux_live"
 
 ///|
-extern "C" fn shim_supported() -> Int = "luna_net_linux_supported"
+extern "C" fn shim_supported() -> Int32 = "luna_net_linux_supported"
 
 ///|
 /// True when this package was built for the OS it targets. On any other OS the
@@ -70,12 +70,12 @@ pub fn supported() -> Bool {
 ///|
 /// How many native requests are still alive (not yet released by both the caller
 /// and the worker thread). Zero when idle; tests use it to prove nothing leaks.
-pub fn live_requests() -> Int {
+pub fn live_requests() -> Int32 {
   shim_live()
 }
 
 ///|
-impl @native.Shim for LinuxShim with start(
+impl @native.Shim for LinuxShim with fn start(
   _self,
   verb,
   url,
@@ -94,54 +94,58 @@ impl @native.Shim for LinuxShim with start(
     headers.length(),
     body,
     body.length(),
-    if has_body { 1 } else { 0 },
+    if has_body {
+      1
+    } else {
+      0
+    },
     timeout_ms,
     max_bytes,
   )
 }
 
 ///|
-impl @native.Shim for LinuxShim with valid(_self, h) {
+impl @native.Shim for LinuxShim with fn valid(_self, h) {
   shim_valid(h) != 0
 }
 
 ///|
-impl @native.Shim for LinuxShim with fd(_self, h) {
+impl @native.Shim for LinuxShim with fn fd(_self, h) {
   shim_fd(h)
 }
 
 ///|
-impl @native.Shim for LinuxShim with cancel(_self, h) {
+impl @native.Shim for LinuxShim with fn cancel(_self, h) {
   shim_cancel(h)
 }
 
 ///|
-impl @native.Shim for LinuxShim with close_gate(_self, h) {
+impl @native.Shim for LinuxShim with fn close_gate(_self, h) {
   shim_close_gate(h)
 }
 
 ///|
-impl @native.Shim for LinuxShim with status(_self, h) {
+impl @native.Shim for LinuxShim with fn status(_self, h) {
   shim_status(h)
 }
 
 ///|
-impl @native.Shim for LinuxShim with http_status(_self, h) {
+impl @native.Shim for LinuxShim with fn http_status(_self, h) {
   shim_http_status(h)
 }
 
 ///|
-impl @native.Shim for LinuxShim with part_len(_self, h, part) {
+impl @native.Shim for LinuxShim with fn part_len(_self, h, part) {
   shim_part_len(h, part)
 }
 
 ///|
-impl @native.Shim for LinuxShim with part_copy(_self, h, part, dst) {
+impl @native.Shim for LinuxShim with fn part_copy(_self, h, part, dst) {
   shim_part_copy(h, part, dst, dst.length())
 }
 
 ///|
-impl @native.Shim for LinuxShim with release(_self, h) {
+impl @native.Shim for LinuxShim with fn release(_self, h) {
   shim_release(h)
 }
 
@@ -154,11 +158,11 @@ pub struct NativeHttpClient {
 
 ///|
 pub fn NativeHttpClient::new() -> NativeHttpClient {
-  { inner: @native.NativeClient::new(LinuxShim) }
+  { inner: @native.NativeClient::new(LinuxShim), }
 }
 
 ///|
-pub impl @net.HttpClient for NativeHttpClient with execute(self, req, cancel) {
+pub impl @net.HttpClient for NativeHttpClient with fn execute(self, req, cancel) {
   self.inner.execute_once(req, cancel)
 }
 
@@ -166,7 +170,9 @@ pub impl @net.HttpClient for NativeHttpClient with execute(self, req, cancel) {
 /// Perform `req` (redirects, timeout, size cap and cancellation as documented
 /// in `docs/networking.md`) on the native stack. Await it inside any
 /// `core/async` task; it never blocks the thread that runs the UI loop.
-pub async fn fetch(req : @net.HttpRequest) -> @net.HttpResponse raise @net.HttpError {
+pub async fn fetch(
+  req : @net.HttpRequest,
+) -> @net.HttpResponse raise @net.HttpError {
   @net.send(NativeHttpClient::new(), req)
 }
 

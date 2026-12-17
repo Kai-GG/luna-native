@@ -14,9 +14,9 @@
 /// - `/empty`            200 with an empty body
 /// - `/cookie`           sets a cookie; `/headers` then must not see it back
 pub struct TestServer {
-  port : Int
-  other_port : Ref[Int]
-  hits : Ref[Int]
+  port : Int32
+  other_port : Ref[Int32]
+  hits : Ref[Int32]
   /// The last `Cookie` header any request carried (for the cookie-leak test).
   last_cookie : Ref[String?]
 }
@@ -28,12 +28,14 @@ pub fn TestServer::url(self : TestServer, path : String) -> String {
 
 ///|
 /// The number of requests this server has started handling.
-pub fn TestServer::hits(self : TestServer) -> Int {
+pub fn TestServer::hits(self : TestServer) -> Int32 {
   self.hits.val
 }
 
 ///|
-fn hmap(headers : Array[(String, String)]) -> Map[@http.CaseInsensitiveString, String] {
+fn hmap(
+  headers : Array[(String, String)],
+) -> Map[@http.CaseInsensitiveString, String] {
   let m : Map[@http.CaseInsensitiveString, String] = Map([])
   for h in headers {
     m[@http.CaseInsensitiveString(h.0)] = h.1
@@ -44,10 +46,10 @@ fn hmap(headers : Array[(String, String)]) -> Map[@http.CaseInsensitiveString, S
 ///|
 async fn reply(
   conn : @http.ServerConnection,
-  code : Int,
+  code : Int32,
   body : Bytes,
-  headers? : Array[(String, String)] = [],
-  head? : Bool = false,
+  headers~ : Array[(String, String)] = [],
+  head~ : Bool = false,
 ) -> Unit {
   let all = [("Content-Length", body.length().to_string())]
   for h in headers {
@@ -62,7 +64,7 @@ async fn reply(
 }
 
 ///|
-fn int_after(path : String, prefix : String) -> Int {
+fn int_after(path : String, prefix : String) -> Int32 {
   let rest = path[prefix.length():].to_owned()
   let mut n = 0
   for c in rest {
@@ -87,24 +89,27 @@ async fn serve(
   let cookie_key = @http.CaseInsensitiveString("cookie")
   srv.last_cookie.val = req.headers.get(cookie_key)
   if path == "/hello" {
-    reply(conn, 200, b"hello", headers=[("X-Test", "yes"), ("X-Dup", "1"), ("X-Dup", "2")], head~)
-  } else if path == "/echo" {
-    let ct = req.headers.get(@http.CaseInsensitiveString("content-type"))
     reply(
       conn,
       200,
-      body,
-      headers=[
-        ("X-Method", req.meth.to_string()),
-        ("X-Content-Type", ct.unwrap_or("-")),
-      ],
+      b"hello",
+      headers=[("X-Test", "yes"), ("X-Dup", "1"), ("X-Dup", "2")],
+      head~,
     )
+  } else if path == "/echo" {
+    let ct = req.headers.get(@http.CaseInsensitiveString("content-type"))
+    reply(conn, 200, body, headers=[
+      ("X-Method", req.meth.to_string()),
+      ("X-Content-Type", ct.unwrap_or("-")),
+    ])
   } else if path == "/headers" {
     let sb = StringBuilder()
     for k, v in req.headers {
       sb.write_string("\{k.to_string().to_lower()}: \{v}\n")
     }
-    reply(conn, 200, @utf8.encode(sb.to_string()), headers=[("X-Method", req.meth.to_string())])
+    reply(conn, 200, @utf8.encode(sb.to_string()), headers=[
+      ("X-Method", req.meth.to_string()),
+    ])
   } else if path.has_prefix("/status/") {
     let code = int_after(path, "/status/")
     reply(conn, code, @utf8.encode("status \{code}"))
@@ -115,10 +120,15 @@ async fn serve(
       Some(i) => rest[i:].to_owned()
       None => "/hello"
     }
-    reply(conn, code, b"", headers=[("Location", target), ("X-Method", req.meth.to_string())])
+    reply(conn, code, b"", headers=[
+      ("Location", target),
+      ("X-Method", req.meth.to_string()),
+    ])
   } else if path.has_prefix("/xo/") {
     let code = int_after(path, "/xo/")
-    reply(conn, code, b"", headers=[("Location", "http://127.0.0.1:\{srv.other_port.val}/headers")])
+    reply(conn, code, b"", headers=[
+      ("Location", "http://127.0.0.1:\{srv.other_port.val}/headers"),
+    ])
   } else if path == "/loop" {
     reply(conn, 302, b"", headers=[("Location", "/loop")])
   } else if path == "/slow" {
@@ -159,8 +169,12 @@ pub async fn with_servers(f : async (TestServer, TestServer) -> Unit) -> Unit {
     }
     a.other_port.val = b.port
     b.other_port.val = a.port
-    group.spawn_bg(no_wait=true, () => sa.run_forever((req, conn) => serve(a, req, conn)))
-    group.spawn_bg(no_wait=true, () => sb.run_forever((req, conn) => serve(b, req, conn)))
+    group.spawn_bg(no_wait=true, () => {
+      sa.run_forever((req, conn) => serve(a, req, conn))
+    })
+    group.spawn_bg(no_wait=true, () => {
+      sb.run_forever((req, conn) => serve(b, req, conn))
+    })
     f(a, b)
     group.return_immediately()
   })
@@ -174,7 +188,7 @@ pub async fn with_server(f : async (TestServer) -> Unit) -> Unit {
 
 ///|
 /// A port with nothing listening on it (it was bound, then released).
-pub async fn closed_port() -> Int {
+pub async fn closed_port() -> Int32 {
   let s = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   let port = s.local_addr().port.to_int()
   s.close()

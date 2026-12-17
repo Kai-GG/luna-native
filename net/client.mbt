@@ -7,16 +7,16 @@
 /// awaiting task or the token is cancelled. Redirect policy lives in `send`,
 /// so every backend (and the mock) behaves identically.
 pub(open) trait HttpClient {
-  async execute(
-    Self,
-    HttpRequest,
-    CancelToken,
-  ) -> HttpResponse raise HttpError
+  async fn execute(Self, HttpRequest, CancelToken) -> HttpResponse raise HttpError
 }
 
 ///|
-fn is_redirect_status(status : Int) -> Bool {
-  status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+fn is_redirect_status(status : Int32) -> Bool {
+  status == 301 ||
+  status == 302 ||
+  status == 303 ||
+  status == 307 ||
+  status == 308
 }
 
 ///|
@@ -113,7 +113,7 @@ fn next_hop(
   if !target.same_origin(current) {
     headers = headers.filter(h => !is_sensitive_header(h.0))
   }
-  Some({ ..req, method: verb, url: target.to_string(), headers, body })
+  Some({ ..req, method: verb, url: target.to_string(), headers, body, })
 }
 
 ///|
@@ -131,14 +131,18 @@ fn next_hop(
 pub async fn[C : HttpClient] send(
   client : C,
   req : HttpRequest,
-  cancel? : CancelToken = CancelToken::new(),
+  cancel~ : CancelToken = CancelToken::new(),
 ) -> HttpResponse raise HttpError {
   validate_request(req)
   let max_hops = match req.redirect {
     Follow(n) => if n < 0 { 0 } else { n }
     Manual => 0
   }
-  let limit = if req.max_response_bytes < 0 { 0 } else { req.max_response_bytes }
+  let limit = if req.max_response_bytes < 0 {
+    0
+  } else {
+    req.max_response_bytes
+  }
   let mut cur = req
   let mut hops = 0
   while true {
@@ -146,12 +150,12 @@ pub async fn[C : HttpClient] send(
       raise Cancelled
     }
     let url = Url::parse(cur.url)
-    let hop = { ..cur, url: url.to_string(), max_response_bytes: limit }
+    let hop = { ..cur, url: url.to_string(), max_response_bytes: limit, }
     let resp = client.execute(hop, cancel)
     if resp.body.length() > limit {
       raise ResponseTooLarge
     }
-    let resp = { ..resp, url: url.to_string() }
+    let resp = { ..resp, url: url.to_string(), }
     if req.redirect == Manual {
       return resp
     }

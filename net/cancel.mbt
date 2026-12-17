@@ -8,13 +8,13 @@
 /// `HttpError::Cancelled`.
 pub struct CancelToken {
   mut cancelled : Bool
-  mut next_id : Int
-  hooks : Array[(Int, () -> Unit)]
+  mut next_id : Int32
+  hooks : Array[(Int32, () -> Unit)]
 }
 
 ///|
 pub fn CancelToken::new() -> CancelToken {
-  { cancelled: false, next_id: 0, hooks: [] }
+  { cancelled: false, next_id: 0, hooks: [], }
 }
 
 ///|
@@ -40,7 +40,7 @@ pub fn CancelToken::cancel(self : CancelToken) -> Unit {
 /// Run `hook` when the token is cancelled (immediately if it already is).
 /// Returns an id for `remove_hook`. Backends use this to abort the in-flight
 /// native request; a hook must not block.
-pub fn CancelToken::on_cancel(self : CancelToken, hook : () -> Unit) -> Int {
+pub fn CancelToken::on_cancel(self : CancelToken, hook : () -> Unit) -> Int32 {
   if self.cancelled {
     hook()
     return -1
@@ -53,7 +53,7 @@ pub fn CancelToken::on_cancel(self : CancelToken, hook : () -> Unit) -> Int {
 
 ///|
 /// Forget a hook registered with `on_cancel` (a no-op for an unknown id).
-pub fn CancelToken::remove_hook(self : CancelToken, id : Int) -> Unit {
+pub fn CancelToken::remove_hook(self : CancelToken, id : Int32) -> Unit {
   let mut i = 0
   while i < self.hooks.length() {
     if self.hooks[i].0 == id {
