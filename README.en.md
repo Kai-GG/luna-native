@@ -144,6 +144,38 @@ Diagnostics are `file:line:col: error: ...`. `examples/tsx_todo` is a complete T
 update is incremental (`view_evals == 1`, `full_commits == 0`). Syntax, the style property table, the CLI and the limits
 are in [`docs/tsx-dsl.md`](docs/tsx-dsl.md).
 
+Developer experience (0.4 stage 4): a component's props are checked at the use site (missing, unknown and duplicate props are
+`file:line:col` errors); the `<For>` render function is `(item, index) =>` (`index()` stays reactive across reorders); `<Show>`
+branches, `<For>` rows and components may return fragments `<>...</>`; `<Window title={...}>` is a reactive title applied by all three
+hosts; `luna-tsx --watch` polls the files (mtime and size, portable), recompiles on change, prints `file:line:col` diagnostics and keeps
+the previous output until the file compiles again; `// @luna-tsx file:line:col` markers in the generated file map MoonBit errors back
+to the TSX source and `--check` stays byte-deterministic.
+
+#### A real application: GitHub Repo Explorer & Offline Notes Workbench
+
+[`examples/repo_explorer`](examples/repo_explorer/app.luna.tsx) (`cmd/repo_explorer`, `cmd/repo_explorer_macos`,
+`cmd/repo_explorer_windows`) is written entirely in `.luna.tsx`. It combines **real HTTPS** (`net/` + `core/async`: repository metadata,
+issues and the owner's PNG/JPEG avatar in an `<Image>`; switching repository or pressing Cancel aborts the in-flight request through a
+`CancelToken`; `<Progress indeterminate>`; banners for network errors, 404 and 403 rate limits; default root `https://api.github.com`,
+optional `GITHUB_TOKEN` sent to the API origin only, `LUNA_API_BASE_URL` to override) with **local file I/O** (bookmarks, one note per
+repository, font scale / issue filter / sort / last repository preferences in the user data directory, overridable with
+`LUNA_DATA_DIR`; `Mod+S` saves atomically, Reload, Export to Markdown, a dirty marker in the window title; everything non-blocking). It
+shows themes and styling, reusable components, `Image`/`Select`/`Slider`/`Progress`, context menus, the `Mod+R`/`Mod+S`/`Mod+L` shortcuts,
+a keyed `<For>` with an index (a sort change only emits `Move`), `<Show>` states and the reactive window title.
+
+```sh
+moon build cmd/repo_explorer --target native && _build/native/debug/build/cmd/repo_explorer/repo_explorer.exe            # Linux (GTK), talks to GitHub
+LUNA_DATA_DIR=/tmp/luna-demo _build/native/debug/build/cmd/repo_explorer/repo_explorer.exe --fixture  # offline: built-in loopback GitHub API fixture
+```
+
+Tests: `moon test examples/repo_explorer` (30 on native and on JS: model, store, config, `MockHttpClient` scenarios for cancel, 403, 404,
+garbage bodies and avatar failure, native services over real temporary files, the fixture server and complete UI flows on
+`MemoryHost`); three-platform end-to-end scripts `tests/gtk-repo-explorer.sh`, `tests/macos-repo-explorer.sh` and
+`tests/windows-repo-explorer.ps1` (loopback fixture and a temporary data directory: real boot, fetch of repository + issues + PNG
+avatar, widget interactions, save and reload persistence across restarts, cancel and error banners, clean shutdown). The macOS and
+Windows scripts are verified by CI only (the development machine is Linux); CI also checks that `repo_explorer_macos` has `minos 13.0`
+and links only `libSystem`.
+
 ### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
 
 UI state, Taffy layout and all MoonBit code stay on the OS main thread. Each backend implements `moonbitlang/core/async`'s

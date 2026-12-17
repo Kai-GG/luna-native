@@ -4,6 +4,10 @@ package "luna-native/luna/tsx"
 // Values
 pub fn base_name(String) -> String
 
+pub fn build_file(String, String, String?, CliOptions, Bool) -> BuildResult
+
+pub fn changed_sources(Map[String, String], Array[(String, String)]) -> Array[String]
+
 pub fn compile(String, String, core_alias? : String) -> Result[Compiled, Array[Diagnostic]]
 
 pub fn generated_name(String) -> String
@@ -21,12 +25,22 @@ pub let version : String
 // Errors
 
 // Types and methods
+pub(all) struct BuildResult {
+  status : Int32
+  messages : Array[String]
+  stdout_text : String?
+  write : (String, String)?
+}
+
 pub(all) struct CliOptions {
   inputs : Array[String]
   out : String?
   check : Bool
   stdout : Bool
   core_alias : String
+  watch : Bool
+  watch_interval_ms : Int32
+  watch_polls : Int32
   help : Bool
   show_version : Bool
 }

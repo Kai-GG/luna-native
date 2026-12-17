@@ -45,13 +45,17 @@ jobs:
         timeout-minutes: 10
         run: moon test net/linux --target native
       - name: TSX compiler, TSX examples and compiled-fixture tests (native)
-        run: moon test tsx examples/tsx_todo examples/widgets tests/tsx_fixtures --target native
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native
       - name: TSX compiler, TSX examples and compiled-fixture tests (JavaScript)
-        run: moon test tsx examples/tsx_todo examples/widgets tests/tsx_fixtures --target js
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target js
       - name: Warning-free check of the TSX packages
         run: sh tests/tsx-warnings.sh
+      - name: luna-tsx --watch (recompile on change, file:line:col diagnostics, previous output kept)
+        run: |
+          moon build cmd/luna-tsx --target native
+          timeout 60s sh tests/tsx-watch.sh
       - name: Generated MoonBit is up to date (luna-tsx --check)
-        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx
+        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx
       - name: All tests (native, GTK white-box under Xvfb)
         run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
       - name: Build every backend and test tool
@@ -60,6 +64,7 @@ jobs:
           moon build cmd/async_io cmd/async_io_windows cmd/async_io_macos --target native
           moon build cmd/tsx_todo cmd/tsx_todo_windows cmd/tsx_todo_macos cmd/luna-tsx --target native
           moon build cmd/widgets cmd/widgets_windows cmd/widgets_macos --target native
+          moon build cmd/repo_explorer cmd/repo_explorer_windows cmd/repo_explorer_macos --target native
           moon build tests/gtk_input tests/gtk_text --target native
           moon build tests/net_fetch_linux tests/net_fetch_macos tests/net_fetch_windows --target native
       - name: Package layering
@@ -74,6 +79,8 @@ jobs:
         run: LUNA_REQUIRE_PIXELS=1 timeout 180s xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-widgets.sh
       - name: Widgets gallery end-to-end on a HiDPI display (GDK_SCALE=2)
         run: GDK_SCALE=2 LUNA_REQUIRE_PIXELS=1 timeout 180s xvfb-run -a -s '-screen 0 1920x1440x24' sh tests/gtk-widgets.sh
+      - name: Repo Explorer end-to-end (loopback HTTP fixture, PNG avatar, widgets, save and reload in a temp data dir)
+        run: LUNA_REQUIRE_PIXELS=1 timeout 240s xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-repo-explorer.sh
       - name: Native HTTP tool self-test (libcurl, loopback, redirects, real HTTPS)
         run: timeout 120s _build/native/debug/build/tests/net_fetch_linux/net_fetch_linux.exe --selftest
       - name: Async I/O sample self-test (timer, file, loopback HTTP on the GTK loop)
@@ -102,12 +109,13 @@ jobs:
       - name: Taffy layout tests (native)
         run: moon test taffy --target native
       - name: TSX compiler and TSX example tests (native)
-        run: moon test tsx examples/tsx_todo examples/widgets tests/tsx_fixtures --target native
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native
       - name: Build AppKit sample app and text test app
         run: |
           moon build cmd/counter_macos --target native
           moon build cmd/tsx_todo_macos --target native
           moon build cmd/widgets_macos --target native
+          moon build cmd/repo_explorer_macos --target native
           moon build cmd/async_io_macos --target native
           moon build tests/text_macos --target native
       - name: Sample app UI test (System Events + CGEvent)
@@ -118,6 +126,9 @@ jobs:
       - name: Widgets gallery UI test (ImageIO images, NSPopUpButton, NSSlider, context menu, shortcuts, keyed reorder)
         run: |
           LUNA_KEEP_LOG="$RUNNER_TEMP/macos-widgets-trace.log" sh tests/macos-widgets.sh "$(pwd)/_build/native/debug/build/cmd/widgets_macos/widgets_macos.exe"
+      - name: Repo Explorer UI test (loopback HTTP fixture, ImageIO avatar, pop-up buttons, save and reload in a temp data dir)
+        run: |
+          LUNA_KEEP_LOG="$RUNNER_TEMP/macos-repo-explorer-trace.log" sh tests/macos-repo-explorer.sh "$(pwd)/_build/native/debug/build/cmd/repo_explorer_macos/repo_explorer_macos.exe"
       - name: Async I/O sample self-test (timer, file, loopback HTTP on the AppKit loop)
         run: perl -e 'alarm 90; exec @ARGV' "$(pwd)/_build/native/debug/build/cmd/async_io_macos/async_io_macos.exe" --selftest
       - name: Async I/O sample UI test (System Events click while tasks run)
@@ -150,6 +161,16 @@ jobs:
           otool -L "$exe"
           if otool -L "$exe" | grep -Ei 'libpng|libjpeg|libtiff|libwebp|libssl|libcrypto|libcurl'; then echo 'unexpected image or TLS library linked' >&2; exit 1; fi
           echo 'otool -L: system libraries only'
+      - name: Repo Explorer binary targets macOS 13.0 and links only libSystem (NSURLSession and AppKit are reached at run time)
+        run: |
+          moon clean
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          moon build cmd/repo_explorer_macos --target native --release
+          exe="$(pwd)/_build/native/release/build/cmd/repo_explorer_macos/repo_explorer_macos.exe"
+          sh scripts/verify-macos-binary.sh "$exe" 13.0
+          otool -L "$exe"
+          if otool -L "$exe" | tail -n +2 | grep -v '/usr/lib/libSystem.B.dylib'; then echo 'unexpected dynamic library linked' >&2; exit 1; fi
+          echo 'otool -L: libSystem only'
       - name: Package macOS arm64 .app bundle and verify
         run: |
           sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
@@ -208,7 +229,7 @@ jobs:
       - name: TSX compiler and TSX example tests (native)
         shell: pwsh
         timeout-minutes: 10
-        run: moon test tsx examples/tsx_todo examples/widgets tests/tsx_fixtures --target native
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native
       - name: Native HTTP, portable part (native)
         shell: pwsh
         timeout-minutes: 10
@@ -234,6 +255,7 @@ jobs:
           moon build cmd/counter_windows --target native
           moon build cmd/tsx_todo_windows --target native
           moon build cmd/widgets_windows --target native
+          moon build cmd/repo_explorer_windows --target native
           moon build cmd/async_io_windows --target native
           moon build tests/text_windows --target native
       - name: Async I/O sample self-test (timer, file, loopback HTTP on the Win32 loop)
@@ -257,6 +279,10 @@ jobs:
       - name: Widgets gallery end-to-end (GDI+ images, COMBOBOX, trackbar, progress, context menu, shortcuts, keyed reorder)
         shell: pwsh
         run: ./tests/windows-widgets.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\widgets_windows\widgets_windows.exe).Path
+      - name: Repo Explorer end-to-end (loopback HTTP fixture, WinHTTP, GDI+ avatar, combo boxes, save and reload in a temp data dir)
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/windows-repo-explorer.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\repo_explorer_windows\repo_explorer_windows.exe).Path
       - name: Sample app with OS-level input (SendInput mouse and Unicode keys)
         shell: pwsh
         run: ./tests/windows-physical.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path

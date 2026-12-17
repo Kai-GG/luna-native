@@ -292,6 +292,7 @@ pub impl @external_loop_integration.ExternalEventLoop for GtkLoop with fn termin
 pub async fn[A : @core.App] run_app(
   app : A,
   tasks~ : async (@async.TaskGroup) -> Unit = fn(_) { () },
+  trace? : (String) -> Unit,
 ) -> Result[Unit, @core.RunError] {
   let event_loop = GtkLoop::new()
   let host = match open_host() {
@@ -299,5 +300,16 @@ pub async fn[A : @core.App] run_app(
     None => raise @common.HostUnavailable("GTK 3 or a display is unavailable")
   }
   @async.set_external_event_loop(event_loop)
-  @common.run_async(host, app, event_loop.signal(), tasks~)
+  // With `trace`, every batch, frame list and event is reported as a
+  // `luna: ...` line (see `core.TracingHost`), as `launch --trace` does.
+  match trace {
+    Some(log) =>
+      @common.run_async(
+        @core.TracingHost::new(host, log),
+        app,
+        event_loop.signal(),
+        tasks~,
+      )
+    None => @common.run_async(host, app, event_loop.signal(), tasks~)
+  }
 }

@@ -50,6 +50,7 @@ priv struct Component {
 ///|
 priv struct FuncDecl {
   name : String
+  off : Int32
   exported : Bool
   params : Array[Tok]
   ret : Array[Tok]

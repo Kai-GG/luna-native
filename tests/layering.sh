@@ -3,7 +3,9 @@
 # imports (the equivalent of NSGo's layering test):
 #   taffy     imports no Luna package
 #   core      imports taffy only
-#   examples  import core only (so does tests/tsx_fixtures, compiled TSX)
+#   examples  import core only (so does tests/tsx_fixtures, compiled TSX); the
+#             ones with real I/O (examples/repo_explorer) may also import the
+#             portable net package, never a platform backend
 #   desktop/common imports core only
 #   desktop/<os> import core and desktop/common (never another backend)
 #   tsx       imports no Luna package (the compiler is pure MoonBit stdlib)
@@ -12,7 +14,8 @@
 #   net/native, net/testkit import net only; net/<os> import net, net/native
 #             (and net/testkit for their tests), never another platform
 #   tests/net_fetch_<os> import their net/<os> and net/testkit
-#   cmd/*     import examples and exactly one desktop backend, except
+#   cmd/*     import examples and exactly one desktop backend (and, for apps
+#             with HTTP, core and the matching net/<os> backend), except
 #   cmd/luna-tsx, the compiler CLI: it imports tsx only and no backend
 set -eu
 fail=0
@@ -33,7 +36,7 @@ for f in net/linux/moon.pkg net/macos/moon.pkg net/windows/moon.pkg; do
   [ -f "$f" ] && check "$f" '^net(/native|/testkit)?$'
 done
 for f in tests/net_fetch_*/moon.pkg; do [ -f "$f" ] && check "$f" '^net/(linux|macos|windows|testkit)$'; done
-for f in examples/*/moon.pkg tests/tsx_fixtures/moon.pkg; do check "$f" '^core$'; done
+for f in examples/*/moon.pkg tests/tsx_fixtures/moon.pkg; do check "$f" '^(core|net)$'; done
 for f in desktop/*/moon.pkg; do
   case "$f" in desktop/common/*) check "$f" "^core$" ;; *) check "$f" "^(core|desktop/common)$" ;; esac
 done
@@ -41,7 +44,7 @@ for f in cmd/*/moon.pkg; do
   case "$f" in
     cmd/luna-tsx/*) check "$f" '^tsx$'; continue ;;
   esac
-  check "$f" '^(examples/[a-z_]+|desktop/[a-z]+)$'
+  check "$f" '^(core|examples/[a-z_]+|desktop/[a-z]+|net/(linux|macos|windows))$'
   n=$(grep -c '"luna-native/luna/desktop/' "$f" || true)
   if [ "$n" -ne 1 ]; then echo "layering violation: $f must import exactly one backend (has $n)" >&2; fail=1; fi
 done

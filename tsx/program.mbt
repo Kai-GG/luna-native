@@ -301,6 +301,7 @@ fn Gen::gen_window(
   sink : Array[String],
 ) -> WindowOut? {
   self.check_attrs(el, ["title", "width", "height", "icon", "onKeyDown"])
+  sink.push(self.mark(el.tag_off))
   match find_attr(el, "onKeyDown") {
     Some(a) => {
       let out = self.attr_out(a)
@@ -335,12 +336,28 @@ fn Gen::gen_window(
     )
     return None
   }
+  // A `title` that reads reactive state (or a local value of the component)
+  // is a binding that queues `SetTitle` commands; the window itself starts
+  // with the host default and the first run of the binding names it.
+  let mut title = "\"Luna Native\""
+  match find_attr(el, "title") {
+    Some({ value: Expr(_), .. } as a) => {
+      let out = self.attr_out(a)
+      if self.needs_binding(out) {
+        sink.push("rt.bind_window_title(\{index}, fn() { \{out.text} })")
+      } else {
+        title = out.text
+      }
+    }
+    _ =>
+      match self.static_attr(el, "title") {
+        Some(t) => title = t
+        None => ()
+      }
+  }
   Some({
     id: index,
-    title: match self.static_attr(el, "title") {
-      Some(t) => t
-      None => "\"Luna Native\""
-    },
+    title,
     root: exprs[0],
     width: self.static_attr(el, "width"),
     height: self.static_attr(el, "height"),
@@ -517,7 +534,7 @@ fn Gen::gen_function(self : Gen, f : FuncDecl) -> String {
     ""
   }
   let body = self.with_scope(inner, fn() { self.tr_block(build_tree(f.body)) })
-  "///|\n\{if f.exported { "pub " } else { "" }}fn \{f.name}(\{ps.join(", ")})\{ret} {\n\{body}\n}"
+  "///|\n\{self.mark(f.off)}\n\{if f.exported { "pub " } else { "" }}fn \{f.name}(\{ps.join(", ")})\{ret} {\n\{body}\n}"
 }
 
 ///|
@@ -636,8 +653,14 @@ fn Gen::emit(
   let body = setup
   if body.length() > 0 {
     let joined = body.join("\n")
-    let uses_rt = joined.contains("rt.") || joined.contains("rt)")
-    let uses_self = joined.contains("self.")
+    // source-location comments never decide what the code uses
+    let code_only = joined
+      .split("\n")
+      .filter(fn(l) { !trim_text(l.to_owned()).has_prefix("//") })
+      .map(fn(l) { l.to_owned() })
+      .join("\n")
+    let uses_rt = code_only.contains("rt.") || code_only.contains("rt)")
+    let uses_self = code_only.contains("self.")
     let params = if uses_self || uses_rt { "self" } else { "_" }
     let rt_line = if uses_rt { "let rt = self.runtime\n" } else { "" }
     out.push(

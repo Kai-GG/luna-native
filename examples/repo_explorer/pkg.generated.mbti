@@ -1,0 +1,362 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/repo_explorer"
+
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/net",
+}
+
+// Values
+pub fn avatar_source(Bytes?) -> @core.ImageSource
+
+pub fn cancel_load() -> Unit
+
+pub fn clamp_font_pct(Int32) -> Int32
+
+pub fn clamp_limit(Int32) -> Int32
+
+pub fn data_location() -> String
+
+pub let default_api_base : String
+
+pub fn default_prefs() -> Prefs
+
+pub fn default_store() -> Store
+
+pub fn error_of_http(@net.HttpError) -> FetchError
+
+pub fn error_of_response(@net.HttpResponse) -> FetchError
+
+pub fn export_file_name(String) -> String
+
+pub fn export_notes_async(String, String, (String) -> Unit) -> Unit
+
+pub fn export_text(String, String) -> String
+
+pub async fn[C : @net.HttpClient] fetch_repo(C, Config, String, String, Int32, @net.CancelToken, (FetchEvent) -> Unit) -> Unit
+
+pub let fixture_avatar_png : Bytes
+
+pub fn fixture_issues_json(String, Int32) -> String
+
+pub fn fixture_repo_json(String, String) -> String
+
+pub fn format_count(Int32) -> String
+
+pub let id_actions : Int32
+
+pub let id_app_title : Int32
+
+pub let id_avatar : Int32
+
+pub let id_bookmark_button : Int32
+
+pub let id_bookmarks : Int32
+
+pub let id_cancel_button : Int32
+
+pub let id_controls : Int32
+
+pub let id_ctx_bookmark : Int32
+
+pub let id_ctx_reset_note : Int32
+
+pub let id_ctx_unbookmark : Int32
+
+pub let id_dirty_note : Int32
+
+pub let id_export_button : Int32
+
+pub let id_facts : Int32
+
+pub let id_font_note : Int32
+
+pub let id_font_slider : Int32
+
+pub let id_header : Int32
+
+pub let id_issue_controls : Int32
+
+pub let id_issue_count : Int32
+
+pub let id_issue_list : Int32
+
+pub let id_issue_scroll : Int32
+
+pub let id_left : Int32
+
+pub let id_limit_note : Int32
+
+pub let id_limit_slider : Int32
+
+pub let id_loading_bar : Int32
+
+pub let id_main : Int32
+
+pub let id_menu_export : Int32
+
+pub let id_menu_refresh : Int32
+
+pub let id_menu_reload : Int32
+
+pub let id_menu_save : Int32
+
+pub let id_notes : Int32
+
+pub let id_preset_select : Int32
+
+pub let id_refresh_button : Int32
+
+pub let id_reload_button : Int32
+
+pub let id_repo_card : Int32
+
+pub let id_repo_desc : Int32
+
+pub let id_repo_input : Int32
+
+pub let id_repo_name : Int32
+
+pub let id_right : Int32
+
+pub let id_root : Int32
+
+pub let id_save_button : Int32
+
+pub let id_sort_select : Int32
+
+pub let id_state_select : Int32
+
+pub let id_stats : Int32
+
+pub let id_status_line : Int32
+
+pub let id_theme_note : Int32
+
+pub fn initial_model() -> Model
+
+pub fn initial_repo(Store, Array[String]) -> String
+
+pub fn issue_meta(Issue) -> String
+
+pub fn issue_summary(Issue) -> String
+
+pub fn issues_url(Config, String, String, Int32) -> String
+
+pub fn join_path(String, String) -> String
+
+pub let limit_max : Int32
+
+pub let limit_min : Int32
+
+pub fn load_store_async((StoreLoad) -> Unit) -> Unit
+
+pub fn model_apply(Model, FetchEvent) -> Model
+
+pub fn model_begin(Model, String) -> Model
+
+pub fn model_cancelled(Model) -> Model
+
+pub fn model_dismiss_error(Model) -> Model
+
+pub fn model_failed(Model, String) -> Model
+
+pub fn model_has_repo(Model) -> Bool
+
+pub fn model_title(Model) -> String
+
+pub fn on_ready(() -> Unit) -> Unit
+
+pub fn parse_issues(String) -> Result[Array[Issue], String]
+
+pub fn parse_repo(String) -> Result[RepoInfo, String]
+
+pub fn parse_repo_ref(String) -> String?
+
+pub fn placeholder_avatar() -> @core.ImageSource
+
+pub fn preset_index(String, Array[String]) -> Int32
+
+pub fn repo_description(RepoInfo?) -> String
+
+pub fn repo_forks(RepoInfo?) -> String
+
+pub fn repo_language(RepoInfo?) -> String
+
+pub fn repo_license(RepoInfo?) -> String
+
+pub fn repo_open_issues(RepoInfo?) -> String
+
+pub fn repo_ref_or_empty(String) -> String
+
+pub fn repo_stars(RepoInfo?) -> String
+
+pub fn repo_url(Config, String) -> String
+
+pub fn reset_services() -> Unit
+
+pub fn save_store_async(Store, (String) -> Unit) -> Unit
+
+pub fn scaled(Double, Int32) -> Double
+
+pub fn set_services(Services) -> Unit
+
+pub fn sort_issues(Array[Issue], Int32) -> Array[Issue]
+
+pub let sort_names : Array[String]
+
+pub fn start_load(String, Int32, Int32, (FetchEvent) -> Unit) -> Unit
+
+pub fn state_name(Int32) -> String
+
+pub let state_names : Array[String]
+
+pub fn status_label(Model) -> String
+
+pub fn status_tone(Model) -> String
+
+pub fn store_from_text(String) -> Result[Store, String]
+
+pub fn store_is_bookmarked(Store, String) -> Bool
+
+pub fn store_load_from_text(String?) -> StoreLoad
+
+pub fn store_note(Store, String) -> String
+
+pub fn store_set_font_pct(Store, Int32) -> Store
+
+pub fn store_set_issue_state(Store, Int32) -> Store
+
+pub fn store_set_last_repo(Store, String) -> Store
+
+pub fn store_set_limit(Store, Int32) -> Store
+
+pub fn store_set_sort(Store, Int32) -> Store
+
+pub fn store_to_text(Store) -> String
+
+pub let store_version : Int32
+
+pub fn store_with_bookmark(Store, String) -> Store
+
+pub fn store_with_note(Store, String, String) -> Store
+
+pub fn store_without_bookmark(Store, String) -> Store
+
+pub fn tone_bg(String, Bool) -> @core.Color
+
+pub fn tone_fg(String, Bool) -> @core.Color
+
+pub let user_agent : String
+
+pub fn visible_issues(Array[Issue], Int32, Int32) -> Array[Issue]
+
+// Errors
+
+// Types and methods
+pub(all) struct Config {
+  api_base : String
+  token : String?
+  data_dir : String
+}
+pub fn Config::data_file(Self) -> String
+pub fn Config::export_dir(Self) -> String
+pub fn Config::resolve(String, (String) -> String?) -> Self
+
+#derive(Eq)
+pub(all) enum FetchError {
+  NotFound
+  RateLimited(String)
+  Status(Int32)
+  Network(String)
+  Decode(String)
+}
+pub fn FetchError::message(Self) -> String
+
+#derive(Eq)
+pub(all) enum FetchEvent {
+  Repo(RepoInfo)
+  Issues(Array[Issue])
+  Avatar(Bytes)
+  AvatarFailed(String)
+  Failed(FetchError)
+  Finished
+}
+
+#derive(Eq)
+pub(all) struct Issue {
+  number : Int32
+  title : String
+  state : String
+  comments : Int32
+  author : String
+  label : String
+  created_at : String
+}
+
+#derive(Eq)
+pub(all) struct Model {
+  target : String
+  repo : RepoInfo?
+  issues : Array[Issue]
+  avatar : Bytes?
+  loading : Bool
+  error : String
+  fetches : Int32
+}
+
+#derive(Eq)
+pub(all) struct Prefs {
+  font_pct : Int32
+  issue_state : Int32
+  limit : Int32
+  sort : Int32
+  last_repo : String
+}
+
+pub struct RepoExplorer {
+  // private fields
+}
+pub fn RepoExplorer::new() -> Self
+pub impl @core.App for RepoExplorer
+
+#derive(Eq)
+pub(all) struct RepoInfo {
+  full_name : String
+  description : String
+  stars : Int32
+  forks : Int32
+  open_issues : Int32
+  language : String
+  license : String
+  owner : String
+  avatar_url : String
+  html_url : String
+}
+
+pub struct Services {
+  load_repo : (String, String, Int32, (FetchEvent) -> Unit) -> Unit
+  cancel : () -> Unit
+  load_store : ((StoreLoad) -> Unit) -> Unit
+  save_store : (Store, (String) -> Unit) -> Unit
+  export_notes : (String, String, (String) -> Unit) -> Unit
+  location : String
+}
+
+#derive(Eq)
+pub(all) struct Store {
+  bookmarks : Array[String]
+  notes : Array[(String, String)]
+  prefs : Prefs
+}
+
+#derive(Eq)
+pub(all) struct StoreLoad {
+  store : Store
+  message : String
+  existed : Bool
+}
+
+// Type aliases
+
+// Traits

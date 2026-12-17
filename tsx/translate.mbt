@@ -183,6 +183,10 @@ fn dsl_call_target(name : String) -> String? {
     "batch" => Some("rt.batch")
     "untrack" => Some("rt.untrack")
     "onCleanup" => Some("rt.on_cleanup")
+    // runtime commands: `focus(id_name)` moves keyboard focus after the commit
+    "focus" => Some("rt.focus")
+    "quit" => Some("rt.quit")
+    "setClipboard" => Some("rt.set_clipboard")
     "createEffect" => Some("rt.create_effect")
     "createRenderEffect" => Some("rt.create_render_effect")
     "createMemo" => Some("rt.create_memo")
@@ -789,7 +793,7 @@ fn Gen::tr_ident(
               None => {
                 self.err(
                   pn.off,
-                  "prop '\{pn.text}' was not passed to this component",
+                  "prop '\{pn.text}' was not passed to this component; give it a default with function Name({ \{pn.text} = ... }: ...)",
                 )
                 ("()", 2)
               }

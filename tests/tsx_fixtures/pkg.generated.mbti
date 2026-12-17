@@ -1,0 +1,64 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/tests/tsx_fixtures"
+
+import {
+  "luna-native/luna/core",
+}
+
+// Values
+pub fn fmt(Int32) -> String
+
+pub let id_add : Int32
+
+pub let id_agree : Int32
+
+pub let id_bar : Int32
+
+pub let id_chip : Int32
+
+pub let id_flip : Int32
+
+pub let id_greeting : Int32
+
+pub let id_grid : Int32
+
+pub let id_grow : Int32
+
+pub let id_inspector : Int32
+
+pub let id_list : Int32
+
+pub let id_lookup : Int32
+
+pub let id_notes : Int32
+
+pub let id_panel : Int32
+
+pub let id_plain : Int32
+
+pub let id_pop : Int32
+
+pub let id_root : Int32
+
+pub let id_status : Int32
+
+pub let id_swatch : Int32
+
+pub let id_tag : Int32
+
+pub let id_text : Int32
+
+pub let id_wide : Int32
+
+// Errors
+
+// Types and methods
+pub struct Gallery {
+  // private fields
+}
+pub fn Gallery::new() -> Self
+pub impl @core.App for Gallery
+
+// Type aliases
+
+// Traits

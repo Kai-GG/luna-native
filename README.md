@@ -125,6 +125,27 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 错误是 `file:line:col: error: ...`。`examples/tsx_todo` 是完整的 TSX 桌面应用（状态、Memo、Effect、`batch`、`<Show>`、键控 `<For>`、网格、菜单、快捷键），它的无界面测试用 `Session::stats` 证明所有更新是增量的
 （`view_evals == 1`、`full_commits == 0`）。语法、样式属性表、CLI 与限制见 [`docs/tsx-dsl.md`](docs/tsx-dsl.md)。
 
+开发体验（0.4 第 4 阶段）：可复用组件的 props 在使用点检查（缺少/未知/重复 prop 都是 `file:line:col` 错误）；`<For>` 渲染函数是 `(item, index) =>`（`index()` 在重排时保持响应式）；
+`<Show>` 分支、`<For>` 行与组件可以返回片段 `<>...</>`；`<Window title={...}>` 响应式标题（三个宿主都应用）；`luna-tsx --watch` 轮询文件（mtime + 大小，可移植），改动即重编译，
+出错时打印 `file:line:col` 并保留上一次输出；生成文件里的 `// @luna-tsx file:line:col` 标记把 MoonBit 错误映射回 TSX，`--check` 仍逐字节确定。
+
+#### 真实应用：GitHub Repo Explorer 与离线笔记工作台
+
+[`examples/repo_explorer`](examples/repo_explorer/app.luna.tsx)（`cmd/repo_explorer`、`cmd/repo_explorer_macos`、`cmd/repo_explorer_windows`）全部用 `.luna.tsx` 写成：
+**真实 HTTPS**（`net/` + `core/async`：仓库元数据、issues、所有者头像 PNG/JPEG 显示在 `<Image>`；切换仓库或 Cancel 用 `CancelToken` 取消在途请求；`<Progress indeterminate>`；网络错误/404/403 限流横幅；
+默认 `https://api.github.com`，`GITHUB_TOKEN` 可选且只发给 API 同源请求，`LUNA_API_BASE_URL` 可改）加**本地文件 I/O**（书签、每个仓库一份笔记、字体缩放/issue 过滤/排序/上次仓库偏好，
+存放在用户数据目录，`LUNA_DATA_DIR` 可改；`Mod+S` 原子保存、Reload、导出 Markdown、标题栏未保存标记，全部非阻塞），
+并展示主题与样式、可复用组件、`Image`/`Select`/`Slider`/`Progress`、右键菜单、快捷键 `Mod+R`/`Mod+S`/`Mod+L`、带 index 的键控 `<For>`（换排序只产生 `Move`）、`<Show>` 状态与响应式窗口标题。
+
+```sh
+moon build cmd/repo_explorer --target native && _build/native/debug/build/cmd/repo_explorer/repo_explorer.exe             # Linux（GTK），联网访问 GitHub
+LUNA_DATA_DIR=/tmp/luna-demo _build/native/debug/build/cmd/repo_explorer/repo_explorer.exe --fixture   # 离线：内置回环 GitHub API fixture
+```
+
+测试：`moon test examples/repo_explorer`（native 与 JS 各 30 个：模型、存储、配置、`MockHttpClient` 上的取消/403/404/损坏响应/头像失败、真实临时文件上的 native 服务、fixture 服务器、`MemoryHost` 里的完整 UI 流程）；
+三平台端到端 `tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1`（回环 fixture + 临时数据目录：真实启动、抓取仓库+issues+PNG 头像、控件交互、保存后重启恢复、取消与错误横幅、干净退出）。
+macOS 与 Windows 脚本只在 CI 上验证（开发机是 Linux）；CI 还检查 `repo_explorer_macos` 的 `minos 13.0` 与只链接 `libSystem`。
+
 ### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
 
 UI、Taffy 布局和全部 MoonBit 代码仍在 OS 主线程；每个后端实现 `moonbitlang/core/async` 的 `ExternalEventLoop`

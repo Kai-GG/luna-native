@@ -403,6 +403,22 @@ pub fn Runtime::show(
   then_ : () -> Element,
   else_? : () -> Element,
 ) -> Unit {
+  match else_ {
+    Some(e) => self.show_many(id, when, fn() { [then_()] }, else_=fn() { [e()] })
+    None => self.show_many(id, when, fn() { [then_()] })
+  }
+}
+
+///|
+/// `Show` whose branches are lists of elements (a fragment): the container
+/// holds all of them, in order. Everything `Runtime::show` says applies.
+pub fn Runtime::show_many(
+  self : Runtime,
+  id : Int32,
+  when : () -> Bool,
+  then_ : () -> Array[Element],
+  else_? : () -> Array[Element],
+) -> Unit {
   let cond = Memo::new(self, when)
   let branch : Ref[Owner?] = Ref(None)
   self.on_cleanup(fn() {
@@ -419,12 +435,12 @@ pub fn Runtime::show(
       None => ()
     }
     branch.val = None
-    let build : (() -> Element)? = if c { Some(then_) } else { else_ }
+    let build : (() -> Array[Element])? = if c { Some(then_) } else { else_ }
     match build {
       Some(b) => {
-        let (el, owner) = self.detached(b)
+        let (els, owner) = self.detached(b)
         branch.val = Some(owner)
-        [el]
+        els
       }
       None => []
     }
@@ -434,8 +450,9 @@ pub fn Runtime::show(
 ///|
 priv struct ForRow[T] {
   owner : Owner
-  element : Element
+  elements : Array[Element]
   item : Signal[T]
+  index : Signal[Int32]
 }
 
 ///|
@@ -452,6 +469,37 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(
   key : (T) -> K,
   render : (() -> T) -> Element,
 ) -> Unit {
+  self.for_each_many(id, items, key, fn(item, _) { [render(item)] })
+}
+
+///|
+/// `For` whose render function also receives the row's position: `index` is
+/// an accessor for the current zero-based index of the row's key in
+/// `items()`. It is a signal of the row, so a reorder, insertion or removal
+/// that shifts the row updates exactly the bindings that read it.
+pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_indexed(
+  self : Runtime,
+  id : Int32,
+  items : () -> Array[T],
+  key : (T) -> K,
+  render : (() -> T, () -> Int32) -> Element,
+) -> Unit {
+  self.for_each_many(id, items, key, fn(item, index) {
+    [render(item, index)]
+  })
+}
+
+///|
+/// `For` whose rows are lists of elements (a fragment per row) and whose
+/// render function receives the item and index accessors. The most general
+/// form; `for_each` and `for_each_indexed` are defined with it.
+pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_many(
+  self : Runtime,
+  id : Int32,
+  items : () -> Array[T],
+  key : (T) -> K,
+  render : (() -> T, () -> Int32) -> Array[Element],
+) -> Unit {
   let rows : Ref[@hashmap.HashMap[K, ForRow[T]]] = Ref(@hashmap.HashMap([]))
   self.on_cleanup(fn() {
     for _, row in rows.val {
@@ -464,6 +512,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(
     let next : @hashmap.HashMap[K, ForRow[T]] = @hashmap.HashMap([])
     let order : Array[Element] = Array(capacity=list.length())
     self.untrack(fn() {
+      let mut position : Int32 = 0
       for it in list {
         let k = key(it)
         if next.contains(k) {
@@ -473,17 +522,22 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(
         match rows.val.get(k) {
           Some(row) => {
             row.item.set(it)
+            row.index.set(position)
             next[k] = row
-            order.push(row.element)
+            order.append(row.elements)
           }
           None => {
             let item = Signal::new(self, it)
-            let (el, owner) = self.detached(fn() { render(fn() { item.get() }) })
-            let row = { owner, element: el, item, }
+            let index = Signal::new(self, position)
+            let (els, owner) = self.detached(fn() {
+              render(fn() { item.get() }, fn() { index.get() })
+            })
+            let row = { owner, elements: els, item, index, }
             next[k] = row
-            order.push(el)
+            order.append(els)
           }
         }
+        position += 1
       }
       for k, row in rows.val {
         if !next.contains(k) {
@@ -494,6 +548,28 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(
     rows.val = next
     order
   })
+}
+
+///|
+/// Keep the native window title of window `win_id` in step with `f()`: the
+/// first run and every change of the string queue one `SetTitle` command, so
+/// no view is evaluated and no tree is diffed. NUL characters are removed
+/// (hosts reject them). The binding belongs to the current owner.
+pub fn Runtime::bind_window_title(
+  self : Runtime,
+  win_id : Int32,
+  f : () -> String,
+) -> Unit {
+  let last : Ref[String?] = Ref(None)
+  ignore(
+    Effect::new_render(self, fn() {
+      let title = f().replace_all(old="\u{0}", new="")
+      if last.val != Some(title) {
+        last.val = Some(title)
+        self.queue_command(SetTitle(win_id, title))
+      }
+    }),
+  )
 }
 
 ///|

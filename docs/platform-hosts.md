@@ -170,6 +170,8 @@ C 垫片新增元素 kind 10–13、`set` op 20–28 与事件 kind 16–18（�
   - 验证深度不同。Linux 有白盒测试（句柄恒等、像素、事件、无回声）、`tests/gtk-widgets.sh`（xdotool 真实输入 + `xwd` 读回屏幕像素，含 `GDK_SCALE=2`）。
     macOS 与 Windows 在 CI 里有端到端脚本（`tests/macos-widgets.sh`：System Events + CGEvent；`tests/windows-widgets.ps1`：窗口消息 + `SendInput` + `PrintWindow` 读回像素），
     但开发时没有这两种真机，只做了 C 语法检查（macOS 用 `gcc -D__APPLE__ -fsyntax-only`，Windows 用 mingw）；真机外观与 HiDPI 行为**未人工验证**。
+  - Repo Explorer（`examples/repo_explorer`）：Linux 的 `tests/gtk-repo-explorer.sh` 在 Xvfb 下本地与 CI 都跑；`tests/macos-repo-explorer.sh`（System Events 按值选取弹出按钮、`AXTextArea` 输入）与 `tests/windows-repo-explorer.ps1`（`CB_SETCURSEL`/`WM_COMMAND`、`WM_SETTEXT`、`PrintWindow`）只在 CI 的真机上验证，
+    开发机是 Linux。CI 里不访问真实的 api.github.com（匿名请求会被限流），而是用应用自带的回环 fixture（`--fixture`）；真实 HTTPS 由 `net/<os>` 的自检（loopback + 真实 HTTPS）覆盖。
   - Win32：`opacity` 不作用于图片；不确定进度条是扫动动画而不是系统的 marquee；没有 visual style，所以进度条/滑块/下拉框是经典外观。
   - AppKit：容器的右键菜单只在容器的空白处出现（子控件自己的菜单优先）；`NSTextField` 输入框在编辑状态下 AppKit 的字段编辑器会用自己的菜单盖过 `menu`。
   - GTK：窗口级捕获手势依赖 GTK ≥ 3.14；`select` 的焦点事件取决于 `GtkComboBox` 内部按钮。

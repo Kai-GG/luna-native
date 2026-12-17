@@ -138,6 +138,15 @@ fn Gen::err(self : Gen, off : Int32, message : String) -> Unit {
 }
 
 ///|
+/// A source-location marker for the generated code: `// @luna-tsx file:line:col`
+/// points the reader of a `.gen.mbt` (and a MoonBit type error near it) back
+/// to the `.luna.tsx` construct the code was generated from.
+fn Gen::mark(self : Gen, off : Int32) -> String {
+  let (line, col) = self.src.line_col(off)
+  "// @luna-tsx \{self.src.file}:\{line}:\{col}"
+}
+
+///|
 fn Gen::lookup(self : Gen, name : String) -> Binding? {
   self.scope.lookup(name)
 }

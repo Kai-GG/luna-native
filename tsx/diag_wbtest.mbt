@@ -73,14 +73,20 @@ test "control flow errors" {
   inspect(
     dg(win("", "    <Show when={true}><Label>a</Label><Label>b</Label></Show>")),
     content=(
-      #|t.tsx:4:6: error: <Show> must contain exactly one element (found 2); wrap them in a <Column> or <Row>
+      #|ok
+    ),
+  )
+  inspect(
+    dg(win("", "    <Show when={true}><></></Show>")),
+    content=(
+      #|t.tsx:4:6: error: <Show> must contain at least one element; put an element or a fragment <>...</> in it
     ),
   )
   inspect(
     dg(win("", "    <For each={[1]}><Label>a</Label></For>")),
     content=(
       #|t.tsx:4:6: error: <For> needs a key={(item) => key} prop so rows keep their identity
-      #|t.tsx:4:6: error: <For> needs exactly one child of the form {(item) => <Row ... />}
+      #|t.tsx:4:6: error: <For> needs exactly one child of the form {(item) => <Row ... />} or {(item, index) => <Row ... />}
     ),
   )
   inspect(
@@ -161,7 +167,7 @@ test "script errors" {
       "function Card(props: { title: string }) {\n  return (<Label>{props.title}</Label>)\n}\nexport default function App() { return (<Window title=\"t\"><Column><Card /></Column></Window>) }\n",
     ),
     content=(
-      #|t.tsx:2:25: error: prop 'title' was not passed to this component
+      #|t.tsx:4:68: error: missing required prop 'title' for <Card>
     ),
   )
 }

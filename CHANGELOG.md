@@ -3,7 +3,43 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## Unreleased (0.4.0 Stage 2) — host protocol v6
+## Unreleased (0.4.0 Stage 3B + Stage 4) — host protocol v6 (unchanged)
+
+**TSX developer experience and a real-world cross-platform desktop app (HTTPS + local files).** No protocol change; additive core API.
+
+- **TSX components with diagnostics.** A component's declared props (destructuring names or `props: {...}` fields) are checked at the use
+  site: missing required, unknown and duplicate props are `file:line:col` errors that list the valid props. Components and `<Show>`
+  branches/`<For>` rows may return **fragments** (`<>...</>`, several siblings); components still inline at compile time with an isolated scope.
+- **`<For>` with an index.** The render function is `(item, index) => ...`, both accessors. `Runtime::for_each_indexed` keeps the index
+  reactive across `Patch::Move`, so only the text that uses it changes (no row is recreated). `for_each_many`/`show_many` back fragments.
+- **Reactive window title.** `<Window title={expr}>` compiles to `Runtime::bind_window_title(win, fn)` (queues `Patch::SetTitle`); the
+  three hosts apply it. Builtins `focus(id_name)`, `quit()` and `setClipboard(text)` in handlers.
+- **`luna-tsx --watch`** (`--watch-interval`, `--watch-polls`): portable polling of mtime and size, recompiles on change, prints
+  `file:line:col` diagnostics and keeps the previous output until the file compiles again. `// @luna-tsx <file>:<line>:<col>` markers in
+  every `.gen.mbt` map MoonBit errors back to the TSX source; `--check` stays byte-deterministic.
+- **`examples/repo_explorer`** (`cmd/repo_explorer`, `cmd/repo_explorer_macos`, `cmd/repo_explorer_windows`): *GitHub Repo Explorer & Offline
+  Notes Workbench*, written entirely in `.luna.tsx`. Real HTTPS through `net/` + `core/async` (repository metadata, issues, the owner's
+  PNG/JPEG avatar in `<Image>`, `CancelToken` cancel on switch or the Cancel button, `<Progress indeterminate>`, banners for network
+  errors, 404 and 403 rate limits; `GITHUB_TOKEN` is optional and only sent to the API origin; `LUNA_API_BASE_URL` overrides the root) and
+  local file I/O (bookmarks, per-repository notes, preferences and the last repository in one JSON file under the user data directory,
+  overridable with `LUNA_DATA_DIR`; `Mod+S`/Save writes atomically, Reload, Export to Markdown, dirty indicator in the window title; all
+  non-blocking). It shows the Stage 1/2/4 features: theme palette and styling, reusable components, Image/Select/Slider/Progress,
+  context menus, `Mod+R`/`Mod+S`/`Mod+L`, a keyed `<For>` with index whose sort changes only emit `Move`, `<Show>` states.
+  `--fixture` serves a built-in loopback GitHub-API fixture (404/403/slow/garbage routes) and `--trace` prints the protocol, which is
+  what the end-to-end scripts use. `core.TracingHost` is now exposed through `run_app(..., trace=...)` on the three hosts.
+- **Tests and CI.** 30 app tests (model, store, config, `fetch_repo` with `MockHttpClient` incl. cancel/403/404/garbage/avatar failure,
+  native services over real temp files, the fixture server, full UI flows on `MemoryHost`) on native and JS; end-to-end scripts for
+  GTK/Xvfb (`tests/gtk-repo-explorer.sh`), macOS (`tests/macos-repo-explorer.sh`) and Windows (`tests/windows-repo-explorer.ps1`): real
+  boot, fetch of repository + issues + PNG avatar in `<Image>`, widget interactions, file save and reload persistence across restarts,
+  cancel and error banners, clean shutdown; `tests/tsx-watch.sh`; CI also checks that `repo_explorer_macos` has `minos 13.0` and links only
+  `/usr/lib/libSystem.B.dylib`. The `net/windows` `task cancel` loopback scenario was hardened (polling instead of fixed sleeps).
+- **Fix found by the app tests:** on this toolchain `String < String` orders by length first, so a "Title A-Z" sort needs an explicit
+  code-unit comparison (`model.mbt`); `Title A-Z` is covered by a regression test.
+- **Honest caveats.** The macOS and Windows end-to-end scripts are verified by CI only (developed on Linux); the Linux script runs
+  here under Xvfb. Real api.github.com access is not part of CI (it would be unauthenticated and rate-limited); the tests use the
+  loopback fixture and `MockHttpClient`.
+
+## 0.4.0 Stage 2 — host protocol v6
 
 **Core widgets, in-memory images, context menus, keyboard shortcuts and in-place keyed reordering.** Migration from v5 (custom hosts and apps):
 

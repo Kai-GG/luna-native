@@ -576,6 +576,7 @@ pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
 pub fn Runtime::bind_text(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_value(Self, Int32, () -> Double) -> Unit
 pub fn Runtime::bind_visual_style(Self, Int32, () -> VisualStyle) -> Unit
+pub fn Runtime::bind_window_title(Self, Int32, () -> String) -> Unit
 pub fn Runtime::cancel_close(Self) -> Unit
 pub fn Runtime::clear_reactive_errors(Self) -> Unit
 pub fn Runtime::commit_count(Self) -> Int32
@@ -591,6 +592,8 @@ pub fn Runtime::finish_commit(Self) -> Unit
 pub fn Runtime::flush(Self) -> Unit
 pub fn Runtime::focus(Self, Int32) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(Self, Int32, () -> Array[T], (T) -> K, (() -> T) -> Element) -> Unit
+pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_indexed(Self, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Element) -> Unit
+pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_many(Self, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Array[Element]) -> Unit
 pub fn Runtime::has_pending_effects(Self) -> Bool
 pub fn Runtime::is_dark(Self) -> Bool
 pub fn Runtime::is_dirty(Self) -> Bool
@@ -611,6 +614,7 @@ pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
 pub fn Runtime::show(Self, Int32, () -> Bool, () -> Element, else_? : () -> Element) -> Unit
+pub fn Runtime::show_many(Self, Int32, () -> Bool, () -> Array[Element], else_? : () -> Array[Element]) -> Unit
 pub fn Runtime::take_commands(Self) -> Array[Patch]
 pub fn Runtime::theme(Self) -> Theme
 pub fn[R] Runtime::untrack(Self, () -> R) -> R
