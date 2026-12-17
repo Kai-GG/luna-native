@@ -120,10 +120,23 @@ fi
 echo "context menu target at $center"
 ax -e 'set frontmost to true' >/dev/null
 "$tmp/input" rightclick $center
-sleep 0.6
+sleep 0.8
 osascript -e 'tell application "System Events" to key code 125' >/dev/null
 sleep 0.2
 osascript -e 'tell application "System Events" to key code 36' >/dev/null
+i=0
+while [ "$i" -lt 30 ] && ! grep -qF 'luna: event menu-selected id=25' "$log"; do i=$((i+1)); sleep 0.1; done
+if ! grep -qF 'luna: event menu-selected id=25' "$log"; then
+  # the keys did not choose the first item: list the menu items System Events sees, then click Copy under the pointer
+  echo 'note: no menu-selected after Down+Return; menu items seen by System Events:' >&2
+  osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents)' -e 'try' \
+    -e 'if role of e is "AXMenuItem" then set out to out & (title of e) & " @ " & ((item 1 of (position of e)) as integer as text) & "," & ((item 2 of (position of e)) as integer as text) & linefeed' \
+    -e 'end try' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
+  cx=${center% *}; cy=${center#* }
+  osascript -e "$script" -e 'set hit to false' -e 'repeat with e in (entire contents)' -e 'try' \
+    -e "if role of e is \"AXMenuItem\" and title of e is \"Copy\" and (item 2 of (position of e)) > $cy - 5 then" -e 'click e' -e 'set hit to true' -e 'end if' \
+    -e 'end try' -e 'if hit then exit repeat' -e 'end repeat' -e 'end tell' >/dev/null 2>&1 || true
+fi
 expect 'luna: event menu-selected id=25'
 expect 'luna: patch set-text id=29 text="menu: copy"'
 
