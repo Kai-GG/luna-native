@@ -1,0 +1,45 @@
+Luna Native
+Copyright 2026 Kai-GG and the Luna Native contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Luna Native is an independent MoonBit project. Its architecture follows the
+design of the two projects below, and its layout engine is ported from a third.
+It copies no source code from NSH or NSGo: those two are design references
+(see docs/architecture.md, section 3, for exactly what was borrowed and what was
+not). Luna Native is not affiliated with, or endorsed by, Longbridge, ONEO, or
+the Taffy authors.
+
+Design references (Apache License, Version 2.0)
+
+The overall architecture follows Native Shell (NSH),
+https://github.com/longbridge/nsh, Copyright 2026 Longbridge
+<https://longbridge.com>, licensed under the Apache License, Version 2.0
+(LICENSE-APACHE in that repository). The ideas taken from it are: a
+platform-independent core that produces one batch of mutations per turn, thin
+native backends that apply the batch and send events back, a core with no
+platform dependency that can run headless, and a dependency direction of
+core <- platform backends. Luna Native is not affiliated with, or endorsed by,
+Longbridge.
+
+The code map, boundaries, layering test, verification layering and "open
+questions" practice follow NSGo, https://github.com/nsgo-dev/nsgo,
+Copyright 2026 ONEO <https://oneo.me>, licensed under the Apache License,
+Version 2.0. NSGo is itself a Go port of NSH. Luna Native's tests/layering.sh
+plays the role of NSGo's layering test, and its versioned host protocol and
+C shim ABI follow the shape of NSGo's versioned native extension interface.
+Luna Native is not affiliated with, or endorsed by, ONEO.
+
+Ported code and test fixtures (MIT License)
+
+The Block, Flexbox and CSS Grid layout algorithms and the Gentest test fixtures
+in taffy/ are ported from Taffy, https://github.com/DioxusLabs/taffy,
+Copyright (c) 2018 Visly Inc. and Copyright (c) 2026 Taffy Authors, licensed
+under the MIT License. The ported code is modified: Rust is translated into
+MoonBit, and the API follows MoonBit conventions. taffy/LICENSE-MIT holds the
+full license text and must stay with that directory. Luna Native is not
+affiliated with, or endorsed by, the Taffy authors.
+
+Dependencies that are not part of this repository (such as the MoonBit core
+library and its async package) are used under their own licenses and are not
+reproduced here.
