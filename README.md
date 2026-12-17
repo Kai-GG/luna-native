@@ -226,4 +226,11 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 
 ## 许可证
 
-Apache License 2.0，见 [LICENSE](LICENSE)。
+Apache License 2.0，见 [LICENSE](LICENSE)；版权与第三方归属声明见 [NOTICE](NOTICE)。
+
+## 致谢与第三方声明
+
+- **[Native Shell (NSH)](https://github.com/longbridge/nsh)**（Copyright 2026 Longbridge，Apache License 2.0）与 **[NSGo](https://github.com/nsgo-dev/nsgo)**（Copyright 2026 ONEO，Apache License 2.0）：本项目的架构设计参考了二者（核心与平台解耦、批量变更协议、分层与验证方式）。我们移植的是设计而不是代码；具体借鉴与未借鉴的内容见 [`docs/architecture.md`](docs/architecture.md)。本项目与 Longbridge、ONEO 无关联，也未获其认可。
+- **[Taffy](https://github.com/DioxusLabs/taffy)**（Copyright (c) 2018 Visly Inc.、Copyright (c) 2026 Taffy Authors，MIT License）：`taffy/` 中的布局算法与 Gentest 测试夹具移植自 Taffy，许可证全文见 [`taffy/LICENSE-MIT`](taffy/LICENSE-MIT)。
+
+完整声明见 [NOTICE](NOTICE)。

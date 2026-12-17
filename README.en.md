@@ -261,4 +261,17 @@ Notes:
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE).
+Apache License 2.0, see [LICENSE](LICENSE). Copyright and third-party attributions are in [NOTICE](NOTICE).
+
+## Acknowledgments and third-party notices
+
+- **[Native Shell (NSH)](https://github.com/longbridge/nsh)** (Copyright 2026 Longbridge, Apache License 2.0) and
+  **[NSGo](https://github.com/nsgo-dev/nsgo)** (Copyright 2026 ONEO, Apache License 2.0): the architecture of this
+  project follows both (core decoupled from platforms, batch mutation protocol, layering and verification practice).
+  We port the design, not the code; [`docs/architecture.md`](docs/architecture.md) records what was and was not
+  borrowed. Luna Native is not affiliated with, or endorsed by, Longbridge or ONEO.
+- **[Taffy](https://github.com/DioxusLabs/taffy)** (Copyright (c) 2018 Visly Inc., Copyright (c) 2026 Taffy Authors,
+  MIT License): the layout algorithms and Gentest fixtures in `taffy/` are ported from Taffy; the full license text is
+  in [`taffy/LICENSE-MIT`](taffy/LICENSE-MIT).
+
+See [NOTICE](NOTICE) for the complete notices.
