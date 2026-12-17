@@ -98,6 +98,10 @@ expect 'luna: event toggled id=22 checked=true'
 expect 'luna: patch set-progress id=23 value=0 indeterminate=true'
 
 echo '== context menu: right click shows a native NSMenu'
+# The CI display is small (1024x768) and a new window can sit near the bottom edge, under the Dock: put the
+# window at the top of the screen so every click below lands on it.
+ax -e 'set position of window 1 to {100, 40}' >/dev/null
+sleep 0.6
 center=$(osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents of window 1)' -e 'try' \
   -e 'if (value of e as text) contains "Right-click" then' \
   -e 'set p to position of e' -e 'set s to size of e' \
@@ -139,11 +143,6 @@ if ! grep -qF 'luna: event menu-selected id=25' "$log"; then
     -e 'end try' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
   echo "screen bounds: $(osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>&1)" >&2
   echo "window: $(osascript -e "$script" -e 'return (position of window 1 as text) & " size " & (size of window 1 as text)' -e 'end tell' 2>&1)" >&2
-  osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents of window 1)' -e 'set line to ""' \
-    -e 'try' -e 'set line to line & (role of e)' -e 'end try' \
-    -e 'try' -e 'set line to line & " @ " & ((item 1 of (position of e)) as integer as text) & "," & ((item 2 of (position of e)) as integer as text) & " size " & ((item 1 of (size of e)) as integer as text) & "x" & ((item 2 of (size of e)) as integer as text)' -e 'end try' \
-    -e 'try' -e 'set line to line & " | " & (value of e as text)' -e 'end try' \
-    -e 'set out to out & line & linefeed' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
   cx=${center% *}; cy=${center#* }
   osascript -e "$script" -e 'set hit to false' -e 'repeat with e in (entire contents)' -e 'try' \
     -e "if role of e is \"AXMenuItem\" and title of e is \"Copy\" and (item 2 of (position of e)) > $cy - 5 then" -e 'click e' -e 'set hit to true' -e 'end if' \
