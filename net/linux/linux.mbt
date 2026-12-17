@@ -1,0 +1,171 @@
+///|
+/// The Linux backend: libcurl (`libcurl.so.4`, package `libcurl4`) loaded at
+/// run time by `linux.c`, on its own thread per request.
+pub enum LinuxShim {
+  LinuxShim
+}
+
+///|
+#borrow(verb, url, headers, body)
+extern "C" fn shim_start(
+  verb : Bytes,
+  verb_len : Int,
+  url : Bytes,
+  url_len : Int,
+  headers : Bytes,
+  headers_len : Int,
+  body : Bytes,
+  body_len : Int,
+  has_body : Int,
+  timeout_ms : Int,
+  max_bytes : Int,
+) -> @native.Handle = "luna_net_linux_start"
+
+///|
+extern "C" fn shim_valid(h : @native.Handle) -> Int = "luna_net_linux_valid"
+
+///|
+extern "C" fn shim_fd(h : @native.Handle) -> @types.Fd = "luna_net_linux_fd"
+
+///|
+extern "C" fn shim_cancel(h : @native.Handle) = "luna_net_linux_cancel"
+
+///|
+extern "C" fn shim_close_gate(h : @native.Handle) = "luna_net_linux_close_gate"
+
+///|
+extern "C" fn shim_status(h : @native.Handle) -> Int = "luna_net_linux_status"
+
+///|
+extern "C" fn shim_http_status(h : @native.Handle) -> Int = "luna_net_linux_http_status"
+
+///|
+extern "C" fn shim_part_len(h : @native.Handle, part : Int) -> Int = "luna_net_linux_part_len"
+
+///|
+#borrow(dst)
+extern "C" fn shim_part_copy(
+  h : @native.Handle,
+  part : Int,
+  dst : FixedArray[Byte],
+  cap : Int,
+) -> Int = "luna_net_linux_part_copy"
+
+///|
+extern "C" fn shim_release(h : @native.Handle) = "luna_net_linux_release"
+
+///|
+extern "C" fn shim_live() -> Int = "luna_net_linux_live"
+
+///|
+/// How many native requests are still alive (not yet released by both the caller
+/// and the worker thread). Zero when idle; tests use it to prove nothing leaks.
+pub fn live_requests() -> Int {
+  shim_live()
+}
+
+///|
+impl @native.Shim for LinuxShim with start(
+  _self,
+  verb,
+  url,
+  headers,
+  body,
+  has_body,
+  timeout_ms,
+  max_bytes,
+) {
+  shim_start(
+    verb,
+    verb.length(),
+    url,
+    url.length(),
+    headers,
+    headers.length(),
+    body,
+    body.length(),
+    if has_body { 1 } else { 0 },
+    timeout_ms,
+    max_bytes,
+  )
+}
+
+///|
+impl @native.Shim for LinuxShim with valid(_self, h) {
+  shim_valid(h) != 0
+}
+
+///|
+impl @native.Shim for LinuxShim with fd(_self, h) {
+  shim_fd(h)
+}
+
+///|
+impl @native.Shim for LinuxShim with cancel(_self, h) {
+  shim_cancel(h)
+}
+
+///|
+impl @native.Shim for LinuxShim with close_gate(_self, h) {
+  shim_close_gate(h)
+}
+
+///|
+impl @native.Shim for LinuxShim with status(_self, h) {
+  shim_status(h)
+}
+
+///|
+impl @native.Shim for LinuxShim with http_status(_self, h) {
+  shim_http_status(h)
+}
+
+///|
+impl @native.Shim for LinuxShim with part_len(_self, h, part) {
+  shim_part_len(h, part)
+}
+
+///|
+impl @native.Shim for LinuxShim with part_copy(_self, h, part, dst) {
+  shim_part_copy(h, part, dst, dst.length())
+}
+
+///|
+impl @native.Shim for LinuxShim with release(_self, h) {
+  shim_release(h)
+}
+
+///|
+/// The HTTP client of this platform: an `@net.HttpClient` whose requests run in
+/// libcurl without blocking the `core/async` scheduler.
+pub struct NativeHttpClient {
+  inner : @native.NativeClient[LinuxShim]
+}
+
+///|
+pub fn NativeHttpClient::new() -> NativeHttpClient {
+  { inner: @native.NativeClient::new(LinuxShim) }
+}
+
+///|
+pub impl @net.HttpClient for NativeHttpClient with execute(self, req, cancel) {
+  self.inner.execute_once(req, cancel)
+}
+
+///|
+/// Perform `req` (redirects, timeout, size cap and cancellation as documented
+/// in `docs/networking.md`) on the native stack. Await it inside any
+/// `core/async` task; it never blocks the thread that runs the UI loop.
+pub async fn fetch(req : @net.HttpRequest) -> @net.HttpResponse raise @net.HttpError {
+  @net.send(NativeHttpClient::new(), req)
+}
+
+///|
+/// Like `fetch`, but `token.cancel()` from anywhere aborts the request and
+/// fails it with `HttpError::Cancelled`.
+pub async fn fetch_with_cancel(
+  req : @net.HttpRequest,
+  token : @net.CancelToken,
+) -> @net.HttpResponse raise @net.HttpError {
+  @net.send(NativeHttpClient::new(), req, cancel=token)
+}

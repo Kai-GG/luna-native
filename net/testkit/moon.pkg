@@ -1,0 +1,14 @@
+import {
+  "luna-native/luna/net",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/encoding/utf8" @utf8,
+}
+
+options(
+  supported_targets: "native",
+)
