@@ -153,7 +153,10 @@ pub fn TaffyTree::set_children(
   children : Array[NodeId],
 ) -> Unit {
   for old in self.children[parent.id] {
-    self.parents[old.id] = None
+    // A child that was meanwhile given to another container keeps that parent.
+    if self.parents[old.id] == Some(parent) {
+      self.parents[old.id] = None
+    }
   }
   let next : Array[NodeId] = []
   for c in children {
@@ -181,7 +184,9 @@ pub fn TaffyTree::remove_child(
   }
   if idx >= 0 {
     let _ = list.remove(idx)
-    self.parents[child.id] = None
+    if self.parents[child.id] == Some(parent) {
+      self.parents[child.id] = None
+    }
     self.mark_dirty(parent)
     self.mark_layout_changed(parent)
   }
@@ -196,7 +201,9 @@ pub fn TaffyTree::remove(self : TaffyTree, node : NodeId) -> Unit {
   self.round_valid[node.id] = false
   self.sub_dirty[node.id] = true
   for c in self.children[node.id] {
-    self.parents[c.id] = None
+    if self.parents[c.id] == Some(node) {
+      self.parents[c.id] = None
+    }
   }
   self.children[node.id] = []
   self.hoisted_children[node.id] = []

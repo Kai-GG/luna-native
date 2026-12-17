@@ -159,8 +159,9 @@ test "labels wrap to the width they are given" {
   let f = layout(root, 80, 200)
   assert_eq(find_frame(f, 2), Frame::new(2, 0, 0, 80, 32))
   assert_eq(find_frame(f, 3), Frame::new(3, 0, 32, 80, 28))
-  // In a row the label is shrunk first, then measured again at its new width.
-  let root = row(1, [label(2, "aaaaaaaaaaaaaaaaaaaa")], style={
+  // In a row the label is shrunk first, then measured again at its new width
+  // (down to its widest word: here two words of 9 and 10 letters).
+  let root = row(1, [label(2, "aaaaaaaaa aaaaaaaaaa")], style={
     ..Style::new(),
     align_items: AlignItems::start(),
   })

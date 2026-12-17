@@ -12,6 +12,7 @@ struct WidgetApp {
   shortcuts : Array[Shortcut]
   log : Array[String]
   setup_fn : (Runtime) -> Unit
+  event_fn : (Event) -> Unit
 }
 
 ///|
@@ -20,8 +21,9 @@ fn WidgetApp::new(
   runtime~ : Runtime = Runtime::new(),
   shortcuts~ : Array[Shortcut] = [],
   setup_fn~ : (Runtime) -> Unit = fn(_) {  },
+  event_fn~ : (Event) -> Unit = fn(_) {  },
 ) -> WidgetApp {
-  { runtime, build, shortcuts, log: [], setup_fn, }
+  { runtime, build, shortcuts, log: [], setup_fn, event_fn, }
 }
 
 ///|
@@ -47,6 +49,7 @@ impl App for WidgetApp with fn setup(self) {
 ///|
 impl App for WidgetApp with fn on_event(self, event) {
   self.log.push(format_event(event))
+  (self.event_fn)(event)
 }
 
 ///|
@@ -378,19 +381,23 @@ test "user changes are recorded so a bound value does not echo back" {
       rt.bind_value(3, fn() { level.get() })
       rt.bind_value(4, fn() { level.get() / 10.0 })
     },
+    event_fn=fn(ev) {
+      match ev {
+        OptionSelected(2, i) => picked.set(i)
+        ValueChanged(3, v) => level.set(v)
+        _ => ()
+      }
+    },
   )
   let (session, host) = start_widgets(app)
   // the user chooses and drags; the app mirrors the values into its signals
+  let before = host.batches.length()
   host.pick_option(2, 2)
   host.slide_to(3, 6.4)
   assert_eq(session.pump(), Ok(true))
   assert_eq(app.log, [
     "option-selected id=2 index=2", "value-changed id=3 value=6",
   ])
-  let before = host.batches.length()
-  picked.set(2)
-  level.set(6.0)
-  assert_eq(session.flush(), Ok(true))
   // only the progress bar follows (its fraction is derived)
   assert_eq(host.batches.length(), before + 1)
   assert_eq(host.batches[before], [SetProgress(4, 0.6, false)])
