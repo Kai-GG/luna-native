@@ -129,7 +129,8 @@ expect "luna: patch set-progress id=$PROGRESS value=0 indeterminate=true"
 expect 'text="A fixture repository for Kai-GG/luna-native"'
 expect 'text="1.2k"'
 expect 'text="#14 Crash when resizing the window by ada"'
-expect 'status badges: the leaf text padding reached the host (inset text in the pill)' ' opacity=1 padding=4'
+# the leaf text padding reached the host (inset text in the status pill)
+expect ' opacity=1 padding=4'
 expect "luna: patch set-text id=$ISSUE_COUNT text=\"4 of 4 issues\""
 expect "luna: patch set-image id=$AVATAR source=encoded format=png bytes=79"
 expect "luna: event image-decoded id=$AVATAR size=16x8"
