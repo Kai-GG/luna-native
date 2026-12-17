@@ -22,6 +22,9 @@ public static class LunaHard {
   [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr GetTextMsg(IntPtr h, uint msg, IntPtr w, StringBuilder text);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [StructLayout(LayoutKind.Sequential)] public struct Pt { public int X,Y; }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Pt p);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
   [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr hdc);
@@ -36,14 +39,28 @@ public static class LunaHard {
   public static string EditText(IntPtr h) { var b = new StringBuilder(512); GetTextMsg(h,0x000D,(IntPtr)512,b); return b.ToString(); }
   public static int ClientWidth(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Right - r.Left; }
   public static int ClientHeight(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Bottom - r.Top; }
+  // rrggbb of the pixel (dx,dy) inside `child`, read from a rendering of the whole top-level window
+  // (PrintWindow of a lone child control does not render it reliably)
+  public static string ChildPixel(IntPtr window, IntPtr child, int dx, int dy) {
+    Rect cr; GetWindowRect(child, out cr);
+    Pt o; o.X = 0; o.Y = 0; ClientToScreen(window, ref o);
+    return Pixel(window, cr.Left - o.X + dx, cr.Top - o.Y + dy, 3u);
+  }
+  public static int WindowLeft(IntPtr child, IntPtr window) {
+    Rect cr; GetWindowRect(child, out cr); Pt o; o.X = 0; o.Y = 0; ClientToScreen(window, ref o); return cr.Left - o.X;
+  }
+  public static int WindowTop(IntPtr child, IntPtr window) {
+    Rect cr; GetWindowRect(child, out cr); Pt o; o.X = 0; o.Y = 0; ClientToScreen(window, ref o); return cr.Top - o.Y;
+  }
   // rrggbb of a client pixel of a window, rendered with PrintWindow into a memory DC
-  public static string Pixel(IntPtr h, int x, int y) {
+  public static string Pixel(IntPtr h, int x, int y) { return Pixel(h, x, y, 1u); }
+  public static string Pixel(IntPtr h, int x, int y, uint flags) {
     Rect r; GetClientRect(h, out r);
     IntPtr screen = GetDC(IntPtr.Zero);
     IntPtr mem = CreateCompatibleDC(screen);
     IntPtr bmp = CreateCompatibleBitmap(screen, r.Right, r.Bottom);
     IntPtr old = SelectObject(mem, bmp);
-    PrintWindow(h, mem, 1);
+    PrintWindow(h, mem, flags);
     uint c = GetPixel(mem, x, y);
     SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen);
     if (c == 0xFFFFFFFF) return "outside";
@@ -105,10 +122,12 @@ try {
   if (-not $label -or -not $edit) { throw 'The label or the input of the card was not found' }
   $card = '203040'
   # the right edge of the label holds trailing spaces: only its surface is painted there
-  $lp = [LunaHard]::Pixel($label, [LunaHard]::ClientWidth($label) - 2, 1)
+  Write-Output ("label at {0},{1} size {2}x{3}; input at {4},{5}" -f [LunaHard]::WindowLeft($label,$window), [LunaHard]::WindowTop($label,$window), [LunaHard]::ClientWidth($label), [LunaHard]::ClientHeight($label), [LunaHard]::WindowLeft($edit,$window), [LunaHard]::WindowTop($edit,$window))
+  Write-Output ("card surface left of the label: " + [LunaHard]::ChildPixel($window, $label, -6, 1) + ", window corner: " + [LunaHard]::Pixel($window, 1, 1, 3u))
+  $lp = [LunaHard]::ChildPixel($window, $label, [LunaHard]::ClientWidth($label) - 2, 1)
   Write-Output "label surface: $lp (card $card)"
   if ($lp -ne $card) { throw "An unstyled label inside a coloured card painted $lp instead of the card colour $card" }
-  $ep = [LunaHard]::Pixel($edit, 3, 3)
+  $ep = [LunaHard]::ChildPixel($window, $edit, 3, 3)
   Write-Output "styled input surface: $ep"
   if ($ep -eq $card) { throw 'A styled input inherited the background of its container' }
   [void][LunaHard]::SendMessage($window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)
