@@ -63,6 +63,7 @@ typedef struct Node {
   HMENU ctx_menu;      /* the context menu (owned) */
   WNDPROC oldproc;     /* an EDIT subclassed to show the context menu */
   int ticks, last_pos; /* slider: highest position, last reported position */
+  struct Node *par;    /* the parent node (NULL for a window root); outlives its children */
   int indeterminate, sweep; /* progress: sweeping, current sweep position (0..10000) */
   struct Node *next;
 } Node;
@@ -995,6 +996,51 @@ static HWND host_window(Node *p,int win_id) {
   Win *w=find_win(win_id);
   return w ? w->window : NULL;
 }
+/* ---- sibling order -------------------------------------------------------
+ * Frames are absolute, but the z-order of the child windows is also the Tab
+ * order (and the order UI Automation walks), so it must follow the core's
+ * child order: Create at an index and Move. Every control of one parent window
+ * is placed in tree pre-order with SetWindowPos (no window is destroyed,
+ * activated or loses focus). */
+typedef struct { Node *n; int len; int path[24]; } LunaZ;
+static void luna_z_fill(Node *n,LunaZ *w) {
+  int tmp[24],l=0;
+  for(Node *x=n;x && l<24;x=x->par) tmp[l++]=x->index;
+  w->n=n; w->len=l; for(int i=0;i<l;i++) w->path[i]=tmp[l-1-i];
+}
+static int luna_z_cmp(const void *a,const void *b) {
+  const LunaZ *x=(const LunaZ *)a,*y=(const LunaZ *)b; int i=0;
+  while(i<x->len && i<y->len) { if(x->path[i]!=y->path[i]) return x->path[i]<y->path[i] ? -1 : 1; i++; }
+  return x->len==y->len ? 0 : (x->len<y->len ? -1 : 1);
+}
+static void sync_zorder(Node *n,int force) {
+  if(!n->widget) return;
+  HWND parent=GetParent(n->widget); if(!parent) return;
+  LunaZ me; luna_z_fill(n,&me);
+  int total=0,later=0;
+  for(Node *x=nodes;x;x=x->next) {
+    if(x->dead || !x->widget || GetParent(x->widget)!=parent) continue;
+    total++;
+    if(x==n) continue;
+    LunaZ o; luna_z_fill(x,&o);
+    if(luna_z_cmp(&o,&me)>0) later++;
+  }
+  if(!later && !force) return;
+  LunaZ *all=calloc((size_t)total+1,sizeof(LunaZ)); if(!all) return;
+  int k=0;
+  for(Node *x=nodes;x;x=x->next) {
+    if(x->dead || !x->widget || GetParent(x->widget)!=parent) continue;
+    luna_z_fill(x,&all[k]); k++;
+  }
+  qsort(all,(size_t)k,sizeof(LunaZ),luna_z_cmp);
+  HWND prev=HWND_TOP;
+  for(int i=0;i<k;i++) {
+    SetWindowPos(all[i].n->widget,prev,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOREDRAW);
+    prev=all[i].n->widget;
+  }
+  free(all);
+}
+static int descendant(Node *n,int id);
 int luna_windows_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
   if(!wins || id<=0 || index<0 || find(id) || kind<1 || kind>13) return -1;
   Node *p=NULL; int win_id=0;
@@ -1039,7 +1085,9 @@ int luna_windows_create(int id,int parent,int index,int kind,const unsigned char
   n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->win_id=win_id; n->widget=child; n->seq=++seq_counter;
   if(kind==13) n->ticks=10000;
   if(kind==6) n->panel=child;
+  n->par=p;
   n->next=nodes; nodes=n;
+  sync_zorder(n,0);
   return 0;
 }
 int luna_windows_text(int id,const unsigned char *text,int len) {
@@ -1290,7 +1338,9 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
         if(from<b && x->index>from && x->index<=b) x->index--;
         else if(from>b && x->index>=b && x->index<from) x->index++;
       }
-      n->index=b; return 0; }
+      n->index=b;
+      for(Node *x=nodes;x;x=x->next) if(!x->dead && (x==n || descendant(x,id))) sync_zorder(x,1);
+      return 0; }
     }
   }
   Win *w0=find_win(0);
@@ -1409,6 +1459,7 @@ static int has_removed_ancestor(Node *n) {
 }
 int luna_windows_remove(int id) {
   Node *top=find(id); if(!top) return -1;
+  if(top->parent>0) for(Node *x=nodes;x;x=x->next) if(!x->dead && x!=top && x->parent==top->parent && x->index>top->index) x->index--;
   HWND host=any_deco ? host_window(find(top->parent),top->win_id) : NULL; /* decorations painted under it must go too */
   for(Node *n=nodes;n;n=n->next) if(!n->dead && descendant(n,id)) n->dead=1;
   Event **e=&head; tail=NULL;

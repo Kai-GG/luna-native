@@ -48,6 +48,8 @@ typedef struct Node {
   Id image;  /* image: the decoded NSImage (retained), its point size is its pixel size */
   int fit;   /* image: 0 contain, 1 cover, 2 fill, 3 original */
   Id menu;   /* the context menu (an NSMenu, retained) */
+  int ord;   /* position among the siblings (the order the core keeps) */
+  struct Node *par; /* the parent node (NULL for a window root); outlives its children */
   struct Node *next;
 } Node;
 typedef struct Event { int kind,id,a,b; char *text; struct Event *next; } Event;
@@ -584,6 +586,67 @@ static Id host_view(Node *p,int win_id) {
   Win *w=find_win(win_id);
   return w ? w->content : NULL;
 }
+static int descendant(Node *n,int id);
+/* ---- sibling order -------------------------------------------------------
+ * Frames are absolute, but the order of the subviews is the z-order and the
+ * order System Events / VoiceOver walk, so it must follow the core's child
+ * order (Create at an index, Move). `ord` is the position among the siblings;
+ * `sync_order` sorts the host's subviews into pre-order without removing any
+ * of them (a removed first responder would lose focus and its text). */
+typedef struct { Id view; Node *node; int len; int path[24]; int rank; } VN;
+static VN *sort_vn; static int sort_vn_n;
+static int has_outer(Node *n) { return n->view || n->deco; }
+static Id outer_view(Node *n) { return n->view ? n->view : n->deco; }
+static void fill_path(Node *n,VN *v) {
+  int tmp[24],l=0;
+  for(Node *x=n;x && l<24;x=x->par) tmp[l++]=x->ord;
+  v->len=l; for(int i=0;i<l;i++) v->path[i]=tmp[l-1-i];
+}
+static int path_cmp(const VN *a,const VN *b) {
+  int i=0;
+  while(i<a->len && i<b->len) { if(a->path[i]!=b->path[i]) return a->path[i]<b->path[i] ? -1 : 1; i++; }
+  return a->len==b->len ? 0 : (a->len<b->len ? -1 : 1);
+}
+static int vn_by_path(const void *a,const void *b) { return path_cmp((const VN *)a,(const VN *)b); }
+static int vn_by_view(const void *a,const void *b) { Id x=((const VN *)a)->view,y=((const VN *)b)->view; return x<y ? -1 : (x>y); }
+static long view_order(Id a,Id b,void *ctx) {
+  (void)ctx;
+  VN ka,kb; memset(&ka,0,sizeof ka); memset(&kb,0,sizeof kb); ka.view=a; kb.view=b;
+  VN *x=bsearch(&ka,sort_vn,(size_t)sort_vn_n,sizeof(VN),vn_by_view);
+  VN *y=bsearch(&kb,sort_vn,(size_t)sort_vn_n,sizeof(VN),vn_by_view);
+  int rx=x ? x->rank : -1, ry=y ? y->rank : -1;
+  return rx<ry ? -1 : (rx>ry ? 1 : 0);
+}
+/* Reorder the subviews of `n`'s host unless `n` is already the last one in pre-order. */
+static void sync_order(Node *n,int force) {
+  if(!has_outer(n) || !n->host) return;
+  VN me; memset(&me,0,sizeof me); fill_path(n,&me);
+  int total=0,later=0;
+  for(Node *x=nodes;x;x=x->next) {
+    if(x->dead || x->host!=n->host || !has_outer(x)) continue;
+    total++;
+    if(x==n) continue;
+    VN o; memset(&o,0,sizeof o); fill_path(x,&o);
+    if(path_cmp(&o,&me)>0) later++;
+  }
+  if(!later && !force) return;
+  VN *all=calloc((size_t)total+1,sizeof(VN)); if(!all) return;
+  int k=0;
+  for(Node *x=nodes;x;x=x->next) {
+    if(x->dead || x->host!=n->host || !has_outer(x)) continue;
+    all[k].view=outer_view(x); all[k].node=x; fill_path(x,&all[k]); k++;
+  }
+  qsort(all,(size_t)k,sizeof(VN),vn_by_path);
+  for(int i=0;i<k;i++) all[i].rank=i;
+  qsort(all,(size_t)k,sizeof(VN),vn_by_view);
+  sort_vn=all; sort_vn_n=k;
+  ((void (*)(Id,Sel,void *,void *))send_msg)(n->host,selector("sortSubviewsUsingFunction:context:"),(void *)view_order,NULL);
+  sort_vn=NULL; sort_vn_n=0; free(all);
+}
+/* Siblings under `parent` with from <= ord <= to move by `delta` (never `skip`). */
+static void shift_siblings(int parent,int from,int to,int delta,Node *skip) {
+  for(Node *x=nodes;x;x=x->next) if(!x->dead && x!=skip && x->parent==parent && x->ord>=from && x->ord<=to) x->ord+=delta;
+}
 int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *text,int len) {
   if(!wins || id<=0 || index<0 || find(id) || kind<1 || kind>13) return -1;
   Node *p=NULL; int win_id=0;
@@ -596,7 +659,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
     if(!p || (p->kind!=1 && p->kind!=4 && p->kind!=6)) return -1;
     win_id=p->win_id;
     int count=0; for(Node *n=nodes;n;n=n->next) if(!n->dead && n->parent==parent) count++;
-    if(index>count) return -1; /* any position up to the end; frames are absolute, order is bookkeeping */
+    if(index>count) return -1; /* any position up to the end; frames are absolute; the subview order follows the core (sync_order) */
   }
   Id s=str(text,len); if(!s) return -1;
   Node *n=calloc(1,sizeof(*n)); if(!n) return -1;
@@ -679,6 +742,8 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
   }
   if((kind!=1 && kind!=4) && !view) { free(n); return -1; }
   n->id=id;n->parent=parent;n->kind=kind;n->win_id=win_id;n->view=view;n->inner=inner;
+  n->par=p; n->ord=parent>0 ? index : 0;
+  if(parent>0) shift_siblings(parent,index,1<<30,1,NULL);
   n->host=host_view(p,win_id);n->next=nodes;nodes=n;
   if(view) { MV1(n->host,"addSubview:",view); if(owned) MV0(view,"release"); }
   if(kind==2 || kind==5 || kind==3 || kind==7 || kind==8) { n->deffont=M0(view,"font"); if(n->deffont) M0(n->deffont,"retain"); }
@@ -687,6 +752,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
     n->deco=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaDecoView"),"alloc"),selector("initWithFrame:"),tiny);
     if(n->deco) { MVL(n->deco,"setWantsLayer:",1); MV1(n->host,"addSubview:",n->deco); MV0(n->deco,"release"); }
   }
+  sync_order(n,0);
   return 0;
 }
 int luna_macos_text(int id,const unsigned char *text,int len) {
@@ -938,11 +1004,17 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       MV1(target_view,"setMenu:",m);
       n->menu=m; /* keep our reference: released with the node */
       return 0; }
-    case 28: { /* move: order is bookkeeping here (frames are absolute) */
+    case 28: { /* move: reorder the siblings and the subviews, keeping every view (and its focus) */
       if(n->parent!=a) return -1;
       if(n->parent<=0) return b==0 ? 0 : -1;
       int siblings=0; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->parent==a) siblings++;
-      return (b>=0 && b<siblings) ? 0 : -1; }
+      if(b<0 || b>=siblings) return -1;
+      int old=n->ord;
+      if(b>old) shift_siblings(a,old+1,b,-1,n);
+      else if(b<old) shift_siblings(a,b,old-1,1,n);
+      n->ord=b;
+      for(Node *x=nodes;x;x=x->next) if(!x->dead && (x==n || descendant(x,id))) sync_order(x,1);
+      return 0; }
     }
   }
   switch(op) {
@@ -1061,7 +1133,8 @@ static int has_removed_ancestor(Node *n) {
 }
 static int descendant(Node *n,int id) { while(n) { if(n->id==id) return 1; n=find(n->parent); } return 0; }
 int luna_macos_remove(int id) {
-  if(!find(id)) return -1;
+  Node *gone=find(id); if(!gone) return -1;
+  if(gone->parent>0) shift_siblings(gone->parent,gone->ord+1,1<<30,-1,gone);
   for(Node *n=nodes;n;n=n->next) if(!n->dead && descendant(n,id)) n->dead=1;
   Event **e=&head; tail=NULL;
   while(*e) { Event *v=*e; Node *n=NULL; if(is_node_event(v->kind) && v->id) for(Node *x=nodes;x;x=x->next) if(x->id==v->id && x->dead) { n=x; break; }

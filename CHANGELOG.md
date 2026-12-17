@@ -45,8 +45,9 @@ protocol. The host protocol has its own number (`core.protocol_version`).
   `cmd/widgets_macos`, `cmd/widgets_windows`) and end-to-end scripts for all three platforms.
 - **Honest caveats**: macOS and Windows were developed without those machines (C syntax-checked on Linux; verified by CI end-to-end
   scripts only). Win32 shows an indeterminate progress bar as a sweeping animation, ignores `opacity` for images and uses classic control
-  looks; AppKit shows a container's context menu only on its empty area; `Move` is bookkeeping on all three hosts (layout is absolute),
-  overlapping siblings keep creation order.
+  looks; AppKit shows a container's context menu only on its empty area; frames are absolute, so `Move` never changes where a control is drawn: AppKit (subview order, which is also the
+  accessibility order) and Win32 (z-order, which is also the Tab order) follow the core's child order after `Create` at an index and
+  `Move` without recreating anything, GTK keeps its creation order for overlapping siblings (the core drives Tab traversal itself).
 
 ## 0.4.0 Stage 1 — host protocol v5
 

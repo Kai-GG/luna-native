@@ -163,7 +163,12 @@ try {
 
   Write-Output '== pixels: what GDI+ really painted (PrintWindow)'
   $byTop = $images | Sort-Object { [LunaW]::CenterX($_) }
-  $png = $byTop[0]; $jpeg = $byTop[1]; $rgba = $byTop[2]; $bad = $byTop[3]
+  foreach ($im in $byTop) { Write-Output ("image {0}: {1}x{2} client, centre x {3}, top {4}" -f $im, [LunaW]::ClientWidth($im), [LunaW]::ClientHeight($im), [LunaW]::CenterX($im), [LunaW]::Top($im)) }
+  $png = $byTop[0]; $jpeg = $byTop[1]
+  # the square ones are the jpeg (64), the raw RGBA (48) and the corrupt one (32)
+  $squares = $byTop | Where-Object { [LunaW]::ClientWidth($_) -eq [LunaW]::ClientHeight($_) } | Sort-Object { -[LunaW]::ClientWidth($_) }
+  $rgba = $squares[1]; $bad = $squares[2]
+  foreach ($fy in 0.03,0.5,0.97) { Write-Output ("rgba row {0}: {1}" -f $fy, ((0.03,0.5,0.97 | ForEach-Object { [LunaW]::Pixel($rgba, [int]([LunaW]::ClientWidth($rgba) * $_), [int]([LunaW]::ClientHeight($rgba) * $fy)) }) -join ' ')) }
   function Pixel-Is([string]$What, [IntPtr]$h, [double]$fx, [double]$fy, [string]$want, [int]$tol) {
     $w = [LunaW]::ClientWidth($h); $ht = [LunaW]::ClientHeight($h)
     $got = [LunaW]::Pixel($h, [int]($w * $fx), [int]($ht * $fy))
