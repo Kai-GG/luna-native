@@ -3,7 +3,7 @@
 三层测试，由下到上：
 
 1. **核心与示例单元测试（无界面，native 与 JS 两个目标）**
-   `moon test core examples/counter examples/async_io --target native`（148 个）和 `--target js`（139 个；`examples/async_io` 的异步任务测试只在 native 编译）。
+   `moon test core examples/counter examples/async_io --target native`（177 个）和 `--target js`（168 个；`examples/async_io` 的异步任务测试只在 native 编译）。
    注意 `moon test core examples` 只会测试 `core`：`examples` 不是包，必须写 `examples/<包名>`。覆盖：补丁与 diff
    （含重排、换父节点、kind 变化、`SetChecked`/`SetEnabled`）、树校验、布局（固定尺寸与夹逼、`scroll`）、信号与“一事件一提交”、
    Tab 焦点遍历（跳过禁用控件）、`Runtime` 的 `focus/select/scroll_to` 命令、
@@ -26,17 +26,25 @@
      释放所有者时取消且迟到结果被丢弃。
    - `taffy/rounding_incremental_test.mbt`：随机编辑序列下增量取整与整树取整逐节点相同。
    - 迁移后的 `examples/counter`、`examples/async_io` 沿用原有端到端脚本和轨迹断言。
-1d. **TSX 编译器（native 与 JS，无需显示；`moon test tsx examples/tsx_todo tests/tsx_fixtures`，两个目标上合计各 72 个）**
-   - `tsx/*_wbtest.mbt`（52 个）：lexer（字符串/模板/数字/ASI、行列以字符计）、parser（JSX 空白与实体、属性、片段、顶层项）、
-     翻译器（TS → MoonBit 的表达式与类型）、样式降级表（flex/大小/间距/定位/Grid 轨道与放置、响应式拆分为静态骨架 + `bind_style`、错误信息）、
+1c'. **视觉样式（native 与 JS，无需显示；`core/visual_wbtest.mbt`，26 个）**
+   - 颜色（十六进制/格式化/夹取）、字重、`VisualStyle::normalize`、`FontSpec`、边框宽度规则（颜色与布局宽度不重复计算）、`layout_eq`、`ThemePalette`；
+     `mount`/`diff_node` 产生的 `SetVisualStyle` 补丁；
+   - **增量证明**（`bind_visual_style` 与带视觉部分的 `bind_style`）：`view_evals == 1`、`full_commits == 0`，**纯视觉变化**（颜色/背景/边框色/圆角/不透明度/对齐）
+     只产生一个补丁，且 `SessionStats.layouts`、`measure_calls`、Taffy 摆放次数都不动；
+   - **文本度量属性**（`font_size`/`font_weight`/`font_family`）使 Taffy 节点失效、用 `measure_styled` 以新字体重新测量并改变测得尺寸、换行高度随字号变化；
+   - 浅色/深色切换（`Event::ThemeChanged` → `rt.theme()`/`palette()`）只重新运行读取主题的绑定；`MemoryHost` 对非法 `SetVisualStyle` 的拒绝、
+     协议版本 5、`set-visual` 轨迹行、重新挂载。
+1d. **TSX 编译器（native 与 JS，无需显示；`moon test tsx examples/tsx_todo tests/tsx_fixtures`，两个目标上合计各 90 个）**
+   - `tsx/*_wbtest.mbt`（62 个）：lexer（字符串/模板/数字/ASI、行列以字符计）、parser（JSX 空白与实体、属性、片段、顶层项）、
+     翻译器（TS → MoonBit 的表达式与类型）、样式降级表（flex/大小/间距/定位/Grid 轨道与放置、响应式拆分为静态骨架 + `bind_style`/`bind_visual_style`、**视觉属性**：颜色字面量的全部写法、`palette()`/`isDark()` 主题助手、与 `...base` 合并、错误信息）、
      **诊断的精确 `file:line:col`**（标签不匹配/未闭合、未知元素/prop/样式属性、非法值、`Show`/`For` 结构、缺少 `return`、未结束的字符串/模板、
-     表达式里的 JSX、未调用的 setter、重复 `id`、缺少必需 prop、递归组件、根不是 `Window`）、codegen 黄金输出（静态 vs 响应式、`Show`/`For`、组件组合、ID 不相交、`--package` 别名）与 CLI（参数、退出路径、输出文件名）。
-   - `examples/tsx_todo/app_wbtest.mbt`（12 个，含“行只追加”的批次回放）与 `tests/tsx_fixtures/gallery_wbtest.mbt`（8 个）：编译器的输出被真实地 `moon check`/`moon test`，
+     表达式里的 JSX、未调用的 setter、重复 `id`、缺少必需 prop、递归组件、根不是 `Window`、**视觉样式的非法颜色/`textAlign`/`fontWeight`/`opacity`/`fontSize`/`borderRadius`**）、codegen 黄金输出（静态 vs 响应式、`Show`/`For`、组件组合、ID 不相交、`--package` 别名）与 CLI（参数、退出路径、输出文件名）。
+   - `examples/tsx_todo/app_wbtest.mbt`（16 个，含“行只追加”的批次回放、卡片/字体/按钮样式的挂载补丁、**浅色→深色切换只产生 `set-visual` 补丁且 `layouts`/`measure_calls` 不动**）与 `tests/tsx_fixtures/gallery_wbtest.mbt`（12 个，含静态与响应式视觉属性、字号变化重排、颜色变化不重排、主题助手）：编译器的输出被真实地 `moon check`/`moon test`，
      在 `MemoryHost` 上无界面运行；断言 `Session::stats`：`view_evals == 1`、`full_commits == 0`，更新只出现在 `binding_*` 里。
    - CI 另外运行 `luna-tsx --check` 证明提交的 `.gen.mbt` 与编译器输出逐字节相同，并以 `sh tests/tsx-warnings.sh` 保证 TSX 相关包在 native 与 JS 上零警告。
 2. **后端白盒测试（需要显示）**
    `desktop/gtk` 的白盒测试在 Xvfb 中创建真实 GTK 窗口：挂载、原生点击、子树替换、事件丢弃、
-   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 285 个）。
+   Unicode、输入框编辑事件、复选框/开关/多行输入/滚动容器的创建、状态与事件。`NO_AT_BRIDGE=1 xvfb-run -a moon test --target native`（全仓库共 338 个；JS 目标 299 个）。`desktop/gtk/visual_wbtest.mbt`（5 个）读回真实 GTK 控件（含多行输入、复选框、开关）：颜色/背景/边框/字号/字重/不透明度/对齐，容器装饰盒，300 次重新样式化与 50 次重挂载后 `GtkCssProvider` 不增长，样式化测量随字号变化。
    `desktop/gtk/loop_wbtest.mbt` 用真实的 GTK/GLib 循环验证 `ExternalEventLoop` 契约：`poll(Some(0))` 不阻塞、`Some(t)` 约等待 `t` ms、
    `wakeup` 先于 `poll(None)`（含 `loop_init` 之前）不丢失、外部线程（`luna_gtk_test_wake_later`）唤醒阻塞中的 `poll(None)`/`poll(Some(t))`、
    大量并发唤醒不卡死、原生队列事件让 `poll` 返回 1 且 `try_next` 不阻塞；以及真实的异步 I/O 与 GUI 并发：定时器在处理点击时触发、
@@ -56,9 +64,9 @@
    | Linux | `tests/gtk-app.sh` | xdotool（X11 XTEST 鼠标与键盘）、`windowsize`、`tests/x11-close.py`（发送 `WM_DELETE_WINDOW`） | 点击按钮、键入、复选框与开关（禁用按钮不再响应）、Ctrl+R/Escape/Tab 与焦点移动、多行键入与回车、dead key 输入法组字、滚轮滚动、视口变化；**桌面集成**：原生菜单栏点击、剪贴板读写往返、次级窗口打开/交互/跨窗口改主标题/关闭、原生消息框确认与保存文件对话框取消、图标/光标补丁、关闭拦截（`cancel_close`）后再次关闭；`GDK_SCALE=2 GTK_THEME=Adwaita:dark` 下再跑一遍验证缩放 200 与深色主题 |
    | macOS | `tests/macos-app.sh` | System Events（点击按钮/菜单栏项、设置焦点、调整窗口大小、关闭）+ CGEvent（OS 级鼠标点击、滚轮与 Unicode 键入） | 按钮原生尺寸与轨迹帧一致（≤2 点）、CGEvent 点击、ASCII/CJK/非 BMP 键入、复选框与开关、禁用状态、多行键入、Escape/Tab/Cmd+R、CGEvent 滚轮、缩放；**桌面集成**：原生 macOS 菜单栏点击、剪贴板读写、次级窗口打开/交互/改主窗口标题/关闭、`NSAlert` 弹窗确认、图标/光标/主题上报、关闭拦截后再次关闭 |
    | Windows | `tests/windows-app.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`EM_REPLACESEL`、`WM_COMMAND`、`MoveWindow`、`WM_CLOSE` | 原生控件文本、原生控件矩形与轨迹帧逐像素一致（100% 与强制 150% 两遍）、复选框/开关/禁用/多行/Escape/Tab/`WM_VSCROLL`；**桌面集成**：`WM_GETICON` 图标与 `GetMenu` 菜单栏检查、菜单命令、剪贴板读写、次级窗口打开/交互/改主标题/关闭、`MessageBoxW` 弹窗确认、主题与光标上报、关闭拦截后再次关闭 |
-   | Linux | `tests/gtk-tsx.sh` | xdotool：键入、点击、勾选、删除、菜单栏、Escape、`windowsize`、`tests/x11-close.py`；示例 `cmd/tsx_todo` | 由 TSX 编译出的待办应用：键入启用 Add、新增一行只创建一个带动态 ID 的行并更新统计、勾选/过滤/删除只产生局部补丁、菜单“Clear completed”、Escape 清空草稿，且每个静态元素恰好创建一次（没有整树重建）；应用自己的 `todos: ...` 副作用行也被断言 |
-   | macOS | `tests/macos-tsx.sh` | System Events + CGEvent；示例 `cmd/tsx_todo_macos` | 同上（AX 点击按钮/复选框/菜单项，设置焦点后键入） |
-   | Windows | `tests/windows-tsx.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`WM_COMMAND`、`WM_CLOSE`；示例 `cmd/tsx_todo_windows` | 同上（原生控件状态 + 轨迹） |
+   | Linux | `tests/gtk-tsx.sh` | xdotool：键入、点击、勾选、删除、菜单栏、Escape、`windowsize`、`tests/x11-close.py`、`tests/xwd_pixels.py`（`xwd` 取像素）；示例 `cmd/tsx_todo` | 由 TSX 编译出的待办应用：键入启用 Add、新增一行只创建一个带动态 ID 的行并更新统计、勾选/过滤/删除只产生局部补丁、菜单“Clear completed”、Escape 清空草稿，且每个静态元素恰好创建一次（没有整树重建）；应用自己的 `todos: ...` 副作用行也被断言。**视觉样式**：`set-visual` 轨迹行，以及从 X 服务器读回的**真实像素**（表面色、白色卡片、卡片边框、强调色按钮、圆角处露出表面色），并在 `GTK_THEME=Adwaita:dark` 下再启动一次验证深色调色板与像素（CI 设 `LUNA_REQUIRE_PIXELS=1`，缺少 `xwd` 即失败） |
+   | macOS | `tests/macos-tsx.sh` | System Events + CGEvent；示例 `cmd/tsx_todo_macos` | 同上（AX 点击按钮/复选框/菜单项，设置焦点后键入）；**视觉样式**：`set-visual` 轨迹行与 `LUNA_VISUAL_READBACK=1` 的 AppKit 读回（`NSFont` 磅值、图层、`alphaValue`），并经 System Events 真正切换系统外观验证 `ThemeChanged` → 只有 `set-visual` 补丁（机器拒绝改外观时跳过并告警） |
+   | Windows | `tests/windows-tsx.ps1` | 窗口消息：`BM_CLICK`、`WM_SETTEXT`、`WM_COMMAND`、`WM_CLOSE`；示例 `cmd/tsx_todo_windows` | 同上（原生控件状态 + 轨迹）；**视觉样式**：`set-visual` 轨迹行，`LUNA_VISUAL_READBACK=1` 读回 `HFONT` 像素高度/字重（按 DPI 缩放）、Add 按钮已切为自绘、卡片边框与圆角，改注册表 `AppsUseLightTheme` 并广播 `WM_SETTINGCHANGE` 做真实浅色/深色切换，重复切换后 GDI 对象数不增长 |
    | Linux | `tests/gtk-async.sh` | xdotool 按键（Tab + 空格）；示例 `cmd/async_io --selftest-click` | 定时器、`@fs` 文件、本机 `@http` 的结果在窗口活着时抵达 UI，并且一次真实的 X11 按键在这些任务运行期间被处理（点击计数 ≥ 1），应用随后自行退出 |
    | macOS | `tests/macos-async.sh` | System Events 点击按钮；`cmd/async_io_macos --selftest-click` | 同上，经 `nextEventMatchingMask` 单步泵与跨线程 `wakeup` |
    | Windows | `tests/windows-async.ps1` | `BM_CLICK`；`cmd/async_io_windows --selftest-click` | 同上，经 `PeekMessageW`/`MsgWaitForMultipleObjectsEx` 与隐藏消息窗口的 `wakeup` |
@@ -87,7 +95,7 @@ Luna TSX Todo 与 Luna Native，并对**发布用的二进制**重跑端到端�
 ```sh
 moon test core examples/counter examples/async_io --target native
 moon test core examples/counter examples/async_io --target js
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + 示例 + 编译夹具（72 个）
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + 示例 + 编译夹具（90 个）
 moon test tsx examples/tsx_todo tests/tsx_fixtures --target js
 moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx
 moon build cmd/tsx_todo --target native && xvfb-run -a sh tests/gtk-tsx.sh

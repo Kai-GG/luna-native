@@ -26,11 +26,49 @@ priv struct StyleOut {
   base : String?
   base_dynamic : Bool
   fields : Array[StyleField]
+  /// Visual properties (`color`, `backgroundColor`, ...): `name` is the
+  /// `@core.VisualStyle` field, `expr` its MoonBit value. They are rendered
+  /// into the style's `visual` part.
+  visual : Array[StyleField]
 }
 
 ///|
 fn StyleOut::is_dynamic(self : StyleOut) -> Bool {
-  self.base_dynamic || self.fields.any(fn(f) { f.dynamic })
+  self.base_dynamic ||
+  self.fields.any(fn(f) { f.dynamic }) ||
+  self.visual.any(fn(f) { f.dynamic })
+}
+
+///|
+/// A `VisualStyle` literal updating `base` with `fields`. The `..base` spread is
+/// dropped when every field is given (the compiler warns about a spread that
+/// overwrites everything).
+fn visual_literal(base : String, fields : Array[StyleField]) -> String {
+  let parts = fields.map(fn(f) { "\{f.name}: \{f.expr}" })
+  if parts.length() == 0 {
+    base
+  } else if fields.length() >= 9 {
+    "{ \{parts.join(", ")} }"
+  } else {
+    "{ ..\{base}, \{parts.join(", ")} }"
+  }
+}
+
+///|
+/// Only visual properties depend on runtime state (and there is no `...base`):
+/// the binding can be a `bind_visual_style`, which never re-evaluates the
+/// layout part of the style.
+fn StyleOut::visual_only_dynamic(self : StyleOut) -> Bool {
+  self.base is None &&
+  !self.fields.any(fn(f) { f.dynamic }) &&
+  self.visual.any(fn(f) { f.dynamic })
+}
+
+///|
+/// The `@core.VisualStyle` literal with every visual property (static and
+/// dynamic), the value of a `bind_visual_style` binding.
+fn StyleOut::render_visual(self : StyleOut) -> String {
+  visual_literal("@core.VisualStyle::new()", self.visual)
 }
 
 ///|
@@ -51,10 +89,21 @@ fn StyleOut::render(self : StyleOut, dynamic_too : Bool) -> String {
       parts.push("\{f.name}: \{f.expr}")
     }
   }
-  if parts.length() == 0 {
+  let vfields = self.visual.filter(fn(f) { dynamic_too || !f.dynamic })
+  let has_base = base != "@core.Style::new()"
+  if vfields.length() > 0 && !has_base {
+    parts.push("visual: \{visual_literal("@core.VisualStyle::new()", vfields)}")
+  }
+  let layout = if parts.length() == 0 {
     base
   } else {
     "{ ..\{base}, \{parts.join(", ")} }"
+  }
+  if vfields.length() > 0 && has_base {
+    // merge into the visual part of the spread style
+    "@core.Style::update_visual(\{layout}, fn(v) { \{visual_literal("v", vfields)} })"
+  } else {
+    layout
   }
 }
 
@@ -355,15 +404,6 @@ let box_sizing_kw : Array[(String, String)] = [
 let direction_kw : Array[(String, String)] = [
   ("ltr", "@core.Direction::Ltr"),
   ("rtl", "@core.Direction::Rtl"),
-]
-
-///|
-let text_align_kw : Array[(String, String)] = [
-  ("start", "@core.TextAlign::Auto"),
-  ("auto", "@core.TextAlign::Auto"),
-  ("left", "@core.TextAlign::LegacyLeft"),
-  ("right", "@core.TextAlign::LegacyRight"),
-  ("center", "@core.TextAlign::LegacyCenter"),
 ]
 
 ///|
@@ -939,11 +979,413 @@ fn Gen::side_value(
 }
 
 ///|
+/// A decimal number text (`"0.5"`, `"14"`) as thousandths, truncated; `None`
+/// for anything else (exponents, other characters).
+fn milli_of(s : String) -> Int32? {
+  let cs = s.replace_all(old="_", new="").to_array()
+  if cs.length() == 0 {
+    return None
+  }
+  let mut i = 0
+  let mut neg = false
+  if cs[0] == '-' {
+    neg = true
+    i = 1
+  } else if cs[0] == '+' {
+    i = 1
+  }
+  let mut whole = 0
+  let mut frac = 0
+  let mut frac_digits = 0
+  let mut seen_dot = false
+  let mut any = false
+  while i < cs.length() {
+    let c = cs[i]
+    if is_digit(c) {
+      any = true
+      let d = c.to_int() - 48
+      if seen_dot {
+        if frac_digits < 3 {
+          frac = frac * 10 + d
+          frac_digits = frac_digits + 1
+        }
+      } else if whole < 100000000 {
+        whole = whole * 10 + d
+      }
+    } else if c == '.' && !seen_dot {
+      seen_dot = true
+    } else {
+      return None
+    }
+    i = i + 1
+  }
+  if !any {
+    return None
+  }
+  while frac_digits < 3 {
+    frac = frac * 10
+    frac_digits = frac_digits + 1
+  }
+  let v = whole * 1000 + frac
+  Some(if neg { -v } else { v })
+}
+
+///|
+fn color_expr(c : (Int32, Int32, Int32, Int32)) -> String {
+  if c.3 == 255 {
+    "@core.Color::rgb(\{c.0}, \{c.1}, \{c.2})"
+  } else {
+    "@core.Color::rgba(\{c.0}, \{c.1}, \{c.2}, \{c.3})"
+  }
+}
+
+///|
+let color_forms : String = "\"#rgb\", \"#rrggbb\", \"#rrggbbaa\", \"rgb(r, g, b)\", \"rgba(r, g, b, a)\" or \"transparent\""
+
+///|
+/// One `rgb()` / `rgba()` channel: `0..255` or `0%..100%`.
+fn parse_channel(t : String, what : String) -> Result[Int32, String] {
+  let (num, scale) = if t.has_suffix("%") {
+    (substr(t, 0, t.length() - 1), 2550)
+  } else {
+    (t, 1000)
+  }
+  match milli_of(num) {
+    None => Err("\{what} \"\{t}\" is not a number")
+    Some(m) => {
+      let top = if scale == 1000 { 255000 } else { 100000 }
+      if m < 0 || m > top {
+        Err("\{what} \{t} is out of range (expected 0..255 or 0%..100%)")
+      } else if scale == 1000 {
+        Ok((m + 500) / 1000)
+      } else {
+        Ok((m * 255 / 100 + 500) / 1000)
+      }
+    }
+  }
+}
+
+///|
+/// The alpha of `rgba()`: `0..1` or `0%..100%`, as `0..255`.
+fn parse_alpha(t : String) -> Result[Int32, String] {
+  let (num, top, mul) = if t.has_suffix("%") {
+    (substr(t, 0, t.length() - 1), 100000, 255)
+  } else {
+    (t, 1000, 255000 / 1000)
+  }
+  match milli_of(num) {
+    None => Err("alpha \"\{t}\" is not a number")
+    Some(m) =>
+      if m < 0 || m > top {
+        Err("alpha \{t} is out of range (expected 0..1 or 0%..100%)")
+      } else if top == 1000 {
+        Ok((m * 255 + 500) / 1000)
+      } else {
+        Ok((m * mul / 100 + 500) / 1000)
+      }
+  }
+}
+
+///|
+/// A CSS colour literal as `(r, g, b, a)` with channels `0..255`.
+fn parse_css_color(
+  text : String,
+) -> Result[(Int32, Int32, Int32, Int32), String] {
+  let t = trim_text(text)
+  let lower = t.to_lower()
+  if t.has_prefix("#") {
+    let digits : Array[Int32] = []
+    for c in substr(t, 1, t.length()) {
+      let d = hex_value(c)
+      if d < 0 {
+        return Err("\"\{t}\" has the non-hex digit '\{c}'")
+      }
+      digits.push(d)
+    }
+    return match digits.length() {
+      3 => Ok((digits[0] * 17, digits[1] * 17, digits[2] * 17, 255))
+      4 => Ok((digits[0] * 17, digits[1] * 17, digits[2] * 17, digits[3] * 17))
+      6 =>
+        Ok(
+          (
+            digits[0] * 16 + digits[1],
+            digits[2] * 16 + digits[3],
+            digits[4] * 16 + digits[5],
+            255,
+          ),
+        )
+      8 =>
+        Ok(
+          (
+            digits[0] * 16 + digits[1],
+            digits[2] * 16 + digits[3],
+            digits[4] * 16 + digits[5],
+            digits[6] * 16 + digits[7],
+          ),
+        )
+      n =>
+        Err(
+          "\"\{t}\" has \{n} hex digits; a hex colour has 3, 4, 6 or 8 (#rgb, #rgba, #rrggbb, #rrggbbaa)",
+        )
+    }
+  }
+  if lower == "transparent" {
+    return Ok((0, 0, 0, 0))
+  }
+  if lower == "black" {
+    return Ok((0, 0, 0, 255))
+  }
+  if lower == "white" {
+    return Ok((255, 255, 255, 255))
+  }
+  let fname = if lower.has_prefix("rgba(") {
+    "rgba"
+  } else if lower.has_prefix("rgb(") {
+    "rgb"
+  } else {
+    ""
+  }
+  if fname != "" {
+    if !lower.has_suffix(")") {
+      return Err("\"\{t}\" is missing the closing ')'")
+    }
+    let inner = substr(lower, fname.length() + 1, lower.length() - 1)
+    let args : Array[String] = []
+    let sb = StringBuilder()
+    for c in inner {
+      if c == ',' || c == '/' || c == ' ' || c == '\t' {
+        if sb.to_string() != "" {
+          args.push(sb.to_string())
+        }
+        sb.reset()
+      } else {
+        sb.write_char(c)
+      }
+    }
+    if sb.to_string() != "" {
+      args.push(sb.to_string())
+    }
+    if args.length() != 3 && args.length() != 4 {
+      return Err(
+        "\"\{t}\" takes 3 channels and an optional alpha, found \{args.length()} values",
+      )
+    }
+    let r = match parse_channel(args[0], "red channel") {
+      Ok(v) => v
+      Err(e) => return Err("\"\{t}\": \{e}")
+    }
+    let g = match parse_channel(args[1], "green channel") {
+      Ok(v) => v
+      Err(e) => return Err("\"\{t}\": \{e}")
+    }
+    let b = match parse_channel(args[2], "blue channel") {
+      Ok(v) => v
+      Err(e) => return Err("\"\{t}\": \{e}")
+    }
+    let a = if args.length() == 4 {
+      match parse_alpha(args[3]) {
+        Ok(v) => v
+        Err(e) => return Err("\"\{t}\": \{e}")
+      }
+    } else {
+      255
+    }
+    return Ok((r, g, b, a))
+  }
+  Err("\"\{t}\" is not a colour; expected \{color_forms}")
+}
+
+///|
+let visual_text_align_kw : Array[(String, String)] = [
+  ("start", "Some(@core.TextAlignment::Start)"),
+  ("left", "Some(@core.TextAlignment::Start)"),
+  ("center", "Some(@core.TextAlignment::Center)"),
+  ("end", "Some(@core.TextAlignment::End)"),
+  ("right", "Some(@core.TextAlignment::End)"),
+]
+
+///|
+/// A colour property (`color`, `backgroundColor`, `borderColor`) as a
+/// `Color?` expression: a literal string, `null`, a `Color` expression (for
+/// example `palette().card`, `rgb(1, 2, 3)`) or a condition between those.
+fn Gen::color_value(self : Gen, v : SV, key : String, off : Int32) -> String? {
+  self.map_sv(v, fn(leaf) {
+    match leaf {
+      Text(s) =>
+        match parse_css_color(s) {
+          Ok(c) => Some("Some(\{color_expr(c)})")
+          Err(msg) => {
+            self.err(off, "invalid colour for style property '\{key}': \{msg}")
+            None
+          }
+        }
+      Dyn(e, _) => if e == "None" { Some("None") } else { Some("Some(\{e})") }
+      _ => {
+        self.err(
+          off,
+          "style property '\{key}' needs a colour string such as \"#2563eb\" or \"rgb(37, 99, 235)\", or a Color expression such as palette().card",
+        )
+        None
+      }
+    }
+  })
+}
+
+///|
+/// A numeric visual property with a literal range check. `percent` allows
+/// `"12px"` / `"12"` text, `unit` is only used in messages.
+fn Gen::number_value(
+  self : Gen,
+  v : SV,
+  key : String,
+  off : Int32,
+  lo : Int32,
+  hi : Int32,
+  lo_open : Bool,
+  range : String,
+  optional : Bool,
+) -> String? {
+  let check = fn(n : String) -> String? {
+    match milli_of(n) {
+      None => Some(double_text(n))
+      Some(m) =>
+        if m < lo || m > hi || (lo_open && m == lo) {
+          self.err(off, "style property '\{key}' \{range} (got \{n})")
+          None
+        } else {
+          Some(double_text(n))
+        }
+    }
+  }
+  self.map_sv(v, fn(leaf) {
+    let r = match leaf {
+      Num(n) => check(n)
+      Text(s) => {
+        let t = trim_text(s)
+        let n = if t.has_suffix("px") {
+          substr(t, 0, t.length() - 2)
+        } else {
+          t
+        }
+        if is_number_text(n) {
+          check(n)
+        } else {
+          self.err(
+            off,
+            "invalid value \"\{s}\" for style property '\{key}'; expected a number or \"12px\"",
+          )
+          None
+        }
+      }
+      Dyn(e, _) => Some(e)
+      _ => {
+        self.err(off, "style property '\{key}' needs a number")
+        None
+      }
+    }
+    match r {
+      Some(x) => if optional { Some("Some(\{x})") } else { Some(x) }
+      None => None
+    }
+  })
+}
+
+///|
+fn weight_expr(m : Int32) -> String {
+  if m <= 450000 {
+    "@core.FontWeight::Normal"
+  } else if m <= 550000 {
+    "@core.FontWeight::Medium"
+  } else if m <= 650000 {
+    "@core.FontWeight::Semibold"
+  } else {
+    "@core.FontWeight::Bold"
+  }
+}
+
+///|
+fn Gen::weight_value(self : Gen, v : SV, off : Int32) -> String? {
+  let bad = fn(shown : String) -> String? {
+    self.err(
+      off,
+      "invalid value \"\{shown}\" for style property 'fontWeight'; expected \"normal\", \"medium\", \"semibold\", \"bold\" or a number from 100 to 900",
+    )
+    None
+  }
+  let by_number = fn(n : String) -> String? {
+    match milli_of(n) {
+      Some(m) if m >= 100000 && m <= 900000 => Some("Some(\{weight_expr(m)})")
+      _ => bad(n)
+    }
+  }
+  self.map_sv(v, fn(leaf) {
+    match leaf {
+      Num(n) => by_number(n)
+      Text(s) =>
+        match trim_text(s).to_lower() {
+          "normal" | "regular" => Some("Some(@core.FontWeight::Normal)")
+          "medium" => Some("Some(@core.FontWeight::Medium)")
+          "semibold" | "semi-bold" => Some("Some(@core.FontWeight::Semibold)")
+          "bold" => Some("Some(@core.FontWeight::Bold)")
+          other => if is_number_text(other) { by_number(other) } else { bad(s) }
+        }
+      Dyn(e, _) => Some("Some(@core.FontWeight::from_int(\{e}))")
+      _ => bad("?")
+    }
+  })
+}
+
+///|
+fn Gen::family_value(self : Gen, v : SV, off : Int32) -> String? {
+  self.map_sv(v, fn(leaf) {
+    match leaf {
+      Text(s) => {
+        // a CSS family list: the first family decides
+        let first = match s.split(",").next() {
+          Some(f) => trim_text(f.to_owned())
+          None => ""
+        }
+        let name = first.trim(chars="'\"").to_owned()
+        if name == "" {
+          self.err(off, "style property 'fontFamily' must not be empty")
+          None
+        } else {
+          let mapped = match name.to_lower() {
+            "system-ui" | "ui-sans-serif" | "system" => "system"
+            "ui-monospace" | "monospace" => "monospace"
+            "sans-serif" => "sans-serif"
+            _ => name
+          }
+          Some("Some(\{mbt_string(mapped)})")
+        }
+      }
+      Dyn(e, _) => Some("Some(\{e})")
+      _ => {
+        self.err(
+          off, "style property 'fontFamily' needs a string such as \"monospace\" or \"Inter\"",
+        )
+        None
+      }
+    }
+  })
+}
+
+///|
 /// Lower the `style` attribute value to a `Style` description.
 fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
   let tree = build_tree(toks)
   let fields : Array[StyleField] = []
-  let out : StyleOut = { base: None, base_dynamic: false, fields, }
+  let visual : Array[StyleField] = []
+  let set_visual = fn(name : String, expr : String, dynamic : Bool) {
+    for i in 0..<visual.length() {
+      if visual[i].name == name {
+        visual[i] = { name, expr, dynamic, }
+        return
+      }
+    }
+    visual.push({ name, expr, dynamic, })
+  }
+  let out : StyleOut = { base: None, base_dynamic: false, fields, visual, }
   let set = fn(name : String, expr : String, dynamic : Bool) {
     for i in 0..<fields.length() {
       if fields[i].name == name {
@@ -956,7 +1398,12 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
   if !(tree.length() == 1 && tree[0].is_group("{")) {
     // style={someStyleExpression}
     let e = self.collect(fn() { self.tr_item(tree[:]) })
-    return { base: Some(e.text), base_dynamic: self.needs_binding(e), fields, }
+    return {
+      base: Some(e.text),
+      base_dynamic: self.needs_binding(e),
+      fields,
+      visual,
+    }
   }
   let entries = split_top(tree[0].items()[:], ",")
   let props : Array[(String, SV, Int32)] = []
@@ -1097,8 +1544,57 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
           None => ()
         }
       "textAlign" =>
-        match self.keyword(v, key, off, text_align_kw) {
-          Some(e) => set("text_align", e, dynamic)
+        match self.keyword(v, key, off, visual_text_align_kw) {
+          Some(e) => set_visual("text_align", e, dynamic)
+          None => ()
+        }
+      "color" | "backgroundColor" | "borderColor" =>
+        match self.color_value(v, key, off) {
+          Some(e) =>
+            set_visual(
+              match key {
+                "color" => "color"
+                "backgroundColor" => "background_color"
+                _ => "border_color"
+              },
+              e,
+              dynamic,
+            )
+          None => ()
+        }
+      "fontSize" =>
+        match
+          self.number_value(
+            v, key, off, 0, 1000000, true, "must be greater than 0 and at most 1000",
+            true,
+          ) {
+          Some(e) => set_visual("font_size", e, dynamic)
+          None => ()
+        }
+      "fontWeight" =>
+        match self.weight_value(v, off) {
+          Some(e) => set_visual("font_weight", e, dynamic)
+          None => ()
+        }
+      "fontFamily" =>
+        match self.family_value(v, off) {
+          Some(e) => set_visual("font_family", e, dynamic)
+          None => ()
+        }
+      "borderRadius" =>
+        match
+          self.number_value(
+            v, key, off, 0, 100000000, false, "must not be negative", false,
+          ) {
+          Some(e) => set_visual("border_radius", e, dynamic)
+          None => ()
+        }
+      "opacity" =>
+        match
+          self.number_value(
+            v, key, off, 0, 1000, false, "must be between 0 and 1", false,
+          ) {
+          Some(e) => set_visual("opacity", e, dynamic)
           None => ()
         }
       "gridAutoFlow" =>
@@ -1443,5 +1939,5 @@ fn Gen::lower_style(self : Gen, toks : Array[Tok]) -> StyleOut {
     }
     set("overflow", "{ x: \{x}, y: \{y} }", overflow_dyn[0] || overflow_dyn[1])
   }
-  { base, base_dynamic, fields: out.fields, }
+  { base, base_dynamic, fields: out.fields, visual, }
 }

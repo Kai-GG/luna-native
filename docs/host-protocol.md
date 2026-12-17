@@ -1,7 +1,8 @@
-# 宿主协议 v4（Host protocol v4）
+# 宿主协议 v5（Host protocol v5）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 4` (v2 added layout
+> desktop backend. Version `core.protocol_version = 5` (v5 adds visual styling:
+> the `SetVisualStyle` patch, `Host::measure_styled` and shim ops 18/19; v2 added layout
 > styles, text measurement, display scale, incremental placement and the
 > `scroll` kind; v3 added checkbox, toggle and textarea elements, focus,
 > selection, scroll and enabled state, and key/focus/selection/scroll/
@@ -17,7 +18,7 @@
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **4**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **5**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -66,6 +67,7 @@
 | `SetCursor(id, cursor)` | 设置控件的光标形状（空串恢复默认）。 |
 | `OpenWindow(win_id, title, w, h)` | 打开次级窗口（`win_id > 0`；`w`/`h` 为逻辑像素，0 表示默认 360×240）。 |
 | `CloseWindow(win_id)` | 关闭次级窗口（`win_id > 0`），移除其全部节点并丢弃待交付事件。 |
+| `SetVisualStyle(id, visual, border_width)` | （v5）设置元素的视觉样式：颜色、背景、字体、对齐、边框颜色、圆角、不透明度；**整体重发**（不是增量字段）。`border_width` 是布局边框宽度（逻辑像素，取四边最大值），宿主据此画边框，**不再自己占位**（Taffy 已经预留）。见下节“视觉样式”。 |
 | `SetWindowSize(win_id, w, h)` | 把已存在窗口的内容区调整为 `w`×`h` 逻辑像素（`w`/`h` > 0）。宿主自己打开主窗口 0（默认 360×240），所以运行器在启动批次里为主窗口发一次它，使 `Window::new(0, …, width=, height=)` 的声明尺寸生效（只在 `width` 与 `height` 都 > 0 时发出）；之后的视口变化仍通过 `Resized` 事件报告。 |
 | `SetTitle(win_id, title)` | 更新窗口标题。 |
 | `SetIcon(win_id, w, h, rgba)` | 设置窗口 RGBA8888 图标（macOS 上为主窗口设置应用 Dock 图标）。 |
@@ -119,6 +121,40 @@
 `text`（宿主已显示），所以应用把同一文本写回信号不会向宿主回写 `SetText`
 （避免对原生输入控件的多余写入，例如重设同样文本可能重置光标或选区——该副作用未逐平台验证）；若应用改成了别的文本，则正常发送 `SetText`。
 
+## 视觉样式（v5）
+
+`Style` 新增 `visual : VisualStyle` 字段，宿主通过 `SetVisualStyle` 收到它。`VisualStyle` 的每个字段都是可选/中性值，
+全部未设置的元素保持平台外观（并自动跟随系统浅色/深色）。**没有样式继承**：容器的 `color` 不会传给子节点。
+
+| 字段 | 含义 |
+| --- | --- |
+| `color` | 文本前景色（label、button、input、checkbox、toggle、textarea） |
+| `background_color` | 元素盒子的填充色 |
+| `font_size` / `font_weight` / `font_family` | 逻辑像素字号；`Normal 400`/`Medium 500`/`Semibold 600`/`Bold 700`；`"system"`、`"monospace"`、`"sans-serif"` 或具体字体名。**文本度量属性**，见下 |
+| `text_align` | `Start`/`Center`/`End`（`TextAlignment`，不是 Taffy 的 `TextAlign` 块布局关键字） |
+| `border_color` | 边框颜色；宽度来自布局 `Style::border`，只有颜色与宽度都有才会画 |
+| `border_radius` | 统一圆角，逻辑像素 |
+| `opacity` | `0..1`（越界会被夹住） |
+
+- **何时发送**：节点首次挂载时若不是“视觉上平凡”（所有字段中性）就在 `Create`（及 `SetCursor`）之后发一次；之后只要
+  `(visual, border_width)` 变了就重发整个值（回到全部中性时也发一次，让宿主复位）。`Remove` 后宿主必须释放该节点的样式资源。
+- **视觉属性不触发布局**：`color`/`background_color`/`border_color`/`border_radius`/`opacity`/`text_align` 变化只产生一个
+  `SetVisualStyle`，不通知 Taffy、不重新测量、不重新布局。**文本度量属性** `font_size`/`font_weight`/`font_family`
+  变化会使该节点在 Taffy 中失效，用该字体重新测量并只重排脏路径。
+- **`Host::measure_styled(kind, text, max_width, FontSpec) -> (w, h)`**：字体非默认时代替 `measure`（默认实现：默认字体转发给 `measure`，
+  否则用确定性的 `estimate_metrics_styled`，字号按 13px 基准缩放，粗体略宽）。测量缓存的键包含字体。
+- **布线（C 垫片）**：`set` op `18`，`a` = `border_width × 100`（取整），载荷为一行以 TAB 分隔的 UTF-8：
+  `v1 \t color \t background \t border \t size100 \t weight \t align \t radius100 \t opacity1000 \t family`。
+  颜色字段为 8 位小写十六进制 `rrggbbaa` 或 `-`（未设置）；`size100` 为 `font_size × 100`（0 = 默认），`weight` 为 400..700（0 = 默认），
+  `align` 为 `-1` 未设置 / `0` start / `1` center / `2` end，`radius100`、`opacity1000` 为定点整数，`family` 为字体名（可为空）。
+  op `19`（设置测量字体）：`a` = `size × 100`（0 = 默认）、`b` = weight，载荷为 family；之后的 `measure` 用该字体，
+  `desktop/common` 在每次样式化测量后用 `a = 0, b = 0` 复位。解析失败/未知节点返回 -1。
+- 主题令牌：`ThemePalette`（`surface`、`card`、`text`、`muted`、`border`、`accent`、`on_accent`、`danger`、`on_danger`、`input`）由
+  `ThemePalette::of(Theme)` 给出，`Runtime::palette()`/`Runtime::theme()`/`Runtime::is_dark()` 在绑定内读取时订阅系统主题；`ThemeChanged` 事件
+  只重新运行这些绑定（`bind_visual_style`），不再请求整树提交，所以切换浅色/深色只产生 `SetVisualStyle` 补丁。
+- 各后端的映射与已知限制见 `docs/platform-hosts.md`（GTK：每个控件一个带作用域的 `GtkCssProvider`；AppKit：层背板视图、`NSFont`、
+  属性化按钮标题；Win32：`HFONT`/`HBRUSH` 管理、`WM_CTLCOLOR*`、按钮自绘、容器背景/边框/圆角由宿主窗口绘制，不透明度为近似）。
+
 ## 视口、缩放、文本测量与布局
 
 - `viewport() -> (w, h)` / `window_viewport(win_id) -> (w, h)`：内容区**逻辑**像素。布局始终在逻辑像素中进行。
@@ -129,7 +165,7 @@
 - `measure(kind, text, max_width) -> (w, h)`：返回某类控件在至多 `max_width` 逻辑像素宽
   （0 = 不限）下对 `text` 的偏好尺寸，用平台自己的文本引擎（GTK 用 GTK/Pango，AppKit 用单元格度量，
   Win32 用 GDI `DrawText`；不是 DirectWrite）。只有 `label` 会换行；`input` 的文本不影响尺寸
-  （核心总是传空文本）。默认实现是确定性的 `estimate_metrics`（`MemoryHost` 使用它）。
+  （核心总是传空文本）。默认实现是确定性的 `estimate_metrics`（`MemoryHost` 使用它）。带非默认字体的控件改用 `measure_styled`（见“视觉样式”）。
   运行器按 (kind, text, 宽度) 缓存，能放进一行的文本在更宽的宽度下复用无约束的测量结果。
 - 布局由 `core.layout_with`（以及运行器 `Placer` 维护的持久 `TaffyTree`）委托纯 MoonBit `taffy/` 引擎完成：
   完整支持 CSS Block、Flexbox（含多行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、
@@ -162,7 +198,7 @@
 | `open() -> 0 或 -1` | 打开宿主与主窗口（window 0）；缺少运行库/显示/不在对应系统上返回 -1。 |
 | `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。`parent <= 0` 为窗口 `-parent` 的根。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）。失败 -1。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。失败 -1。 |
 | `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果。 |
 | `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
 | `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |
@@ -191,6 +227,10 @@ MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` �
 
 ## 自定义宿主迁移
 
+0.4（协议 v5，视觉样式）：`Patch` 新增 `SetVisualStyle(id, VisualStyle, border_width)`（宿主的 `match` 需要补全）；`Style` 新增 `visual` 字段（用
+`{ ..Style::new(), … }` 构造的代码不受影响）；`Host` 新增带默认实现的 `measure_styled`；C 垫片 `set` 新增 op 18/19（不改变既有函数）；
+`desktop/common` 的 `NativeHost` 已映射，使用它的后端只需在 C 里实现这两个 op；`TracingHost` 打印 `set-visual` 行。`MemoryHost::apply` 会拒绝不合法的
+`SetVisualStyle`（未规范化的值、负宽度、未知节点）。应用侧：`TextAlign` 仍是 Taffy 的块布局关键字，视觉文本对齐是新的 `TextAlignment`。
 0.3（异步 I/O，协议版本仍为 4）：`Host::try_next_event`、`Shim::poll`/`try_next` 带默认实现，现有自定义宿主与垫片无需改动即可编译；
 需要异步模式的宿主实现 `try_next_event`（`MemoryHost` 已实现）。C 垫片新增 `poll`/`try_next`/`wakeup`/`loop_init`/`loop_terminate`
 （不改变既有函数）。`core.run` 的行为不变，但其实现现在是 `core.Session` 之上的薄层。

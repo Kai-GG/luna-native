@@ -125,6 +125,40 @@ expect 'total stat updated in place' 'luna: patch set-text id=7 text="4"'
 expect 'open stat updated in place' 'luna: patch set-text id=10 text="3"'
 expect 'Add disabled again' 'luna: patch set-enabled id=18 enabled=false'
 
+step 'visual styles: patches and real pixels'
+expect 'root surface colour patched at mount' 'luna: patch set-visual id=3 color=- bg=#f3f4f6'
+expect 'title typography patched' 'luna: patch set-visual id=4 color=#111827 bg=- font=24/700/-'
+expect 'stat card is a bordered rounded card' 'luna: patch set-visual id=6 color=- bg=#ffffff font=-/-/- align=- border=#d1d5db/1 radius=8'
+expect 'progress bar is muted monospace' 'luna: patch set-visual id=15 color=#6b7280 bg=- font=-/-/monospace'
+expect 'primary Add button' 'luna: patch set-visual id=18 color=#ffffff bg=#2563eb'
+expect 'completed row is muted' 'color=#6b7280 bg=- font=-/-/- align=- border=-/0 radius=0 opacity=1'
+expect 'danger button' 'color=#ffffff bg=#dc2626'
+if command -v xwd >/dev/null 2>&1; then
+  # What GTK painted, read back from the X server (light theme): the surface
+  # behind the layout, a white stat card, the blue Add button (radius 6: sample
+  # inside the corner arc) and the red Delete button of the first row.
+  shot() { python3 "$(dirname "$0")/xwd_pixels.py" "$win" "$@"; }
+  pix() { # pix <id> <dx> <dy>: "x,y" in window coordinates of a point inside the frame
+    set -- "$2" "$3" $(frame "$1")
+    echo "$(( $3 + $1 )),$(( $4 + $2 + $(menubar_px) ))"
+  }
+  pixel_is() { # pixel_is <description> <point> <rrggbb>
+    got=$(shot "$2" | awk '{print $2}')
+    [ "$got" = "$3" ] || { echo "FAILED: $1: pixel $2 is $got, wanted $3" >&2; exit 1; }
+    echo "ok: $1 ($3)"
+  }
+  pixel_is 'surface painted behind the layout' "$(pix 3 3 3)" f3f4f6
+  pixel_is 'stat card is white' "$(pix 6 12 20)" ffffff
+  pixel_is 'stat card border is drawn' "$(pix 6 60 0)" d1d5db
+  pixel_is 'Add button is the accent colour' "$(pix 18 10 12)" 2563eb
+  # the card corner is rounded: the extreme corner pixel shows the surface
+  pixel_is 'card corner is rounded (radius 8)' "$(pix 6 0 0)" f3f4f6
+elif [ -n "${LUNA_REQUIRE_PIXELS:-}" ]; then
+  echo 'FAILED: xwd is not installed (apt install x11-apps) but LUNA_REQUIRE_PIXELS is set' >&2; exit 1
+else
+  echo 'skip: xwd not installed (apt install x11-apps), pixel checks skipped'
+fi
+
 step 'toggle a row and filter'
 xdotool mousemove --window "$win" $(inside 1073741828) click 1
 expect 'row toggled' 'luna: event toggled id=1073741828 checked=true'
@@ -177,5 +211,36 @@ wait "$pid" || true
 trap - EXIT HUP INT TERM
 expect 'close requested' 'luna: event close-requested window=0'
 expect 'host closed' 'luna: close'
+rm -f "$log"
+
+# The same app under a dark GTK theme: the palette tokens switch with the
+# system theme, so the very first style patches already carry the dark colours.
+step 'dark theme palette'
+log="$(mktemp)"
+GTK_THEME=Adwaita:dark GTK_IM_MODULE=gtk-im-context-simple NO_AT_BRIDGE=1 "$exe" --trace > "$log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT HUP INT TERM
+i=0
+while [ "$i" -lt 100 ]; do
+  win=$(xdotool search --name '^Luna TSX Todos$' 2>/dev/null | head -n 1 || true)
+  [ -n "$win" ] && break
+  i=$((i+1)); sleep 0.1
+done
+[ -n "${win:-}" ] || { echo 'dark window did not appear' >&2; cat "$log" >&2; exit 1; }
+expect 'dark surface' 'luna: patch set-visual id=3 color=- bg=#111827'
+expect 'dark title text' 'luna: patch set-visual id=4 color=#f3f4f6'
+expect 'dark card' 'luna: patch set-visual id=6 color=- bg=#1f2937 font=-/-/- align=- border=#4b5563/1'
+expect 'dark accent button' 'luna: patch set-visual id=18 color=#111827 bg=#60a5fa'
+expect 'frames placed (dark)' 'luna: frame id=18 '
+if command -v xwd >/dev/null 2>&1; then
+  sleep 0.5
+  off=$(menubar_px)
+  got=$(python3 "$(dirname "$0")/xwd_pixels.py" "$win" "3,$(( off + 3 ))" | awk '{print $2}')
+  [ "$got" = "111827" ] || { echo "FAILED: dark surface pixel is $got, wanted 111827" >&2; exit 1; }
+  echo 'ok: dark surface painted (111827)'
+fi
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+trap - EXIT HUP INT TERM
 rm -f "$log"
 echo 'GTK TSX app end-to-end passed'

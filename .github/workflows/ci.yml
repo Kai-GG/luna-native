@@ -21,7 +21,8 @@ jobs:
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils libgtk-3-0
+          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils x11-apps libgtk-3-0
+          command -v xwd >/dev/null || sudo apt-get install -y --no-install-recommends xwd
       - name: Install MoonBit
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
@@ -59,7 +60,7 @@ jobs:
       - name: Sample app end-to-end (xdotool mouse, keyboard, resize, close)
         run: timeout 120s xvfb-run -a sh tests/gtk-app.sh
       - name: TSX todo end-to-end (xdotool, incremental patches from a compiled TSX app)
-        run: timeout 120s xvfb-run -a sh tests/gtk-tsx.sh
+        run: LUNA_REQUIRE_PIXELS=1 timeout 120s xvfb-run -a sh tests/gtk-tsx.sh
       - name: Async I/O sample self-test (timer, file, loopback HTTP on the GTK loop)
         run: NO_AT_BRIDGE=1 timeout 120s xvfb-run -a _build/native/debug/build/cmd/async_io/async_io.exe --selftest
       - name: Async I/O sample end-to-end (xdotool key press while tasks run)

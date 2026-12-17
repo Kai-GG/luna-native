@@ -1,4 +1,4 @@
-/* Win32 backend: exports the luna_windows_* shim ABI v4 described in
+/* Win32 backend: exports the luna_windows_* shim ABI v5 described in
  * docs/host-protocol.md. Element kinds: 1 column, 2 label, 3 button, 4 row,
  * 5 input, 6 scroll, 7 checkbox, 8 toggle, 9 textarea.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
@@ -33,8 +33,21 @@ typedef struct Win {
   int resized;
   struct Win *next;
 } Win;
+/* Parsed `set-visual-style` payload (protocol v5, op 18). Colours are RRGGBBAA. */
+typedef struct Vis {
+  int has_color, has_bg, has_bc;
+  unsigned color, bg, bc;
+  int size100, weight, align; /* font px*100 (0 = default), CSS weight (0 = default), -1 unset / 0 start / 1 center / 2 end */
+  int radius100, opacity1000, bw100;
+  char family[64];
+} Vis;
 typedef struct Node {
   int id, parent, index, kind, win_id, cursor, dead;
+  int seq;             /* creation order: parents are painted before their children */
+  Vis *vis;            /* NULL until the first visual style */
+  HFONT hfont;         /* owned: the node's styled font, NULL = the default font */
+  int owner_draw;      /* push button drawn by WM_DRAWITEM */
+  int has_rgn, rgn_w, rgn_h, rgn_r; /* SetWindowRgn state (rounded clipping) */
   HWND widget;         /* NULL for column and row */
   HWND panel;          /* scroll: the clipping window children live in */
   int x, y, w, h;      /* last logical frame, relative to the content origin */
@@ -52,6 +65,14 @@ static int closed, suppress_change, focused_id, last_dark;
 static int base_scale=100, forced_scale, measured_height;
 static HFONT font;
 static int class_registered;
+static LOGFONTW base_lf;               /* the message font the default HFONT was made from */
+static int seq_counter, any_deco;      /* any_deco: some node has a visual style that needs painting */
+#define BRUSH_SLOTS 32
+static struct { COLORREF c; HBRUSH b; } brush_cache[BRUSH_SLOTS]; /* bounded, freed in close */
+static int brush_next;
+static int mfont_size, mfont_weight;   /* op 19: the font `measure` uses */
+static char mfont_family[64];
+static HFONT mfont_h;                  /* lazily built for the current op 19 state */
 
 static Win *find_win(int id) { for (Win *w=wins;w;w=w->next) if(w->id==id) return w; return NULL; }
 static Win *win_for_hwnd(HWND h) { for (Win *w=wins;w;w=w->next) if(w->window==h) return w; return NULL; }
@@ -156,6 +177,251 @@ static wchar_t *to_crlf(const wchar_t *s) {
   return out;
 }
 
+/* ---- Visual style (protocol v5, set op 18) ----
+ *
+ * Per node state (`Node.vis`, `Node.hfont`) plus a small shared brush cache:
+ *  - text colour and background of STATIC / EDIT / BUTTON controls come from
+ *    WM_CTLCOLORSTATIC / EDIT / BTN (answered with a cached solid brush);
+ *  - a push button with a colour or background is owner drawn (WM_DRAWITEM),
+ *    because themed push buttons ignore WM_CTLCOLORBTN;
+ *  - border, rounded background and container backgrounds are painted by the
+ *    host window / scroll panel in WM_ERASEBKGND, in creation order, *under*
+ *    the child controls (both host windows clip their children). A widget with
+ *    a border is inset by the border width and clipped to a rounded region
+ *    (SetWindowRgn), so its face never covers the painted border;
+ *  - fonts are per node HFONTs scaled by the window DPI (CreateFontIndirectW),
+ *    deleted when replaced, on remove and on close; brushes live in a cache of
+ *    BRUSH_SLOTS entries, also freed on close (no GDI leak: see the
+ *    LUNA_VISUAL_READBACK `gdi=` count);
+ *  - opacity is applied by compositing every colour this backend paints over
+ *    the surface behind the node (ancestor background, else COLOR_WINDOW).
+ *    Native control chrome (a themed checkbox glyph or a toggle's face) is not
+ *    faded, and a container's opacity does not fade its children. */
+static int parse_color(const char *f,int *has,unsigned *out) {
+  if(f[0]=='-' && f[1]==0) { *has=0; *out=0; return 0; }
+  if(strlen(f)!=8) return -1;
+  unsigned v=0;
+  for(int i=0;i<8;i++) {
+    int c=f[i],d;
+    if(c>='0' && c<='9') d=c-'0'; else if(c>='a' && c<='f') d=c-'a'+10; else if(c>='A' && c<='F') d=c-'A'+10; else return -1;
+    v=(v<<4)|(unsigned)d;
+  }
+  *has=1; *out=v; return 0;
+}
+static int split_tabs(char *line,char **fields,int max) {
+  int n=0; char *p=line;
+  while(n<max) {
+    fields[n++]=p;
+    char *t=strchr(p,'\t');
+    if(!t) break;
+    *t=0; p=t+1;
+  }
+  return n;
+}
+static int parse_visual(const unsigned char *text,int len,int bw100,Vis *v) {
+  char *buf=copy_cstr(text,len); if(!buf) return -1;
+  char *f[10]; int n=split_tabs(buf,f,10);
+  int ok = n==10 && strcmp(f[0],"v1")==0
+    && parse_color(f[1],&v->has_color,&v->color)==0
+    && parse_color(f[2],&v->has_bg,&v->bg)==0
+    && parse_color(f[3],&v->has_bc,&v->bc)==0;
+  if(ok) {
+    v->size100=atoi(f[4]); v->weight=atoi(f[5]); v->align=atoi(f[6]);
+    v->radius100=atoi(f[7]); v->opacity1000=atoi(f[8]); v->bw100=bw100;
+    size_t k=0;
+    for(const char *c=f[9];*c && k<sizeof v->family-1;c++) v->family[k++]=*c;
+    v->family[k]=0;
+  }
+  free(buf);
+  return ok ? 0 : -1;
+}
+static HBRUSH brush_for(COLORREF c) {
+  for(int i=0;i<BRUSH_SLOTS;i++) if(brush_cache[i].b && brush_cache[i].c==c) return brush_cache[i].b;
+  HBRUSH b=CreateSolidBrush(c);
+  if(!b) return (HBRUSH)GetStockObject(WHITE_BRUSH);
+  int slot=brush_next; brush_next=(brush_next+1)%BRUSH_SLOTS;
+  if(brush_cache[slot].b) DeleteObject(brush_cache[slot].b);
+  brush_cache[slot].c=c; brush_cache[slot].b=b;
+  return b;
+}
+static void free_brushes(void) {
+  for(int i=0;i<BRUSH_SLOTS;i++) { if(brush_cache[i].b) DeleteObject(brush_cache[i].b); brush_cache[i].b=NULL; }
+  brush_next=0;
+}
+/* `rgba` at `opacity1000`/1000 composited over `back`. */
+static COLORREF blend(unsigned rgba,int opacity1000,COLORREF back) {
+  long a=(long)(rgba&255)*(opacity1000<0?0:opacity1000>1000?1000:opacity1000); /* 0 .. 255000 */
+  long r=(rgba>>24)&255, g=(rgba>>16)&255, b=(rgba>>8)&255;
+  long R=(r*a+(long)GetRValue(back)*(255000-a)+127500)/255000;
+  long G=(g*a+(long)GetGValue(back)*(255000-a)+127500)/255000;
+  long B=(b*a+(long)GetBValue(back)*(255000-a)+127500)/255000;
+  return RGB((int)R,(int)G,(int)B);
+}
+static unsigned rgba_of(COLORREF c) { return ((unsigned)GetRValue(c)<<24)|((unsigned)GetGValue(c)<<16)|((unsigned)GetBValue(c)<<8)|255u; }
+/* The colour of the nearest ancestor background (composited recursively), else the window colour. */
+static COLORREF surface_behind(Node *n) {
+  for(Node *a=find(n->parent);a;a=find(a->parent))
+    if(a->vis && a->vis->has_bg) return blend(a->vis->bg,a->vis->opacity1000,surface_behind(a));
+  return GetSysColor(COLOR_WINDOW);
+}
+static int has_surface_behind(Node *n) {
+  for(Node *a=find(n->parent);a;a=find(a->parent)) if(a->vis && a->vis->has_bg) return 1;
+  return 0;
+}
+static int border_px(Node *n) {
+  if(!n->vis || !n->vis->has_bc || n->vis->bw100<=0) return 0;
+  int p=MulDiv(n->vis->bw100,win_scale(n->win_id),10000);
+  return p<1 ? 1 : p;
+}
+static int radius_px(Node *n) { return n->vis ? MulDiv(n->vis->radius100,win_scale(n->win_id),10000) : 0; }
+/* Does the host window paint something for this node (under its control)? */
+static int needs_paint(Node *n) {
+  if(!n->vis || n->kind==6) return 0;
+  if(n->kind==1 || n->kind==4) return n->vis->has_bg || border_px(n)>0;
+  return border_px(n)>0 || radius_px(n)>0;
+}
+static Node *scroll_of(Node *n) { Node *p=find(n->parent); while(p && p->kind!=6) p=find(p->parent); return p; }
+static void frame_rect(Node *n,RECT *r) {
+  int s=win_scale(n->win_id);
+  Node *p=scroll_of(n);
+  int ox=p ? p->scroll_x : 0, oy=p ? p->scroll_y : 0;
+  r->left=PXS(n->x,s)-ox; r->top=PXS(n->y,s)-oy; r->right=PXS(n->x+n->w,s)-ox; r->bottom=PXS(n->y+n->h,s)-oy;
+}
+static HFONT build_font(int s,int size100,int weight,const char *family) {
+  int named = family[0] && strcmp(family,"system")!=0 && strcmp(family,"sans-serif")!=0;
+  if(size100<=0 && weight<=0 && !named) return NULL;
+  LOGFONTW lf=base_lf;
+  lf.lfHeight = size100>0 ? -(int)(((long long)size100*s+5000)/10000) : -MulDiv(12,s,100);
+  if(lf.lfHeight==0) lf.lfHeight=-1;
+  lf.lfWidth=0;
+  if(weight>0) lf.lfWeight=weight;
+  if(strcmp(family,"monospace")==0) {
+    wcscpy(lf.lfFaceName,L"Consolas"); lf.lfPitchAndFamily=FIXED_PITCH|FF_MODERN;
+  } else if(named) {
+    wchar_t *w=wide((const unsigned char *)family,(int)strlen(family));
+    if(w) { wcsncpy(lf.lfFaceName,w,LF_FACESIZE-1); lf.lfFaceName[LF_FACESIZE-1]=0; free(w); lf.lfPitchAndFamily=DEFAULT_PITCH|FF_DONTCARE; }
+  }
+  return CreateFontIndirectW(&lf);
+}
+/* (Re)make the node's font for its style and DPI; the old one is deleted after the control let go of it. */
+static void rebuild_font(Node *n) {
+  if(!n->widget || n->kind==6) return;
+  HFONT next=n->vis ? build_font(win_scale(n->win_id),n->vis->size100,n->vis->weight,n->vis->family) : NULL;
+  SendMessageW(n->widget,WM_SETFONT,(WPARAM)(next ? next : font),TRUE);
+  if(n->hfont) DeleteObject(n->hfont);
+  n->hfont=next;
+}
+static void free_node(Node *n) {
+  if(n->widget && IsWindow(n->widget)) SendMessageW(n->widget,WM_SETFONT,0,FALSE);
+  if(n->hfont) DeleteObject(n->hfont);
+  free(n->vis);
+  free(n);
+}
+static void drop_measure_font(void) { if(mfont_h) { DeleteObject(mfont_h); mfont_h=NULL; } }
+/* Round the widget to its corners (radius minus border); the border itself is painted by the host window. */
+static void apply_region(Node *n,int w,int h) {
+  int r=radius_px(n)-border_px(n);
+  if(r*2>w) r=w/2;
+  if(r*2>h) r=h/2;
+  if(!n->vis || r<=0 || w<=0 || h<=0) {
+    if(n->has_rgn) { SetWindowRgn(n->widget,NULL,TRUE); n->has_rgn=0; }
+    return;
+  }
+  if(n->has_rgn && n->rgn_w==w && n->rgn_h==h && n->rgn_r==r) return;
+  HRGN rg=CreateRoundRectRgn(0,0,w+1,h+1,2*r,2*r);
+  if(!rg) return;
+  if(!SetWindowRgn(n->widget,rg,TRUE)) { DeleteObject(rg); return; } /* on success the window owns it */
+  n->has_rgn=1; n->rgn_w=w; n->rgn_h=h; n->rgn_r=r;
+}
+static HWND host_window(Node *p,int win_id);
+static void invalidate_host(Node *n) {
+  HWND host=host_window(find(n->parent),n->win_id);
+  if(host) RedrawWindow(host,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+}
+static void draw_deco(HDC dc,Node *n) {
+  Vis *v=n->vis; RECT f; frame_rect(n,&f);
+  int w=f.right-f.left, h=f.bottom-f.top;
+  if(w<=0 || h<=0) return;
+  int bw=border_px(n), rad=radius_px(n);
+  if(rad*2>w) rad=w/2;
+  if(rad*2>h) rad=h/2;
+  COLORREF behind=surface_behind(n);
+  COLORREF fill=v->has_bg ? blend(v->bg,v->opacity1000,behind) : behind;
+  HBRUSH nb=NULL, br;
+  if(v->has_bg) { nb=CreateSolidBrush(fill); br=nb ? nb : (HBRUSH)GetStockObject(NULL_BRUSH); } else br=(HBRUSH)GetStockObject(NULL_BRUSH);
+  HPEN np=NULL, pen;
+  if(bw>0) { np=CreatePen(PS_INSIDEFRAME,bw,blend(v->bc,v->opacity1000,fill)); pen=np ? np : (HPEN)GetStockObject(NULL_PEN); } else pen=(HPEN)GetStockObject(NULL_PEN);
+  HGDIOBJ ob=SelectObject(dc,br), op=SelectObject(dc,pen);
+  int extra=(bw>0 && np) ? 0 : 1; /* the null pen leaves the right/bottom edge out */
+  if(rad>0) RoundRect(dc,f.left,f.top,f.right+extra,f.bottom+extra,2*rad,2*rad);
+  else Rectangle(dc,f.left,f.top,f.right+extra,f.bottom+extra);
+  SelectObject(dc,op); SelectObject(dc,ob);
+  if(nb) DeleteObject(nb);
+  if(np) DeleteObject(np);
+}
+static int seq_cmp(const void *a,const void *b) { return (*(Node *const *)a)->seq-(*(Node *const *)b)->seq; }
+/* Paint what the nodes of one host (a window, or a scroll panel) decorate, parents first. */
+static void paint_decos(HDC dc,int win_id,Node *scroll) {
+  int count=0;
+  for(Node *n=nodes;n;n=n->next) if(!n->dead && n->win_id==win_id && needs_paint(n) && scroll_of(n)==scroll) count++;
+  if(!count) return;
+  Node **list=malloc((size_t)count*sizeof(*list)); if(!list) return;
+  int k=0;
+  for(Node *n=nodes;n && k<count;n=n->next) if(!n->dead && n->win_id==win_id && needs_paint(n) && scroll_of(n)==scroll) list[k++]=n;
+  qsort(list,(size_t)k,sizeof(*list),seq_cmp);
+  for(int i=0;i<k;i++) draw_deco(dc,list[i]);
+  free(list);
+}
+static void draw_button(Node *n,DRAWITEMSTRUCT *d) {
+  Vis *v=n->vis; HDC dc=d->hDC; RECT r=d->rcItem;
+  int s=win_scale(n->win_id), op=v ? v->opacity1000 : 1000;
+  COLORREF behind=surface_behind(n);
+  COLORREF face=(v && v->has_bg) ? blend(v->bg,op,behind) : GetSysColor(COLOR_BTNFACE);
+  if(d->itemState&ODS_SELECTED) face=RGB(GetRValue(face)*85/100,GetGValue(face)*85/100,GetBValue(face)*85/100);
+  FillRect(dc,&r,brush_for(face));
+  COLORREF fg;
+  if(d->itemState&ODS_DISABLED) fg=GetSysColor(COLOR_GRAYTEXT);
+  else fg=blend((v && v->has_color) ? v->color : rgba_of(GetSysColor(COLOR_BTNTEXT)),op,face);
+  int len=GetWindowTextLengthW(n->widget);
+  wchar_t *text=calloc((size_t)len+1,sizeof(*text));
+  if(text) {
+    GetWindowTextW(n->widget,text,len+1);
+    HFONT f=(HFONT)SendMessageW(n->widget,WM_GETFONT,0,0);
+    HGDIOBJ old=f ? SelectObject(dc,f) : NULL;
+    SetBkMode(dc,TRANSPARENT); SetTextColor(dc,fg);
+    RECT t=r; int pad=PXS(8,s); t.left+=pad; t.right-=pad;
+    UINT flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS;
+    flags|= (v && v->align==0) ? DT_LEFT : (v && v->align==2) ? DT_RIGHT : DT_CENTER;
+    DrawTextW(dc,text,-1,&t,flags);
+    if(old) SelectObject(dc,old);
+    free(text);
+  }
+  if(d->itemState&ODS_FOCUS) { RECT fr=r; InflateRect(&fr,-PXS(3,s),-PXS(3,s)); DrawFocusRect(dc,&fr); }
+}
+/* WM_CTLCOLOR*, WM_DRAWITEM: returns 1 when handled (result in *out). */
+static int style_msg(HWND w,UINT msg,WPARAM wp,LPARAM lp,LRESULT *out) {
+  if(msg==WM_DRAWITEM) {
+    DRAWITEMSTRUCT *d=(DRAWITEMSTRUCT *)lp;
+    if(!d || d->CtlType!=ODT_BUTTON) return 0;
+    Node *n=by_widget(d->hwndItem); if(!n || !n->owner_draw) return 0;
+    draw_button(n,d); *out=TRUE; return 1;
+  }
+  Node *n=by_widget((HWND)lp);
+  if(!n || !n->vis || n->kind==6) return 0;
+  Vis *v=n->vis; HDC dc=(HDC)wp;
+  int own_bg=v->has_bg, anc=has_surface_behind(n), has_back=own_bg || anc;
+  if(!v->has_color && !has_back && v->opacity1000>=1000) return 0;
+  LRESULT r=DefWindowProcW(w,msg,wp,lp); /* the default brush and DC state; overridden below */
+  COLORREF back;
+  if(has_back) { COLORREF behind=surface_behind(n); back=own_bg ? blend(v->bg,v->opacity1000,behind) : behind; }
+  else back=GetBkColor(dc);
+  if(v->has_color) SetTextColor(dc,blend(v->color,v->opacity1000,back));
+  else if(v->opacity1000<1000) SetTextColor(dc,blend(rgba_of(GetTextColor(dc)),v->opacity1000,back));
+  if(has_back) { SetBkColor(dc,back); SetBkMode(dc,OPAQUE); *out=(LRESULT)brush_for(back); }
+  else *out=r;
+  return 1;
+}
+
 typedef BOOL (WINAPI *SetDpiContextFn)(HANDLE);
 typedef UINT (WINAPI *GetDpiFn)(HWND);
 typedef UINT (WINAPI *GetSysDpiFn)(void);
@@ -167,10 +433,16 @@ static void make_font(void) {
   else wcscpy(lf.lfFaceName,L"Segoe UI");
   lf.lfHeight=-MulDiv(12,base_scale,100);
   lf.lfWidth=0;
+  base_lf=lf;
   HFONT next=CreateFontIndirectW(&lf);
   if(!next) return;
   HFONT old=font; font=next;
-  for(Node *n=nodes;n;n=n->next) if(!n->dead && n->widget) SendMessageW(n->widget,WM_SETFONT,(WPARAM)font,TRUE);
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || !n->widget || n->kind==6) continue;
+    if(n->vis) rebuild_font(n); /* styled fonts follow the DPI too */
+    else SendMessageW(n->widget,WM_SETFONT,(WPARAM)font,TRUE);
+  }
+  drop_measure_font();
   if(old) DeleteObject(old);
 }
 static void init_scale(void) {
@@ -214,11 +486,12 @@ static void poll_state(void) {
 }
 static void place(Node *n) {
   if(!n->widget) return;
-  int s=win_scale(n->win_id);
-  Node *p=find(n->parent); while(p && p->kind!=6) p=find(p->parent);
-  int ox=p ? p->scroll_x : 0, oy=p ? p->scroll_y : 0;
-  int x0=PXS(n->x,s)-ox, y0=PXS(n->y,s)-oy, x1=PXS(n->x+n->w,s)-ox, y1=PXS(n->y+n->h,s)-oy;
-  MoveWindow(n->widget,x0,y0,x1-x0,y1-y0,TRUE);
+  RECT f; frame_rect(n,&f);
+  int bw=n->kind==6 ? 0 : border_px(n); /* a styled border is painted by the host: inset the control */
+  int w=f.right-f.left-2*bw, h=f.bottom-f.top-2*bw;
+  if(w<0) w=0; if(h<0) h=0;
+  MoveWindow(n->widget,f.left+bw,f.top+bw,w,h,TRUE);
+  if(n->kind!=6) apply_region(n,w,h);
 }
 static void place_children(Node *scroll) {
   for(Node *c=nodes;c;c=c->next) {
@@ -247,6 +520,7 @@ static void scroll_to(Node *n,int x,int y,int report) {
   if(x==n->scroll_x && y==n->scroll_y) return;
   n->scroll_x=x; n->scroll_y=y;
   place_children(n); update_scrollbar(n);
+  if(any_deco) InvalidateRect(n->widget,NULL,TRUE); /* painted decorations move with the content */
   if(report) enqueue(7,n->id,MulDiv(x,100,s),MulDiv(y,100,s),NULL);
 }
 static int key_event(const MSG *m) {
@@ -301,6 +575,18 @@ static void handle_wheel(WPARAM wp,LPARAM lp) {
 }
 static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
+    case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: case WM_DRAWITEM: {
+      LRESULT out=0; if(style_msg(w,msg,wp,lp,&out)) return out;
+      break; }
+    case WM_ERASEBKGND: {
+      Node *pn=by_panel(w);
+      LRESULT r;
+      if(pn && pn->vis && pn->vis->has_bg) {
+        RECT c; GetClientRect(w,&c);
+        FillRect((HDC)wp,&c,brush_for(blend(pn->vis->bg,pn->vis->opacity1000,surface_behind(pn)))); r=1;
+      } else r=DefWindowProcW(w,msg,wp,lp);
+      if(pn && any_deco) paint_decos((HDC)wp,pn->win_id,pn);
+      return r; }
     case WM_COMMAND: handle_command(wp,lp); return 0;
     case WM_SETCURSOR:
       if(LOWORD(lp)==HTCLIENT) {
@@ -339,6 +625,14 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         PostMessageW(w,WM_APP,0,0);
       }
       return 0;
+    case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: case WM_DRAWITEM: {
+      LRESULT out=0; if(style_msg(w,msg,wp,lp,&out)) return out;
+      break; }
+    case WM_ERASEBKGND: {
+      Win *win=win_for_hwnd(w);
+      LRESULT r=DefWindowProcW(w,msg,wp,lp);
+      if(win && any_deco) paint_decos((HDC)wp,win->id,NULL);
+      return r; }
     case WM_COMMAND: handle_command(wp,lp); return 0;
     case WM_MOUSEWHEEL: handle_wheel(wp,lp); return 0;
     case WM_SETCURSOR:
@@ -381,7 +675,7 @@ static Win *open_win(int id,const wchar_t *title,int lw,int lh) {
   adjust_for_scale(&frame,WS_OVERLAPPEDWINDOW,base_scale);
   Win *entry=calloc(1,sizeof(*entry)); if(!entry) return NULL;
   entry->id=id; entry->scale=base_scale; entry->next=wins; wins=entry;
-  HWND hwnd=CreateWindowExW(0,L"LunaNativePrototype",title,WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);
+  HWND hwnd=CreateWindowExW(0,L"LunaNativePrototype",title,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);
   if(!hwnd) { wins=entry->next; free(entry); return NULL; }
   entry->window=hwnd;
   if(!forced_scale) {
@@ -450,7 +744,7 @@ int luna_windows_create(int id,int parent,int index,int kind,const unsigned char
   free(s);
   if((kind!=1 && kind!=4) && !child) { free(n); return -1; }
   if(child && kind!=6 && font) SendMessageW(child,WM_SETFONT,(WPARAM)font,TRUE);
-  n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->win_id=win_id; n->widget=child;
+  n->id=id; n->parent=parent; n->index=index; n->kind=kind; n->win_id=win_id; n->widget=child; n->seq=++seq_counter;
   if(kind==6) n->panel=child;
   n->next=nodes; nodes=n;
   return 0;
@@ -553,13 +847,53 @@ static void remove_nodes_for_window(int win_id) {
     if(drop) { *e=v->next; free(v->text); free(v); } else { tail=v; e=&v->next; }
   }
   for(Node *n=nodes;n;n=n->next) if(n->dead && n->id==focused_id) focused_id=0;
-  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free_node(n); } else p=&n->next; }
+}
+
+static void fmt_col(char *buf,int has,unsigned c) { if(has) snprintf(buf,10,"%08x",c); else { buf[0]='-'; buf[1]=0; } }
+static int apply_visual(Node *n,const Vis *v) {
+  if(!n->vis) { n->vis=calloc(1,sizeof(Vis)); if(!n->vis) return -1; }
+  *n->vis=*v;
+  if(v->has_bg || v->has_bc || v->radius100>0) any_deco=1;
+  if(n->widget && n->kind!=6) {
+    HWND h=n->widget;
+    rebuild_font(n);
+    LONG_PTR st=GetWindowLongPtrW(h,GWL_STYLE), ns=st;
+    int al=v->align<0 ? 0 : v->align;
+    if(n->kind==2) ns=(ns&~(LONG_PTR)0x1F)|(al==1 ? SS_CENTER : al==2 ? SS_RIGHT : SS_LEFT);
+    else if(n->kind==5 || n->kind==9) {
+      ns=(ns&~(LONG_PTR)(ES_CENTER|ES_RIGHT))|(al==1 ? ES_CENTER : al==2 ? ES_RIGHT : ES_LEFT);
+      if(border_px(n)>0) ns&=~(LONG_PTR)WS_BORDER; else ns|=(LONG_PTR)WS_BORDER; /* a styled border replaces the native one */
+    } else if(n->kind==3) {
+      n->owner_draw = (v->has_color || v->has_bg || border_px(n)>0 || v->radius100>0 || v->align>=0) ? 1 : 0;
+      ns=(ns&~(LONG_PTR)BS_TYPEMASK)|(n->owner_draw ? BS_OWNERDRAW : BS_PUSHBUTTON);
+    }
+    if(ns!=st) {
+      SetWindowLongPtrW(h,GWL_STYLE,ns);
+      SetWindowPos(h,NULL,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    }
+    if(n->w || n->h) place(n);
+    InvalidateRect(h,NULL,TRUE);
+  }
+  invalidate_host(n);
+  if(getenv("LUNA_VISUAL_READBACK")) {
+    int px=0, wt=0;
+    if(n->widget && n->kind!=6) {
+      HFONT hf=(HFONT)SendMessageW(n->widget,WM_GETFONT,0,0); LOGFONTW lf;
+      if(hf && GetObjectW(hf,sizeof lf,&lf)) { px=lf.lfHeight<0 ? -lf.lfHeight : lf.lfHeight; wt=lf.lfWeight; }
+    }
+    char c[10], b[10], k[10]; fmt_col(c,v->has_color,v->color); fmt_col(b,v->has_bg,v->bg); fmt_col(k,v->has_bc,v->bc);
+    fprintf(stderr,"luna-visual: id=%d color=%s bg=%s border=%s/%d radius=%d opacity=%d font_px=%d weight=%d ownerdraw=%d gdi=%lu\n",
+      n->id,c,b,k,border_px(n),radius_px(n),v->opacity1000,px,wt,n->owner_draw,(unsigned long)GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS));
+    fflush(stderr);
+  }
+  return 0;
 }
 
 /* op: 1 checked, 2 enabled, 3 focus, 4 selection, 5 scroll-to, 6 cursor,
  * 7 open-window, 8 close-window, 9 set-title, 10 set-icon, 11 set-menu,
  * 12 set-clipboard, 13 read-clipboard, 14 open-file, 15 save-file, 16 message,
- * 17 set-window-size */
+ * 17 set-window-size, 18 set-visual-style, 19 set-measure-font */
 int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -593,6 +927,16 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
   Win *w0=find_win(0);
   HWND owner=w0 ? w0->window : NULL;
   switch(op) {
+  case 18: { /* set-visual-style: a=border width*100, payload = encode_visual line */
+    Node *n=find(id); if(!n) return -1;
+    Vis v; memset(&v,0,sizeof v);
+    if(parse_visual(text,len,a,&v)!=0) return -1;
+    return apply_visual(n,&v); }
+  case 19: { /* set-measure-font: a=size*100 (0 = default), b=weight, payload = family */
+    char *f=copy_cstr(text,len); if(!f) return -1;
+    mfont_size=a; mfont_weight=b;
+    snprintf(mfont_family,sizeof mfont_family,"%s",f);
+    free(f); drop_measure_font(); return 0; }
   case 7: { /* open-window */
     if(id<=0) return -1;
     wchar_t *t=wide(text,len); if(!t) return -1;
@@ -695,7 +1039,8 @@ static int has_removed_ancestor(Node *n) {
   return 0;
 }
 int luna_windows_remove(int id) {
-  if(!find(id)) return -1;
+  Node *top=find(id); if(!top) return -1;
+  HWND host=any_deco ? host_window(find(top->parent),top->win_id) : NULL; /* decorations painted under it must go too */
   for(Node *n=nodes;n;n=n->next) if(!n->dead && descendant(n,id)) n->dead=1;
   Event **e=&head; tail=NULL;
   while(*e) {
@@ -705,7 +1050,8 @@ int luna_windows_remove(int id) {
   }
   for(Node *n=nodes;n;n=n->next) if(n->dead && n->id==focused_id) focused_id=0;
   for(Node *n=nodes;n;n=n->next) if(n->dead && n->widget && !has_removed_ancestor(n)) DestroyWindow(n->widget);
-  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free(n); } else p=&n->next; }
+  Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free_node(n); } else p=&n->next; }
+  if(host) RedrawWindow(host,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
   return 0;
 }
 static Win *next_resized_win(void) {
@@ -820,6 +1166,7 @@ int luna_windows_height(void) { return luna_windows_metric(0,1); }
 int luna_windows_scale(void) { return luna_windows_metric(0,2); }
 int luna_windows_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   Node *n=find(id); if(!n || w<0 || h<0) return -1;
+  int moved=n->x!=x || n->y!=y || n->w!=w || n->h!=h;
   n->x=x; n->y=y; n->w=w; n->h=h;
   if(n->kind==6) {
     n->content_w=cw; n->content_h=ch;
@@ -828,6 +1175,7 @@ int luna_windows_frame(int id,int x,int y,int w,int h,int cw,int ch) {
     if(n->scroll_y>my || n->scroll_x>mx) { n->scroll_x=n->scroll_x>mx?mx:n->scroll_x; n->scroll_y=n->scroll_y>my?my:n->scroll_y; place_children(n); }
     update_scrollbar(n);
   } else place(n);
+  if(moved && n->vis && any_deco) invalidate_host(n); /* its painted decoration moved */
   return 0;
 }
 int luna_windows_measure(int kind,const unsigned char *text,int len,int max_width) {
@@ -835,7 +1183,9 @@ int luna_windows_measure(int kind,const unsigned char *text,int len,int max_widt
   if(!w0 || !w0->window || (kind!=2 && kind!=3 && kind!=5 && kind!=7 && kind!=8)) return -1;
   wchar_t *s=wide(text,len); if(!s) return -1;
   HDC dc=GetDC(w0->window); if(!dc) { free(s); return -1; }
-  HGDIOBJ old=font ? SelectObject(dc,font) : NULL;
+  if(!mfont_h) mfont_h=build_font(base_scale,mfont_size,mfont_weight,mfont_family); /* NULL = the default font */
+  HFONT use=mfont_h ? mfont_h : font;
+  HGDIOBJ old=use ? SelectObject(dc,use) : NULL;
   TEXTMETRICW tm; GetTextMetricsW(dc,&tm);
   RECT r={0,0,0,0}; UINT flags=DT_CALCRECT|DT_NOPREFIX|DT_EXPANDTABS;
   if(kind==2 && max_width>0) { r.right=PX(max_width); flags|=DT_WORDBREAK; }
@@ -858,11 +1208,13 @@ void luna_windows_close(void) {
     if(w->icon) DestroyIcon(w->icon);
     free(w);
   }
-  while(nodes) { Node *n=nodes; nodes=n->next; free(n); }
+  while(nodes) { Node *n=nodes; nodes=n->next; free_node(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
   focused_id=0;
   if(font) { DeleteObject(font); font=NULL; }
+  drop_measure_font(); free_brushes();
+  mfont_size=mfont_weight=0; mfont_family[0]=0; any_deco=0;
 }
 #else
 int luna_windows_event_id(void) { return 0; }

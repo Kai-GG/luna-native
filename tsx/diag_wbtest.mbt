@@ -165,3 +165,61 @@ test "script errors" {
     ),
   )
 }
+
+///|
+test "visual style diagnostics point at the property (file:line:col)" {
+  let styled = fn(style : String) {
+    dg(
+      win(
+        "",
+        "    <Column>\n      <Label style={{ " +
+        style +
+        " }}>hi</Label>\n    </Column>",
+      ),
+    )
+  }
+  inspect(
+    styled("color: '#12'"),
+    content=(
+      #|t.tsx:5:23: error: invalid colour for style property 'color': "#12" has 2 hex digits; a hex colour has 3, 4, 6 or 8 (#rgb, #rgba, #rrggbb, #rrggbbaa)
+    ),
+  )
+  inspect(
+    styled("padding: 1, backgroundColor: 'rgb(0, 0, 999)'"),
+    content=(
+      #|t.tsx:5:35: error: invalid colour for style property 'backgroundColor': "rgb(0, 0, 999)": blue channel 999 is out of range (expected 0..255 or 0%..100%)
+    ),
+  )
+  inspect(
+    styled("textAlign: 'justify'"),
+    content=(
+      #|t.tsx:5:23: error: invalid value "justify" for style property 'textAlign'; expected one of "start", "left", "center", "end", "right"
+    ),
+  )
+  inspect(
+    styled("fontWeight: 'heavy'"),
+    content=(
+      #|t.tsx:5:23: error: invalid value "heavy" for style property 'fontWeight'; expected "normal", "medium", "semibold", "bold" or a number from 100 to 900
+    ),
+  )
+  inspect(
+    styled("opacity: 2"),
+    content=(
+      #|t.tsx:5:23: error: style property 'opacity' must be between 0 and 1 (got 2)
+    ),
+  )
+  inspect(
+    styled("fontSize: -3"),
+    content=(
+      #|t.tsx:5:23: error: style property 'fontSize' must be greater than 0 and at most 1000 (got -3)
+    ),
+  )
+  inspect(
+    styled("borderRadius: -1"),
+    content=(
+      #|t.tsx:5:23: error: style property 'borderRadius' must not be negative (got -1)
+    ),
+  )
+  // several problems are all reported
+  assert_eq(styled("color: 'nope', opacity: 5").split("\n").count(), 2)
+}

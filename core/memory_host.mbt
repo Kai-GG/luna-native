@@ -8,6 +8,8 @@ struct MemoryNode {
   mut checked : Bool
   mut enabled : Bool
   mut cursor : String
+  mut visual : VisualStyle
+  mut border_width : Double
   mut sel_start : Int32
   mut sel_end : Int32
   mut scroll_x : Int32
@@ -69,6 +71,10 @@ pub struct MemoryHost {
   mut clipboard : String
   /// How many times `measure` was called (to test measurement caching).
   mut measure_calls : Int32
+  /// Of which with a non-default font.
+  mut styled_measure_calls : Int32
+  /// `SetVisualStyle` patches accepted.
+  mut visual_patches : Int32
 }
 
 ///|
@@ -101,6 +107,8 @@ pub fn MemoryHost::new(
     current_theme: Light,
     clipboard: "",
     measure_calls: 0,
+    styled_measure_calls: 0,
+    visual_patches: 0,
   }
 }
 
@@ -243,6 +251,19 @@ pub fn MemoryHost::enabled_of(self : MemoryHost, id : Int32) -> Bool? {
 }
 
 ///|
+/// The visual style last applied to element `id` (`VisualStyle::new()` until
+/// a `SetVisualStyle` arrives).
+pub fn MemoryHost::visual_of(self : MemoryHost, id : Int32) -> VisualStyle? {
+  self.nodes.get(id).map(fn(n) { n.visual })
+}
+
+///|
+/// The border width (logical px) last applied to element `id`.
+pub fn MemoryHost::border_width_of(self : MemoryHost, id : Int32) -> Double? {
+  self.nodes.get(id).map(fn(n) { n.border_width })
+}
+
+///|
 pub fn MemoryHost::cursor_of(self : MemoryHost, id : Int32) -> String? {
   self.nodes.get(id).map(fn(n) { n.cursor })
 }
@@ -285,10 +306,7 @@ pub fn MemoryHost::icon_of(self : MemoryHost, win_id : Int32) -> Icon? {
 }
 
 ///|
-pub fn MemoryHost::menus_of(
-  self : MemoryHost,
-  win_id : Int32,
-) -> Array[Menu]? {
+pub fn MemoryHost::menus_of(self : MemoryHost, win_id : Int32) -> Array[Menu]? {
   self.windows.get(win_id).map(fn(w) { w.menus })
 }
 
@@ -476,6 +494,8 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         checked: false,
         enabled: true,
         cursor: "",
+        visual: default_visual,
+        border_width: 0.0,
         sel_start: 0,
         sel_end: 0,
         scroll_x: 0,
@@ -567,6 +587,19 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         }
         _ => false
       }
+    SetVisualStyle(id, v, border_width) =>
+      match self.nodes.get(id) {
+        // Core sends normalized values; a host rejects what it cannot paint.
+        Some(n) if v.normalize() == v &&
+          border_width >= 0.0 &&
+          border_width == border_width => {
+          n.visual = v
+          n.border_width = border_width
+          self.visual_patches = self.visual_patches + 1
+          true
+        }
+        _ => false
+      }
     OpenWindow(win_id, title, w, h) => {
       if win_id <= 0 ||
         self.windows.contains(win_id) ||
@@ -577,8 +610,16 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
       }
       self.windows[win_id] = {
         title,
-        width: if w > 0 { w } else { 360 },
-        height: if h > 0 { h } else { 240 },
+        width: if w > 0 {
+          w
+        } else {
+          360
+        },
+        height: if h > 0 {
+          h
+        } else {
+          240
+        },
         scale: 100,
         root: 0,
         icon: None,
@@ -878,4 +919,17 @@ pub impl Host for MemoryHost with fn theme(self) {
 pub impl Host for MemoryHost with fn measure(self, kind, text, max_width) {
   self.measure_calls = self.measure_calls + 1
   estimate_metrics(kind, text, max_width)
+}
+
+///|
+pub impl Host for MemoryHost with fn measure_styled(
+  self,
+  kind,
+  text,
+  max_width,
+  font,
+) {
+  self.measure_calls = self.measure_calls + 1
+  self.styled_measure_calls = self.styled_measure_calls + 1
+  estimate_metrics_styled(kind, text, max_width, font)
 }

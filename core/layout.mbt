@@ -41,6 +41,7 @@ fn non_negative(v : Int32) -> Int32 {
 priv struct LeafMeta {
   mut kind : String
   mut text : String
+  mut font : FontSpec
 }
 
 ///|
@@ -48,6 +49,7 @@ priv struct LayoutNodeEntry {
   taffy_id : @taffy.NodeId
   mut kind : String
   mut text : String
+  mut font : FontSpec
   mut style : Style
   mut in_scroll : Bool
   mut root_vp : (Int32, Int32)?
@@ -72,6 +74,8 @@ priv struct TaffySession {
   /// Element nodes visited by `sync_node` (diagnostics and tests: a targeted
   /// binding update must not move this).
   mut synced_nodes : Int32
+  /// Taffy layout passes run (a visual-only update must not move this).
+  mut layout_runs : Int32
 }
 
 ///|
@@ -84,6 +88,7 @@ fn TaffySession::new() -> TaffySession {
     preorder: [],
     preorder_valid: false,
     synced_nodes: 0,
+    layout_runs: 0,
   }
 }
 
@@ -103,12 +108,14 @@ fn TaffySession::set_meta(
   nid : @taffy.NodeId,
   kind : String,
   text : String,
+  font : FontSpec,
 ) -> Unit {
   while self.leaf_meta.length() <= nid.id {
-    self.leaf_meta.push({ kind: "", text: "", })
+    self.leaf_meta.push({ kind: "", text: "", font: default_font, })
   }
   self.leaf_meta[nid.id].kind = kind
   self.leaf_meta[nid.id].text = text
+  self.leaf_meta[nid.id].font = font
 }
 
 ///|
@@ -167,22 +174,25 @@ fn TaffySession::sync_node(
       let nid = entry.taffy_id
       let kind_changed = entry.kind != node.kind
       let text_changed = entry.text != node.text
-      let style_same = physical_equal(entry.style, node.style) ||
-        entry.style == node.style
+      let font = FontSpec::of(node.style.visual)
+      let font_changed = entry.font != font
+      let layout_same = Style::layout_eq(entry.style, node.style)
       if kind_changed ||
         entry.in_scroll != in_scroll ||
         entry.root_vp != root_vp ||
-        !style_same {
+        !layout_same {
         entry.kind = node.kind
-        entry.style = node.style
         entry.in_scroll = in_scroll
         entry.root_vp = root_vp
         let ts = node.style.to_taffy(node.kind, in_scroll, root_vp)
         self.tree.set_style(nid, ts)
       }
-      if kind_changed || text_changed {
+      // A visual-only change updates what we remember but never reaches Taffy.
+      entry.style = node.style
+      if kind_changed || text_changed || font_changed {
         entry.text = node.text
-        self.set_meta(nid, node.kind, node.text)
+        entry.font = font
+        self.set_meta(nid, node.kind, node.text, font)
         if !is_container(node.kind) {
           self.tree.mark_dirty(nid)
         }
@@ -201,11 +211,13 @@ fn TaffySession::sync_node(
       } else {
         self.tree.new_leaf(ts)
       }
-      self.set_meta(nid, node.kind, node.text)
+      let font = FontSpec::of(node.style.visual)
+      self.set_meta(nid, node.kind, node.text, font)
       self.entries[node.id] = {
         taffy_id: nid,
         kind: node.kind,
         text: node.text,
+        font,
         style: node.style,
         in_scroll,
         root_vp,
@@ -224,7 +236,7 @@ fn measure_leaf(
   meta : LeafMeta,
   known : @taffy.Size[Double?],
   avail : @taffy.Size[@taffy.AvailableSpace],
-  m : (String, String, Int32) -> (Int32, Int32),
+  m : (String, String, Int32, FontSpec) -> (Int32, Int32),
 ) -> @taffy.Size[Double] {
   if is_container(meta.kind) {
     return {
@@ -243,7 +255,7 @@ fn measure_leaf(
   }
   match avail.width {
     MinContent => {
-      let (mw, mh) = m(meta.kind, text, 0)
+      let (mw, mh) = m(meta.kind, text, 0, meta.font)
       let w = match known.width {
         Some(kw) => kw
         None =>
@@ -256,7 +268,7 @@ fn measure_leaf(
       { width: w, height: known.height.unwrap_or(mh.to_double()), }
     }
     MaxContent => {
-      let (mw, mh) = m(meta.kind, text, 0)
+      let (mw, mh) = m(meta.kind, text, 0, meta.font)
       {
         width: known.width.unwrap_or(mw.to_double()),
         height: known.height.unwrap_or(mh.to_double()),
@@ -264,7 +276,7 @@ fn measure_leaf(
     }
     Definite(av_w) => {
       let max_w : Int32 = if av_w <= 0.0 { 1 } else { av_w.to_int() }
-      let (mw, mh) = m(meta.kind, text, max_w)
+      let (mw, mh) = m(meta.kind, text, max_w, meta.font)
       {
         width: known.width.unwrap_or(mw.to_double()),
         height: known.height.unwrap_or(mh.to_double()),
@@ -364,7 +376,7 @@ fn TaffySession::compute(
   root : Element,
   width : Int32,
   height : Int32,
-  measure : (String, String, Int32) -> (Int32, Int32),
+  measure : (String, String, Int32, FontSpec) -> (Int32, Int32),
 ) -> Array[Frame] {
   let w = non_negative(width)
   let h = non_negative(height)
@@ -400,8 +412,9 @@ fn TaffySession::layout_frames(
   w : Int32,
   h : Int32,
   visited : Int32,
-  measure : (String, String, Int32) -> (Int32, Int32),
+  measure : (String, String, Int32, FontSpec) -> (Int32, Int32),
 ) -> Array[Frame] {
+  self.layout_runs = self.layout_runs + 1
   let avail : @taffy.Size[@taffy.AvailableSpace] = {
     width: Definite(w.to_double()),
     height: Definite(h.to_double()),
@@ -448,7 +461,7 @@ fn TaffySession::compute_cached(
   root : Element,
   width : Int32,
   height : Int32,
-  measure : (String, String, Int32) -> (Int32, Int32),
+  measure : (String, String, Int32, FontSpec) -> (Int32, Int32),
 ) -> Array[Frame] {
   if !self.preorder_valid {
     let order : Array[@taffy.NodeId] = Array(
@@ -492,7 +505,7 @@ fn TaffySession::set_node_text(
         false
       } else {
         e.text = text
-        self.set_meta(e.taffy_id, e.kind, text)
+        self.set_meta(e.taffy_id, e.kind, text, e.font)
         if is_container(e.kind) ||
           e.kind == kind_input ||
           e.kind == kind_textarea {
@@ -507,6 +520,9 @@ fn TaffySession::set_node_text(
 
 ///|
 /// Update the style of one node in place; `true` if Taffy has to relayout.
+/// A change that is only visual (colours, radius, opacity, alignment) is
+/// remembered but neither marks the node dirty nor reaches Taffy; a font
+/// change re-measures the node's text.
 fn TaffySession::set_node_style(
   self : TaffySession,
   id : Int32,
@@ -514,17 +530,32 @@ fn TaffySession::set_node_style(
 ) -> Bool {
   match self.entries.get(id) {
     None => true
-    Some(e) =>
-      if physical_equal(e.style, style) || e.style == style {
-        false
-      } else {
-        e.style = style
+    Some(e) => {
+      if physical_equal(e.style, style) {
+        return false
+      }
+      let layout_same = Style::layout_eq(e.style, style)
+      let font = FontSpec::of(style.visual)
+      let font_changed = e.font != font
+      e.style = style
+      let mut relayout = false
+      if !layout_same {
         self.tree.set_style(
           e.taffy_id,
           style.to_taffy(e.kind, e.in_scroll, e.root_vp),
         )
-        true
+        relayout = true
       }
+      if font_changed {
+        e.font = font
+        self.set_meta(e.taffy_id, e.kind, e.text, font)
+        if !is_container(e.kind) {
+          self.tree.mark_dirty(e.taffy_id)
+          relayout = true
+        }
+      }
+      relayout
+    }
   }
 }
 
@@ -605,8 +636,8 @@ fn TaffySession::sync_children(
 /// Place `root` in a `width` x `height` viewport (negative sizes count as 0),
 /// measuring text with the fallback metrics. See `layout_with`.
 pub fn layout(root : Element, width : Int32, height : Int32) -> Array[Frame] {
-  layout_with(root, width, height, fn(kind, text, max_width) {
-    estimate_metrics(kind, text, max_width)
+  layout_styled(root, width, height, fn(kind, text, max_width, font) {
+    estimate_metrics_styled(kind, text, max_width, font)
   })
 }
 
@@ -626,6 +657,21 @@ pub fn layout_with(
   width : Int32,
   height : Int32,
   measure : (String, String, Int32) -> (Int32, Int32),
+) -> Array[Frame] {
+  layout_styled(root, width, height, fn(kind, text, max_width, _font) {
+    measure(kind, text, max_width)
+  })
+}
+
+///|
+/// `layout_with` for measurers that know about fonts: `measure` also receives
+/// the node's `FontSpec` (size, weight, family from its `VisualStyle`), so a
+/// bigger font gives a bigger frame.
+pub fn layout_styled(
+  root : Element,
+  width : Int32,
+  height : Int32,
+  measure : (String, String, Int32, FontSpec) -> (Int32, Int32),
 ) -> Array[Frame] {
   let session = TaffySession::new()
   session.compute(root, width, height, measure)

@@ -90,13 +90,19 @@ fn[H : Host] Placer::measure_cached(
   kind : String,
   text : String,
   max_width : Int32,
+  font : FontSpec,
 ) -> (Int32, Int32) {
-  let key = "\{kind}|\{max_width}|\{text}"
+  let fk = font.key()
+  let key = "\{kind}|\{max_width}|\{fk}|\{text}"
   match self.cache.get(key) {
     Some(size) => size
     None => {
       self.measure_calls = self.measure_calls + 1
-      let size = host.measure(kind, text, max_width)
+      let size = if font.is_default() {
+        host.measure(kind, text, max_width)
+      } else {
+        host.measure_styled(kind, text, max_width, font)
+      }
       self.cache[key] = size
       size
     }
@@ -131,15 +137,15 @@ fn[H : Host] Placer::relayout_window(
   } else {
     host.window_viewport(win_id)
   }
-  let measure = fn(kind, text, max_width) {
+  let measure = fn(kind, text, max_width, font) {
     // Text that fits on one line measures the same at any width that holds
     // it, so a resize reuses the unconstrained measurement.
-    let (nw, nh) = self.measure_cached(host, kind, text, 0)
+    let (nw, nh) = self.measure_cached(host, kind, text, 0, font)
     // Only labels wrap; other controls have one size at any width.
     if max_width <= 0 || nw <= max_width || kind != kind_label {
       (nw, nh)
     } else {
-      self.measure_cached(host, kind, text, max_width)
+      self.measure_cached(host, kind, text, max_width, font)
     }
   }
   let frames = if targeted {
@@ -233,7 +239,7 @@ fn[H : Host, T] abort_with(host : H, error : RunError) -> Result[T, RunError] {
 fn styles_changed(old : Element, next : Element) -> Bool {
   if old.id != next.id ||
     old.kind != next.kind ||
-    old.style != next.style ||
+    Style::layout_changed(old.style, next.style) ||
     old.children.length() != next.children.length() {
     return true
   }
@@ -299,15 +305,23 @@ fn commit_windows(
           creates.push(SetMenu(nw.id, nw.menus))
         }
         let diff = update_window(nw.id, mw.win.root, nw.root)
+        // A purely visual patch never moves anything, so it does not by
+        // itself ask for a relayout.
+        let mut structural = false
         for p in diff {
           match p {
-            Remove(_) => removes.push(p)
-            _ => creates.push(p)
+            Remove(_) => {
+              structural = true
+              removes.push(p)
+            }
+            SetVisualStyle(_, _, _) => creates.push(p)
+            _ => {
+              structural = true
+              creates.push(p)
+            }
           }
         }
-        if diff.length() > 0 ||
-          menus_changed ||
-          styles_changed(mw.win.root, nw.root) {
+        if structural || menus_changed || styles_changed(mw.win.root, nw.root) {
           relayout_ids.push(nw.id)
         }
         mw.win = nw
@@ -494,9 +508,11 @@ fn[H : Host, A, T] Session::fail(
 pub fn[H, A] Session::stats(self : Session[H, A]) -> SessionStats {
   let mut synced = 0
   let mut measured = 0
+  let mut layouts = 0
   for _, mw in self.mounted {
     synced = synced + mw.placer.session.synced_nodes
     measured = measured + mw.placer.measure_calls
+    layouts = layouts + mw.placer.session.layout_runs
   }
   {
     view_evals: self.views,
@@ -505,6 +521,7 @@ pub fn[H, A] Session::stats(self : Session[H, A]) -> SessionStats {
     binding_patches: self.binding_patches,
     taffy_nodes_synced: synced,
     measure_calls: measured,
+    layouts,
   }
 }
 

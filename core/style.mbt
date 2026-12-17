@@ -262,8 +262,9 @@ pub fn grid_range(start : Int32, end : Int32) -> Line[GridPlacement] {
 /// engine (Block, Flexbox, CSS Grid, out-of-flow positioning, margins, borders,
 /// padding, gaps, percentages, aspect ratio, and scroll overflow).
 ///
-/// Styles are used by `core.layout` only: a host never sees them, it receives
-/// placed `Frame`s. When `flex_direction` is `None`, `row` defaults to `Row`
+/// Layout properties are used by `core.layout` only: a host never sees them, it
+/// receives placed `Frame`s. The `visual` part (colours, font, radius, opacity)
+/// is the one thing of a style that reaches the host, as `SetVisualStyle`. When `flex_direction` is `None`, `row` defaults to `Row`
 /// and `column` / `scroll` default to `Column`.
 #derive(Eq, Debug)
 pub(all) struct Style {
@@ -308,8 +309,11 @@ pub(all) struct Style {
   grid_template_row_names : Array[Array[String]]
   grid_row : Line[GridPlacement]
   grid_column : Line[GridPlacement]
+  /// Non-layout appearance (colours, font, radius, opacity); see `VisualStyle`.
+  visual : VisualStyle
 }
 
+///|
 let empty_grid_components : Array[GridTemplateComponent] = []
 
 ///|
@@ -391,6 +395,7 @@ let default_style : Style = {
   grid_template_row_names: empty_line_names,
   grid_row: { start: Auto, end: Auto, },
   grid_column: { start: Auto, end: Auto, },
+  visual: default_visual,
 }
 
 ///|
@@ -474,7 +479,8 @@ fn Style::to_taffy(
   }
   let flex_shrink : Double = if in_scroll { 0.0 } else { self.flex_shrink }
   let size : Size[Dimension] = match root_viewport {
-    Some((w, h)) => { width: Length(w.to_double()), height: Length(h.to_double()), }
+    Some((w, h)) =>
+      { width: Length(w.to_double()), height: Length(h.to_double()), }
     None => { width: self.width, height: self.height, }
   }
   let min_size : Size[LengthPercentageAuto] = match root_viewport {

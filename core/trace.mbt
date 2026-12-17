@@ -16,11 +16,54 @@ fn quote(text : String) -> String {
   out.to_string()
 }
 
+///|
 fn theme_name(theme : Theme) -> String {
   match theme {
     Light => "light"
     Dark => "dark"
   }
+}
+
+///|
+fn color_text(c : Color?) -> String {
+  match c {
+    Some(c) => c.to_hex()
+    None => "-"
+  }
+}
+
+///|
+fn weight_text(w : FontWeight?) -> String {
+  match w {
+    Some(w) => w.to_int().to_string()
+    None => "-"
+  }
+}
+
+///|
+fn align_text(a : TextAlignment?) -> String {
+  match a {
+    Some(Start) => "start"
+    Some(Center) => "center"
+    Some(End) => "end"
+    None => "-"
+  }
+}
+
+///|
+/// The stable rendering of a visual style used by the `set-visual` trace line:
+/// `color=#111827 bg=#ffffff font=14/600/system align=start border=#d1d5db/1
+/// radius=8 opacity=1` (`-` = unset).
+pub fn format_visual(v : VisualStyle, border_width : Double) -> String {
+  let size = match v.font_size {
+    Some(s) => s.to_string()
+    None => "-"
+  }
+  let family = match v.font_family {
+    Some(f) => f
+    None => "-"
+  }
+  "color=\{color_text(v.color)} bg=\{color_text(v.background_color)} font=\{size}/\{weight_text(v.font_weight)}/\{family} align=\{align_text(v.text_align)} border=\{color_text(v.border_color)}/\{border_width} radius=\{v.border_radius} opacity=\{v.opacity}"
 }
 
 ///|
@@ -55,6 +98,8 @@ pub fn format_patch(patch : Patch) -> String {
       "save-file-dialog tag=\{tag} title=\{quote(title)} name=\{quote(name)}"
     MessageDialog(tag, title, message, confirm) =>
       "message-dialog tag=\{tag} title=\{quote(title)} message=\{quote(message)} confirm=\{confirm}"
+    SetVisualStyle(id, v, border_width) =>
+      "set-visual id=\{id} \{format_visual(v, border_width)}"
   }
 }
 
@@ -173,10 +218,18 @@ pub impl[H : Host] Host for TracingHost[H] with fn measure(
 }
 
 ///|
-pub impl[H : Host] Host for TracingHost[H] with fn window_viewport(
+pub impl[H : Host] Host for TracingHost[H] with fn measure_styled(
   self,
-  win_id,
+  kind,
+  text,
+  max_width,
+  font,
 ) {
+  self.inner.measure_styled(kind, text, max_width, font)
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn window_viewport(self, win_id) {
   let (w, h) = self.inner.window_viewport(win_id)
   if win_id == 0 {
     (self.log)("luna: viewport \{w}x\{h}")

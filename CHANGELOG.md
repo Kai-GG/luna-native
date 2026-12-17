@@ -3,6 +3,72 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
+## Unreleased (0.4.0 Stage 1) — host protocol v5
+
+**Basic visual styling, light/dark theme tokens and TSX `style` support.** Elements can now carry colours, a font, a border
+colour, a corner radius and an opacity, hosts paint them natively, and the TSX compiler lowers them to incremental bindings.
+Migration from v4 (custom hosts and apps):
+
+- `core.protocol_version` is **5**. New `Patch::SetVisualStyle(id, VisualStyle, border_width)` (C shim `set` op `18`, trace line
+  `set-visual id=N color=#.. bg=#.. font=size/weight/family align=.. border=#../w radius=.. opacity=..`, `-` = unset). Custom
+  hosts must handle the patch (and shim op `18`); `Host::measure_styled` and shim op `19` are additive (defaults provided).
+- **Model** (`core/visual.mbt`): `Color` (RGBA, `Color::rgb/rgba/hex`, `to_hex`, `Eq`/`Show`), `FontWeight` (`Normal` 400,
+  `Medium` 500, `Semibold` 600, `Bold` 700), `TextAlignment` (`Start`/`Center`/`End`; named so it does not clash with the Taffy
+  `TextAlign` block-layout keyword that `Style::text_align` still is) and `VisualStyle { color, background_color, font_size,
+  font_weight, font_family, text_align, border_color, border_radius, opacity }`. `Style` has a new `visual : VisualStyle`
+  field (default: nothing set, platform look, follows the system theme). `opacity` is clamped to `0..1`.
+  There is **no style inheritance**: a container's `color` does not reach its children.
+- **Border colour and width do not double count**: the width is the existing layout `Style::border` (Taffy already reserves it);
+  `border_color` only says how to paint it, and the host receives the layout width in `SetVisualStyle` (a colour without a
+  width draws nothing, a width without a colour is just layout space). A uniform width is derived from the widest edge.
+- **Visual-only changes never touch layout**: `color`, `background_color`, `border_color`, `border_radius`, `opacity` and
+  `text_align` change emit exactly one `SetVisualStyle` and nothing else - Taffy is not told, nothing is remeasured or relaid
+  out (`SessionStats.layouts` stays put; proven in `core/visual_wbtest.mbt` and `examples/tsx_todo`). The three **text metrics**
+  `font_size`, `font_weight`, `font_family` dirty the node in Taffy, are measured with that font
+  (`Host::measure_styled(kind, text, max_width, FontSpec)`, shim op `19` "set measure font" then `measure`) and relayout the
+  dirty path only. Measurement-cache keys include the font.
+- **Reactive path**: `Runtime::bind_visual_style(id, f)` (visual part only) and `bind_style` (a full `Style`, whose visual part is
+  honoured) both run on the incremental binding path: `view_evals == 1`, `full_commits == 0`. A `ThemeChanged` event no longer
+  requests a full commit; bindings that read the theme re-run and restyle in place.
+- **Theme tokens**: `ThemePalette { theme, surface, card, text, muted, border, accent, on_accent, danger, on_danger, input }`,
+  `ThemePalette::of(theme)`, `Runtime::palette()` (reactive) and `Runtime::is_dark()`. `Runtime::theme()` updates on
+  `Event::ThemeChanged`.
+- **`MemoryHost`** validates `SetVisualStyle` (normalised value, non-negative width, known node) and exposes `visual_of`,
+  `border_width_of`, `visual_patches`, `styled_measure_calls`; `TracingHost` prints the `set-visual` line and forwards
+  `measure_styled`.
+- **GTK**: a per-widget `GtkCssProvider` scoped by a `luna-s<id>` class (no global collisions, reloaded in place, freed when the
+  node is removed) paints colour, background, font size/weight/family, border, radius and opacity; `xalign`/`justify` for text
+  alignment. Containers get an inner decoration box (GTK containers here are plain boxes). Pango measurement is font aware.
+- **AppKit**: layer-backed views (background, border, corner radius via `CALayer`, `alphaValue` for opacity), `NSFont`,
+  `textColor`, an attributed title for buttons and `alignment`; containers own a hit-test-transparent decoration view.
+  `measure` uses the matching `NSFont`. Deployment target stays 13.0. A plain push button that gets a background becomes
+  borderless (the layer is its face); toggles and checkboxes keep their bezel.
+- **Win32**: per-node style state with a managed `HFONT` (DPI scaled, replaced and freed on restyle/remove/close) and a bounded
+  `HBRUSH` cache (freed on close); `WM_CTLCOLORSTATIC/EDIT/BTN` for text colour and background; push buttons with a colour or
+  background are owner drawn (`WM_DRAWITEM`) because themed buttons ignore `WM_CTLCOLORBTN`; container backgrounds, borders and
+  rounded corners are painted by the host window / scroll panel under the controls (`RoundRect`, `SetWindowRgn` clipping);
+  `SS_LEFT/CENTER/RIGHT` and `ES_*` alignment; `measure` selects the matching font. **Opacity caveat**: Win32 child windows
+  cannot be faded individually without layered-window support that the process manifest does not declare, so opacity is
+  approximated by compositing the colours Luna paints (text, background, border) over the surface behind the node; native control
+  chrome (a themed checkbox glyph, a toggle's face) is not faded and a container's opacity does not fade its children.
+- **TSX** (`luna-tsx`): `style={{ color, backgroundColor, fontSize, fontWeight, fontFamily, textAlign, borderColor, borderRadius,
+  opacity }}`, static or reactive. Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` (comma or space/slash
+  forms, `%` channels), `transparent`/`black`/`white`, or any `Color` expression; `palette()`, `theme()`, `isDark()`, `rgb(r, g, b)`
+  and `rgba(...)` are built-in helpers (`palette()`/`theme()`/`isDark()` read the system theme reactively). A style whose only
+  reactive parts are visual lowers to `rt.bind_visual_style` (the layout style is not rebuilt); otherwise to `rt.bind_style`.
+  Diagnostics are `file:line:col` at the property: invalid colours (with the reason), `textAlign`/`fontWeight` keywords,
+  `opacity` outside `0..1`, `fontSize <= 0` or `> 1000`, negative `borderRadius`. **Breaking**: `textAlign` now maps to the visual
+  `TextAlignment` (`start`/`left`, `center`, `end`/`right`), not the Taffy `TextAlign` block keyword.
+- `docs/tsx-dsl.md` no longer claims that `Window` `width`/`height` are ignored for the main window (fixed in 0.3.0).
+- `examples/tsx_todo` is restyled (card surfaces, typography, muted completed items, primary and danger buttons, rounded
+  borders, reactive light/dark palette).
+- Tests: `core` native 160 / JS 156 (new `core/visual_wbtest.mbt`), GTK shim 23 (new `desktop/gtk/visual_wbtest.mbt`), `tsx` 62,
+  `examples/tsx_todo` 16, `tests/tsx_fixtures` 12; whole project native 338 / JS 299. End-to-end: `tests/gtk-tsx.sh` asserts the
+  `set-visual` patches and **real pixels** read back from the X server (`tests/xwd_pixels.py`, needs `x11-apps`), light and dark
+  (`GTK_THEME=Adwaita:dark`); `tests/macos-tsx.sh` asserts the patches, `NSFont`/layer/alpha read-back (`LUNA_VISUAL_READBACK=1`)
+  and a live system light/dark switch; `tests/windows-tsx.ps1` asserts the patches, the `HFONT` size/weight and owner-draw
+  read-back, a live `AppsUseLightTheme` switch and that repeated restyling does not leak GDI objects.
+
 ## 0.3.0 (2026-12-15) — host protocol v4
 
 Protocol v2 and v3 only existed on `main` before 0.3.0; v4 is what 0.3.0

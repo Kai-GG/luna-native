@@ -2,7 +2,7 @@
 /// Version of the host protocol (patches, events, frames, threading rules)
 /// described in `docs/host-protocol.md`. It changes only with a breaking
 /// change of that document.
-pub let protocol_version : Int32 = 4
+pub let protocol_version : Int32 = 5
 
 ///|
 /// A native backend. A host is opened by its platform module and then handed
@@ -24,6 +24,11 @@ pub let protocol_version : Int32 = 4
 ///   `text` when at most `max_width` pixels are available (0 =
 ///   unconstrained), using the platform's text engine. Defaults to the
 ///   deterministic `estimate_metrics`.
+/// - `measure_styled` is `measure` for a control with a non-default font
+///   (`FontSpec`: size in logical pixels, weight, family). The default
+///   implementation forwards to `measure` for the default font and otherwise
+///   uses the deterministic `estimate_metrics_styled`; native hosts measure
+///   with the real font. (Protocol v5.)
 /// - `place` positions the frames it is given (only the ones that changed
 ///   since the last call, or all of them after a scale change); see `Frame`
 ///   for the coordinate spaces.
@@ -40,6 +45,7 @@ pub(open) trait Host {
   fn protocol_version(Self) -> Int32 = _
   fn scale_percent(Self) -> Int32 = _
   fn measure(Self, String, String, Int32) -> (Int32, Int32) = _
+  fn measure_styled(Self, String, String, Int32, FontSpec) -> (Int32, Int32) = _
   fn window_viewport(Self, Int32) -> (Int32, Int32) = _
   fn window_scale_percent(Self, Int32) -> Int32 = _
   fn theme(Self) -> Theme = _
@@ -66,6 +72,15 @@ impl Host with fn measure(_, kind, text, max_width) {
 }
 
 ///|
+impl Host with fn measure_styled(self, kind, text, max_width, font) {
+  if font.is_default() {
+    self.measure(kind, text, max_width)
+  } else {
+    estimate_metrics_styled(kind, text, max_width, font)
+  }
+}
+
+///|
 impl Host with fn window_viewport(self, win_id) {
   if win_id == 0 {
     self.viewport()
@@ -89,8 +104,8 @@ impl Host with fn theme(_) {
 pub fn[H : Host] relayout(host : H, root : Element) -> Bool {
   let (width, height) = host.viewport()
   host.place(
-    layout_with(root, width, height, fn(kind, text, max_width) {
-      host.measure(kind, text, max_width)
+    layout_styled(root, width, height, fn(kind, text, max_width, font) {
+      host.measure_styled(kind, text, max_width, font)
     }),
   )
 }

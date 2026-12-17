@@ -14,13 +14,23 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/luna-tsx.XXXXXX")
 log="$tmp/trace.log"
 pid=
 prev=
+dark_changed=
 cleanup() {
+  [ -z "$dark_changed" ] || osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' 2>/dev/null || true
   [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
   [ -z "$prev" ] || "$tmp/input" source "$prev" 2>/dev/null || true
   if [ -n "${LUNA_KEEP_LOG:-}" ]; then cp "$log" "$LUNA_KEEP_LOG" 2>/dev/null || true; fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT HUP INT TERM
+expect_re() { # expect_re <extended regex>: a line of the trace / read-back matches
+  i=0
+  while [ "$i" -lt 100 ]; do
+    if grep -qE -- "$1" "$log" 2>/dev/null; then echo "ok: /$1/"; return 0; fi
+    i=$((i+1)); sleep 0.1
+  done
+  echo "FAILED: no line matches /$1/" >&2; cat "$log" >&2; exit 1
+}
 expect() { # expect <fixed string> [minimum number of matching lines]
   want=${2:-1}
   i=0
@@ -33,7 +43,8 @@ expect() { # expect <fixed string> [minimum number of matching lines]
 swiftc -O "$here/macos-input.swift" -o "$tmp/input"
 prev=$("$tmp/input")
 "$tmp/input" source com.apple.keylayout.ABC || echo "warning: could not select the ABC layout" >&2
-"$exe" --trace > "$log" 2>&1 &
+# LUNA_VISUAL_READBACK makes the host log what it applied: `luna-visual: id=N layer=L opacity=A font=PT`.
+LUNA_VISUAL_READBACK=1 "$exe" --trace > "$log" 2>&1 &
 pid=$!
 i=0
 while [ "$i" -lt 150 ]; do
@@ -69,6 +80,20 @@ w=${size%x*}; h=${size#*x}
 echo "ok: window opened at the declared size (${size} with the title bar)"
 osascript -e "$script" -e 'set position of window 1 to {100, 100}' -e 'set size of window 1 to {480, 700}' -e 'end tell' >/dev/null
 expect 'luna: event resized'
+
+echo '== visual styles'
+expect 'luna: patch set-visual id=3 color=- bg=#f3f4f6'
+expect 'luna: patch set-visual id=4 color=#111827 bg=- font=24/700/-'
+expect 'luna: patch set-visual id=18 color=#ffffff bg=#2563eb'
+# read back from AppKit: the title label is 24pt, the stat value 20pt and the
+# card containers are layer backed; the Add button has a layer too (its own
+# background replaces the bezel).
+expect_re 'luna-visual: id=4 layer=[01] opacity=1\.000 font=24\.0'
+expect_re 'luna-visual: id=7 layer=[01] opacity=1\.000 font=20\.0'
+expect_re 'luna-visual: id=8 layer=[01] opacity=1\.000 font=12\.0'
+expect_re 'luna-visual: id=6 layer=1 opacity=1\.000'
+expect_re 'luna-visual: id=3 layer=1 opacity=1\.000'
+expect_re 'luna-visual: id=18 layer=1 opacity=1\.000'
 
 echo '== type a todo and add it'
 osascript -e "$script" -e 'set frontmost to true' -e 'set focused of text field 1 of window 1 to true' -e 'end tell' >/dev/null
@@ -106,6 +131,31 @@ expect 'luna: event text-changed id=17 text="x"'
 osascript -e "$script" -e 'key code 53' -e 'end tell' >/dev/null
 expect 'luna: event key-pressed key="Escape" mods=0'
 expect 'luna: patch set-text id=17 text=""'
+
+echo '== light/dark switch restyles in place'
+# Flip the system appearance and expect the app to restyle by patches only. A
+# machine that refuses to change appearance (no permission, no GUI session)
+# skips this step instead of failing the whole run.
+creates=$(count 'luna: patch create id=3 ')
+if osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' 2>/dev/null; then
+  dark_changed=1
+  i=0
+  while [ "$i" -lt 100 ] && ! grep -qF 'luna: event theme-changed theme=dark' "$log"; do i=$((i+1)); sleep 0.1; done
+  if grep -qF 'luna: event theme-changed theme=dark' "$log"; then
+    echo 'ok: the app received theme-changed dark'
+    expect 'luna: patch set-visual id=3 color=- bg=#111827'
+    expect 'luna: patch set-visual id=4 color=#f3f4f6'
+    expect 'luna: patch set-visual id=18 color=#111827 bg=#60a5fa'
+    [ "$(count 'luna: patch create id=3 ')" -eq "$creates" ] || { echo 'FAILED: the theme switch recreated the skeleton' >&2; exit 1; }
+    echo 'ok: the theme switch recreated nothing'
+  else
+    echo 'warning: the appearance changed but the app saw no theme-changed event; skipping the dark checks' >&2
+  fi
+  osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' 2>/dev/null || true
+  dark_changed=
+else
+  echo 'warning: could not change the system appearance; skipping the light/dark switch' >&2
+fi
 
 echo '== the skeleton was built once'
 for id in 3 4 15 17 18 24; do

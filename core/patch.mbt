@@ -12,6 +12,11 @@
 /// `w` x `h` logical pixels; the runner sends it once at startup for the
 /// primary window (`win_id` 0) when the app declares a size for it, because
 /// the host opens window 0 itself (at 360x240) before any patch arrives.
+/// `SetVisualStyle(id, visual, border_width)` (protocol v5) tells the host how
+/// to paint a node: the normalized `VisualStyle` and the uniform border width
+/// in logical pixels (0 unless a border colour is set). It follows `Create` for
+/// any node that is not visually plain and is re-sent, whole, whenever either
+/// part changes; it never changes layout.
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -34,6 +39,7 @@ pub(all) enum Patch {
   SaveFileDialog(Int32, String, String)
   MessageDialog(Int32, String, String, Bool)
   SetWindowSize(Int32, Int32, Int32)
+  SetVisualStyle(Int32, VisualStyle, Double)
 }
 
 ///|
@@ -54,6 +60,10 @@ fn mount(
   }
   if node.cursor != "" {
     out.push(SetCursor(node.id, node.cursor))
+  }
+  if !node.style.is_visually_plain() {
+    let (v, bw) = node.style.visual_state()
+    out.push(SetVisualStyle(node.id, v, bw))
   }
   for i = 0; i < node.children.length(); i = i + 1 {
     mount(node.children[i], node.id, i, out)
@@ -101,6 +111,13 @@ fn diff_node(
   }
   if old.cursor != next.cursor {
     out.push(SetCursor(next.id, next.cursor))
+  }
+  if !physical_equal(old.style, next.style) {
+    let (ov, ow) = old.style.visual_state()
+    let (nv, nw) = next.style.visual_state()
+    if ov != nv || ow != nw {
+      out.push(SetVisualStyle(next.id, nv, nw))
+    }
   }
   let old_by_id : @hashmap.HashMap[Int32, Element] = @hashmap.HashMap([])
   for c in old.children {

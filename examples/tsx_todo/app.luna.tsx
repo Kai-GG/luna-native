@@ -31,12 +31,28 @@ export function clean(text: string): string {
   return text.trim(chars=" ").to_owned()
 }
 
+// Visual styles: colours, font, border and radius sit next to layout in
+// `style`. `palette()` reads the semantic tokens of the current system theme
+// (surface, card, text, muted, border, accent, danger, ...): a style that uses
+// it is a binding, so a light/dark switch restyles the nodes in place
+// (`bind_visual_style`) without evaluating the view again.
+
 // A small component: props are typed, `props.x` is substituted where used.
 function StatCard(props: { label: string; value: string }) {
   return (
-    <Column style={{ alignItems: "center", gap: 2, padding: "6px 4px" }}>
-      <Text>{props.value}</Text>
-      <Text>{props.label}</Text>
+    <Column
+      style={{
+        alignItems: "center",
+        gap: 2,
+        padding: "8px 4px",
+        borderWidth: 1,
+        borderRadius: 8,
+        backgroundColor: palette().card,
+        borderColor: palette().border,
+      }}
+    >
+      <Text style={{ fontSize: 20, fontWeight: "bold", color: palette().text }}>{props.value}</Text>
+      <Text style={{ fontSize: 12, color: palette().muted }}>{props.label}</Text>
     </Column>
   );
 }
@@ -44,7 +60,18 @@ function StatCard(props: { label: string; value: string }) {
 // `active` disables the button of the filter that is already selected.
 function FilterButton(props: { label: string; active: boolean; onPick: () => void }) {
   return (
-    <Button style={{ flexGrow: 1 }} disabled={props.active} onClick={props.onPick}>
+    <Button
+      style={{
+        flexGrow: 1,
+        borderWidth: 1,
+        borderRadius: 6,
+        backgroundColor: props.active ? palette().accent : palette().card,
+        color: props.active ? palette().on_accent : palette().text,
+        borderColor: props.active ? palette().accent : palette().border,
+      }}
+      disabled={props.active}
+      onClick={props.onPick}
+    >
       {props.active ? "* " + props.label : props.label}
     </Button>
   );
@@ -60,11 +87,30 @@ function TodoRow(props: {
 }) {
   onCleanup(props.onGone);
   return (
-    <Row style={{ alignItems: "center", gap: 8, paddingLeft: props.todo.done ? 24 : 8, paddingY: 2 }}>
-      <Checkbox style={{ flexGrow: 1 }} checked={props.todo.done} onToggle={props.onToggle}>
+    <Row
+      style={{
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: props.todo.done ? 24 : 8,
+        paddingY: 4,
+        paddingRight: 6,
+        borderRadius: 6,
+        backgroundColor: palette().card,
+      }}
+    >
+      <Checkbox
+        style={{ flexGrow: 1, color: props.todo.done ? palette().muted : palette().text }}
+        checked={props.todo.done}
+        onToggle={props.onToggle}
+      >
         {props.todo.title}
       </Checkbox>
-      <Button onClick={props.onDelete}>Delete</Button>
+      <Button
+        style={{ borderRadius: 6, backgroundColor: palette().danger, color: palette().on_danger }}
+        onClick={props.onDelete}
+      >
+        Delete
+      </Button>
     </Row>
   );
 }
@@ -127,19 +173,40 @@ export default function TodoApp() {
         <MenuSeparator />
         <MenuItem id="menu_quit" shortcut="q" onSelect={() => rt.quit()}>Quit</MenuItem>
       </Menu>
-      <Column id="root" style={{ padding: 12, gap: 10 }}>
-        <Text id="title">Todos</Text>
+      <Column id="root" style={{ padding: 12, gap: 10, backgroundColor: palette().surface }}>
+        <Text id="title" style={{ fontSize: 24, fontWeight: "bold", color: palette().text }}>Todos</Text>
 
         <Grid id="stats" style={{ gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
           <StatCard label="Total" value={`${total()}`} />
           <StatCard label="Open" value={`${openCount()}`} />
           <StatCard label="Done" value={`${doneCount()}`} />
         </Grid>
-        <Text id="progress">{progress_bar(doneCount(), total())}</Text>
+        <Text id="progress" style={{ fontFamily: "monospace", color: palette().muted }}>
+          {progress_bar(doneCount(), total())}
+        </Text>
 
         <Row style={{ gap: 8, alignItems: "center" }}>
-          <Input id="draft" style={{ flexGrow: 1 }} value={draft()} onInput={text => setDraft(text)} />
-          <Button id="add" disabled={clean(draft()) == ""} onClick={addTodo}>Add</Button>
+          <Input
+            id="draft"
+            style={{
+              flexGrow: 1,
+              borderWidth: 1,
+              borderRadius: 6,
+              backgroundColor: palette().input,
+              color: palette().text,
+              borderColor: palette().border,
+            }}
+            value={draft()}
+            onInput={text => setDraft(text)}
+          />
+          <Button
+            id="add"
+            style={{ borderRadius: 6, backgroundColor: palette().accent, color: palette().on_accent }}
+            disabled={clean(draft()) == ""}
+            onClick={addTodo}
+          >
+            Add
+          </Button>
         </Row>
 
         <Row id="filters" style={{ gap: 6 }}>
@@ -149,7 +216,7 @@ export default function TodoApp() {
         </Row>
 
         <Show when={total() == 0}>
-          <Text>Nothing to do yet. Add your first task above.</Text>
+          <Text style={{ color: palette().muted }}>Nothing to do yet. Add your first task above.</Text>
         </Show>
 
         <Scroll id="list" style={{ flexGrow: 1, minHeight: 120, gap: 2 }}>
@@ -166,13 +233,18 @@ export default function TodoApp() {
         </Scroll>
 
         <Row style={{ gap: 8, alignItems: "center" }}>
-          <Text id="removed" style={{ flexGrow: 1 }}>{`Rows disposed: ${gone()}`}</Text>
+          <Text id="removed" style={{ flexGrow: 1, fontSize: 12, color: palette().muted }}>{`Rows disposed: ${gone()}`}</Text>
           <Show
             id="clear_slot"
             when={doneCount() > 0}
-            fallback={<Text>Tick a task to complete it.</Text>}
+            fallback={<Text style={{ fontSize: 12, color: palette().muted }}>Tick a task to complete it.</Text>}
           >
-            <Button onClick={clearDone}>{`Clear ${doneCount()} done`}</Button>
+            <Button
+              style={{ borderWidth: 1, borderRadius: 6, backgroundColor: palette().card, color: palette().text, borderColor: palette().border }}
+              onClick={clearDone}
+            >
+              {`Clear ${doneCount()} done`}
+            </Button>
           </Show>
         </Row>
       </Column>

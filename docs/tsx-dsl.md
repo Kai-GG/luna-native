@@ -138,7 +138,7 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 
 ## 5. 样式：`style={{ ... }}`
 
-样式是类 CSS 的对象字面量，编译成 `@core.Style`（Taffy）。**静态部分**变成 `view` 里的 `Style` 字面量；**含响应式表达式的整个对象**额外生成一个 `bind_style`，静态骨架保留不依赖信号的属性，因此首帧不闪。
+样式是类 CSS 的对象字面量，编译成 `@core.Style`（Taffy）。**静态部分**变成 `view` 里的 `Style` 字面量；**含响应式表达式的整个对象**额外生成一个 `bind_style`（只有视觉属性响应式时是 `bind_visual_style`，见 5.1），静态骨架保留不依赖信号的属性，因此首帧不闪。
 
 | 类别 | 属性 |
 | --- | --- |
@@ -147,11 +147,50 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 | 间距 | `padding` `margin` `gap`（`8` 或 `"4px 8px"`，1–4 个值）、`paddingTop/Right/Bottom/Left`、`paddingX/Y`、`marginTop…`、`rowGap` `columnGap`、`borderWidth`、`top` `right` `bottom` `left`（inset） |
 | Flexbox | `flexDirection` `flexWrap` `flexGrow` `flexShrink` `flexBasis` `flex`（`1`、`"none"`、`"2 0 100px"`）、`justifyContent` `alignItems` `alignSelf` `alignContent` |
 | CSS Grid | `gridTemplateColumns` `gridTemplateRows`（`1fr` `px` `%` `auto` `min-content` `max-content` `minmax(a, b)` `repeat(n \| auto-fill \| auto-fit, ...)`）、`gridAutoColumns/Rows`、`gridAutoFlow`、`gridColumn` `gridRow`（`2`、`"1 / 3"`、`"span 2"`）、`gridColumnStart…` |
-| 其它 | `direction`、`textAlign` |
+| 其它布局 | `direction` |
+| **视觉**（0.4，见下） | `color` `backgroundColor` `borderColor` `fontSize` `fontWeight` `fontFamily` `textAlign` `borderRadius` `opacity` |
 
 响应式值可以是数字表达式（`width: pct(w())`、`height: h() * 2`）或字面量之间的条件（`display: on() ? "flex" : "none"`、`minWidth: on() ? 100 : "50%"`）。
 `...base` 展开一个已有的 `Style` 作为基底。显式的 `flexGrow` 等长手属性总是覆盖 `flex` 简写，与书写顺序无关。
 未知属性、非法关键字、非法值都会在该属性的位置报错，并列出合法取值；对象值（`padding: { top: 1 }`）报错并指向 `paddingTop` 等。
+
+### 5.1 视觉样式（颜色、字体、边框、圆角、不透明度）
+
+视觉属性与布局属性写在同一个 `style` 对象里，编译进 `@core.Style` 的 `visual` 部分（见 [`host-protocol.md`](host-protocol.md#视觉样式v5)）：
+
+| 属性 | 值 |
+| --- | --- |
+| `color` `backgroundColor` `borderColor` | `"#rgb"` `"#rgba"` `"#rrggbb"` `"#rrggbbaa"`、`"rgb(r, g, b)"`、`"rgba(r, g, b, a)"`（逗号或 `r g b / a` 写法，通道可用 `0..255` 或 `0%..100%`，alpha 为 `0..1` 或百分比）、`"transparent"` `"black"` `"white"`；或任何 `Color` 表达式（见下）；`null` 表示不设置 |
+| `fontSize` | 逻辑像素：`14`、`"14px"`（`> 0` 且 `≤ 1000`） |
+| `fontWeight` | `"normal"` `"medium"` `"semibold"` `"bold"` 或 `100..900` 的数字（映射到最近的 400/500/600/700） |
+| `fontFamily` | `"system"` `"monospace"` `"sans-serif"` 或具体字体名（CSS 字体列表取第一个；`system-ui` → `system`） |
+| `textAlign` | `"start"`/`"left"`、`"center"`、`"end"`/`"right"`（现在映射到视觉 `TextAlignment`，不再是 Taffy 的块布局关键字——**破坏性变化**） |
+| `borderRadius` | 逻辑像素，`≥ 0` |
+| `opacity` | `0..1` |
+
+- `borderColor` 只决定边框颜色，**宽度**用布局的 `borderWidth`（所以布局与绘制不会重复计算）：`{ borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8 }`。
+- 内置助手（作为表达式里的函数）：`palette()`（`ThemePalette`：`surface` `card` `text` `muted` `border` `accent` `on_accent` `danger` `on_danger` `input`）、
+  `theme()`、`isDark()`、`rgb(r, g, b)`、`rgba(r, g, b, a)`。`palette()`/`theme()`/`isDark()` 读取系统主题，所以用到它们的样式是绑定：系统在浅色与深色之间切换时
+  就地重新样式化，不会重新求值视图。
+- **响应式降级**：只有视觉属性是响应式时（`color: done() ? palette().muted : palette().text`）降级为 `rt.bind_visual_style`（不重建布局样式；纯颜色/不透明度变化不触发布局，
+  字号/字重/字体族变化会重新测量并只重排脏路径）；布局属性也是响应式时降级为 `rt.bind_style`。静态骨架始终包含不依赖信号的属性，所以首帧不闪。
+- `...base` 与视觉属性可以并用：视觉属性合并进基底样式已有的视觉部分（`@core.Style::update_visual`）。
+- **诊断**都是 `file:line:col`，指向该属性：非法颜色（会说明原因，例如十六进制位数、通道越界、缺少括号）、非法 `textAlign`/`fontWeight` 关键字、`opacity` 超出 `0..1`、`fontSize ≤ 0` 或 `> 1000`、负的 `borderRadius`、空的 `fontFamily`。
+- 没有样式继承：容器上的 `color` 不会传给子元素，每个元素自己设置。平台差异与限制见 [`platform-hosts.md`](platform-hosts.md)。
+
+```tsx
+<Button
+  style={{
+    borderWidth: 1,
+    borderRadius: 6,
+    backgroundColor: props.active ? palette().accent : palette().card,
+    color: props.active ? palette().on_accent : palette().text,
+    borderColor: palette().border,
+  }}
+>
+  OK
+</Button>
+```
 
 ## 6. 命令行 `luna-tsx`
 
@@ -192,7 +231,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | --- | --- |
 | 静态元素 | `view` 里的 `@core.xxx(id, ...)`，`id` 是递增的稳定整数；带 `id="name"` 的元素得到 `id_name` 常量 |
 | `{count()}` | `setup` 里 `rt.bind_text(id, fn() { ... })` |
-| 响应式 `style` / `enabled` / `checked` / `cursor` | `bind_style` / `bind_enabled` / `bind_checked` / `bind_cursor` |
+| 响应式 `style`（含视觉属性）/ `enabled` / `checked` / `cursor` | 只有视觉部分响应式：`bind_visual_style`；否则 `bind_style`；`bind_enabled` / `bind_checked` / `bind_cursor` |
 | `<Show>` | `rt.show(slot_id, fn() { cond }, fn() { branch })` |
 | `<For>` | `rt.for_each(slot_id, fn() { items }, key_fn, row_fn)`，行内 ID 来自 `rt.new_id()` |
 | `onClick` 等 | 结构体里的处理表 + `on_event` 分发；清理在 `on_cleanup` |
@@ -205,8 +244,8 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 - JSX 只能出现在组件的 `return` 里、`<For>` 的渲染函数里和 `fallback={...}` 里；**不能出现在表达式里**（`cond && <X/>`、`list.map(x => <X/>)`），报错并指向 `<Show>` / `<For>`。
 - `<Show>` / `<For>` 的分支或行体必须是一个元素；`<For>` 的项是访问器，没有 `index`。
 - `<Show>` / `<For>` 内部不能写 `id=`。
-- 窗口 `title` 是静态的（运行时改标题仍可经 `@core` 的补丁完成，但 TSX 属性不支持绑定）。`Window` 的 `width`/`height` 目前只对次级窗口生效（主窗口尺寸由宿主决定，见 `docs/platform-hosts.md`）。
-- 核心 `Style` 目前没有颜色/字体，所以 TSX 样式也没有；这是 `core` 的缺口，不是编译器的。
+- 窗口 `title` 是静态的（运行时改标题仍可经 `@core` 的补丁完成，但 TSX 属性不支持绑定）。`Window` 的 `width`/`height` 对主窗口与次级窗口都生效（主窗口从 0.3.0 起由启动批次里的 `SetWindowSize` 调整，只在两者都为正时发出；没写则保持宿主默认 360×240）。
+- 视觉样式只有第 5.1 节列出的基础属性：没有渐变、阴影、逐边边框、逐角圆角、文本装饰与样式继承；`fontWeight` 只映射到 400/500/600/700；颜色只支持十六进制、`rgb()`/`rgba()`、`transparent`/`black`/`white` 与 `Color` 表达式（没有其它 CSS 命名颜色）。`palette()`/`theme()`/`isDark()` 在表达式里作为函数调用。
 - `number` 映射为 `Int`；要 `Double` 请写 `double`。`--package` 只重写 `@core.` 文本。
 - 表达式语言是 TS 的一个小子集，由逐 token 的翻译器改写成 MoonBit；未知标识符不在 TSX 层诊断，而是留给 MoonBit 类型检查器（`moon check`）报告。
 - 没有 source map：MoonBit 的类型错误指向 `.gen.mbt`，而不是 `.luna.tsx`。
@@ -218,6 +257,6 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | --- | --- | --- |
 | 编译器单测 | `tsx/*_wbtest.mbt`（native + JS） | lexer、parser（JSX 空白/实体/属性/片段）、翻译器、样式降级表、诊断（精确的 `line:col`）、codegen 黄金输出、CLI 参数与路径 |
 | 编译后能通过 `moon check`/`moon test` | `examples/tsx_todo`、`tests/tsx_fixtures`（native + JS） | 生成的 MoonBit 被真实编译，`MemoryHost` 无界面运行 |
-| 增量性证明 | `examples/tsx_todo/app_wbtest.mbt` | `view_evals == 1`、`full_commits == 0` |
+| 增量性证明 | `examples/tsx_todo/app_wbtest.mbt` | `view_evals == 1`、`full_commits == 0`；浅色/深色切换只产生 `set-visual` 补丁，`layouts`/`measure_calls` 不变 |
 | 生成物不过期 | CI `luna-tsx --check` | 提交的 `.gen.mbt` 与编译器输出逐字节相同 |
-| 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹 |
+| 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |

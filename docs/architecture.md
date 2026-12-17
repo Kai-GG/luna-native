@@ -102,11 +102,11 @@ NSGo 自己的立场是“NSH 是参考而非约束：移植设计而不是代�
 | 细粒度响应式图 | Solid 风格：组件只运行一次，绑定追踪依赖，只重跑绑定 | **第 2 阶段已实现（见第 5.3 节）**：`Signal`/`Memo`/`Effect`/`Owner` 依赖图加上绑定 API（`bind_text`、`bind_style` 等），绑定变化只修补对应的已挂载节点并经持久 `TaffyTree` 局部重排，不求值视图、不做整树 diff。纯函数 `view` 仍然可用且行为不变（读了信号的视图仍整树提交）；两种方式可在同一应用里混用。 |
 | 独立引擎线程 / 邮箱 | 应用逻辑在引擎线程，主线程“从不等待 JS”，动画和滚动不被忙碌的逻辑冻结 | 本仓库是单线程运行循环：处理器就在 UI 线程上执行。MoonBit native 的线程方案超出当前范围；代价是耗时处理器会卡界面，已在协议文档中写明。 |
 | 引擎侧文本测量与排版 | 经平台 `TextEngine` 在引擎线程排版，主线程只绘制 | 部分借鉴：核心通过 `Host::measure` 向平台文本引擎询问偏好尺寸（GTK/Pango、AppKit 单元格度量、Win32 GDI），按内容与宽度缓存，布局在核心里完成。**不同**：文本仍由原生控件自己绘制，测量发生在 UI 线程，没有 CoreText/DirectWrite 的富文本排版。 |
-| 自绘与渲染管线、动画时钟、样式/Tailwind/主题、虚拟化列表与滚动 | NSH 的核心职责之一 | 不在范围内。我们只有一小组原生控件词汇。 |
-| 无障碍、i18n、系统托盘、通知、托管视图（WebView/Video）、音频等 | NSGo 的大量包 | 不在范围内；原生控件自带系统无障碍行为，但我们没有为它提供应用层 API，也没有验证。菜单、剪贴板、对话框、多窗口、光标、浅色/深色主题已在协议 v4 提供。 |
+| 自绘与渲染管线、动画时钟、Tailwind/完整主题系统、虚拟化列表与滚动 | NSH 的核心职责之一 | 不在范围内。我们只有一小组原生控件词汇；**基础视觉样式**（颜色、字体、边框、圆角、不透明度与浅色/深色令牌）是 0.4 加入的小子集，由原生控件自己绘制（第 5.4 节），不是自绘管线。 |
+| 无障碍、i18n、系统托盘、通知、托管视图（WebView/Video）、音频等 | NSGo 的大量包 | 不在范围内；原生控件自带系统无障碍行为，但我们没有为它提供应用层 API，也没有验证。菜单、剪贴板、对话框、多窗口、光标、浅色/深色主题已在协议 v4 提供，基础视觉样式在协议 v5。 |
 | 多平台矩阵（iOS/Android/Web/TUI/小程序/HarmonyOS） | 大量后端 | 明确只做桌面三平台。 |
 | 三层组件结构（primitives / base / styled） | `nsh-core` / `nsh-base` / 组件库 | 只有核心原语和一个示例应用。 |
-| 多引擎嵌入 | 一个引擎可嵌入第三方宿主的多窗口 | 协议 v4 支持单个 `core.run` 宿主管理多个独立原生窗口（`App::windows()`），但不支持把引擎嵌入外部应用窗口。 |
+| 多引擎嵌入 | 一个引擎可嵌入第三方宿主的多窗口 | 协议 v4/v5 支持单个 `core.run` 宿主管理多个独立原生窗口（`App::windows()`），但不支持把引擎嵌入外部应用窗口。 |
 | 打包、签名、更新、沙箱与能力、MCP 自动化 | `nsh`/`nsgo` 命令行与相关包 | 不在范围内；构建用 `moon`，测试用脚本。 |
 | 把 C/Rust ABI 做成可供第三方插件使用的稳定接口 | `nativeext` 的 C ABI 与句柄表 | 我们的 `Host` 是进程内 MoonBit trait，C 垫片 ABI 只是后端内部实现细节（虽然已统一并文档化）。 |
 
@@ -320,11 +320,31 @@ async fn main {
 组件在编译期内联，每个使用点有各自的 ID 与绑定。`style={{...}}` 降级为 Taffy `Style` 字面量（静态）或 `bind_style`（响应式）。生成的 `view` 不读信号，所以 `examples/tsx_todo` 的所有更新都走增量路径
 （`app_wbtest.mbt` 断言 `view_evals == 1`、`full_commits == 0`）。编译器没有给 `core` 增加任何 API，`desktop/*` 也没有任何改动。
 
+### 5.4 基础视觉样式与主题令牌（0.4 第 1 阶段，协议 v5）
+
+`Style` 增加 `visual : VisualStyle`（`core/visual.mbt`）：`color`、`background_color`、`font_size`/`font_weight`/`font_family`、`text_align`
+（`TextAlignment`）、`border_color`、`border_radius`、`opacity`（夹到 0..1）。设计要点：
+
+- **布局与外观分离**。`Style::layout_eq` 只比较 Taffy 关心的字段；`diff_node`/`commit_bindings` 看到视觉部分变化时只发 `SetVisualStyle`，
+  `set_node_style` 不会让 Taffy 节点失效（`SessionStats.layouts`、`measure_calls` 与摆放次数不动）。**文本度量属性**（字号/字重/字体族）是例外：
+  `LeafMeta`/`LayoutNodeEntry` 记录 `FontSpec`，变化会 `mark_dirty`，测量走 `Host::measure_styled`，`Placer` 的测量缓存键包含字体。
+- **边框不重复计算**。边框宽度仍是布局的 `Style::border`（Taffy 已预留空间）；`border_color` 只描述怎么画，宿主在 `SetVisualStyle` 里拿到布局宽度
+  （四边取最大值）。有颜色无宽度不画，有宽度无颜色只是留白。
+- **没有继承，没有选择器**。每个元素自己设置需要的值；颜色只作用于该元素自己的文本。
+- **增量路径**：`Runtime::bind_visual_style`（只绑视觉部分）与 `bind_style`（整个 `Style`，其视觉部分同样生效）走 `NodeOverride`/`commit_bindings`，
+  所以 `view_evals == 1`、`full_commits == 0`。`ThemePalette`（`surface`/`card`/`text`/`muted`/`border`/`accent`/`on_accent`/`danger`/`on_danger`/`input`）
+  由 `Theme` 派生，`Runtime::palette()`/`is_dark()` 在绑定里读取会订阅系统主题；`ThemeChanged` 事件不再请求整树提交，只重新运行这些绑定，
+  所以浅色/深色切换在 `MemoryHost` 上只产生 `set-visual` 补丁（`examples/tsx_todo/app_wbtest.mbt` 断言 `layouts` 与 `measure_calls` 不变）。
+- **后端**：GTK 每个控件一个带作用域类名（`luna-s<id>`）的 `GtkCssProvider`，容器用内层装饰盒；AppKit 用层背板视图、`NSFont`、属性化标题；
+  Win32 管理 `HFONT`/`HBRUSH`，`WM_CTLCOLOR*` + 按钮自绘 + 宿主窗口绘制容器背景/边框/圆角。限制与不透明度的近似见 [`platform-hosts.md`](platform-hosts.md)。
+- **TSX**：`style={{ color, backgroundColor, fontSize, fontWeight, fontFamily, textAlign, borderColor, borderRadius, opacity }}` 静态进入 `view`，
+  响应式的只有视觉部分时降级为 `bind_visual_style`（不重建布局样式），否则 `bind_style`（见 [`tsx-dsl.md`](tsx-dsl.md)）。
+
 ## 6. 已知缺口与未决问题
 
 - 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排或在已挂载行之前插入行时会重新挂载其后的行（协议没有“移动节点”，Win32/AppKit 只能追加）；绑定的行/分支内不能嵌套复用已挂载的 ID。
 - 没有独立的引擎线程；CPU 密集的处理器会阻塞 UI（异步 I/O 不会，见第 5.2 节）。
-- 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float`、行内富文本流与文本样式（字体、字号、颜色）；
+- 布局由纯 MoonBit `taffy/` 提供完整 CSS Block、Flexbox（含多行换行）与 CSS Grid（含绝对/固定定位、百分比、margin/border/padding/aspect-ratio，6,604/6,604 非 float 上游 Gentest 夹具通过）；尚不支持 CSS `float` 与行内富文本流（基础字体/字号/颜色见第 5.4 节，但没有逐段富文本与样式继承）；
   文本测量仍发生在 UI 线程，用平台文本引擎而不是 CoreText/DirectWrite 排版。
 - DPI：布局在逻辑像素；Win32 已是 per-monitor DPI v2，GTK/AppKit 报告系统缩放。
   macOS 真机 2x Retina 屏（`scale 200`）已验证；Linux（`GDK_SCALE=2`）与 Windows（`LUNA_FORCE_SCALE=150`）已走通缩放路径；
@@ -334,6 +354,9 @@ async fn main {
 - 协议没有“移动节点”指令；滚动条在 Win32 上会盖住内容右侧约 17 像素（核心不知道滚动条宽度）。
 - 桌面集成（协议 v4）已实现剪贴板、多窗口、菜单栏、对话框（打开/保存/消息）、光标、窗口标题/RGBA 图标、浅色/深色主题与可拦截的关闭/生命周期事件；但实时系统主题切换在 macOS/Windows CI 上未触发，文件对话框在 macOS/Windows CI 上未做交互式驱动，光标与 Dock 图标外观未做视觉截图比对（详见 `docs/platform-hosts.md` 与 `README.md`）。
 - TSX 编译器的限制（见 [`tsx-dsl.md`](tsx-dsl.md#8-如实记录的限制)）：JSX 不能出现在表达式里、`<Show>`/`<For>` 体必须是单个元素、窗口标题静态、没有 source map（MoonBit 类型错误指向 `.gen.mbt`）。
+- 视觉样式（协议 v5，见第 5.4 节）只有基础属性：没有渐变/阴影/逐边边框/逐角圆角/文本装饰/逐段富文本，也没有样式继承；不同平台的原生控件外观不同（GTK 自绘由 CSS 完成，AppKit 与 Win32 的原生按钮在有背景色时会换成无边框/自绘外观）。
+  Win32 的不透明度是近似（只淡化 Luna 自己绘制的颜色，不淡化原生控件外观或子节点）。主题切换在 Linux（`GTK_THEME` 与 `GtkSettings` 白盒测试）与由脚本驱动的 macOS（System Events 切换外观）/Windows（注册表 + `WM_SETTINGCHANGE`）CI 上验证，真机未验证；
+  macOS 与 Windows 的颜色/字体依赖读回日志（`LUNA_VISUAL_READBACK`）而非像素截图。
 - 没有无障碍 API，没有系统托盘/通知，没有打包。
 - 未决：是否把宿主协议序列化成跨语言格式？目前仍保持进程内 MoonBit trait。
 

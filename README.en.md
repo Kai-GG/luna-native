@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · events · host protocol v4
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v5
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
                                       │
                                       ▼
@@ -33,7 +33,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
   `--release`). See "Fine-grained reactivity" below.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v4](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v5](docs/host-protocol.md) ·
   [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -56,8 +56,8 @@ Every release also carries a `SHA256SUMS.txt` to verify the downloads.
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 148/148, incl. real async I/O and cancellation)
-moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (139/139; async tasks compile on native only)
+moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 177/177, incl. real async I/O, cancellation and visual styles)
+moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (168/168; async tasks compile on native only)
 moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
@@ -65,7 +65,7 @@ moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed; LUNA_TARGET=cmd/tsx_todo_macos etc. packages another demo)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (72/72; same 72/72 on JS)
+moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (90/90; same 90/90 on JS)
 moon run cmd/tsx_todo --target native          # todo app compiled from TSX (Linux; cmd/tsx_todo_macos, cmd/tsx_todo_windows)
 ```
 
@@ -214,11 +214,18 @@ Notes:
   pure MoonBit `taffy/` engine supporting CSS Block, multi-line Flexbox (`flex-wrap`), CSS Grid (track templates, `fr`,
   percentages, `minmax`, `repeat`, spans, auto-flow), absolute/fixed/relative positioning, `margin`/`border`/`padding`/`gap`,
   `aspect-ratio`, and `display: None` (6,604/6,604 non-float upstream Gentest fixtures passing); labels wrap using the
-  platform text engine's metrics. No font/colour text styling yet.
+  platform text engine's metrics.
 - Desktop integration & events (protocol v4): multiple windows (`App::windows()`), window title and RGBA icon, native
   menu bars, 8 standard cursors, clipboard write/read, open/save/message dialogs, light/dark theme detection, and
   interceptable close (`CloseRequested` + `Runtime::cancel_close()`); full patch and event lists are in
-  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` remains 4).
+  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is 5 since 0.4, see the next item).
+- Visual styling (protocol v5, 0.4): `color`, `background_color`, `font_size`/`font_weight`/`font_family`, `text_align`, `border_color`,
+  `border_radius`, `opacity`, painted by the native controls themselves. A purely visual change is one `SetVisualStyle` patch and never
+  relayouts; a font change re-measures with that font and relayouts the dirty path only. `ThemePalette` (`surface`/`card`/`text`/
+  `muted`/`border`/`accent`/`danger`/`input`) and the reactive `rt.palette()` make a light/dark switch a style-patch-only update. In TSX:
+  `style={{ color: "#2563eb", backgroundColor: palette().card, borderRadius: 8 }}`, static or reactive. No style inheritance, no
+  gradients or shadows; per-platform differences (Win32 opacity is an approximation, a macOS push button with a background becomes
+  borderless) are in [`docs/platform-hosts.md`](docs/platform-hosts.md) (in Chinese).
 - View-update strategy: based on post-Taffy benchmarks (`298 µs` at 503 nodes, `323 µs` for a 504-node CSS Grid,
   `634 µs` at 1,003 nodes; see
   [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)), the core currently keeps pure
@@ -226,8 +233,8 @@ Notes:
 - All host calls happen serially on the platform UI thread, and so do application handlers and async tasks (cooperative
   scheduling): async I/O never freezes the UI, CPU-bound work still does, and tasks pause while a native modal dialog is open.
 - TSX compiler: JSX is allowed only in a component's `return`, in `<For>` render functions and in `fallback={...}` (not inside
-  expressions); `<Show>`/`<For>` bodies are a single element; window titles are static; core `Style` has no colour/font yet,
-  so TSX styles have none either; there are no source maps. See [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制).
+  expressions); `<Show>`/`<For>` bodies are a single element; window titles are static; TSX styles cover the basic visual
+  properties (colours, font, border colour, radius, opacity, alignment; no gradients, shadows or inheritance); there are no source maps. See [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制).
 - No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 

@@ -64,7 +64,8 @@ jobs:
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils libgtk-3-0
+          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils x11-apps libgtk-3-0
+          command -v xwd >/dev/null || sudo apt-get install -y --no-install-recommends xwd
       - name: Install MoonBit
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
@@ -74,7 +75,7 @@ jobs:
       - name: Build release binaries
         run: moon build cmd/tsx_todo cmd/counter --target native --release
       - name: Smoke test Luna TSX Todo (release binary, xdotool under Xvfb)
-        run: timeout 180s xvfb-run -a sh tests/gtk-tsx.sh "$(pwd)/_build/native/release/build/cmd/tsx_todo/tsx_todo.exe"
+        run: LUNA_REQUIRE_PIXELS=1 timeout 180s xvfb-run -a sh tests/gtk-tsx.sh "$(pwd)/_build/native/release/build/cmd/tsx_todo/tsx_todo.exe"
       - name: Smoke test Luna Native (release binary, xdotool under Xvfb)
         run: timeout 240s xvfb-run -a sh tests/gtk-app.sh "$(pwd)/_build/native/release/build/cmd/counter/counter.exe"
       - name: Package archives
