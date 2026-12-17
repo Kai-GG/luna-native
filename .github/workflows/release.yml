@@ -1,11 +1,13 @@
 name: Release
 
-# Builds the prebuilt demos (Luna TSX Todo and Luna Native) for Linux x64,
-# macOS arm64 and Windows x64, smoke-tests the --release binaries, packages
-# six archives and publishes them (plus SHA256SUMS.txt) as a GitHub Release.
+# Builds the prebuilt apps (Luna Repo Explorer, Luna TSX Todo and Luna Native)
+# for Linux x64, macOS arm64 and Windows x64, smoke-tests the --release
+# binaries, packages nine archives and publishes them (plus SHA256SUMS.txt) as
+# a GitHub Release. Every archive and every macOS .app ships LICENSE, NOTICE
+# and taffy/LICENSE-MIT (Apache-2.0 section 4(d), MIT notice of the Taffy port).
 #
-#   git tag -a v0.3.0 -m "Luna Native 0.3.0" && git push origin v0.3.0
-#   gh workflow run release.yml -f tag=v0.3.0     # re-run an existing tag
+#   git tag -a v0.4.0 -m "Luna Native v0.4.0" && git push origin v0.4.0
+#   gh workflow run release.yml -f tag=v0.4.0     # re-run an existing tag
 #
 # A pull request that touches this workflow or scripts/ runs every build, test
 # and packaging step as a dry run; only the publish job is skipped.
@@ -17,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build and (re)publish, e.g. v0.3.0 (default: the tag the workflow is run on)'
+        description: 'Existing tag to build and (re)publish, e.g. v0.4.0 (default: the tag the workflow is run on)'
         required: false
         type: string
   pull_request:
@@ -64,7 +66,7 @@ jobs:
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils x11-apps libgtk-3-0
+          sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils x11-apps libgtk-3-0 libcurl4 python3
           command -v xwd >/dev/null || sudo apt-get install -y --no-install-recommends xwd
       - name: Install MoonBit
         run: |
@@ -73,7 +75,9 @@ jobs:
       - name: Toolchain version
         run: moon version
       - name: Build release binaries
-        run: moon build cmd/tsx_todo cmd/counter --target native --release
+        run: moon build cmd/repo_explorer cmd/tsx_todo cmd/counter --target native --release
+      - name: Smoke test Luna Repo Explorer (release binary, loopback fixture, xdotool under Xvfb)
+        run: LUNA_REQUIRE_PIXELS=1 timeout 240s xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-repo-explorer.sh "$(pwd)/_build/native/release/build/cmd/repo_explorer/repo_explorer.exe"
       - name: Smoke test Luna TSX Todo (release binary, xdotool under Xvfb)
         run: LUNA_REQUIRE_PIXELS=1 timeout 180s xvfb-run -a sh tests/gtk-tsx.sh "$(pwd)/_build/native/release/build/cmd/tsx_todo/tsx_todo.exe"
       - name: Smoke test Luna Native (release binary, xdotool under Xvfb)
@@ -87,34 +91,46 @@ jobs:
             stage="$RUNNER_TEMP/stage-$slug"
             rm -rf "$stage"; mkdir -p "$stage"
             install -m 0755 "$bin" "$stage/$slug"
+            # Apache-2.0 section 4(d): LICENSE and NOTICE travel with every archive, and
+            # the MIT notice of the ported Taffy code stays at the path NOTICE names.
+            install -m 0644 LICENSE NOTICE "$stage/"
+            install -d "$stage/taffy"
+            install -m 0644 taffy/LICENSE-MIT "$stage/taffy/LICENSE-MIT"
             cat > "$stage/README.txt" <<EOF
           $title $TAG - Linux x64 (GTK 3)
 
           Requirements: the GTK 3 runtime (libgtk-3-0) and an X11 or Wayland display.
             Debian/Ubuntu:  sudo apt install libgtk-3-0
+          Luna Repo Explorer also needs libcurl (libcurl4, loaded at run time) for HTTPS:
+            Debian/Ubuntu:  sudo apt install libcurl4
 
           Run:
             chmod +x ./$slug
             ./$slug
 
           Experimental, unsigned demo of Luna Native, a MoonBit desktop UI framework.
-          https://github.com/Kai-GG/luna-native  (Apache-2.0)
+          https://github.com/Kai-GG/luna-native  (Apache-2.0, see LICENSE and NOTICE)
           EOF
-            tar --owner=0 --group=0 --numeric-owner -czf "dist/$slug-$TAG-linux-x64.tar.gz" -C "$stage" "$slug" README.txt
+            tar --owner=0 --group=0 --numeric-owner -czf "dist/$slug-$TAG-linux-x64.tar.gz" -C "$stage" "$slug" README.txt LICENSE NOTICE taffy/LICENSE-MIT
           }
+          package luna-repo-explorer "Luna Repo Explorer" "$(pwd)/_build/native/release/build/cmd/repo_explorer/repo_explorer.exe"
           package luna-tsx-todo "Luna TSX Todo" "$(pwd)/_build/native/release/build/cmd/tsx_todo/tsx_todo.exe"
           package luna-native "Luna Native" "$(pwd)/_build/native/release/build/cmd/counter/counter.exe"
           ls -l dist
       - name: Verify archives
         run: |
           set -eu
-          for slug in luna-tsx-todo luna-native; do
+          for slug in luna-repo-explorer luna-tsx-todo luna-native; do
             f="dist/$slug-$TAG-linux-x64.tar.gz"
             tar -tzvf "$f"
-            tar -tzf "$f" | grep -qx "$slug"
-            tar -tzf "$f" | grep -qx README.txt
+            for member in "$slug" README.txt LICENSE NOTICE taffy/LICENSE-MIT; do
+              tar -tzf "$f" | grep -qx "$member" || { echo "::error::$f is missing $member"; exit 1; }
+            done
             d=$(mktemp -d); tar -xzf "$f" -C "$d"
             test -x "$d/$slug"
+            cmp "$d/LICENSE" LICENSE
+            cmp "$d/NOTICE" NOTICE
+            cmp "$d/taffy/LICENSE-MIT" taffy/LICENSE-MIT
             readelf -h "$d/$slug" | grep -q 'X86-64'
             ldd "$d/$slug" || true
           done
@@ -153,6 +169,13 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - name: Toolchain version
         run: moon version
+      - name: Package Luna Repo Explorer.app (release, arm64, ad-hoc signed)
+        env:
+          LUNA_TARGET: cmd/repo_explorer_macos
+          LUNA_APP_NAME: Luna Repo Explorer
+          LUNA_EXEC_NAME: luna-repo-explorer
+          LUNA_BUNDLE_ID: io.github.kai-gg.luna-repo-explorer
+        run: sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
       - name: Package Luna TSX Todo.app (release, arm64, ad-hoc signed)
         env:
           LUNA_TARGET: cmd/tsx_todo_macos
@@ -179,12 +202,20 @@ jobs:
             lipo -archs "$app/Contents/MacOS/$2" | grep -qx 'arm64'
             min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
             test "$min" = "13.0"
-            sh scripts/verify-macos-binary.sh "$app/Contents/MacOS/$2" "$min"
+            sh scripts/verify-macos-binary.sh "$app/Contents/MacOS/$2" "$min" --libsystem-only
             codesign --verify --deep --strict --verbose=2 "$app"
+            for f in LICENSE NOTICE taffy/LICENSE-MIT; do test -s "$app/Contents/Resources/$f"; done
+            cmp "$app/Contents/Resources/NOTICE" NOTICE
+            ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' moon.mod | head -n 1)
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$ver"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$ver"
             /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
           }
+          check "Luna Repo Explorer" luna-repo-explorer
           check "Luna TSX Todo" luna-tsx-todo
           check "Luna Native" luna-native
+      - name: Smoke test Luna Repo Explorer.app (loopback fixture, System Events + CGEvent)
+        run: sh tests/macos-repo-explorer.sh "$RUNNER_TEMP/dist/Luna Repo Explorer.app/Contents/MacOS/luna-repo-explorer"
       - name: Smoke test Luna TSX Todo.app (System Events + CGEvent)
         run: sh tests/macos-tsx.sh "$RUNNER_TEMP/dist/Luna TSX Todo.app/Contents/MacOS/luna-tsx-todo"
       - name: Smoke test Luna Native.app (System Events + CGEvent)
@@ -193,6 +224,7 @@ jobs:
         run: |
           set -eu
           mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/dist/Luna Repo Explorer.app" "dist/luna-repo-explorer-$TAG-macos-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/dist/Luna TSX Todo.app" "dist/luna-tsx-todo-$TAG-macos-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/dist/Luna Native.app" "dist/luna-native-$TAG-macos-arm64.zip"
           ls -l dist
@@ -206,10 +238,13 @@ jobs:
             lipo -archs "$d/$2.app/Contents/MacOS/$3" | grep -qx 'arm64'
             min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$d/$2.app/Contents/Info.plist")
             test "$min" = "13.0"
-            sh scripts/verify-macos-binary.sh "$d/$2.app/Contents/MacOS/$3" "$min"
+            sh scripts/verify-macos-binary.sh "$d/$2.app/Contents/MacOS/$3" "$min" --libsystem-only
             codesign --verify --deep --strict --verbose=2 "$d/$2.app"
+            for f in LICENSE NOTICE taffy/LICENSE-MIT; do test -s "$d/$2.app/Contents/Resources/$f"; done
+            cmp "$d/$2.app/Contents/Resources/NOTICE" NOTICE
             ls "$d"
           }
+          check "dist/luna-repo-explorer-$TAG-macos-arm64.zip" "Luna Repo Explorer" luna-repo-explorer
           check "dist/luna-tsx-todo-$TAG-macos-arm64.zip" "Luna TSX Todo" luna-tsx-todo
           check "dist/luna-native-$TAG-macos-arm64.zip" "Luna Native" luna-native
       - uses: actions/upload-artifact@v4
@@ -272,8 +307,12 @@ jobs:
       - name: Build release binaries
         shell: pwsh
         run: |
-          moon build cmd/tsx_todo_windows cmd/counter_windows --target native --release
+          moon build cmd/repo_explorer_windows cmd/tsx_todo_windows cmd/counter_windows --target native --release
           if ($LASTEXITCODE -ne 0) { throw "moon build failed ($LASTEXITCODE)" }
+      - name: Smoke test Luna Repo Explorer (release binary, loopback fixture, window messages and trace)
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/windows-repo-explorer.ps1 -Executable (Resolve-Path .\_build\native\release\build\cmd\repo_explorer_windows\repo_explorer_windows.exe).Path
       - name: Smoke test Luna TSX Todo (release binary, window messages and trace)
         shell: pwsh
         run: ./tests/windows-tsx.ps1 -Executable (Resolve-Path .\_build\native\release\build\cmd\tsx_todo_windows\tsx_todo_windows.exe).Path
@@ -304,6 +343,11 @@ jobs:
             New-Item -ItemType Directory $stage | Out-Null
             Copy-Item $Built (Join-Path $stage "$Slug.exe")
             Set-GuiSubsystem (Join-Path $stage "$Slug.exe")
+            # Apache-2.0 section 4(d): LICENSE and NOTICE travel with every archive, and
+            # the MIT notice of the ported Taffy code stays at the path NOTICE names.
+            Copy-Item LICENSE, NOTICE -Destination $stage
+            New-Item -ItemType Directory (Join-Path $stage 'taffy') | Out-Null
+            Copy-Item taffy\LICENSE-MIT (Join-Path $stage 'taffy\LICENSE-MIT')
             @"
           $Title $env:TAG - Windows x64
 
@@ -313,10 +357,11 @@ jobs:
           "Windows protected your PC": click "More info", then "Run anyway".
 
           Experimental, unsigned demo of Luna Native, a MoonBit desktop UI framework.
-          https://github.com/Kai-GG/luna-native  (Apache-2.0)
+          https://github.com/Kai-GG/luna-native  (Apache-2.0, see LICENSE and NOTICE)
           "@ | Set-Content -Encoding utf8 (Join-Path $stage 'README.txt')
-            Compress-Archive -Path (Join-Path $stage "$Slug.exe"), (Join-Path $stage 'README.txt') -DestinationPath "dist\$Slug-$env:TAG-windows-x64.zip" -Force
+            Compress-Archive -Path (Join-Path $stage "$Slug.exe"), (Join-Path $stage 'README.txt'), (Join-Path $stage 'LICENSE'), (Join-Path $stage 'NOTICE'), (Join-Path $stage 'taffy') -DestinationPath "dist\$Slug-$env:TAG-windows-x64.zip" -Force
           }
+          New-DemoZip 'luna-repo-explorer' 'Luna Repo Explorer' (Resolve-Path .\_build\native\release\build\cmd\repo_explorer_windows\repo_explorer_windows.exe).Path
           New-DemoZip 'luna-tsx-todo' 'Luna TSX Todo' (Resolve-Path .\_build\native\release\build\cmd\tsx_todo_windows\tsx_todo_windows.exe).Path
           New-DemoZip 'luna-native' 'Luna Native' (Resolve-Path .\_build\native\release\build\cmd\counter_windows\counter_windows.exe).Path
           Get-ChildItem dist | Format-Table Name, Length
@@ -325,14 +370,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($slug in 'luna-tsx-todo', 'luna-native') {
+          foreach ($slug in 'luna-repo-explorer', 'luna-tsx-todo', 'luna-native') {
             $zip = "dist\$slug-$env:TAG-windows-x64.zip"
             $dir = Join-Path $env:RUNNER_TEMP "unzip-$slug"
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir
             [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $zip).Path, $dir)
             $names = @((Get-ChildItem $dir).Name | Sort-Object { $_.ToLowerInvariant() })
             Write-Host "$zip -> $($names -join ', ')"
-            if (($names -join ',') -ne "$slug.exe,README.txt") { throw "unexpected zip contents: $($names -join ', ')" }
+            if (($names -join ',') -ne "LICENSE,$slug.exe,NOTICE,README.txt,taffy") { throw "unexpected zip contents: $($names -join ', ')" }
+            if (-not (Test-Path (Join-Path $dir 'taffy\LICENSE-MIT'))) { throw "$zip is missing taffy\LICENSE-MIT" }
+            foreach ($f in 'LICENSE', 'NOTICE') {
+              if ((Get-FileHash (Join-Path $dir $f)).Hash -ne (Get-FileHash $f).Hash) { throw "${zip}: $f differs from the repository copy" }
+            }
             $p = Start-Process -FilePath (Join-Path $dir "$slug.exe") -PassThru
             try {
               $deadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -376,24 +425,24 @@ jobs:
           modver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' moon.mod | head -n 1)
           case "${TAG#v}" in
             "$modver"|"$modver"-*) ;;
-            *) echo "::warning::tag $TAG does not match moon.mod version $modver" ;;
+            *) echo "::error::tag $TAG does not match moon.mod version $modver"; exit 1 ;;
           esac
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           path: dist
           merge-multiple: true
-      - name: Check the six archives and write SHA256SUMS.txt
+      - name: Check the nine archives and write SHA256SUMS.txt
         working-directory: dist
         run: |
           set -eu
           for f in \
-            "luna-tsx-todo-$TAG-macos-arm64.zip" "luna-native-$TAG-macos-arm64.zip" \
-            "luna-tsx-todo-$TAG-windows-x64.zip" "luna-native-$TAG-windows-x64.zip" \
-            "luna-tsx-todo-$TAG-linux-x64.tar.gz" "luna-native-$TAG-linux-x64.tar.gz"; do
+            "luna-repo-explorer-$TAG-macos-arm64.zip" "luna-tsx-todo-$TAG-macos-arm64.zip" "luna-native-$TAG-macos-arm64.zip" \
+            "luna-repo-explorer-$TAG-windows-x64.zip" "luna-tsx-todo-$TAG-windows-x64.zip" "luna-native-$TAG-windows-x64.zip" \
+            "luna-repo-explorer-$TAG-linux-x64.tar.gz" "luna-tsx-todo-$TAG-linux-x64.tar.gz" "luna-native-$TAG-linux-x64.tar.gz"; do
             test -s "$f" || { echo "::error::missing or empty archive: $f"; exit 1; }
           done
-          test "$(ls | wc -l)" -eq 6 || { echo "::error::expected exactly 6 archives"; ls -l; exit 1; }
+          test "$(ls | wc -l)" -eq 9 || { echo "::error::expected exactly 9 archives"; ls -l; exit 1; }
           sha256sum *.zip *.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt

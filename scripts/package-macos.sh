@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build a release native arm64 Luna macOS demo (any `cmd/<pkg>` AppKit target)
 # and package it as a self-contained, ad-hoc signed macOS application bundle.
-# By default that is "Luna Native.app" (cmd/counter_macos).
+# By default that is "Luna Native.app" (cmd/counter_macos). LICENSE, NOTICE and
+# taffy/LICENSE-MIT are copied into Contents/Resources.
 #
 # Usage:
 #   sh scripts/package-macos.sh [output_dir]
@@ -9,6 +10,11 @@
 #   # The TSX todo demo:
 #   LUNA_TARGET=cmd/tsx_todo_macos LUNA_APP_NAME="Luna TSX Todo" \
 #   LUNA_EXEC_NAME=luna-tsx-todo LUNA_BUNDLE_ID=io.github.kai-gg.luna-tsx-todo \
+#     sh scripts/package-macos.sh dist
+#
+#   # GitHub Repo Explorer:
+#   LUNA_TARGET=cmd/repo_explorer_macos LUNA_APP_NAME="Luna Repo Explorer" \
+#   LUNA_EXEC_NAME=luna-repo-explorer LUNA_BUNDLE_ID=io.github.kai-gg.luna-repo-explorer \
 #     sh scripts/package-macos.sh dist
 #
 # Optional environment variables:
@@ -105,7 +111,7 @@ if [ "$ARCHS" != "arm64" ]; then
   exit 1
 fi
 
-sh "$ROOT/scripts/verify-macos-binary.sh" "$BIN" "$MACOS_MIN_VERSION"
+sh "$ROOT/scripts/verify-macos-binary.sh" "$BIN" "$MACOS_MIN_VERSION" --libsystem-only
 
 echo "== Assembling $APP_DIR"
 rm -rf "$APP_DIR"
@@ -113,6 +119,18 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN" "$APP_DIR/Contents/MacOS/$EXEC_NAME"
 chmod 0755 "$APP_DIR/Contents/MacOS/$EXEC_NAME"
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
+
+# Apache-2.0 section 4(d): LICENSE and NOTICE travel inside the bundle, and the MIT
+# notice of the ported Taffy code stays at the path NOTICE names (taffy/LICENSE-MIT).
+for f in LICENSE NOTICE taffy/LICENSE-MIT; do
+  if [ ! -s "$ROOT/$f" ]; then
+    echo "error: $ROOT/$f is missing or empty" >&2
+    exit 1
+  fi
+done
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_DIR/Contents/Resources/"
+mkdir -p "$APP_DIR/Contents/Resources/taffy"
+cp "$ROOT/taffy/LICENSE-MIT" "$APP_DIR/Contents/Resources/taffy/LICENSE-MIT"
 
 cat > "$APP_DIR/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
