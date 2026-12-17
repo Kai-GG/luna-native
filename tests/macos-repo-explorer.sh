@@ -74,23 +74,29 @@ set_repo() {
   ax -e 'keystroke "a" using command down' -e 'keystroke "'"$1"'"' >/dev/null
   expect "luna: event text-changed id=$REPO_INPUT text=\"$1\""
 }
-# focus the notes box (the only AXTextArea): System Events cannot filter `entire contents` with `whose`
-focus_notes() {
-  ax -e 'repeat with e in (entire contents of window 1)' -e 'try' \
-     -e 'if role of e is "AXTextArea" then' -e 'set focused of e to true' -e 'exit repeat' -e 'end if' \
-     -e 'end try' -e 'end repeat' >/dev/null
+# run AppleScript lines `$@` on the first element with role `$1` (and title `$2`, if any) of the window
+# (the helper of tests/macos-app.sh: System Events cannot filter `entire contents` with `whose`)
+ui() {
+  role=$1; title=$2; shift 2
+  cond="role of e is \"$role\""
+  [ -z "$title" ] || cond="$cond and title of e is \"$title\""
+  osascript -e "$script" -e 'set hit to false' -e 'set res to ""' \
+    -e 'set els to entire contents of window 1' -e 'repeat with e in els' -e 'try' \
+    -e "if $cond then" "$@" -e 'set hit to true' -e 'end if' -e 'on error m' -e 'log "ui error: " & m' -e 'end try' \
+    -e 'if hit then exit repeat' -e 'end repeat' \
+    -e 'if not hit then error "element not found"' -e 'res' -e 'end tell'
 }
+focus_notes() { ui AXTextArea '' -e 'set focused of e to true' >/dev/null; }
 # type into the notes box: real keystrokes first, the AXValue as a fallback
 type_notes() {
   focus_notes
   sleep 0.3
-  ax -e "keystroke \"$1\"" >/dev/null
+  osascript -e "$script" -e "keystroke \"$1\"" -e 'end tell' >/dev/null
   i=0
   while [ "$i" -lt 30 ] && ! newlog | grep -qF "luna: event text-changed id=$NOTES text=\"$1\""; do i=$((i+1)); sleep 0.1; done
   if ! newlog | grep -qF "luna: event text-changed id=$NOTES text=\"$1\""; then
     echo 'note: typing did not reach the notes box; setting its AXValue instead' >&2
-    ax -e 'repeat with e in (entire contents of window 1)' -e 'try' -e 'if role of e is "AXTextArea" then' \
-       -e "set value of e to \"$1\"" -e 'exit repeat' -e 'end if' -e 'end try' -e 'end repeat' >/dev/null
+    ui AXTextArea '' -e "set value of e to \"$1\"" >/dev/null
   fi
 }
 # choose the item `$2` of the pop-up button whose current value is `$1`
