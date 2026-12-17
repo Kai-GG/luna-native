@@ -16,6 +16,9 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifndef WM_MOUSEHWHEEL
+#define WM_MOUSEHWHEEL 0x020E
+#endif
 #include <commdlg.h>
 #include <wctype.h>
 #define COBJMACROS
@@ -45,6 +48,8 @@ typedef struct Vis {
   unsigned color, bg, bc;
   int size100, weight, align; /* font px*100 (0 = default), CSS weight (0 = default), -1 unset / 0 start / 1 center / 2 end */
   int radius100, opacity1000, bw100;
+  int bt, br, bb, bl, pt, pr, pb, pl; /* per-side border widths and leaf text padding, logical px * 100 */
+  int clip, scroll_x;
   char family[64];
 } Vis;
 typedef struct Node {
@@ -58,6 +63,7 @@ typedef struct Node {
   HWND panel;          /* scroll: the clipping window children live in */
   int x, y, w, h;      /* last logical frame, relative to the content origin */
   int scroll_x, scroll_y, content_w, content_h; /* scroll: physical offset, logical extent */
+  int hscroll;         /* scroll: the horizontal scrollbar is enabled (overflowX: scroll) */
   int sel_start, sel_end;
   void *gimg;          /* image: the decoded GDI+ bitmap (32bpp ARGB) */
   unsigned char *gpix; /* image: the pixel buffer a raw RGBA bitmap reads from (GDI+ keeps pointing at it) */
@@ -240,16 +246,21 @@ static int split_tabs(char *line,char **fields,int max) {
 }
 static int parse_visual(const unsigned char *text,int len,int bw100,Vis *v) {
   char *buf=copy_cstr(text,len); if(!buf) return -1;
-  char *f[10]; int n=split_tabs(buf,f,10);
-  int ok = n==10 && strcmp(f[0],"v1")==0
+  char *f[20]; int n=split_tabs(buf,f,20);
+  int ok = n==20 && strcmp(f[0],"v2")==0
     && parse_color(f[1],&v->has_color,&v->color)==0
     && parse_color(f[2],&v->has_bg,&v->bg)==0
     && parse_color(f[3],&v->has_bc,&v->bc)==0;
   if(ok) {
     v->size100=atoi(f[4]); v->weight=atoi(f[5]); v->align=atoi(f[6]);
     v->radius100=atoi(f[7]); v->opacity1000=atoi(f[8]); v->bw100=bw100;
+    v->bt=atoi(f[9]); v->br=atoi(f[10]); v->bb=atoi(f[11]); v->bl=atoi(f[12]);
+    v->pt=atoi(f[13]); v->pr=atoi(f[14]); v->pb=atoi(f[15]); v->pl=atoi(f[16]);
+    if(v->bt<0) v->bt=0; if(v->br<0) v->br=0; if(v->bb<0) v->bb=0; if(v->bl<0) v->bl=0;
+    if(v->pt<0) v->pt=0; if(v->pr<0) v->pr=0; if(v->pb<0) v->pb=0; if(v->pl<0) v->pl=0;
+    v->clip=atoi(f[17])!=0; v->scroll_x=atoi(f[18])!=0;
     size_t k=0;
-    for(const char *c=f[9];*c && k<sizeof v->family-1;c++) v->family[k++]=*c;
+    for(const char *c=f[19];*c && k<sizeof v->family-1;c++) v->family[k++]=*c;
     v->family[k]=0;
   }
   free(buf);
@@ -288,17 +299,41 @@ static int has_surface_behind(Node *n) {
   for(Node *a=find(n->parent);a;a=find(a->parent)) if(a->vis && a->vis->has_bg) return 1;
   return 0;
 }
-static int border_px(Node *n) {
-  if(!n->vis || !n->vis->has_bc || n->vis->bw100<=0) return 0;
-  int p=MulDiv(n->vis->bw100,win_scale(n->win_id),10000);
+/* One border side in physical pixels: a visible border is at least one pixel wide. */
+static int side_px(int w100,int scale) {
+  if(w100<=0) return 0;
+  int p=MulDiv(w100,scale,10000);
   return p<1 ? 1 : p;
 }
+/* The four border widths in physical pixels (0 unless a border colour is set). Each side has its own width:
+ * borderBottomWidth alone paints, and insets the control by, the bottom edge only. */
+static void border_sides(Node *n,int *l,int *t,int *r,int *b) {
+  *l=*t=*r=*b=0;
+  if(!n->vis || !n->vis->has_bc) return;
+  int s=win_scale(n->win_id);
+  *l=side_px(n->vis->bl,s); *t=side_px(n->vis->bt,s); *r=side_px(n->vis->br,s); *b=side_px(n->vis->bb,s);
+}
+/* The widest border side (the readback value, and the uniform case). */
+static int border_px(Node *n) {
+  int l,t,r,b; border_sides(n,&l,&t,&r,&b);
+  int m=l; if(t>m) m=t; if(r>m) m=r; if(b>m) m=b;
+  return m;
+}
 static int radius_px(Node *n) { return n->vis ? MulDiv(n->vis->radius100,win_scale(n->win_id),10000) : 0; }
+/* The padding of a leaf <Text> in physical pixels (Taffy added it to the label's frame, so the text sits inside it). */
+static void padding_sides(Node *n,int *l,int *t,int *r,int *b) {
+  *l=*t=*r=*b=0;
+  if(!n->vis || n->kind!=2) return;
+  int s=win_scale(n->win_id);
+  *l=MulDiv(n->vis->pl,s,10000); *t=MulDiv(n->vis->pt,s,10000); *r=MulDiv(n->vis->pr,s,10000); *b=MulDiv(n->vis->pb,s,10000);
+}
+static int has_padding(Node *n) { int l,t,r,b; padding_sides(n,&l,&t,&r,&b); return (l|t|r|b)>0; }
 /* Does the host window paint something for this node (under its control)? */
 static int needs_paint(Node *n) {
   if(!n->vis) return 0;
   if(n->kind==6) return border_px(n)>0; /* the panel paints its own background; the host paints the border under it */
   if(n->kind==1 || n->kind==4) return n->vis->has_bg || border_px(n)>0;
+  if(n->kind==2 && n->vis->has_bg && has_padding(n)) return 1; /* the label's own window covers only the text box: the padding ring is painted here */
   return border_px(n)>0 || radius_px(n)>0;
 }
 static Node *scroll_of(Node *n) { Node *p=find(n->parent); while(p && p->kind!=6) p=find(p->parent); return p; }
@@ -306,7 +341,7 @@ static void frame_rect(Node *n,RECT *r) {
   int s=win_scale(n->win_id);
   Node *p=scroll_of(n);
   int ox=p ? p->scroll_x : 0, oy=p ? p->scroll_y : 0;
-  if(p) { int b=border_px(p); ox+=b; oy+=b; } /* the panel is inset by its border: its client origin is inside it */
+  if(p) { int bl,bt,br,bb; border_sides(p,&bl,&bt,&br,&bb); ox+=bl; oy+=bt; } /* the panel is inset by its border: its client origin is inside it */
   r->left=PXS(n->x,s)-ox; r->top=PXS(n->y,s)-oy; r->right=PXS(n->x+n->w,s)-ox; r->bottom=PXS(n->y+n->h,s)-oy;
 }
 static HFONT build_font(int s,int size100,int weight,const char *family) {
@@ -346,6 +381,7 @@ static void drop_measure_font(void) { if(mfont_h) { DeleteObject(mfont_h); mfont
 /* Round the widget to its corners (radius minus border); the border itself is painted by the host window. */
 static void apply_region(Node *n,int w,int h) {
   int r=radius_px(n)-border_px(n);
+  if(n->kind==2 && has_padding(n)) r=0; /* the pill is painted by the host around the inset text box: nothing to clip */
   if(r*2>w) r=w/2;
   if(r*2>h) r=h/2;
   if(!n->vis || r<=0 || w<=0 || h<=0) {
@@ -374,13 +410,25 @@ static void draw_deco(HDC dc,Node *n) {
   COLORREF fill=v->has_bg ? blend(v->bg,v->opacity1000,behind) : behind;
   HBRUSH nb=NULL, br;
   if(v->has_bg) { nb=CreateSolidBrush(fill); br=nb ? nb : (HBRUSH)GetStockObject(NULL_BRUSH); } else br=(HBRUSH)GetStockObject(NULL_BRUSH);
+  int sl,st,sr,sb; border_sides(n,&sl,&st,&sr,&sb);
+  /* four equal sides: one inside-frame pen follows the rounded outline; different sides are filled as strips below */
+  int uniform = sl==sr && sr==st && st==sb;
   HPEN np=NULL, pen;
-  if(bw>0) { np=CreatePen(PS_INSIDEFRAME,bw,blend(v->bc,v->opacity1000,fill)); pen=np ? np : (HPEN)GetStockObject(NULL_PEN); } else pen=(HPEN)GetStockObject(NULL_PEN);
+  if(bw>0 && uniform) { np=CreatePen(PS_INSIDEFRAME,bw,blend(v->bc,v->opacity1000,fill)); pen=np ? np : (HPEN)GetStockObject(NULL_PEN); } else pen=(HPEN)GetStockObject(NULL_PEN);
   HGDIOBJ ob=SelectObject(dc,br), op=SelectObject(dc,pen);
   int extra=(bw>0 && np) ? 0 : 1; /* the null pen leaves the right/bottom edge out */
   if(rad>0) RoundRect(dc,f.left,f.top,f.right+extra,f.bottom+extra,2*rad,2*rad);
   else Rectangle(dc,f.left,f.top,f.right+extra,f.bottom+extra);
   SelectObject(dc,op); SelectObject(dc,ob);
+  if(bw>0 && !uniform) {
+    /* only the sides that have a width are painted (straight edges: a corner radius rounds the background only) */
+    HBRUSH eb=brush_for(blend(v->bc,v->opacity1000,fill));
+    RECT e;
+    if(st>0) { e=f; e.bottom=f.top+st; FillRect(dc,&e,eb); }
+    if(sb>0) { e=f; e.top=f.bottom-sb; FillRect(dc,&e,eb); }
+    if(sl>0) { e=f; e.right=f.left+sl; FillRect(dc,&e,eb); }
+    if(sr>0) { e=f; e.left=f.right-sr; FillRect(dc,&e,eb); }
+  }
   if(nb) DeleteObject(nb);
   if(np) DeleteObject(np);
 }
@@ -824,8 +872,12 @@ static void poll_state(void) {
 static void place(Node *n) {
   if(!n->widget) return;
   RECT f; frame_rect(n,&f);
-  int bw=border_px(n); /* a styled border is painted by the host: inset the control */
-  int w=f.right-f.left-2*bw, h=f.bottom-f.top-2*bw;
+  /* a styled border is painted by the host: inset the control by each side's width; a label's text box is also
+   * inset by its padding (the host paints the background behind both) */
+  int bl,bt,br,bb; border_sides(n,&bl,&bt,&br,&bb);
+  int pl,pt,pr,pb; padding_sides(n,&pl,&pt,&pr,&pb);
+  int il=bl+pl, it=bt+pt, ir=br+pr, ib=bb+pb;
+  int w=f.right-f.left-il-ir, h=f.bottom-f.top-it-ib;
   if(w<0) w=0; if(h<0) h=0;
   if(n->kind==11) {
     /* a drop-down list takes the height of the field plus the open list; the
@@ -833,8 +885,8 @@ static void place(Node *n) {
     int sc=win_scale(n->win_id);
     int field=h-PXS(6,sc); if(field<1) field=1;
     SendMessageW(n->widget,CB_SETITEMHEIGHT,(WPARAM)-1,(LPARAM)field);
-    MoveWindow(n->widget,f.left+bw,f.top+bw,w,h+PXS(220,sc),TRUE);
-  } else MoveWindow(n->widget,f.left+bw,f.top+bw,w,h,TRUE);
+    MoveWindow(n->widget,f.left+il,f.top+it,w,h+PXS(220,sc),TRUE);
+  } else MoveWindow(n->widget,f.left+il,f.top+it,w,h,TRUE);
   if(n->kind!=11) apply_region(n,w,h);
 }
 static void place_children(Node *scroll) {
@@ -847,18 +899,32 @@ static void place_children(Node *scroll) {
 static void scroll_limits(Node *n,int *max_x,int *max_y) {
   int s=win_scale(n->win_id);
   RECT c; GetClientRect(n->widget,&c);
-  int b2=2*border_px(n); /* the layout's content extent includes the border the panel is inset by */
-  int cw=PXS(n->content_w,s)-b2, ch=PXS(n->content_h,s)-b2;
+  int bl,bt,br,bb; border_sides(n,&bl,&bt,&br,&bb); /* the layout's content extent includes the border the panel is inset by */
+  int cw=PXS(n->content_w,s)-bl-br, ch=PXS(n->content_h,s)-bt-bb;
   if(cw<0) cw=0; if(ch<0) ch=0;
   *max_x=cw>c.right ? cw-c.right : 0; *max_y=ch>c.bottom ? ch-c.bottom : 0;
 }
+/* overflowX: scroll: the panel's own horizontal bar; the system shows it only when the content is wider than the panel. */
+static void update_hbar(Node *n) {
+  int s=win_scale(n->win_id);
+  int bl,bt,br,bb; border_sides(n,&bl,&bt,&br,&bb);
+  RECT c; GetClientRect(n->widget,&c);
+  int wide=PXS(n->content_w,s)-bl-br; if(wide<0) wide=0;
+  SCROLLINFO hi; memset(&hi,0,sizeof hi); hi.cbSize=sizeof hi; hi.fMask=SIF_RANGE|SIF_PAGE|SIF_POS;
+  hi.nMin=0; hi.nMax=wide>0 ? wide-1 : 0; hi.nPage=(UINT)c.right; hi.nPos=n->scroll_x;
+  SetScrollInfo(n->widget,SB_HORZ,&hi,TRUE);
+}
 static void update_scrollbar(Node *n) {
   int s=win_scale(n->win_id);
+  /* each bar changes the client area the other one measures: the horizontal one is set before and after the vertical one */
+  if(n->hscroll) update_hbar(n);
   SCROLLINFO si; memset(&si,0,sizeof si); si.cbSize=sizeof si; si.fMask=SIF_RANGE|SIF_PAGE|SIF_POS;
   RECT c; GetClientRect(n->widget,&c);
-  int content=PXS(n->content_h,s)-2*border_px(n); if(content<0) content=0;
+  int bl,bt,br,bb; border_sides(n,&bl,&bt,&br,&bb);
+  int content=PXS(n->content_h,s)-bt-bb; if(content<0) content=0;
   si.nMin=0; si.nMax=content>0 ? content-1 : 0; si.nPage=(UINT)c.bottom; si.nPos=n->scroll_y;
   SetScrollInfo(n->widget,SB_VERT,&si,TRUE);
+  if(n->hscroll) update_hbar(n);
 }
 static void scroll_to(Node *n,int x,int y,int report) {
   int s=win_scale(n->win_id);
@@ -907,14 +973,18 @@ static void handle_command(WPARAM wp,LPARAM lp) {
     else enqueue(3,n->id,0,0,text);
   }
 }
-static void handle_wheel(WPARAM wp,LPARAM lp) {
+static void handle_wheel(WPARAM wp,LPARAM lp,int horizontal) {
   POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
   HWND h=WindowFromPoint(pt);
   while(h) {
     Node *n=by_panel(h);
     if(n) {
       int s=win_scale(n->win_id);
-      scroll_to(n,n->scroll_x,n->scroll_y-MulDiv((short)HIWORD(wp),PXS(48,s),WHEEL_DELTA),1);
+      int delta=MulDiv((short)HIWORD(wp),PXS(48,s),WHEEL_DELTA);
+      /* WM_MOUSEHWHEEL (tilt wheel, touchpad): positive is to the right; Shift + the wheel scrolls sideways too */
+      if(horizontal) scroll_to(n,n->scroll_x+delta,n->scroll_y,1);
+      else if(n->hscroll && (LOWORD(wp)&MK_SHIFT)) scroll_to(n,n->scroll_x-delta,n->scroll_y,1);
+      else scroll_to(n,n->scroll_x,n->scroll_y-delta,1);
       return;
     }
     if(win_for_hwnd(h)) break;
@@ -958,7 +1028,21 @@ static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
       if(pn && any_deco) paint_decos((HDC)wp,pn->win_id,pn);
       return r; }
     case WM_COMMAND: handle_command(wp,lp); return 0;
-    case WM_HSCROLL: slider_scrolled((HWND)lp); return 0;
+    case WM_HSCROLL: {
+      /* A trackbar child reports through its parent with its own handle in lParam; the panel's own horizontal
+       * scroll bar sends lParam 0. */
+      if(lp) { slider_scrolled((HWND)lp); return 0; }
+      Node *n=by_panel(w); if(!n) return 0;
+      int s=win_scale(n->win_id);
+      SCROLLINFO si; memset(&si,0,sizeof si); si.cbSize=sizeof si; si.fMask=SIF_ALL; GetScrollInfo(w,SB_HORZ,&si);
+      int x=n->scroll_x, line=PXS(24,s);
+      switch(LOWORD(wp)) {
+        case SB_LINELEFT: x-=line; break; case SB_LINERIGHT: x+=line; break;
+        case SB_PAGELEFT: x-=(int)si.nPage; break; case SB_PAGERIGHT: x+=(int)si.nPage; break;
+        case SB_LEFT: x=0; break; case SB_RIGHT: x=si.nMax; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: x=si.nTrackPos; break;
+      }
+      scroll_to(n,x,n->scroll_y,1); return 0; }
     case WM_CONTEXTMENU: if(show_context_menu(w,(HWND)wp,lp)) return 0; break;
     case WM_SETCURSOR:
       if(LOWORD(lp)==HTCLIENT) {
@@ -978,7 +1062,8 @@ static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         case SB_THUMBTRACK: case SB_THUMBPOSITION: y=si.nTrackPos; break;
       }
       scroll_to(n,n->scroll_x,y,1); return 0; }
-    case WM_MOUSEWHEEL: handle_wheel(wp,lp); return 0;
+    case WM_MOUSEWHEEL: handle_wheel(wp,lp,0); return 0;
+    case WM_MOUSEHWHEEL: handle_wheel(wp,lp,1); return 0;
   }
   return DefWindowProcW(w,msg,wp,lp);
 }
@@ -1015,7 +1100,8 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_COMMAND: handle_command(wp,lp); return 0;
     case WM_HSCROLL: slider_scrolled((HWND)lp); return 0;
     case WM_CONTEXTMENU: if(show_context_menu(w,(HWND)wp,lp)) return 0; break;
-    case WM_MOUSEWHEEL: handle_wheel(wp,lp); return 0;
+    case WM_MOUSEWHEEL: handle_wheel(wp,lp,0); return 0;
+    case WM_MOUSEHWHEEL: handle_wheel(wp,lp,1); return 0;
     case WM_SETCURSOR:
       if(LOWORD(lp)==HTCLIENT) {
         Node *n=cursor_node(w,(HWND)wp);
@@ -1309,6 +1395,16 @@ static int apply_visual(Node *n,const Vis *v) {
     if(n->w || n->h) place(n);
     InvalidateRect(h,NULL,TRUE);
   } else if(n->widget && n->kind==6) { /* a scroll panel: border inset and rounded corners */
+    int want_h=v->scroll_x!=0;
+    if(want_h!=n->hscroll) {
+      /* overflowX: scroll adds the panel's own horizontal scroll bar (WS_HSCROLL); without it the bar is removed */
+      n->hscroll=want_h;
+      LONG_PTR st=GetWindowLongPtrW(n->widget,GWL_STYLE);
+      st = want_h ? (st|(LONG_PTR)WS_HSCROLL) : (st&~(LONG_PTR)WS_HSCROLL);
+      SetWindowLongPtrW(n->widget,GWL_STYLE,st);
+      if(!want_h) ShowScrollBar(n->widget,SB_HORZ,FALSE);
+      SetWindowPos(n->widget,NULL,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    }
     if(n->w || n->h) { place(n); place_children(n); update_scrollbar(n); }
     InvalidateRect(n->widget,NULL,TRUE);
   }
