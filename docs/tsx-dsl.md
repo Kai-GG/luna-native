@@ -86,6 +86,9 @@ function StatCard(props: { label: string; value: number; tone?: string }) {
 - `props.x` 是静态字面量时直接内联；是响应式表达式时，内联后仍在使用点生成绑定。
 - 默认值与 children 用解构写：`function Card({ title, tone = "plain", children }: { title: string; tone?: string; children: any })`；缺少必需 prop 报 `missing required prop 'x' for <Card>`（用 `props.x` 形式则报 `prop 'x' was not passed to this component`）。
 - `{children}`（或 `{props.children}`）展开调用者放进来的子节点，可放在任意元素下；每个使用点各自展开。
+- 组件**声明的 props**（解构里的名字，或 `props: { ... }` 类型里的字段）在使用点就被检查：缺少必需 prop、传了未声明的 prop、重复 prop 都是指向**使用点**的 `file:line:col` 错误，
+  并列出合法的 prop；可选 prop 写成 `tone?: string` 或给解构默认值。每个使用点各有独立作用域，只能看到传入的 props（看不到调用者的局部变量）。
+- 组件体可以返回**多个根元素**（`<>...</>`，见 4.2），内联到调用者的子列表里。
 - 组件不能递归（`component <A> uses itself`），用 `<For>` 表达重复结构。
 - 组件体里 `return` 之前的语句可以声明局部信号（`createSignal`），每个使用点各有一份。
 
@@ -109,7 +112,7 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 
 | 元素 | 属性 | 生成 |
 | --- | --- | --- |
-| `Window` | `title`、`width`、`height`、`icon`、`onKeyDown` | `Window::new(id, title, view, ...)`；内含 `<Menu>` 与一个根元素 |
+| `Window` | `title`（字符串；写成含信号的表达式则**响应式**）、`width`、`height`、`icon`、`onKeyDown` | `Window::new(id, title, view, ...)`；内含 `<Menu>` 与一个根元素；响应式标题生成 `rt.bind_window_title(win_id, fn() { ... })`，三个宿主都应用 `SetTitle` |
 | `Menu` / `MenuItem` / `MenuSeparator` | `Menu`: `title`；`MenuItem`: `id`、`shortcut`、`enabled`/`disabled`、`onSelect`，子文本是菜单项标题 | 原生菜单栏，处理器在 `setup` 里登记 |
 | `Column` `Row` `Scroll` `Block` `Grid` | `id`、`style`、`cursor` | `@core.column/row/scroll/block/grid(id, [children], style=...)` |
 | `Label` / `Text` | `id`、`style`、`cursor`；子节点是文本与 `{表达式}` | `@core.label(id, text)`；含响应式表达式时额外一个 `bind_text` |
@@ -135,12 +138,20 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 
 ```tsx
 <Show when={cond()} fallback={<Label>none</Label>}> <Label>shown</Label> </Show>
-<For each={items()} key={it => it.id}>{it => <Row>...</Row>}</For>
+<For each={items()} key={it => it.id}>{(it, index) => <Row><Label>{`${index() + 1}. ${it().name}`}</Label></Row>}</For>
+<>
+  <Label>片段：多个兄弟节点，没有额外的容器</Label>
+  <Button onClick={...}>OK</Button>
+</>
 ```
 
-- `<Show>` → `rt.show(...)`：分支离开时连同其副作用、绑定、清理回调一起释放。分支体必须是**恰好一个元素**。
-- `<For>` → 按 `key` 的 `rt.for_each(...)`：每行一个 `Owner`，行内元素使用 `rt.new_id()` 分配的动态 ID（从 `first_dynamic_id` = 1,073,741,824 起，不与静态 ID 冲突）。`key` 必需。`it` 是访问器：写 `it()` 读取当前项。
+- `<Show>` → `rt.show(...)`：分支离开时连同其副作用、绑定、清理回调一起释放。分支体可以是一个元素，也可以是**片段 `<>...</>`（多个兄弟节点）**；`fallback` 同理。
+- `<For>` → 按 `key` 的 `rt.for_each(...)`：每行一个 `Owner`，行内元素使用 `rt.new_id()` 分配的动态 ID（从 `first_dynamic_id` = 1,073,741,824 起，不与静态 ID 冲突）。`key` 必需。
+  渲染函数是 `(item, index) => ...`：`item` 与 `index` 都是**访问器**，写 `item()` / `index()` 读取。`index()` 是行当前在列表里的下标，重排（`Patch::Move`）时它是响应式的，
+  只重写用到它的文本（例如排名 `1.`、`2.`），不重建行。行体同样可以是片段。
+- 组件的返回值也可以是片段；`<Show>`/`<For>` 里的组件同样内联。
 - 在 `<Show>`/`<For>` 里不能写 `id="..."`（动态区域的 ID 由 `rt.new_id()` 管理，不会命名）。
+- 命令式内建：`focus(id_name)`（把焦点交给带 `id="name"` 的元素）、`quit()`、`setClipboard(text)` 在处理器里可直接调用，对应 `rt.focus/quit/set_clipboard`。
 
 ## 5. 样式：`style={{ ... }}`
 
@@ -205,6 +216,10 @@ moon build cmd/luna-tsx --target native
 luna-tsx [options] <input.luna.tsx | directory>...
   -o, --out <path>   输出文件（单个输入）或目录（多个输入）；默认与输入同目录的 <name>.gen.mbt
       --check        不写文件；生成物缺失或与磁盘不同则退出码 1（CI 用它防止 .gen.mbt 过期）
+      --watch        先编译一遍，然后轮询输入文件（mtime + 大小，可移植，不依赖系统文件监视器），变化就重编译；
+                     出错时打印 file:line:col 诊断并**保留上一次的输出**，修好后自动恢复；Ctrl+C 结束
+      --watch-interval <ms>  --watch 的轮询周期（默认 300）
+      --watch-polls <n>      --watch 轮询 n 次后结束（测试/CI 用，0 = 一直运行）；结束时若文件仍有错误则退出码 1
       --stdout       把生成的 MoonBit 打到标准输出（恰好一个输入）
       --package <a>  生成代码里 core 包的别名，默认 core（只重写 @core. 文本）
   -h, --help   -V, --version
@@ -223,6 +238,9 @@ app.luna.tsx:3:22: error: closing tag </Button> does not match <Label> opened at
 app.luna.tsx:7:9: error: unknown prop 'wibble' on <Column>; valid props: id, style, cursor
 app.luna.tsx:5:3: error: setter 'setN' must be called: setN(value) or setN(prev => next)
 ```
+
+生成的 `.gen.mbt` 里带 `// @luna-tsx <文件>:<行>:<列>` 位置标记（每个函数、每个元素与组件使用点前各一行），MoonBit 类型错误指向 `.gen.mbt` 时，
+往上找最近的标记就是对应的 TSX 源位置；标记是源位置的纯函数，所以 `--check` 仍然逐字节确定。`--watch` 不能和 `--check`/`--stdout` 同用。
 
 给目录时处理其中（不递归）全部 `*.luna.tsx` / `*.tsx`。`--check` 用与生成时相同的相对路径写文件头，所以 CI 与本地要用同样的路径参数：
 
@@ -248,13 +266,13 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 ## 8. 如实记录的限制
 
 - JSX 只能出现在组件的 `return` 里、`<For>` 的渲染函数里和 `fallback={...}` 里；**不能出现在表达式里**（`cond && <X/>`、`list.map(x => <X/>)`），报错并指向 `<Show>` / `<For>`。
-- `<Show>` / `<For>` 的分支或行体必须是一个元素；`<For>` 的项是访问器，没有 `index`。
+- `<For>` 的 `item` 与 `index` 都是访问器（`item()`、`index()`）。
 - `<Show>` / `<For>` 内部不能写 `id=`。
-- 窗口 `title` 是静态的（运行时改标题仍可经 `@core` 的补丁完成，但 TSX 属性不支持绑定）。`Window` 的 `width`/`height` 对主窗口与次级窗口都生效（主窗口从 0.3.0 起由启动批次里的 `SetWindowSize` 调整，只在两者都为正时发出；没写则保持宿主默认 360×240）。
+- 窗口 `title` 可以是响应式表达式；每个窗口一个标题绑定。`Window` 的 `width`/`height` 对主窗口与次级窗口都生效（主窗口从 0.3.0 起由启动批次里的 `SetWindowSize` 调整，只在两者都为正时发出；没写则保持宿主默认 360×240）。
 - 视觉样式只有第 5.1 节列出的基础属性：没有渐变、阴影、逐边边框、逐角圆角、文本装饰与样式继承；`fontWeight` 只映射到 400/500/600/700；颜色只支持十六进制、`rgb()`/`rgba()`、`transparent`/`black`/`white` 与 `Color` 表达式（没有其它 CSS 命名颜色）。`palette()`/`theme()`/`isDark()` 在表达式里作为函数调用。
 - `number` 映射为 `Int`；要 `Double` 请写 `double`。`--package` 只重写 `@core.` 文本。
 - 表达式语言是 TS 的一个小子集，由逐 token 的翻译器改写成 MoonBit；未知标识符不在 TSX 层诊断，而是留给 MoonBit 类型检查器（`moon check`）报告。
-- 没有 source map：MoonBit 的类型错误指向 `.gen.mbt`，而不是 `.luna.tsx`。
+- 没有 source map：MoonBit 的类型错误仍指向 `.gen.mbt`，用其中的 `// @luna-tsx file:line:col` 标记定位到 `.luna.tsx`。
 - `createAsyncResource` 只在 native 目标可用。
 
 ## 9. 测试
@@ -265,6 +283,8 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | 编译后能通过 `moon check`/`moon test` | `examples/tsx_todo`、`tests/tsx_fixtures`（native + JS） | 生成的 MoonBit 被真实编译，`MemoryHost` 无界面运行 |
 | 增量性证明 | `examples/tsx_todo/app_wbtest.mbt` | `view_evals == 1`、`full_commits == 0`；浅色/深色切换只产生 `set-visual` 补丁，`layouts`/`measure_calls` 不变 |
 | 生成物不过期 | CI `luna-tsx --check` | 提交的 `.gen.mbt` 与编译器输出逐字节相同 |
+| `--watch` | `tests/tsx-watch.sh`（CI Linux）、`tsx/cli_wbtest.mbt` | 改动→重编译、语法错误→`file:line:col` 且保留旧输出、修复→恢复，`--check` 与监视输出一致 |
+| 真实应用 | `examples/repo_explorer`（native + JS，30 个测试）、`tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1` | 见下一节 |
 | 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |
 
 ## 9. 控件、右键菜单与快捷键（0.4 第 2 阶段）
@@ -296,3 +316,20 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
   `Mod` 在 macOS 是 Cmd，其他系统是 Ctrl。快捷键在**当前激活窗口**有效，焦点在输入框里也有效；不要和窗口菜单项的 `shortcut` 用同一组合。
 - `<For>` 重排现在是 `Move`：行内原生控件（含输入框里已输入的文字、焦点）原地保留。
 - 例子：[`examples/widgets/app.luna.tsx`](../examples/widgets/app.luna.tsx)（`cmd/widgets`、`cmd/widgets_macos`、`cmd/widgets_windows`）。
+
+## 10. 真实应用：GitHub Repo Explorer 与离线笔记工作台（0.4 第 3B/4 阶段）
+
+[`examples/repo_explorer/app.luna.tsx`](../examples/repo_explorer/app.luna.tsx)（`cmd/repo_explorer`、`cmd/repo_explorer_macos`、`cmd/repo_explorer_windows`）是一个完整的跨平台桌面应用，
+全部界面用 `.luna.tsx` 写成，用到本文的全部能力：
+
+- **可复用组件**：`StatusBadge`、`StatCard`、`IssueRow`、`SectionHeader`（带类型化 props、默认值，内联到每个使用点）。
+- **真实 HTTPS**：经 `net/` 与 `core/async` 访问 GitHub REST API（仓库元数据、issues、所有者头像 PNG/JPEG 显示在 `<Image>` 里）；切换仓库或点 Cancel 会通过 `CancelToken` 取消在途请求；
+  加载期间 `<Progress indeterminate>`；网络错误、404、403 限流都以横幅显示。默认根地址 `https://api.github.com`；`GITHUB_TOKEN` 可选（只发给 API 同源的请求，不会发给头像主机）；`LUNA_API_BASE_URL` 可改。
+- **本地文件 I/O**：书签、每个仓库一份笔记、偏好（字体缩放、issue 过滤、排序、上次打开的仓库）存在一个 JSON 文件里（用户数据目录，可用 `LUNA_DATA_DIR` 改）。
+  `Mod+S` / Save 经临时文件 + 原子 rename 写入；Reload 重新读取；Export 写出 Markdown；标题与状态栏显示未保存标记；全部在异步任务里完成，界面不卡。
+- **Stage 1/2/4 能力**：主题色板与样式、`<Image>`/`<Select>`/`<Slider>`/`<Progress>`、右键菜单（书签）、快捷键 `Mod+R`（刷新）/`Mod+S`（保存）/`Mod+L`（聚焦仓库输入框）、
+  带 `index` 的键控 `<For>`（issue 排名；换排序只产生 `Move`）、`<Show>` 状态页、响应式窗口标题（`Repo Explorer - owner/name *`）。
+- **架构**：TSX 只写视图与信号；所有 I/O 在 `Services` 钩子后面（`hooks.mbt`），启动时由 native 任务装上真实实现（`services.mbt`：`@net.HttpClient` + `async/fs`），
+  无界面测试装上脚本化的假实现——所以 30 个测试（`MockHttpClient`、临时目录、回环 fixture 服务器、`MemoryHost` 里的完整 UI 流程）在 native 与 JS 上运行同一套应用代码。
+- **`--fixture` 与 `--trace`**：`repo_explorer* --fixture` 在回环端口上启动内置的 GitHub API fixture 服务器（含 404/403/慢响应/损坏响应路由）并把它当作 API 根，应用可离线、确定地运行；
+  `--trace` 打印 `luna:` 协议行。三个平台的端到端脚本就用它们加一个临时 `LUNA_DATA_DIR`。

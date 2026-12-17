@@ -136,3 +136,12 @@ moon build cmd/counter_windows --target native
 - **端到端**：`tests/gtk-widgets.sh`（Linux，xdotool 真实鼠标/键盘 + `xwd` 读回屏幕像素，另跑一遍 `GDK_SCALE=2`）、`tests/macos-widgets.sh`、`tests/windows-widgets.ps1`。三者都断言：
   图片被系统解码（`image-decoded` 事件，损坏文件为 `0x0`）、选择/滑块/进度/右键菜单/快捷键都到达应用、重排只有 `patch move` 而没有新的 `kind=input` 或 `remove`，并且**输入框里已输入的文字在重排后仍在原生控件里**（原生控件身份）。
   macOS 另有 `verify-macos-binary.sh`（`minos == 13.0`、仅系统库）。
+
+## Repo Explorer 与 `luna-tsx --watch`（0.4 第 3B/4 阶段）
+
+- **`examples/repo_explorer`**（`moon test examples/repo_explorer`，native 与 JS 各 30 个）：`model_wbtest.mbt`（配置、仓库引用解析、排序（含 "A-Z" 回归）、模型状态机、错误映射、JSON 解码、数据文件往返与损坏）、
+  `fetch_wbtest.mbt`（`MockHttpClient` 上的整条抓取、令牌只发给 API 同源、404/403/500/损坏响应、头像失败、取消）、`services_wbtest.mbt`（native：真实临时目录上的保存/加载/损坏文件改名/导出/不可写位置、
+  过期抓取被丢弃、回环 fixture 服务器各路由）、`app_wbtest.mbt`（`MemoryHost` 里的完整 UI 流程：启动、排序 `Move`、过滤重取、笔记脏标记与 `Mod+S`、书签右键菜单、横幅与 Cancel、快捷键、主题与字体、响应式标题）。
+- **端到端**：`tests/gtk-repo-explorer.sh`（xdotool + `xwd` 读回头像像素）、`tests/macos-repo-explorer.sh`（System Events）、`tests/windows-repo-explorer.ps1`（窗口消息 + `SendInput` + `PrintWindow`）。
+  都使用应用自带的回环 fixture（`--fixture`）与临时 `LUNA_DATA_DIR`，断言抓取、PNG 头像解码、控件交互、保存后重启恢复、取消与 404/403 横幅、干净退出。
+- **`tests/tsx-watch.sh`**：`luna-tsx --watch` 的改动→重编译→错误保留旧输出→恢复，以及 `--check` 一致。
