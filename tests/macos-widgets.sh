@@ -113,7 +113,9 @@ if [ -z "$center" ]; then
   geo=$(osascript -e "$script" -e 'set p to position of window 1' -e 'set s to size of window 1' \
     -e 'return ((item 1 of p) as integer as text) & " " & ((item 2 of p) as integer as text) & " " & ((item 2 of s) as integer as text)' -e 'end tell')
   wx=${geo%% *}; rest=${geo#* }; wy=${rest%% *}; wh=${rest#* }
-  title=$(( wh - 680 ))
+  vh=$(grep -F 'luna: viewport ' "$log" | tail -n 1 | sed -E 's/.*viewport [0-9]+x([0-9]+).*/\1/')
+  [ -n "$vh" ] || vh=680
+  title=$(( wh - vh ))
   center="$(( wx + fx + fw / 2 )) $(( wy + title + fy + fh / 2 ))"
   echo "note: context menu target placed from the frame trace (window $geo, title bar $title)"
 fi

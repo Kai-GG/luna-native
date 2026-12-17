@@ -25,6 +25,7 @@ public static class LunaW {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder b, int max);
   [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr SendText(IntPtr h, uint msg, IntPtr w, string text);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr GetTextMsg(IntPtr h, uint msg, IntPtr w, StringBuilder text);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
@@ -43,6 +44,8 @@ public static class LunaW {
   [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr hdc, int x, int y);
   [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
   [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
+  // an EDIT keeps its text in its own process: ask it with WM_GETTEXT (GetWindowText cannot read it from here)
+  public static string EditText(IntPtr h) { var b = new StringBuilder(512); GetTextMsg(h,0x000D,(IntPtr)512,b); return b.ToString(); }
   public static string Text(IntPtr h) { var b = new StringBuilder(512); GetWindowText(h,b,b.Capacity); return b.ToString(); }
   public static string ClassName(IntPtr h) { var b = new StringBuilder(128); GetClassName(h,b,b.Capacity); return b.ToString(); }
   public static int ClientWidth(IntPtr h) { Rect r; GetClientRect(h, out r); return r.Right - r.Left; }
@@ -268,7 +271,7 @@ try {
   if ((Count-Log 'luna: patch remove') -ne $removes) { throw 'a row was removed by the reorder' }
   Write-Output 'ok: the reorder created and removed nothing'
   Wait-Condition { [LunaW]::Top($first) -gt $topBefore } 'the moved native window was not re-placed'
-  if (-not [LunaW]::IsWindow($first) -or [LunaW]::Text($first) -ne 'abc') { throw 'the moved native edit lost its window or its text' }
+  if (-not [LunaW]::IsWindow($first) -or [LunaW]::EditText($first) -ne 'abc') { throw 'the moved native edit lost its window or its text' }
   Write-Output 'ok: the same native EDIT (HWND) moved down and still shows "abc"'
   Click (Find-Button 'Rotate')
   Expect-Log 'luna: patch set-text id=34 text="Order: beta,alpha,gamma"'
