@@ -3,7 +3,33 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## Unreleased (0.4.0 Stage 3B + Stage 4) — host protocol v6 (unchanged)
+## 0.4.0 (2026-12-17) — host protocol v6
+
+Luna Native 0.4.0 turns the 0.3 showcase into a toolkit that can build a real application. Highlights; the per-stage sections
+below have the details and the migration notes (host protocol v4 → v5 → v6).
+
+- **Native async HTTP/HTTPS** (`net/`, PR #16): macOS `NSURLSession`, Windows `WinHTTP`, Linux `libcurl` (loaded at run time),
+  system TLS and proxies, cancellation, a MoonBit redirect engine; **no OpenSSL** on any platform.
+- **Visual styling and light/dark theme** (Stage 1, PR #17, protocol v5): colours, font, border colour, corner radius and opacity,
+  painted natively on GTK, AppKit and Win32; `ThemePalette`; TSX `style={{ ... }}`.
+- **Core widgets, context menus, shortcuts and `Move`** (Stage 2, PR #18, protocol v6): `Image`, `Select`, `Progress`, `Slider`,
+  `ContextMenu`, `Shortcut`, and in-place keyed reordering with `Patch::Move`.
+- **TSX developer experience and Luna Repo Explorer** (Stage 3B + 4, PR #19): component prop diagnostics, fragments,
+  `<For>` with an index, a reactive window title, `luna-tsx --watch`, and the GitHub Repo Explorer & Offline Notes Workbench
+  written entirely in TSX (real HTTPS + local files).
+- **Apache-2.0 `NOTICE`** (PR #20): attributions for NSH, NSGo and Taffy.
+- **Release packaging**: the prebuilt downloads are now **Luna Repo Explorer**, Luna TSX Todo and Luna Native for Linux x64,
+  macOS arm64 and Windows x64 (nine archives plus `SHA256SUMS.txt`). Every archive and every macOS `.app` bundle
+  (`Contents/Resources`) ships `LICENSE`, `NOTICE` and `taffy/LICENSE-MIT` (Apache-2.0 section 4(d), MIT notice of the Taffy
+  port). The Release workflow smoke-tests the `--release` Repo Explorer binaries on all three platforms (loopback fixture, no
+  internet) and publishes a bilingual release note. `scripts/verify-macos-binary.sh --libsystem-only` runs on every macOS
+  bundle: `LC_BUILD_VERSION minos 13.0`, `/usr/lib/libSystem.B.dylib` as the only dynamic library, no libssl, libcrypto or
+  libcurl; the bundle's `CFBundleShortVersionString` and `CFBundleVersion` must equal the `moon.mod` version, and a release
+  tag that differs from it now fails the publish job. `examples/widgets` stays a source example and is not packaged.
+- Platform notes: macOS 13.0+ on Apple Silicon only (x86-64 is not supported); Luna Repo Explorer on Linux needs
+  `libcurl4`; the apps are unsigned and not notarized.
+
+### 0.4.0 Stage 3B + Stage 4 — host protocol v6 (unchanged)
 
 **TSX developer experience and a real-world cross-platform desktop app (HTTPS + local files).** No protocol change; additive core API.
 

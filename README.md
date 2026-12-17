@@ -42,16 +42,16 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 
 ## 试用预编译 Demo（GitHub Releases）
 
-不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行两个展示 Demo：
-**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
+不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行三个应用：
+**Luna Repo Explorer**（v0.4.0 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
 
 | 平台 | 压缩包 | 说明 |
 | --- | --- | --- |
-| macOS **arm64（Apple Silicon）** | `luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`（详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
-| Windows x64 | `luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
-| Linux x64 | `luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示。 |
+| macOS **arm64（Apple Silicon）** | `luna-repo-explorer-<版本>-macos-arm64.zip`、`luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`（`Luna Repo Explorer.app` 等）；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna Repo Explorer.app"`（`Luna TSX Todo.app`、`Luna Native.app` 同理，详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
+| Windows x64 | `luna-repo-explorer-<版本>-windows-x64.zip`、`luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
+| Linux x64 | `luna-repo-explorer-<版本>-linux-x64.tar.gz`、`luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示；Luna Repo Explorer 联网还需要 `libcurl4`。 |
 
-每个发布页还附有 `SHA256SUMS.txt` 用于校验。
+每个发布页还附有 `SHA256SUMS.txt` 用于校验。每个压缩包（以及 macOS `.app` 的 `Contents/Resources`）都附带 `LICENSE`、`NOTICE` 和 `taffy/LICENSE-MIT`。
 
 ## 快速开始
 

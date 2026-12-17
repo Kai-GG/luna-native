@@ -1,15 +1,27 @@
 #!/bin/sh
 # Verify a macOS Mach-O binary's deployment target and dynamic libraries.
 #
-# Usage: sh scripts/verify-macos-binary.sh <binary> [min_version]   (default 13.0)
+# Usage: sh scripts/verify-macos-binary.sh <binary> [min_version] [--libsystem-only]
+#        (min_version defaults to 13.0)
 #
 # Fails unless LC_BUILD_VERSION minos equals <min_version> (it must match the
 # Info.plist LSMinimumSystemVersion) and every LC_LOAD_DYLIB is a system library
 # (/usr/lib/... or /System/Library/...), i.e. nothing from Homebrew or /usr/local.
+# libssl, libcrypto and libcurl are always rejected (the native HTTP bridge uses
+# NSURLSession, so a Luna binary never needs OpenSSL or libcurl). With
+# --libsystem-only the only allowed library is /usr/lib/libSystem.B.dylib: the
+# release apps reach AppKit, NSURLSession and ImageIO at run time and link
+# nothing else.
 set -eu
 
-BIN=${1:?usage: verify-macos-binary.sh <binary> [min_version]}
+BIN=${1:?usage: verify-macos-binary.sh <binary> [min_version] [--libsystem-only]}
 MIN=${2:-13.0}
+ONLY_LIBSYSTEM=0
+case "${3:-}" in
+  '') ;;
+  --libsystem-only) ONLY_LIBSYSTEM=1 ;;
+  *) echo "error: unknown option: $3" >&2; exit 1 ;;
+esac
 
 if [ ! -f "$BIN" ]; then
   echo "error: binary not found: $BIN" >&2
@@ -54,6 +66,20 @@ if [ -n "$BAD" ]; then
   echo "error: $BIN links non-system libraries:" >&2
   printf '%s\n' "$BAD" >&2
   exit 1
+fi
+TLS=$(printf '%s\n' "$LIBS" | tail -n +2 | awk '{ print $1 }' | grep -Ei 'libssl|libcrypto|libcurl' || true)
+if [ -n "$TLS" ]; then
+  echo "error: $BIN links an OpenSSL or libcurl library:" >&2
+  printf '%s\n' "$TLS" >&2
+  exit 1
+fi
+if [ "$ONLY_LIBSYSTEM" = 1 ]; then
+  OTHER=$(printf '%s\n' "$LIBS" | tail -n +2 | awk '{ print $1 }' | grep -v -x '/usr/lib/libSystem.B.dylib' || true)
+  if [ -n "$OTHER" ]; then
+    echo "error: $BIN links libraries other than /usr/lib/libSystem.B.dylib:" >&2
+    printf '%s\n' "$OTHER" >&2
+    exit 1
+  fi
 fi
 printf '%s\n' "$LIBS" | tail -n +2 | awk '{ print "  dylib: " $1 }'
 echo "ok: $BIN targets macOS $MIN and links only system libraries"

@@ -40,16 +40,16 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 ## Try the prebuilt demos (GitHub Releases)
 
 Skip the build: download the prebuilt `--release` binaries from
-[GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run two showcase demos:
-**Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
+[GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run three apps:
+**Luna Repo Explorer** (the v0.4.0 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
 
 | Platform | Archives | Notes |
 | --- | --- | --- |
-| macOS **arm64 (Apple Silicon)** | `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app`; requires macOS 13.0 or later; ad-hoc signed, not notarized — on macOS 15+ Gatekeeper often blocks right-click → Open, so before the first launch run `xattr -dr com.apple.quarantine "/Applications/Luna TSX Todo.app"`. **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
-| Windows x64 | `luna-tsx-todo-<tag>-windows-x64.zip`, `luna-native-<tag>-windows-x64.zip` | Unzip and run the `.exe`; not code-signed, so SmartScreen may show "More info → Run anyway". |
-| Linux x64 | `luna-tsx-todo-<tag>-linux-x64.tar.gz`, `luna-native-<tag>-linux-x64.tar.gz` | Needs `libgtk-3-0` (GTK 3) and an X11/Wayland display. |
+| macOS **arm64 (Apple Silicon)** | `luna-repo-explorer-<tag>-macos-arm64.zip`, `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app` (`Luna Repo Explorer.app`, …); requires macOS 13.0 or later; ad-hoc signed, not notarized — on macOS 15+ Gatekeeper often blocks right-click → Open, so before the first launch run `xattr -dr com.apple.quarantine "/Applications/Luna Repo Explorer.app"` (likewise for `Luna TSX Todo.app` and `Luna Native.app`). **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
+| Windows x64 | `luna-repo-explorer-<tag>-windows-x64.zip`, `luna-tsx-todo-<tag>-windows-x64.zip`, `luna-native-<tag>-windows-x64.zip` | Unzip and run the `.exe`; not code-signed, so SmartScreen may show "More info → Run anyway". |
+| Linux x64 | `luna-repo-explorer-<tag>-linux-x64.tar.gz`, `luna-tsx-todo-<tag>-linux-x64.tar.gz`, `luna-native-<tag>-linux-x64.tar.gz` | Needs `libgtk-3-0` (GTK 3) and an X11/Wayland display; Luna Repo Explorer also needs `libcurl4` for HTTPS. |
 
-Every release also carries a `SHA256SUMS.txt` to verify the downloads.
+Every release also carries a `SHA256SUMS.txt` to verify the downloads. Every archive (and each macOS `.app`'s `Contents/Resources`) includes `LICENSE`, `NOTICE` and `taffy/LICENSE-MIT`.
 
 ## Quick start
 
