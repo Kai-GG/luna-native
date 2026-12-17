@@ -74,6 +74,12 @@ set_repo() {
   ax -e 'keystroke "a" using command down' -e 'keystroke "'"$1"'"' >/dev/null
   expect "luna: event text-changed id=$REPO_INPUT text=\"$1\""
 }
+# focus the notes box (the only AXTextArea): System Events cannot filter `entire contents` with `whose`
+focus_notes() {
+  ax -e 'repeat with e in (entire contents of window 1)' -e 'try' \
+     -e 'if role of e is "AXTextArea" then' -e 'set focused of e to true' -e 'exit repeat' -e 'end if' \
+     -e 'end try' -e 'end repeat' >/dev/null
+}
 # choose the item `$2` of the pop-up button whose current value is `$1`
 choose() {
   ax -e "click (first pop up button of window 1 whose value is \"$1\")" -e 'delay 0.5' \
@@ -128,7 +134,7 @@ expect "luna: patch set-text id=$ISSUE_COUNT text=\"3 of 3 issues\""
 
 echo '== notes: typing marks the window dirty, Cmd+S writes the data file'
 mark
-ax -e 'set focused of (first UI element of entire contents of window 1 whose role is "AXTextArea") to true' >/dev/null
+focus_notes
 sleep 0.2
 ax -e 'keystroke "ship it"' >/dev/null
 expect "luna: event text-changed id=$NOTES text=\"ship it\""
@@ -178,7 +184,7 @@ expect 'luna: patch remove id='
 
 echo '== export: writes a notes file'
 mark
-ax -e 'set focused of (first UI element of entire contents of window 1 whose role is "AXTextArea") to true' >/dev/null
+focus_notes
 sleep 0.2
 ax -e 'keystroke "core notes"' >/dev/null
 expect "luna: event text-changed id=$NOTES text=\"core notes\""

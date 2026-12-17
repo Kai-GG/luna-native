@@ -33,6 +33,8 @@ public static class LunaR {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongW")] public static extern int GetStyle(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
   [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr hdc);
@@ -126,14 +128,22 @@ function Press([string]$Text) {
   [void][LunaR]::SendMessage($b,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero) # BM_CLICK
 }
 function Make-Long([int]$lo, [int]$hi) { [IntPtr](($hi -shl 16) -bor ($lo -band 0xFFFF)) }
-# the edit controls in reading order: the repository box, then the notes
-function Edits { @(Of-Class 'Edit' | Sort-Object { [LunaR]::Top($_) }) }
+# the single-line repository box and the multi-line notes (ES_MULTILINE = 0x4)
+function Multiline([IntPtr]$h) { ([LunaR]::GetStyle($h, -16) -band 0x4) -ne 0 }
+function Repo-Edit { @(Of-Class 'Edit' | Where-Object { -not (Multiline $_) }) | Select-Object -First 1 }
+function Notes-Edit { @(Of-Class 'Edit' | Where-Object { Multiline $_ }) | Select-Object -First 1 }
+function Describe-Controls {
+  Write-Output '--- controls ---'
+  foreach ($c in Controls) {
+    Write-Output ("{0} class={1} text='{2}' top={3} left={4} enabled={5} visible={6} style=0x{7:x}" -f $c, [LunaR]::ClassName($c), ([LunaR]::Text($c)), [LunaR]::Top($c), [LunaR]::Left($c), [LunaR]::IsWindowEnabled($c), [LunaR]::IsWindowVisible($c), [LunaR]::GetStyle($c, -16))
+  }
+}
 function Combos { @(Of-Class 'ComboBox' | Sort-Object { [LunaR]::Top($_) * 10000 + [LunaR]::Left($_) }) }
 function Set-Text([IntPtr]$edit, [string]$text) {
   if ([LunaR]::SendText($edit,0x000C,[IntPtr]::Zero,$text) -ne [IntPtr]1) { throw 'WM_SETTEXT failed' }
 }
 function Set-Repo([string]$name) {
-  Set-Text (Edits)[0] $name
+  Set-Text (Repo-Edit) $name
   Expect-Log "luna: event text-changed id=$REPO_INPUT text=`"$name`""
 }
 function Choose([int]$comboIndex, [int]$item) {
@@ -228,7 +238,7 @@ try {
 
   Write-Output '== notes: typing marks the window dirty, Ctrl+S writes the data file'
   New-Mark
-  Set-Text (Edits)[1] 'ship it'
+  Set-Text (Notes-Edit) 'ship it'
   Expect-Log "luna: event text-changed id=$NOTES text=`"ship it`""
   Chord-Ctrl-S
   Expect-Log "luna: patch set-text id=$STATUS text=`"Saved to "
@@ -277,7 +287,7 @@ try {
 
   Write-Output '== export: writes a notes file'
   New-Mark
-  Set-Text (Edits)[1] 'core notes'
+  Set-Text (Notes-Edit) 'core notes'
   Expect-Log "luna: event text-changed id=$NOTES text=`"core notes`""
   Press 'Export notes'
   Expect-Log "luna: patch set-text id=$STATUS text=`"Exported to "
@@ -314,6 +324,9 @@ try {
   New-Mark
   Stop-App
   Write-Output 'Windows repo explorer end-to-end passed'
+} catch {
+  try { Describe-Controls } catch { }
+  throw
 } finally {
   if ($script:proc -and -not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force }
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
