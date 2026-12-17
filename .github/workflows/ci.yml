@@ -65,7 +65,7 @@ jobs:
           moon build cmd/tsx_todo cmd/tsx_todo_windows cmd/tsx_todo_macos cmd/luna-tsx --target native
           moon build cmd/widgets cmd/widgets_windows cmd/widgets_macos --target native
           moon build cmd/repo_explorer cmd/repo_explorer_windows cmd/repo_explorer_macos --target native
-          moon build tests/gtk_input tests/gtk_text --target native
+          moon build tests/gtk_input tests/gtk_text tests/macos_hardening --target native
           moon build tests/net_fetch_linux tests/net_fetch_macos tests/net_fetch_windows --target native
       - name: Package layering
         run: sh tests/layering.sh
@@ -118,6 +118,9 @@ jobs:
           moon build cmd/repo_explorer_macos --target native
           moon build cmd/async_io_macos --target native
           moon build tests/text_macos --target native
+          moon build tests/macos_hardening --target native
+      - name: AppKit backend hardening (SetEnabled on image/progress, out-of-range SetSelected/SetSelection, native select/progress/slider measurement, deep trees)
+        run: sh tests/macos-hardening.sh "$(pwd)/_build/native/debug/build/tests/macos_hardening/macos_hardening.exe"
       - name: Sample app UI test (System Events + CGEvent)
         run: |
           LUNA_KEEP_LOG="$RUNNER_TEMP/macos-trace.log" sh tests/macos-app.sh "$(pwd)/_build/native/debug/build/cmd/counter_macos/counter_macos.exe"
@@ -171,6 +174,16 @@ jobs:
           otool -L "$exe"
           if otool -L "$exe" | tail -n +2 | grep -v '/usr/lib/libSystem.B.dylib'; then echo 'unexpected dynamic library linked' >&2; exit 1; fi
           echo 'otool -L: libSystem only'
+      - name: Hardening tool targets macOS 13.0 and links only libSystem
+        run: |
+          moon clean
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          moon build tests/macos_hardening --target native --release
+          exe="$(pwd)/_build/native/release/build/tests/macos_hardening/macos_hardening.exe"
+          sh scripts/verify-macos-binary.sh "$exe" 13.0 --libsystem-only
+          otool -L "$exe"
+          if otool -L "$exe" | tail -n +2 | grep -v '/usr/lib/libSystem.B.dylib'; then echo 'unexpected dynamic library linked' >&2; exit 1; fi
+          sh tests/macos-hardening.sh "$exe"
       - name: Package macOS arm64 .app bundle and verify
         run: |
           sh scripts/package-macos.sh "$RUNNER_TEMP/dist"
