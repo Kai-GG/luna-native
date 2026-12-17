@@ -89,8 +89,8 @@ async fn run(args : Array[String]) -> Int32 {
     return 2
   }
   let out_is_dir = files.length() > 1 || opts.inputs.length() > 1
-  if opts.out is Some(_) && out_is_dir && !opts.check {
-    ()
+  if opts.watch {
+    return watch(files, opts, out_is_dir)
   }
   let mut status = 0
   for file in files {
@@ -98,47 +98,118 @@ async fn run(args : Array[String]) -> Int32 {
       Some(t) => t
       None => return 2
     }
-    match @tsx.compile(file, text, core_alias=opts.core_alias) {
-      Err(diags) => {
-        for d in diags {
-          eprint(d.to_string())
-        }
-        status = 1
-      }
-      Ok(c) =>
-        if opts.stdout {
-          print(c.code)
-        } else {
-          let target = @tsx.output_path(file, opts.out, out_is_dir)
-          if opts.check {
-            let existing = Some(@fs.read_text(target)) catch { _ => None }
-            match existing {
-              Some(old) if old == c.code => ()
-              Some(_) => {
-                eprint(
-                  "luna-tsx: \{target} is out of date; regenerate it with: luna-tsx \{file}",
-                )
-                status = 1
-              }
-              None => {
-                eprint(
-                  "luna-tsx: \{target} is missing; generate it with: luna-tsx \{file}",
-                )
-                status = 1
-              }
-            }
-          } else {
-            @fs.write_text(target, c.code) catch {
-              e => {
-                eprint("luna-tsx: cannot write \{target}: \{e}")
-                return 2
-              }
-            }
-          }
-        }
+    match build_one(file, text, opts, out_is_dir) {
+      Some(st) => if st != 0 { status = st }
+      None => return 2
     }
   }
   status
+}
+
+///|
+/// Compile one source and act on the result. `None` is an I/O failure (exit
+/// code 2); `Some(1)` means compile errors or stale output.
+async fn build_one(
+  file : String,
+  text : String,
+  opts : @tsx.CliOptions,
+  out_is_dir : Bool,
+) -> Int32? {
+  let target = @tsx.output_path(file, opts.out, out_is_dir)
+  let existing = if opts.check || opts.watch {
+    Some(@fs.read_text(target)) catch { _ => None }
+  } else {
+    None
+  }
+  let r = @tsx.build_file(file, text, existing, opts, out_is_dir)
+  for m in r.messages {
+    eprint(m)
+  }
+  match r.stdout_text {
+    Some(code) => print(code)
+    None => ()
+  }
+  match r.write {
+    Some((path, code)) =>
+      @fs.write_text(path, code) catch {
+        e => {
+          eprint("luna-tsx: cannot write \{path}: \{e}")
+          return None
+        }
+      }
+    None => ()
+  }
+  Some(r.status)
+}
+
+///|
+/// `mtime:size` of a file, or `None` when it cannot be read right now (it is
+/// being saved, or deleted): the next poll looks again.
+async fn signature(path : String) -> String? {
+  Some("\{@fs.mtime(path).msec()}:\{@fs.file_size(path)}") catch {
+    _ => None
+  }
+}
+
+///|
+/// `--watch`: compile every input once, then poll mtime and size and
+/// recompile the files that changed. A failed compile prints its diagnostics
+/// (`file:line:col`) and keeps the previous output; the next save tries again.
+async fn watch(
+  files : Array[String],
+  opts : @tsx.CliOptions,
+  out_is_dir : Bool,
+) -> Int32 {
+  let seen : Map[String, String] = Map([])
+  let mut polls = 0
+  let mut first = true
+  let failing : Map[String, Bool] = Map([])
+  while true {
+    let now : Array[(String, String)] = []
+    for f in files {
+      match signature(f) {
+        Some(sig) => now.push((f, sig))
+        None => ()
+      }
+    }
+    for f in @tsx.changed_sources(seen, now) {
+      let mut sig = ""
+      for p in now {
+        if p.0 == f {
+          sig = p.1
+        }
+      }
+      seen[f] = sig
+      match read_input(f) {
+        Some(text) => {
+          let r = build_one(f, text, opts, out_is_dir)
+          match r {
+            Some(0) => {
+              failing[f] = false
+              print("luna-tsx: compiled \{f}\n")
+            }
+            Some(_) => {
+              failing[f] = true
+              print("luna-tsx: \{f} has errors; keeping the previous output\n")
+            }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    }
+    if first {
+      print("luna-tsx: watching \{files.length()} file(s); press Ctrl+C to stop\n")
+      first = false
+    }
+    polls += 1
+    if opts.watch_polls > 0 && polls >= opts.watch_polls {
+      // a bounded watch (tests, CI) reports whether the files compile now
+      return if failing.values().any(fn(b) { b }) { 1 } else { 0 }
+    }
+    @async.sleep(opts.watch_interval_ms)
+  }
+  0
 }
 
 ///|

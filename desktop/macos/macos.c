@@ -302,7 +302,6 @@ static Id on_hit_test(Id self,Sel sel,Point p) {
 /* A label shows its context menu on a right click: a plain non-selectable NSTextField returns none from menuForEvent:. */
 static Id on_label_menu(Id self,Sel sel,Id event) {
   (void)sel;(void)event;
-  if(getenv("LUNA_VISUAL_READBACK")) fprintf(stderr,"luna-menu: menuForEvent on a label\n");
   return M0(self,"menu");
 }
 /* A right click that no control handled reaches the content (or scroll document) view: show the context menu of the
@@ -311,7 +310,6 @@ static void on_right_mouse_down(Id self,Sel sel,Id event) {
   (void)sel;
   Point wp=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
   Point p=((Point (*)(Id,Sel,Point,Id))send_msg)(self,selector("convertPoint:fromView:"),wp,NULL);
-  if(getenv("LUNA_VISUAL_READBACK")) fprintf(stderr,"luna-menu: rightMouseDown reached a content view at %.0f,%.0f\n",p.x,p.y);
   Node *best=NULL; double best_area=0;
   for(Node *n=nodes;n;n=n->next) {
     if(n->dead || !n->menu || n->host!=self) continue;

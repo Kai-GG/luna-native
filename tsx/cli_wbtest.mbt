@@ -94,3 +94,107 @@ test "generated and output names" {
   assert_false(is_tsx_source("a.mbt"))
   assert_eq(base_name("a\\b/c.tsx"), "c.tsx")
 }
+
+///|
+fn opts_of(args : Array[String]) -> CliOptions {
+  match parse_args(args) {
+    Ok(o) => o
+    Err(e) => fail_test("unexpected error: \{e}")
+  }
+}
+
+///|
+fn fail_test(msg : String) -> CliOptions {
+  abort(msg)
+}
+
+///|
+test "--watch flags" {
+  let o = opts_of(["--watch", "a.luna.tsx"])
+  assert_true(o.watch)
+  assert_eq(o.watch_interval_ms, 300)
+  assert_eq(o.watch_polls, 0)
+  let o2 = opts_of([
+    "--watch", "--watch-interval", "50", "--watch-polls", "7", "a.luna.tsx",
+  ])
+  assert_eq(o2.watch_interval_ms, 50)
+  assert_eq(o2.watch_polls, 7)
+  assert_true(parse_args(["--watch", "--check", "a.tsx"]) is Err(_))
+  assert_true(parse_args(["--watch", "--stdout", "a.tsx"]) is Err(_))
+  assert_true(parse_args(["--watch-interval", "0", "a.tsx"]) is Err(_))
+  assert_true(parse_args(["--watch-interval", "x", "a.tsx"]) is Err(_))
+  assert_true(parse_args(["--watch-polls"]) is Err(_))
+}
+
+///|
+test "changed_sources reports new and changed files only" {
+  let prev : Map[String, String] = Map([])
+  prev["a.tsx"] = "1:10"
+  prev["b.tsx"] = "2:20"
+  let now = [("a.tsx", "1:10"), ("b.tsx", "3:20"), ("c.tsx", "4:5")]
+  assert_eq(changed_sources(prev, now), ["b.tsx", "c.tsx"])
+  assert_eq(changed_sources(prev, []), [])
+  // a size change alone is a change
+  assert_eq(changed_sources(prev, [("a.tsx", "1:11")]), ["a.tsx"])
+}
+
+///|
+let watch_src : String =
+  #|export default function App() {
+  #|  return (<Window title="w"><Column><Label>hi</Label></Column></Window>)
+  #|}
+
+///|
+test "build_file: write, unchanged skip under --watch, diagnostics keep the old output" {
+  let opts = opts_of(["--watch", "x/app.luna.tsx"])
+  let r1 = build_file("x/app.luna.tsx", watch_src, None, opts, false)
+  assert_eq(r1.status, 0)
+  match r1.write {
+    Some((path, code)) => {
+      assert_eq(path, "x/app.gen.mbt")
+      assert_true(code.contains("// @luna-tsx x/app.luna.tsx:"))
+      // already up to date: nothing to write
+      let r2 = build_file("x/app.luna.tsx", watch_src, Some(code), opts, false)
+      assert_eq(r2.status, 0)
+      assert_true(r2.write is None)
+    }
+    None => abort("expected a write")
+  }
+  let bad = watch_src.replace(old="</Label>", new="</Lable>")
+  let r3 = build_file("x/app.luna.tsx", bad, Some("old"), opts, false)
+  assert_eq(r3.status, 1)
+  assert_true(r3.write is None)
+  assert_eq(
+    r3.messages,
+    [
+      "x/app.luna.tsx:2:46: error: closing tag </Lable> does not match <Label> opened at 2:37",
+    ],
+  )
+}
+
+///|
+test "build_file: --check is deterministic and reports stale or missing output" {
+  let opts = opts_of(["--check", "x/app.luna.tsx"])
+  let fresh = match build_file("x/app.luna.tsx", watch_src, None, opts, false) {
+    { messages: [m], status: 1, .. } => m
+    _ => abort("missing output must fail --check")
+  }
+  assert_true(fresh.contains("is missing"))
+  let code = match
+    build_file(
+      "x/app.luna.tsx",
+      watch_src,
+      None,
+      opts_of(["x/app.luna.tsx"]),
+      false,
+    ).write {
+    Some((_, c)) => c
+    None => abort("no code")
+  }
+  let ok = build_file("x/app.luna.tsx", watch_src, Some(code), opts, false)
+  assert_eq(ok.status, 0)
+  assert_true(ok.write is None)
+  let stale = build_file("x/app.luna.tsx", watch_src, Some(code + "\n// x"), opts, false)
+  assert_eq(stale.status, 1)
+  assert_true(stale.messages[0].contains("is out of date"))
+}

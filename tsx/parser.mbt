@@ -536,7 +536,7 @@ fn Parser::parse_function(
     TopItem::Component(comp)
   } else {
     let body = lx.lex_until('}', body_off)
-    TopItem::Func({ name, exported, params, ret, body, })
+    TopItem::Func({ name, off: name_off, exported, params, ret, body, })
   }
 }
 

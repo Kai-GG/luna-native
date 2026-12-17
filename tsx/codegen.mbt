@@ -610,28 +610,47 @@ fn Gen::gen_nodes(
 }
 
 ///|
-/// A region that must produce exactly one element (the body of `<Show>`,
-/// a `<For>` row, a window root): the closure body text.
+/// The generated pieces of a `<Show>` branch, a `<For>` row or a fallback:
+/// the statements that allocate IDs and declare bindings, then the one or
+/// more element expressions (a fragment `<>..</>` or several siblings).
+priv struct Region {
+  stmts : Array[String]
+  exprs : Array[String]
+}
+
+///|
 fn Gen::gen_region(
   self : Gen,
   nodes : Array[Node],
   what : String,
   off : Int32,
-) -> String {
+) -> Region {
   let saved = self.in_dynamic
   self.in_dynamic = true
   let inner : Array[String] = []
   let exprs = self.gen_nodes(nodes, inner)
   self.in_dynamic = saved
-  if exprs.length() != 1 {
+  if exprs.length() == 0 {
     self.err(
       off,
-      "\{what} must contain exactly one element (found \{exprs.length()}); wrap them in a <Column> or <Row>",
+      "\{what} must contain at least one element; put an element or a fragment <>...</> in it",
     )
-    return "()"
+    return { stmts: [], exprs: ["()"] }
   }
-  inner.push(exprs[0])
-  inner.join("\n")
+  { stmts: inner, exprs }
+}
+
+///|
+/// The closure body of a region: the statements, then either the single
+/// element (`many` is false) or an array literal of all of them.
+fn Region::body(self : Region, many : Bool) -> String {
+  let lines = self.stmts.copy()
+  if many {
+    lines.push("[\n" + self.exprs.join(",\n") + ",\n]")
+  } else {
+    lines.push(self.exprs[0])
+  }
+  lines.join("\n")
 }
 
 ///|
@@ -658,6 +677,7 @@ fn Gen::container_kind(self : Gen, el : ElementNode) -> String {
 ///|
 fn Gen::gen_show(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   self.check_attrs(el, ["when", "fallback", "style", "cursor", "kind", "id"])
+  sink.push(self.mark(el.tag_off))
   let id = self.alloc_id(el, sink)
   let kind = self.container_kind(el)
   let args : Array[String] = []
@@ -674,17 +694,27 @@ fn Gen::gen_show(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   if body.length() == 0 {
     self.err(el.tag_off, "<Show> needs a child element")
   } else {
-    let then_text = self.gen_region(body, "<Show>", el.tag_off)
-    let mut call = "rt.show(\{id}, fn() { \{when_out.text} }, fn() {\n\{then_text}\n}"
+    let then_r = self.gen_region(body, "<Show>", el.tag_off)
+    let mut else_r : Region? = None
     match find_attr(el, "fallback") {
-      Some({ value: Jsx(fb), .. }) => {
-        let fb_text = self.gen_region([Element(fb)], "fallback", fb.tag_off)
-        call = call + ", else_=fn() {\n\{fb_text}\n}"
-      }
+      Some({ value: Jsx(fb), .. }) =>
+        else_r = Some(self.gen_region([Element(fb)], "fallback", fb.tag_off))
       Some({ off, .. }) =>
         self.err(
           off, "fallback must be an element: fallback={<Text>Nothing here</Text>}",
         )
+      None => ()
+    }
+    // The single-element form keeps the plain `rt.show` call; a fragment in
+    // either branch switches both to `rt.show_many`.
+    let many = then_r.exprs.length() != 1 ||
+      (match else_r {
+        Some(r) => r.exprs.length() != 1
+        None => false
+      })
+    let mut call = "rt.\{if many { "show_many" } else { "show" }}(\{id}, fn() { \{when_out.text} }, fn() {\n\{then_r.body(many)}\n}"
+    match else_r {
+      Some(r) => call = call + ", else_=fn() {\n\{r.body(many)}\n}"
       None => ()
     }
     sink.push(call + ")")
@@ -720,6 +750,7 @@ fn container_expr(
 ///|
 fn Gen::gen_for(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   self.check_attrs(el, ["each", "key", "style", "cursor", "kind", "id"])
+  sink.push(self.mark(el.tag_off))
   let id = self.alloc_id(el, sink)
   let kind = self.container_kind(el)
   let args : Array[String] = []
@@ -746,27 +777,50 @@ fn Gen::gen_for(self : Gen, el : ElementNode, sink : Array[String]) -> String {
   match body {
     [Render(params, row, off)] => {
       let ps = self.arrow_params(build_tree(params))
-      let psl = params.length()
-      ignore(psl)
-      if ps.length() != 1 {
+      if ps.length() < 1 || ps.length() > 2 {
         self.err(
-          off, "the <For> render function takes exactly one parameter: the item accessor, e.g. {(item) => <Row />}",
+          off, "the <For> render function takes the item accessor and optionally the index accessor, e.g. {(item, index) => <Row />}",
         )
       } else {
         let inner = Scope::new(Some(self.scope))
         inner.bind_name(ps[0].0, Accessor, ps[0].0)
-        let row_text = self.with_scope(inner, fn() {
-          self.gen_region([Element(row)], "a <For> row", row.tag_off)
+        if ps.length() == 2 {
+          if ps[1].0 == ps[0].0 {
+            self.err(off, "the <For> item and index parameters need different names")
+          }
+          inner.bind_name(ps[1].0, Accessor, ps[1].0)
+        }
+        let rows = self.with_scope(inner, fn() {
+          // a fragment row (<>...</>) holds several elements per item
+          let nodes = match row.tag {
+            "" => row.children
+            _ => [Element(row)]
+          }
+          self.gen_region(nodes, "a <For> row", row.tag_off)
         })
+        let many = rows.exprs.length() != 1
+        let call = if many {
+          "for_each_many"
+        } else if ps.length() == 2 {
+          "for_each_indexed"
+        } else {
+          "for_each"
+        }
+        let params_text = if ps.length() == 2 || many {
+          let idx = if ps.length() == 2 { ps[1].0 } else { "_" }
+          "\{ps[0].0}, \{idx}"
+        } else {
+          ps[0].0
+        }
         sink.push(
-          "rt.for_each(\{id}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{ps[0].0}) {\n\{row_text}\n})",
+          "rt.\{call}(\{id}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{params_text}) {\n\{rows.body(many)}\n})",
         )
       }
     }
     _ =>
       self.err(
         el.tag_off,
-        "<For> needs exactly one child of the form {(item) => <Row ... />}",
+        "<For> needs exactly one child of the form {(item) => <Row ... />} or {(item, index) => <Row ... />}",
       )
   }
   container_expr(kind, id, [], args)
@@ -1180,6 +1234,7 @@ fn Gen::gen_component(
   }
   self.inst = self.inst + 1
   let suffix = "_\{self.inst}"
+  sink.push("\{self.mark(el.tag_off)} <\{comp.name}>")
   // props, translated in the caller's scope
   let props : Map[String, PropVal] = Map([])
   for a in el.attrs {
@@ -1278,8 +1333,33 @@ fn Gen::gen_component(
           }
         }
       }
-      Leaf(n) if n.kind == Ident =>
+      Leaf(n) if n.kind == Ident => {
         inner.bind_name(n.text, Props(props, children), n.text)
+        // `props: { a: A; b?: B }` declares the props: check the use site
+        match declared_props(ptree) {
+          Some(decl) => {
+            for a in el.attrs {
+              if !decl.any(fn(d) { d.0 == a.name }) {
+                self.err(
+                  a.off,
+                  "<\{comp.name}> has no prop '\{a.name}'; declared props: \{decl.map(fn(d) { d.0 }).join(", ")}",
+                )
+              }
+            }
+            for d in decl {
+              if d.1 && d.0 != "children" && !props.contains(d.0) {
+                self.err(
+                  el.tag_off,
+                  "missing required prop '\{d.0}' for <\{comp.name}>",
+                )
+                // one diagnostic is enough: reading it inside is not an error
+                props[d.0] = { text: "()", reactive: false, has_local: false, }
+              }
+            }
+          }
+          None => ()
+        }
+      }
       other => self.err(other.first().off, "unsupported component parameter")
     }
   }
@@ -1295,6 +1375,45 @@ fn Gen::gen_component(
   self.suffix = saved_suffix
   ignore(self.stack.pop())
   result
+}
+
+///|
+/// The props a component declares in `props: { a: A; b?: B }` as
+/// `(name, required)`; `None` when the parameter has no object type.
+fn declared_props(ptree : Array[TT]) -> Array[(String, Bool)]? {
+  if ptree.length() < 3 ||
+    !ptree[1].is_leaf_punct(":") ||
+    !ptree[2].is_group("{") {
+    return None
+  }
+  let items = ptree[2].items()
+  let out : Array[(String, Bool)] = []
+  let mut i = 0
+  let mut expect_name = true
+  while i < items.length() {
+    let t = items[i]
+    if t.is_leaf_punct(";") || t.is_leaf_punct(",") {
+      expect_name = true
+      i = i + 1
+      continue
+    }
+    // a newline followed by `name:` / `name?:` also starts a member
+    let starts_line = t.first().nl &&
+      i + 1 < items.length() &&
+      (items[i + 1].is_leaf_punct(":") || items[i + 1].is_leaf_punct("?"))
+    if expect_name || starts_line {
+      match t {
+        Leaf(n) if n.kind == Ident => {
+          let optional = i + 1 < items.length() && items[i + 1].is_leaf_punct("?")
+          out.push((n.text, !optional))
+        }
+        _ => ()
+      }
+      expect_name = false
+    }
+    i = i + 1
+  }
+  Some(out)
 }
 
 ///|
@@ -1324,6 +1443,7 @@ fn Gen::decl_stmt(self : Gen, toks : Array[Tok], sink : Array[String]) -> Unit {
   if tree.length() == 0 {
     return
   }
+  sink.push(self.mark(tree[0].first().off))
   let head = match tree[0] {
     Leaf(t) if t.kind == Ident => t.text
     _ => ""

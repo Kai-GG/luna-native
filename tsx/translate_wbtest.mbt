@@ -245,7 +245,7 @@ test "unsupported syntax is reported with positions" {
   )
   inspect(
     tr("props.zzz"),
-    content="() [--] !! t.tsx:1:7: error: prop 'zzz' was not passed to this component",
+    content="() [--] !! t.tsx:1:7: error: prop 'zzz' was not passed to this component; give it a default with function Name({ zzz = ... }: ...)",
   )
   inspect(
     tr("createSignal(1)"),

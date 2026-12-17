@@ -23,6 +23,7 @@ pub fn progress_bar(done : Int, total : Int) -> String {
 }
 
 ///|
+// @luna-tsx examples/tsx_todo/app.luna.tsx:30:17
 pub fn clean(text : String) -> String {
   return text.trim(chars=" ").to_owned()
 }
@@ -144,16 +145,27 @@ pub impl @core.App for TodoApp with fn windows(self) {
 /// single mounted nodes.
 pub impl @core.App for TodoApp with fn setup(self) {
   let rt = self.runtime
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:119:3
   let todos : @core.Signal[Array[Todo]] = rt.create_signal([{ id: 1, title: "Write the TSX compiler", done: true }, { id: 2, title: "Compile it to MoonBit", done: false }, { id: 3, title: "Ship fine-grained bindings", done: false }, ])
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:124:3
   let nextId = rt.create_signal(4)
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:125:3
   let draft = rt.create_signal("")
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:127:3
   let filter = rt.create_signal(0)
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:128:3
   let gone = rt.create_signal(0)
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:130:3
   let total = rt.create_memo(fn() { todos.get().length() })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:131:3
   let doneCount = rt.create_memo(fn() { todos.get().filter(fn(t) { t.done }).length() })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:132:3
   let openCount = rt.create_memo(fn() { total.get() - doneCount.get() })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:133:3
   let visible = rt.create_memo(fn() { todos.get().filter(fn(t) { filter.get() == 0 || (filter.get() == 1 && !t.done) || (filter.get() == 2 && t.done) }) })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:138:3
   ignore(rt.create_effect(fn() { println("todos: total=\{total.get()} open=\{openCount.get()} done=\{doneCount.get()}") }))
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:142:3
   fn addTodo() {
     let title = clean(draft.get())
     if title != "" {
@@ -164,15 +176,19 @@ pub impl @core.App for TodoApp with fn setup(self) {
       })
     }
   }
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:153:3
   fn toggle(id : Int, done : Bool) {
     todos.update(fn(list) { list.map(fn(t) { (if t.id == id { { ..t, done } } else { t }) }) })
   }
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:157:3
   fn remove(id : Int) {
     todos.update(fn(list) { list.filter(fn(t) { t.id != id }) })
   }
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:161:3
   fn clearDone() {
     todos.update(fn(list) { list.filter(fn(t) { !t.done }) })
   }
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:166:6
   self.keys.push(fn(key, _mods) {
     if key == "Escape" {
       draft.set("")
@@ -182,14 +198,17 @@ pub impl @core.App for TodoApp with fn setup(self) {
   self.menu[2] = fn() { rt.quit() }
   rt.bind_visual_style(3, fn() { { ..@core.VisualStyle::new(), background_color: Some(rt.palette().surface) } })
   rt.bind_visual_style(4, fn() { { ..@core.VisualStyle::new(), font_size: Some(24.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:180:12 <StatCard>
   rt.bind_visual_style(6, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, background_color: Some(rt.palette().card), border_color: Some(rt.palette().border) } })
   rt.bind_visual_style(7, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(7, fn() { "\{total.get()}" })
   rt.bind_visual_style(8, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:181:12 <StatCard>
   rt.bind_visual_style(9, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, background_color: Some(rt.palette().card), border_color: Some(rt.palette().border) } })
   rt.bind_visual_style(10, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(10, fn() { "\{openCount.get()}" })
   rt.bind_visual_style(11, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:182:12 <StatCard>
   rt.bind_visual_style(12, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, background_color: Some(rt.palette().card), border_color: Some(rt.palette().border) } })
   rt.bind_visual_style(13, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(13, fn() { "\{doneCount.get()}" })
@@ -202,24 +221,31 @@ pub impl @core.App for TodoApp with fn setup(self) {
   rt.bind_visual_style(18, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().accent), color: Some(rt.palette().on_accent) } })
   rt.bind_enabled(18, fn() { !(clean(draft.get()) == "") })
   self.press[18] = addTodo
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:213:12 <FilterButton>
   rt.bind_visual_style(20, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: if (filter.get() == 0) { Some(rt.palette().accent) } else { Some(rt.palette().card) }, color: if (filter.get() == 0) { Some(rt.palette().on_accent) } else { Some(rt.palette().text) }, border_color: if (filter.get() == 0) { Some(rt.palette().accent) } else { Some(rt.palette().border) } } })
   rt.bind_enabled(20, fn() { !((filter.get() == 0)) })
   self.press[20] = (fn() { filter.set(0) })
   rt.bind_text(20, fn() { "\{if (filter.get() == 0) { "* " + "All" } else { "All" }}" })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:214:12 <FilterButton>
   rt.bind_visual_style(21, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: if (filter.get() == 1) { Some(rt.palette().accent) } else { Some(rt.palette().card) }, color: if (filter.get() == 1) { Some(rt.palette().on_accent) } else { Some(rt.palette().text) }, border_color: if (filter.get() == 1) { Some(rt.palette().accent) } else { Some(rt.palette().border) } } })
   rt.bind_enabled(21, fn() { !((filter.get() == 1)) })
   self.press[21] = (fn() { filter.set(1) })
   rt.bind_text(21, fn() { "\{if (filter.get() == 1) { "* " + "Open" } else { "Open" }}" })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:215:12 <FilterButton>
   rt.bind_visual_style(22, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: if (filter.get() == 2) { Some(rt.palette().accent) } else { Some(rt.palette().card) }, color: if (filter.get() == 2) { Some(rt.palette().on_accent) } else { Some(rt.palette().text) }, border_color: if (filter.get() == 2) { Some(rt.palette().accent) } else { Some(rt.palette().border) } } })
   rt.bind_enabled(22, fn() { !((filter.get() == 2)) })
   self.press[22] = (fn() { filter.set(2) })
   rt.bind_text(22, fn() { "\{if (filter.get() == 2) { "* " + "Done" } else { "Done" }}" })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:218:10
   rt.show(23, fn() { total.get() == 0 }, fn() {
     let _id1 = rt.new_id()
     rt.bind_visual_style(_id1, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().muted) } })
     @core.label(_id1, "Nothing to do yet. Add your first task above.")
   })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:223:12
   rt.for_each(25, fn() { visible.get() }, fn(t) { t.id }, fn(item) {
+    // @luna-tsx examples/tsx_todo/app.luna.tsx:225:16 <TodoRow>
+    // @luna-tsx examples/tsx_todo/app.luna.tsx:88:3
     rt.on_cleanup((fn() { gone.update(fn(n) { n + 1 }) }))
     let _id2 = rt.new_id()
     rt.bind_style(_id2, fn() { { ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: { left: if (item()).done { @core.lp_px(24.0) } else { @core.lp_px(8.0) }, right: @core.lp_px(6.0), top: @core.lp_px(4.0), bottom: @core.lp_px(4.0) }, gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().card) } } })
@@ -240,6 +266,7 @@ pub impl @core.App for TodoApp with fn setup(self) {
   })
   rt.bind_visual_style(27, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
   rt.bind_text(27, fn() { "Rows disposed: \{gone.get()}" })
+  // @luna-tsx examples/tsx_todo/app.luna.tsx:237:12
   rt.show(28, fn() { doneCount.get() > 0 }, fn() {
     let _id5 = rt.new_id()
     rt.bind_visual_style(_id5, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().card), color: Some(rt.palette().text), border_color: Some(rt.palette().border) } })

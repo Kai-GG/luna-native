@@ -185,25 +185,41 @@ pub impl @core.App for WidgetsApp with fn windows(self) {
 /// single mounted nodes.
 pub impl @core.App for WidgetsApp with fn setup(self) {
   let rt = self.runtime
+  // @luna-tsx examples/widgets/app.luna.tsx:17:3
   let themeNames = ["Light", "Dark", "System"]
+  // @luna-tsx examples/widgets/app.luna.tsx:18:3
   let theme = rt.create_signal(0)
+  // @luna-tsx examples/widgets/app.luna.tsx:19:3
   let volume = rt.create_signal(40.0)
+  // @luna-tsx examples/widgets/app.luna.tsx:20:3
   let busy = rt.create_signal(false)
+  // @luna-tsx examples/widgets/app.luna.tsx:21:3
   let fit = rt.create_signal("cover")
+  // @luna-tsx examples/widgets/app.luna.tsx:22:3
   let pngNote = rt.create_signal("png: waiting")
+  // @luna-tsx examples/widgets/app.luna.tsx:23:3
   let jpegNote = rt.create_signal("jpeg: waiting")
+  // @luna-tsx examples/widgets/app.luna.tsx:24:3
   let badNote = rt.create_signal("corrupt: waiting")
+  // @luna-tsx examples/widgets/app.luna.tsx:25:3
   let menuNote = rt.create_signal("menu: none")
+  // @luna-tsx examples/widgets/app.luna.tsx:26:3
   let saves = rt.create_signal(0)
+  // @luna-tsx examples/widgets/app.luna.tsx:27:3
   let items : @core.Signal[Array[Item]] = rt.create_signal([{ id: 1, name: "alpha" }, { id: 2, name: "beta" }, { id: 3, name: "gamma" }, ])
+  // @luna-tsx examples/widgets/app.luna.tsx:33:3
   let order = rt.create_memo(fn() { items.get().map(fn(i) { i.name }) })
+  // @luna-tsx examples/widgets/app.luna.tsx:34:3
   let percent = rt.create_memo(fn() { volume.get() / 100.0 })
+  // @luna-tsx examples/widgets/app.luna.tsx:36:3
   fn reverse() {
     items.update(fn(list) { list.rev() })
   }
+  // @luna-tsx examples/widgets/app.luna.tsx:40:3
   fn rotate() {
     items.update(fn(list) { [..list.filter(fn(i) { i.id != list[0].id }), list[0]] })
   }
+  // @luna-tsx examples/widgets/app.luna.tsx:45:6
   self.keys.push(fn(key, _mods) {
     if key == "Escape" {
       menuNote.set("menu: escape")
@@ -248,6 +264,7 @@ pub impl @core.App for WidgetsApp with fn setup(self) {
   self.press[33] = rotate
   rt.bind_visual_style(34, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
   rt.bind_text(34, fn() { "\{"Order: \{order.get().join(",")}"}" })
+  // @luna-tsx examples/widgets/app.luna.tsx:126:12
   rt.for_each(36, fn() { items.get() }, fn(i) { i.id }, fn(item) {
     let _id1 = rt.new_id()
     let _id2 = rt.new_id()

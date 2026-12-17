@@ -401,12 +401,26 @@ pub async fn[C : @net.HttpClient] scenario_task_cancel(client : C) -> Unit {
         },
         allow_failure=true,
       )
-      @async.sleep(300)
+      // Wait for the request to reach the server instead of a fixed sleep: on
+      // a cold or busy Windows runner the worker thread can take well over
+      // 300 ms to connect, which made this scenario flaky.
+      let mut waited = 0
+      while srv.hits() < 1 && waited < 10000 {
+        @async.sleep(20)
+        waited += 20
+      }
       assert_eq(srv.hits(), 1)
       assert_false(finished.val)
       let t0 = @async.now()
       task.cancel()
-      @async.sleep(1)
+      // The cancelled task unwinds on a later turn of the loop (the backend
+      // reports the abort through its wake-up pipe); poll for it rather than
+      // assuming a single 1 ms sleep is enough.
+      let mut polls = 0
+      while !finished.val && polls < 1500 {
+        @async.sleep(5)
+        polls += 5
+      }
       let dt = @async.now() - t0
       assert_true(finished.val)
       assert_true(dt < 1500L)

@@ -132,21 +132,32 @@ pub impl @core.App for Gallery with fn windows(self) {
 /// single mounted nodes.
 pub impl @core.App for Gallery with fn setup(self) {
   let rt = self.runtime
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:31:3
   let open = rt.create_signal(true)
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:32:3
   let items : @core.Signal[Array[Int]] = rt.create_signal([1, 2, 3])
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:33:3
   let wide = rt.create_signal(false)
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:34:3
   let ratio = rt.create_signal(50.0)
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:35:3
   let text = rt.create_signal("hello")
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:36:3
   let agreed = rt.create_signal(false)
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:37:3
   let notes = rt.create_signal("")
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:38:3
   let count = rt.create_memo(fn() { items.get().length() })
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:39:3
   let lookup : @core.Resource[String] = rt.create_resource(fn() { count.get() }, fn(n, completer) {
     completer.resolve("\{n} items")
     return fn() {
 
     }
   }, )
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:46:3
   let status = fn() { (if lookup.loading() { "loading" } else { "ready" }) }
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:50:8
   rt.bind_text(2, fn() { "\{status()} \{count.get()}" })
   rt.bind_text(3, fn() { "\{if lookup.value() == None { "no data" } else { "has data" }}" })
   rt.bind_text(5, fn() { "Hello, \{text.get()}! You have \{count.get()} items." })
@@ -166,10 +177,14 @@ pub impl @core.App for Gallery with fn setup(self) {
   rt.bind_style(14, fn() { { ..@core.Style::new(), width: @core.pct(ratio.get()), height: @core.px(4.0), display: if open.get() { @core.Display::Flex } else { @core.Display::None }, min_width: if wide.get() { @core.lpa_px(120.0) } else { @core.lpa_pct(50.0) }, margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } } })
   rt.bind_visual_style(15, fn() { { color: Some(@core.Color::rgba(255, 0, 0, 128)), background_color: if wide.get() { Some(@core.Color::rgb(34, 51, 68)) } else { Some(rt.palette().card) }, border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_size: if wide.get() { Some(18.0) } else { Some(12.0) }, font_weight: if wide.get() { Some(@core.FontWeight::Bold) } else { Some(@core.FontWeight::Normal) }, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center), opacity: if open.get() { 1.0 } else { 0.5 } } })
   rt.bind_style(16, fn() { { ..@core.Style::new(), height: @core.px(4.0), width: @core.pct(ratio.get()), visual: { ..@core.VisualStyle::new(), background_color: if rt.is_dark() { Some(@core.Color::rgb(255, 255, 255)) } else { Some(@core.Color::rgb(0, 0, 0)) } } } })
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:93:12
   rt.show(18, fn() { open.get() }, fn() {
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:94:14 <Card>
     let _id1 = rt.new_id()
     let _id2 = rt.new_id()
     rt.bind_text(_id2, fn() { "\{"\{"Panel"} (\{(if wide.get() { "wide" } else { "narrow" })})"}" })
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:95:16 <Clicker>
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:21:3
     let n_2 = rt.create_signal(0)
     let _id3 = rt.new_id()
     let _id4 = rt.new_id()
@@ -177,6 +192,8 @@ pub impl @core.App for Gallery with fn setup(self) {
     rt.on_cleanup(fn() { self.press.remove(_id4) })
     let _id5 = rt.new_id()
     rt.bind_text(_id5, fn() { "\{"\{"First"}: \{n_2.get()}"}" })
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:96:16 <Clicker>
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:21:3
     let n_3 = rt.create_signal(0)
     let _id6 = rt.new_id()
     let _id7 = rt.new_id()
@@ -184,6 +201,7 @@ pub impl @core.App for Gallery with fn setup(self) {
     rt.on_cleanup(fn() { self.press.remove(_id7) })
     let _id8 = rt.new_id()
     rt.bind_text(_id8, fn() { "\{"\{"Second"}: \{n_3.get()}"}" })
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:97:16
     let _id9 = rt.new_id()
     rt.show(_id9, fn() { count.get() > 2 }, fn() {
       let _id10 = rt.new_id()
@@ -206,10 +224,12 @@ pub impl @core.App for Gallery with fn setup(self) {
       let _id11 = rt.new_id()
       @core.label(_id11, "closed")
   })
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:102:12
   rt.for_each(19, fn() { items.get() }, fn(i) { i }, fn(item) {
     let _id12 = rt.new_id()
     let _id13 = rt.new_id()
     rt.bind_text(_id13, fn() { "item \{item()}" })
+    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:106:18
     let _id14 = rt.new_id()
     rt.show(_id14, fn() { item() % 2 == 0 }, fn() {
       let _id15 = rt.new_id()
@@ -220,6 +240,7 @@ pub impl @core.App for Gallery with fn setup(self) {
       @core.column(_id14, []),
     ])
   })
+  // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:119:8
   rt.bind_text(25, fn() { "count \{count.get()}" })
 }
 
