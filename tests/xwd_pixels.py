@@ -53,4 +53,5 @@ def main():
         print("%d,%d %02x%02x%02x" % ((x, y) + pixel(hdr, data, off, x, y)))
 
 
-main()
+if __name__ == "__main__":
+    main()

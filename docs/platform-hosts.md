@@ -149,7 +149,7 @@ C 垫片新增 `set` op 18（`SetVisualStyle`）与 19（测量字体），载�
   **不透明度是近似**：进程清单没有声明支持分层子窗口，所以不能逐控件淡化；`opacity` 会把 Luna 自己绘制的颜色（文本、背景、边框）按透明度混合到节点后面的表面上，
   原生控件外观（主题化复选框的方框、toggle 的表面）不会被淡化，容器的不透明度也不淡化子节点。主题化复选框/开关忽略 `SetTextColor`，所以它们的文本色可能不生效。
   `ES_CENTER/ES_RIGHT` 在创建后修改对输入框是尽力而为。
-- **共同限制**：边框宽度取四边最大值（统一宽度）；没有逐边/逐角样式；没有样式继承。
+- **共同限制**：没有逐角样式、没有样式继承；逐边边框宽度与叶子文本内边距自协议 v7 起支持，见下文“0.4.1”。
 
 ## 0.4：控件、右键菜单、快捷键与 `Move`（协议 v6）
 
@@ -175,7 +175,7 @@ C 垫片新增元素 kind 10–13、`set` op 20–28 与事件 kind 16–18（�
   - Win32：`opacity` 不作用于图片；不确定进度条是扫动动画而不是系统的 marquee；没有 visual style，所以进度条/滑块/下拉框是经典外观。
   - AppKit：容器的右键菜单只在容器的空白处出现（子控件自己的菜单优先）；`NSTextField` 输入框在编辑状态下 AppKit 的字段编辑器会用自己的菜单盖过 `menu`。
   - GTK：窗口级捕获手势依赖 GTK ≥ 3.14；`select` 的焦点事件取决于 `GtkComboBox` 内部按钮。
-  - 三个平台上“`Move` 只是记账”：控件的重叠顺序（z-order）按创建顺序，不随 `Move` 变化；布局中的兄弟不重叠时看不出区别。
+  - `Move` 与重叠顺序（z-order）：AppKit（`sync_order` 按核心的子节点顺序重排子视图）与 Win32（按树先序同步 z-order）都跟随核心的顺序；GTK 仍是“`Move` 只是记账”，重叠控件按创建顺序叠放，兄弟不重叠时看不出区别。
   - 图片用逻辑像素对待（1 图像像素 = 1 逻辑像素）：GTK 在 HiDPI 下清晰，AppKit/Win32 由系统缩放。
 
 ## 0.3：异步 I/O 事件循环（`ExternalEventLoop`，协议版本仍为 4）
@@ -208,3 +208,27 @@ C 垫片新增元素 kind 10–13、`set` op 20–28 与事件 kind 16–18（�
   - `tests/windows-app.ps1`（原生 100% 屏与 `LUNA_FORCE_SCALE=150` 两遍）与 `tests/windows-text.ps1` 全部通过，原生控件矩形与轨迹帧逐像素一致。
   - `tests/windows-physical.ps1`（`SendInput`）因远程桌面会话处于断开状态无法置前窗口，仅在 Windows CI 交互式 runner 上通过。
   - 发现并修复了 `desktop/windows/windows.c` 中 `load_cursor` 使用 `LPCWSTR` 接 `IDC_*` 导致的 8 处 MSVC `C4133` 警告（改为 `LPCTSTR` + `LoadCursor`），并在真机上复测通过。
+
+## 0.4.1：盒子度量、逐边边框、叶子文本内边距、圆形图片与横向滚动（协议 v7）
+
+`SetVisualStyle` 的第三个字段现在是 `VisualBox`（逐边边框宽度、叶子 `<Text>` 的内边距、`clip`、`scroll_x`），线格式见 [`host-protocol.md`](host-protocol.md#视觉样式v5)。
+Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原生内容才不会贴在外框左上角或压在边框上。
+
+| | GTK 3 | AppKit | Win32 |
+| --- | --- | --- | --- |
+| 叶子文本内边距 | CSS `padding: t r b l`：背景/边框/圆角铺满外框，文本缩进；`luna_gtk_measure` 的探针是无样式 `GtkLabel`，不含 CSS 内边距，所以与 Taffy 不重复计算 | `LunaLabelCell`（`NSTextFieldCell` 子类）重写 `drawInteriorWithFrame:inView:`，在 `外框 − 内边距 − 边框` 内绘制；视图仍占满外框，命中测试、右键菜单、辅助功能不变 | 标签的 `STATIC` 窗口缩进到 `边框 + 内边距`，背景、圆角与边框由宿主窗口（`draw_deco`）按完整外框绘制（有内边距的标签不再用 `SetWindowRgn` 裁剪） |
+| 逐边边框 | CSS `border-width: t r b l` | 四边相等：`layer.borderWidth`；不等：每个非零边一个 `CALayer` 子层（关闭隐式动画，随帧更新）。标签文本与图片缩进边框宽度 | 四边相等：`PS_INSIDEFRAME` 画笔沿圆角；不等：按边 `FillRect` 条带（**圆角只作用于背景，直边不随圆角**）。控件按每边缩进 |
+| 圆形/圆角 `<Image>` | 把像素按外框裁成圆角矩形（透明角，抗锯齿；先放到外框大小的透明画布上，所以 `contain` 的留白也在圆角之内）；图片适配在边框之内 | `masksToBounds`（PR #23），图片画在边框之内 | `SetWindowRgn`（PR #26 之前已有） |
+| `overflowX: scroll` | `GtkScrolledWindow` 横向策略 `AUTOMATIC`（否则 `NEVER`），内容宽于视口才出现；`ScrollTo` 不回声 | `setHasHorizontalScroller:`（自动隐藏）；`scrollToPoint:` 与 `Scrolled` 本就带 x | 面板在需要时加 `WS_HSCROLL`，`WM_HSCROLL` 里 `lParam == 0` 是面板自己的滚动条（`lParam != 0` 仍交给 `msctls_trackbar32` 滑块）；Shift+滚轮与 `WM_MOUSEHWHEEL` 横向滚动 |
+| `overflow: hidden\|clip` | 不裁剪后代（见下） | 对节点自己的图层 `masksToBounds`（后代不裁剪） | 不裁剪后代（见下） |
+
+- **诚实限制**：
+  - **`overflow: hidden|clip` 不裁剪后代**：三个后端的容器没有可以挂子控件的原生视图（`column`/`row` 只有装饰盒，子控件是扁平的兄弟、帧是窗口绝对坐标），
+    为了裁剪而把子控件改挂到容器上会改变 z-order、命中测试与滚动坐标，所以没有做。核心仍发送 `clip` 意图（自定义宿主可以使用），布局层面 `overflow` 仍然生效
+    （例如 `hidden` 让 flex 项目可以收缩到 0），`scroll` 容器自己总是裁剪。想要被裁剪的内容请用 `<Scroll>`。
+  - 内边距只对 `label` 发送；按钮、输入框等原生控件自己画内边距。没有 `border_color` 的布局边框不会发给宿主（仍只占布局空间）。
+  - Win32：逐边边框不等时，圆角只作用于背景；只有一部分边有宽度的圆角边框不是 CSS 的斜接形状。
+  - GTK：`Move` 不改变重叠顺序；圆形图片的透明角由像素给出，背景色要写在父容器上。
+  - macOS 与 Windows 的新代码在 Linux 开发机上只做了编译检查（`gcc -fsyntax-only`；Windows 用 zig/mingw-w64 的 `-Wall -Wextra`，零警告），真机外观由 CI 的端到端脚本与读回覆盖，**未人工目视验证**。
+- **验证**：核心单测（逐边边框、叶子内边距、clip、`scroll_x`、协议 7、跟踪行）；GTK 白盒测试（计算后的 CSS 边框/内边距、屏幕上的文字墨迹不落在内边距环里、圆形图片透明角与保留的中心像素、图片适配在边框内、横向策略/滚动范围/`ScrollTo` 不回声）；
+  `tests/gtk-repo-explorer.sh` 读回徽章像素（文字在胶囊之内，顶/底内边距环无墨迹）；`examples/repo_explorer` 的长标题布局回归测试（序号、状态徽章、评论数从不被挤到单词宽度以下，徽章帧 = 文字 + 8 并带 `padding=4`）。
