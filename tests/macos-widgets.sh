@@ -37,7 +37,7 @@ absent() { # absent <description> <fixed string>
 count() { grep -cF -- "$1" "$log" 2>/dev/null || true; }
 swiftc -O "$here/macos-input.swift" -o "$tmp/input"
 "$tmp/input" source com.apple.keylayout.ABC || echo "warning: could not select the ABC layout" >&2
-"$exe" --trace > "$log" 2>&1 &
+LUNA_VISUAL_READBACK=1 "$exe" --trace > "$log" 2>&1 &
 pid=$!
 i=0
 while [ "$i" -lt 150 ]; do

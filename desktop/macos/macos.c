@@ -300,7 +300,29 @@ static Id on_hit_test(Id self,Sel sel,Point p) {
   return NULL;
 }
 /* A label shows its context menu on a right click: a plain non-selectable NSTextField returns none from menuForEvent:. */
-static Id on_label_menu(Id self,Sel sel,Id event) { (void)sel;(void)event; return M0(self,"menu"); }
+static Id on_label_menu(Id self,Sel sel,Id event) {
+  (void)sel;(void)event;
+  if(getenv("LUNA_VISUAL_READBACK")) fprintf(stderr,"luna-menu: menuForEvent on a label\n");
+  return M0(self,"menu");
+}
+/* A right click that no control handled reaches the content (or scroll document) view: show the context menu of the
+ * innermost node under the pointer. */
+static void on_right_mouse_down(Id self,Sel sel,Id event) {
+  (void)sel;
+  Point wp=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
+  Point p=((Point (*)(Id,Sel,Point,Id))send_msg)(self,selector("convertPoint:fromView:"),wp,NULL);
+  if(getenv("LUNA_VISUAL_READBACK")) fprintf(stderr,"luna-menu: rightMouseDown reached a content view at %.0f,%.0f\n",p.x,p.y);
+  Node *best=NULL; double best_area=0;
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || !n->menu || n->host!=self) continue;
+    Id outer=n->view ? n->view : n->deco; if(!outer) continue;
+    Rect f=rect_of(outer,"frame");
+    if(p.x<f.origin.x || p.x>=f.origin.x+f.size.width || p.y<f.origin.y || p.y>=f.origin.y+f.size.height) continue;
+    double area=f.size.width*f.size.height;
+    if(!best || area<best_area) { best=n; best_area=area; }
+  }
+  if(best) ((void (*)(Id,Sel,Id,Id,Id))send_msg)(get_class("NSMenu"),selector("popUpContextMenu:withEvent:forView:"),best->menu,event,best->view ? best->view : best->deco);
+}
 /* An image view: draws the node's NSImage inside its bounds by the node's fit. */
 static void on_draw_image(Id self,Sel sel,Rect dirty) {
   (void)sel;(void)dirty;
@@ -545,7 +567,8 @@ int luna_macos_open(void) {
     register_class(cls);
     Id flipped_cls=allocate_class(get_class("NSView"),"LunaFlippedView",0); if(!flipped_cls) goto fail;
     if(!add_method(flipped_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
-       !add_method(flipped_cls,selector("resetCursorRects"),(void *)on_reset_cursors,"v@:")) goto fail;
+       !add_method(flipped_cls,selector("resetCursorRects"),(void *)on_reset_cursors,"v@:") ||
+       !add_method(flipped_cls,selector("rightMouseDown:"),(void *)on_right_mouse_down,"v@:@")) goto fail;
     register_class(flipped_cls);
     Id deco_cls=allocate_class(get_class("NSView"),"LunaDecoView",0); if(!deco_cls) goto fail;
     if(!add_method(deco_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
