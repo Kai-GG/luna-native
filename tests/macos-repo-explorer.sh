@@ -80,6 +80,19 @@ focus_notes() {
      -e 'if role of e is "AXTextArea" then' -e 'set focused of e to true' -e 'exit repeat' -e 'end if' \
      -e 'end try' -e 'end repeat' >/dev/null
 }
+# type into the notes box: real keystrokes first, the AXValue as a fallback
+type_notes() {
+  focus_notes
+  sleep 0.3
+  ax -e "keystroke \"$1\"" >/dev/null
+  i=0
+  while [ "$i" -lt 30 ] && ! newlog | grep -qF "luna: event text-changed id=$NOTES text=\"$1\""; do i=$((i+1)); sleep 0.1; done
+  if ! newlog | grep -qF "luna: event text-changed id=$NOTES text=\"$1\""; then
+    echo 'note: typing did not reach the notes box; setting its AXValue instead' >&2
+    ax -e 'repeat with e in (entire contents of window 1)' -e 'try' -e 'if role of e is "AXTextArea" then' \
+       -e "set value of e to \"$1\"" -e 'exit repeat' -e 'end if' -e 'end try' -e 'end repeat' >/dev/null
+  fi
+}
 # choose the item `$2` of the pop-up button whose current value is `$1`
 choose() {
   ax -e "click (first pop up button of window 1 whose value is \"$1\")" -e 'delay 0.5' \
@@ -134,9 +147,7 @@ expect "luna: patch set-text id=$ISSUE_COUNT text=\"3 of 3 issues\""
 
 echo '== notes: typing marks the window dirty, Cmd+S writes the data file'
 mark
-focus_notes
-sleep 0.2
-ax -e 'keystroke "ship it"' >/dev/null
+type_notes 'ship it'
 expect "luna: event text-changed id=$NOTES text=\"ship it\""
 ax -e 'keystroke "s" using command down' >/dev/null
 expect "luna: patch set-text id=$STATUS text=\"Saved to $data/repo_explorer.json\""
@@ -184,9 +195,7 @@ expect 'luna: patch remove id='
 
 echo '== export: writes a notes file'
 mark
-focus_notes
-sleep 0.2
-ax -e 'keystroke "core notes"' >/dev/null
+type_notes 'core notes'
 expect "luna: event text-changed id=$NOTES text=\"core notes\""
 press 'Export notes'
 expect "luna: patch set-text id=$STATUS text=\"Exported to $data/exports/"

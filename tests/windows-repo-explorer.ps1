@@ -142,6 +142,13 @@ function Combos { @(Of-Class 'ComboBox' | Sort-Object { [LunaR]::Top($_) * 10000
 function Set-Text([IntPtr]$edit, [string]$text) {
   if ([LunaR]::SendText($edit,0x000C,[IntPtr]::Zero,$text) -ne [IntPtr]1) { throw 'WM_SETTEXT failed' }
 }
+# A multi-line EDIT does not send EN_CHANGE for WM_SETTEXT (documented), so
+# announce the change to the parent the way the control would for typing.
+function Set-Notes([string]$text) {
+  $edit = Notes-Edit
+  Set-Text $edit $text
+  [void][LunaR]::SendMessage($script:window,0x0111,(Make-Long 0 0x0300),$edit) # WM_COMMAND EN_CHANGE
+}
 function Set-Repo([string]$name) {
   Set-Text (Repo-Edit) $name
   Expect-Log "luna: event text-changed id=$REPO_INPUT text=`"$name`""
@@ -238,7 +245,7 @@ try {
 
   Write-Output '== notes: typing marks the window dirty, Ctrl+S writes the data file'
   New-Mark
-  Set-Text (Notes-Edit) 'ship it'
+  Set-Notes 'ship it'
   Expect-Log "luna: event text-changed id=$NOTES text=`"ship it`""
   Chord-Ctrl-S
   Expect-Log "luna: patch set-text id=$STATUS text=`"Saved to "
@@ -287,7 +294,7 @@ try {
 
   Write-Output '== export: writes a notes file'
   New-Mark
-  Set-Text (Notes-Edit) 'core notes'
+  Set-Notes 'core notes'
   Expect-Log "luna: event text-changed id=$NOTES text=`"core notes`""
   Press 'Export notes'
   Expect-Log "luna: patch set-text id=$STATUS text=`"Exported to "
