@@ -360,6 +360,9 @@ pub struct Session[H, A] {
   priv mut full_commits : Int32
   priv mut binding_commits : Int32
   priv mut binding_patches : Int32
+  /// Controlled widgets the user just edited: their mounted state is checked
+  /// against the bound values at the next commit (see `reconcile_edited`).
+  priv recheck : Array[Int32]
 }
 
 ///|
@@ -451,8 +454,10 @@ pub fn[H : Host, A : App] Session::start(
     full_commits: 0,
     binding_commits: 0,
     binding_patches: 0,
+    recheck: [],
   }
-  let startup = runtime.take_commands()
+  let (startup, startup_scrolls) = session.take_runtime_commands()
+  startup.append(startup_scrolls)
   if startup.length() > 0 && !host.apply(startup) {
     return bail(BatchRejected)
   }
@@ -537,6 +542,7 @@ fn[H, A : App] Session::commit(
   let rt = self.runtime
   let r = rt.reactive
   let out = Committed::new()
+  self.reconcile_edited()
   let mut rounds = 0
   while rt.is_dirty() && rounds < 8 {
     rounds = rounds + 1
@@ -591,6 +597,93 @@ fn[H, A : App] Session::commit(
 }
 
 ///|
+/// The commands the app queued since the last call, split in two: those that
+/// go into the batch with the patches, and `ScrollTo`s, which must wait until
+/// the windows are placed again so that they clamp against the new content
+/// size. A command aimed at a window that is no longer open (a bound title of
+/// a closed secondary window) is dropped: the host would reject the batch.
+fn[H, A] Session::take_runtime_commands(
+  self : Session[H, A],
+) -> (Array[Patch], Array[Patch]) {
+  let now : Array[Patch] = []
+  let scrolls : Array[Patch] = []
+  for cmd in self.runtime.take_commands() {
+    match cmd {
+      ScrollTo(_, _, _) => scrolls.push(cmd)
+      SetTitle(win_id, _) =>
+        if win_id == 0 || self.mounted.contains(win_id) {
+          now.push(cmd)
+        }
+      _ => now.push(cmd)
+    }
+  }
+  (now, scrolls)
+}
+
+///|
+/// Remember that the user edited a controlled widget (`id`). The host already
+/// shows the edit and the session recorded it in the mounted tree, so a bound
+/// value that the handler refused or normalised (the signal did not change)
+/// would otherwise never be sent back: the next commit compares them.
+fn[H, A] Session::note_edit(self : Session[H, A], event : Event) -> Unit {
+  let id = match event {
+    TextChanged(id, _) => id
+    Toggled(id, _) => id
+    OptionSelected(id, _) => id
+    ValueChanged(id, _) => id
+    _ => return
+  }
+  if self.runtime.reactive.ui.contains(id) {
+    self.recheck.push(id)
+  }
+}
+
+///|
+/// Bring the host back in line with the bound values of the widgets the user
+/// edited since the last commit: where the mounted state (the edit) differs
+/// from what the bindings want, mark the node changed so the commit sends
+/// the bound value.
+fn[H, A] Session::reconcile_edited(self : Session[H, A]) -> Unit {
+  if self.recheck.length() == 0 {
+    return
+  }
+  let rt = self.runtime
+  // Let the handler's signal writes reach their bindings first.
+  rt.flush()
+  let ids = self.recheck.copy()
+  self.recheck.clear()
+  for id in ids {
+    let ov = match rt.reactive.ui.get(id) {
+      Some(o) => o
+      None => continue
+    }
+    let node = match find_mounted(self.mounted, id) {
+      Some((_, mw, path)) => find_in_path(mw.win.root, path)
+      None => None
+    }
+    match node {
+      Some(n) => {
+        let text_differs = match ov.text {
+          Some(t) => t != n.text
+          None => false
+        }
+        let checked_differs = match ov.checked {
+          Some(c) => c != n.checked
+          None => false
+        }
+        let ext = ext_with_override(n.kind, n.ext, ov)
+        if text_differs ||
+          checked_differs ||
+          (!physical_equal(ext, n.ext) && ext != n.ext) {
+          rt.touch_ui(id)
+        }
+      }
+      None => ()
+    }
+  }
+}
+
+///|
 fn[H : Host, A] Session::relayout(
   self : Session[H, A],
   relayouts : Array[Relayout],
@@ -632,7 +725,8 @@ pub fn[H : Host, A : App] Session::flush(
     Err(e) => return self.fail(e)
   }
   let patches = out.patches
-  patches.append(runtime.take_commands())
+  let (commands, scrolls) = self.take_runtime_commands()
+  patches.append(commands)
   if patches.length() > 0 && !host.apply(patches) {
     return self.fail(BatchRejected)
   }
@@ -643,6 +737,9 @@ pub fn[H : Host, A : App] Session::flush(
   match self.relayout(out.relayouts) {
     Ok(_) => ()
     Err(e) => return self.fail(e)
+  }
+  if scrolls.length() > 0 && !host.apply(scrolls) {
+    return self.fail(BatchRejected)
   }
   Ok(true)
 }
@@ -808,6 +905,7 @@ pub fn[H : Host, A : App] Session::handle_event(
         _ => ()
       }
       ignore(runtime.take_cancel_close())
+      self.note_edit(event)
       app.on_event(event)
       match event {
         KeyPressed(key, mods) =>
@@ -823,7 +921,8 @@ pub fn[H : Host, A : App] Session::handle_event(
         Err(e) => return self.fail(e)
       }
       let patches = out.patches
-      patches.append(runtime.take_commands())
+      let (commands, scrolls) = self.take_runtime_commands()
+      patches.append(commands)
       // Tab and Shift+Tab move focus in tree order within the active window.
       match event {
         KeyPressed("Tab", mods) => {
@@ -883,6 +982,9 @@ pub fn[H : Host, A : App] Session::handle_event(
       match self.relayout(out.relayouts) {
         Ok(_) => ()
         Err(e) => return self.fail(e)
+      }
+      if scrolls.length() > 0 && !host.apply(scrolls) {
+        return self.fail(BatchRejected)
       }
       if closed_secondary != 0 {
         app.on_event(WindowClosed(closed_secondary))

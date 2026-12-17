@@ -527,6 +527,11 @@ pub fn next_focus(root : Element, current : Int32, backwards : Bool) -> Int32 {
 
 ///|
 fn collect_focusable(node : Element, out : Array[Int32]) -> Unit {
+  // A `display: none` node and everything under it is not laid out, so Tab
+  // must not land in it.
+  if node.style.display == None {
+    return
+  }
   if is_focusable(node.kind) && node.enabled {
     out.push(node.id)
   }

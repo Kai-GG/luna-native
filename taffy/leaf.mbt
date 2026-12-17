@@ -206,8 +206,23 @@ pub fn compute_leaf_layout(
     }),
   }
 
+  // `known_dimensions` are border-box sizes, but the measure function works in
+  // content-box terms (its result gets `content_box_inset` added back), so hand
+  // it the content-box part: otherwise padding and border of the node would be
+  // counted twice on an axis it derives from the known one.
   let measure_known = match run_mode {
-    ComputeSize => known_dimensions
+    ComputeSize =>
+      {
+        width: match known_dimensions.width {
+          Some(w) =>
+            Some(fmax(w - content_box_inset.horizontal_axis_sum(), 0.0))
+          None => None
+        },
+        height: match known_dimensions.height {
+          Some(h) => Some(fmax(h - content_box_inset.vertical_axis_sum(), 0.0))
+          None => None
+        },
+      }
     PerformLayout | PerformHiddenLayout => Size::none()
   }
   let measured_size = measure_function(measure_known, avail)

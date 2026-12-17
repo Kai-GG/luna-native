@@ -118,7 +118,13 @@ fn TaffySession::set_meta(
   ih~ : Int32 = 0,
 ) -> Unit {
   while self.leaf_meta.length() <= nid.id {
-    self.leaf_meta.push({ kind: "", text: "", font: default_font, iw: 0, ih: 0, })
+    self.leaf_meta.push({
+      kind: "",
+      text: "",
+      font: default_font,
+      iw: 0,
+      ih: 0,
+    })
   }
   self.leaf_meta[nid.id].kind = kind
   self.leaf_meta[nid.id].text = text
@@ -148,6 +154,19 @@ fn node_taffy_style(
 
 ///|
 fn same_id_array(a : Array[Int32], b : Array[Int32]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i = 0; i < a.length(); i = i + 1 {
+    if a[i] != b[i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn same_nodes(a : Array[@taffy.NodeId], b : Array[@taffy.NodeId]) -> Bool {
   if a.length() != b.length() {
     return false
   }
@@ -218,7 +237,14 @@ fn TaffySession::sync_node(
         entry.root_vp = root_vp
         entry.iw = iw
         entry.ih = ih
-        let ts = node_taffy_style(node.style, node.kind, in_scroll, root_vp, iw, ih)
+        let ts = node_taffy_style(
+          node.style,
+          node.kind,
+          in_scroll,
+          root_vp,
+          iw,
+          ih,
+        )
         self.tree.set_style(nid, ts)
       }
       // A visual-only change updates what we remember but never reaches Taffy.
@@ -240,7 +266,14 @@ fn TaffySession::sync_node(
     }
     None => {
       let (iw, ih) = intrinsic_of(node)
-      let ts = node_taffy_style(node.style, node.kind, in_scroll, root_vp, iw, ih)
+      let ts = node_taffy_style(
+        node.style,
+        node.kind,
+        in_scroll,
+        root_vp,
+        iw,
+        ih,
+      )
       let nid = if n_children > 0 {
         self.tree.new_with_children(ts, child_nids)
       } else {
@@ -270,8 +303,70 @@ fn TaffySession::sync_node(
 }
 
 ///|
+/// Whether `c` is a character a line may break after on its own (ideographs,
+/// kana, Hangul, full-width forms, emoji), unlike the letters of a word.
+fn is_breakable_char(c : Char) -> Bool {
+  estimate_char_width(c) == 16
+}
+
+///|
+/// The width of the widest unbreakable run of `text`: a word between
+/// whitespace, where every CJK character is a run of its own. This is the
+/// narrowest a wrapping label can get without breaking a word in two.
+fn min_content_text_width(
+  kind : String,
+  text : String,
+  font : FontSpec,
+  m : (String, String, Int32, FontSpec) -> (Int32, Int32),
+) -> Int32 {
+  let mut widest : Int32 = 0
+  let unit = StringBuilder()
+  let mut pending = false
+  let flush = fn() {
+    if pending {
+      let (uw, _) = m(kind, unit.to_string(), 0, font)
+      if uw > widest {
+        widest = uw
+      }
+      unit.reset()
+      pending = false
+    }
+  }
+  for c in text {
+    if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+      flush()
+    } else if is_breakable_char(c) {
+      flush()
+      unit.write_char(c)
+      pending = true
+      flush()
+    } else {
+      unit.write_char(c)
+      pending = true
+    }
+  }
+  flush()
+  widest
+}
+
+///|
+/// The wrap width, in whole pixels (at least 1: `0` means "unconstrained" to
+/// a measurer), for a content width of `w` logical pixels.
+fn wrap_width_of(w : Double) -> Int32 {
+  if w < 1.0 {
+    1
+  } else {
+    w.to_int()
+  }
+}
+
+///|
+/// Size a leaf for Taffy. `known` and `avail` are content-box sizes: `known`
+/// is a dimension already decided, `avail` the space on offer. `ratio` is the
+/// leaf's Taffy aspect ratio (an image's explicit one, else its natural one).
 fn measure_leaf(
   meta : LeafMeta,
+  ratio : Double?,
   known : @taffy.Size[Double?],
   avail : @taffy.Size[@taffy.AvailableSpace],
   m : (String, String, Int32, FontSpec) -> (Int32, Int32),
@@ -287,15 +382,27 @@ fn measure_leaf(
     _ => ()
   }
   if meta.kind == kind_image {
-    // The natural size, or the other side in proportion to a given one.
     let iw = meta.iw.to_double()
     let ih = meta.ih.to_double()
+    // The ratio of the box (an explicit `aspect-ratio` wins over the pixels').
+    let r : Double = match ratio {
+      Some(r) => r
+      None => if iw > 0.0 && ih > 0.0 { iw / ih } else { 0.0 }
+    }
     return match (known.width, known.height) {
       (Some(kw), None) =>
-        { width: kw, height: if iw > 0.0 { kw * ih / iw } else { 0.0 }, }
-      (None, Some(kh)) =>
-        { width: if ih > 0.0 { kh * iw / ih } else { 0.0 }, height: kh, }
-      _ => { width: iw, height: ih, }
+        { width: kw, height: if r > 0.0 { kw / r } else { 0.0 }, }
+      (None, Some(kh)) => { width: kh * r, height: kh, }
+      _ =>
+        match avail.width {
+          // An image never outgrows the width it is offered; its height
+          // follows the width it ends up with.
+          Definite(av_w) if iw > 0.0 && ih > 0.0 && av_w >= 0.0 && av_w < iw => {
+            let w = av_w
+            { width: w, height: if r > 0.0 { w / r } else { ih }, }
+          }
+          _ => { width: iw, height: ih, }
+        }
     }
   }
   let text = if meta.kind == kind_input ||
@@ -306,34 +413,46 @@ fn measure_leaf(
   } else {
     meta.text
   }
-  match avail.width {
-    MinContent => {
+  // A decided width, or a definite offer, is what the text wraps at.
+  let wrap : Double? = match known.width {
+    Some(kw) => Some(kw)
+    None =>
+      match avail.width {
+        Definite(av_w) => Some(av_w)
+        _ => None
+      }
+  }
+  match wrap {
+    Some(w) => {
+      let (mw, mh) = m(meta.kind, text, wrap_width_of(w), meta.font)
+      {
+        width: known.width.unwrap_or(mw.to_double()),
+        height: known.height.unwrap_or(mh.to_double()),
+      }
+    }
+    None => {
       let (mw, mh) = m(meta.kind, text, 0, meta.font)
       let w = match known.width {
         Some(kw) => kw
         None =>
-          if meta.kind == kind_label || meta.kind == kind_input {
-            0.0
-          } else {
-            mw.to_double()
+          match avail.width {
+            MinContent =>
+              // May shrink to its narrowest: a label to its widest word, an
+              // input, textarea, progress bar or slider to nothing.
+              if meta.kind == kind_label {
+                min_content_text_width(meta.kind, text, meta.font, m).to_double()
+              } else if meta.kind == kind_input ||
+                meta.kind == kind_textarea ||
+                meta.kind == kind_progress ||
+                meta.kind == kind_slider {
+                0.0
+              } else {
+                mw.to_double()
+              }
+            _ => mw.to_double()
           }
       }
       { width: w, height: known.height.unwrap_or(mh.to_double()), }
-    }
-    MaxContent => {
-      let (mw, mh) = m(meta.kind, text, 0, meta.font)
-      {
-        width: known.width.unwrap_or(mw.to_double()),
-        height: known.height.unwrap_or(mh.to_double()),
-      }
-    }
-    Definite(av_w) => {
-      let max_w : Int32 = if av_w <= 0.0 { 1 } else { av_w.to_int() }
-      let (mw, mh) = m(meta.kind, text, max_w, meta.font)
-      {
-        width: known.width.unwrap_or(mw.to_double()),
-        height: known.height.unwrap_or(mh.to_double()),
-      }
     }
   }
 }
@@ -383,35 +502,39 @@ fn collect_frames(
     content_width: cw,
     content_height: ch,
   })
-  // Children of a scroll container live in the container's own surface (0, 0).
-  let child_px = if is_scroll { 0 } else { x }
-  let child_py = if is_scroll { 0 } else { y }
+  // Children of a scroll container live in the container's own surface: its
+  // padding box, whose origin lies inside the border (the same coordinates
+  // as `Layout::content_size`).
+  let surface_dx = if is_scroll { l.border.left.round().to_int() } else { 0 }
+  let surface_dy = if is_scroll { l.border.top.round().to_int() } else { 0 }
+  let child_px = if is_scroll { 0 - surface_dx } else { x }
+  let child_py = if is_scroll { 0 - surface_dy } else { y }
   let claims = tstyle.is_containing_block()
   let next_abs_x = if claims.absolute {
     child_px
   } else if is_scroll {
-    abs_cb_x - x
+    abs_cb_x - x - surface_dx
   } else {
     abs_cb_x
   }
   let next_abs_y = if claims.absolute {
     child_py
   } else if is_scroll {
-    abs_cb_y - y
+    abs_cb_y - y - surface_dy
   } else {
     abs_cb_y
   }
   let next_fixed_x = if claims.fixed {
     child_px
   } else if is_scroll {
-    fixed_cb_x - x
+    fixed_cb_x - x - surface_dx
   } else {
     fixed_cb_x
   }
   let next_fixed_y = if claims.fixed {
     child_py
   } else if is_scroll {
-    fixed_cb_y - y
+    fixed_cb_y - y - surface_dy
   } else {
     fixed_cb_y
   }
@@ -476,13 +599,34 @@ fn TaffySession::layout_frames(
     known,
     av,
     nid,
-    _style,
+    style,
   ) {
-    measure_leaf(self.leaf_meta[nid.id], known, av, measure)
+    measure_leaf(self.leaf_meta[nid.id], style.aspect_ratio, known, av, measure)
   })
   let out : Array[Frame] = Array(capacity=visited)
   let cursor : Ref[Int32] = { val: 0, }
-  collect_frames(self.tree, self.preorder, cursor, root, 0, 0, 0, 0, 0, 0, out)
+  // Out-of-flow children that no ancestor claims are placed by Taffy relative
+  // to the root's own origin, which is not the window's when the root has a
+  // margin.
+  let rl = self.tree.layout(root_nid)
+  let (cbx, cby) = if self.tree.style(root_nid).position.is_out_of_flow() {
+    (0, 0)
+  } else {
+    (rl.location.x.to_int(), rl.location.y.to_int())
+  }
+  collect_frames(
+    self.tree,
+    self.preorder,
+    cursor,
+    root,
+    0,
+    0,
+    cbx,
+    cby,
+    cbx,
+    cby,
+    out,
+  )
   out
 }
 
@@ -532,6 +676,18 @@ fn TaffySession::compute_cached(
   }
   let w = non_negative(width)
   let h = non_negative(height)
+  // The root's size is the viewport's: follow a resize.
+  match self.entries.get(root.id) {
+    Some(e) =>
+      if e.root_vp != Some((w, h)) {
+        e.root_vp = Some((w, h))
+        self.tree.set_style(
+          e.taffy_id,
+          node_taffy_style(e.style, e.kind, e.in_scroll, e.root_vp, e.iw, e.ih),
+        )
+      }
+    None => ()
+  }
   self.layout_frames(
     root,
     self.preorder[0],
@@ -704,7 +860,11 @@ fn TaffySession::sync_children(
   }
   match self.entries.get(parent.id) {
     Some(pe) =>
-      if !same_id_array(pe.child_ids, eids) {
+      // The same element ids are not enough: a rebuilt child (same id, new
+      // object) lost its Taffy node above and got a fresh one, which the
+      // container does not hold yet.
+      if !same_id_array(pe.child_ids, eids) ||
+        !same_nodes(self.tree.children(pe.taffy_id), nids) {
         pe.child_ids = eids
         self.tree.set_children(pe.taffy_id, nids)
       }
