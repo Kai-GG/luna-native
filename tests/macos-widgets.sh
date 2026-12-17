@@ -137,6 +137,13 @@ if ! grep -qF 'luna: event menu-selected id=25' "$log"; then
   osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents)' -e 'try' \
     -e 'if role of e is "AXMenuItem" then set out to out & (title of e) & " @ " & ((item 1 of (position of e)) as integer as text) & "," & ((item 2 of (position of e)) as integer as text) & linefeed' \
     -e 'end try' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
+  echo "screen bounds: $(osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>&1)" >&2
+  echo "window: $(osascript -e "$script" -e 'return (position of window 1 as text) & " size " & (size of window 1 as text)' -e 'end tell' 2>&1)" >&2
+  osascript -e "$script" -e 'set out to ""' -e 'repeat with e in (entire contents of window 1)' -e 'set line to ""' \
+    -e 'try' -e 'set line to line & (role of e)' -e 'end try' \
+    -e 'try' -e 'set line to line & " @ " & ((item 1 of (position of e)) as integer as text) & "," & ((item 2 of (position of e)) as integer as text) & " size " & ((item 1 of (size of e)) as integer as text) & "x" & ((item 2 of (size of e)) as integer as text)' -e 'end try' \
+    -e 'try' -e 'set line to line & " | " & (value of e as text)' -e 'end try' \
+    -e 'set out to out & line & linefeed' -e 'end repeat' -e 'out' -e 'end tell' >&2 || true
   cx=${center% *}; cy=${center#* }
   osascript -e "$script" -e 'set hit to false' -e 'repeat with e in (entire contents)' -e 'try' \
     -e "if role of e is \"AXMenuItem\" and title of e is \"Copy\" and (item 2 of (position of e)) > $cy - 5 then" -e 'click e' -e 'set hit to true' -e 'end if' \
