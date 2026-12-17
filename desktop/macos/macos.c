@@ -34,6 +34,8 @@ typedef struct Vis {
   int has_color,has_bg,has_bc;
   unsigned color,bg,bc; /* 0xrrggbbaa */
   int size100,weight,align,radius100,opacity1000,bw100;
+  int bt,br,bb,bl,pt,pr,pb,pl; /* per-side border widths and leaf text padding, logical px * 100 */
+  int clip,scroll_x;
   char family[128];
 } Vis;
 typedef struct Node {
@@ -44,6 +46,7 @@ typedef struct Node {
   Id deco;   /* column/row: an empty layer-backed view that paints the container's background and border */
   Id deffont; /* the control's font as created (retained), restored when a style sets no font */
   int has_vis; struct Vis *vis; /* the last visual style applied (kept to re-apply after SetText) */
+  Id sides[4]; /* top, right, bottom, left border edges (retained CALayers) while the four border widths differ */
   int composing, sel_start, sel_end;
   Id image;  /* image: the decoded NSImage (retained), its point size is its pixel size */
   int fit;   /* image: 0 contain, 1 cover, 2 fill, 3 original */
@@ -81,6 +84,7 @@ static Sel (*selector)(const char *);
 static Id (*allocate_class)(Id,const char *,size_t);
 static Id (*set_class)(Id,Id);
 static void (*register_class)(Id);
+static void *(*get_impl)(Id,Sel);
 static int (*add_method)(Id,Sel,void *,const char *);
 
 #define M0(obj,name) ((Id (*)(Id,Sel))send_msg)(obj,selector(name))
@@ -99,6 +103,7 @@ static char *copy_cstr(const unsigned char *s,int len) {
   p[len]=0; return p;
 }
 static void free_node(Node *n) {
+  for(int i=0;i<4;i++) if(n->sides[i]) MV0(n->sides[i],"release");
   if(n->deffont) MV0(n->deffont,"release");
   if(n->image) MV0(n->image,"release");
   if(n->menu) MV0(n->menu,"release");
@@ -314,6 +319,32 @@ static Id on_label_menu(Id self,Sel sel,Id event) {
   (void)sel;(void)event;
   return M0(self,"menu");
 }
+/* The space a node's border (only when a border colour is set) and, for a label, its padding take on each side, in
+ * points. Taffy already reserved all of it inside the node's frame; the content (a label's text, an image) lives in
+ * what is left. */
+static void vis_insets(const Vis *v,int with_padding,double *t,double *r,double *b,double *l) {
+  *t=*r=*b=*l=0;
+  if(!v) return;
+  if(v->has_bc) { *t+=v->bt/100.0; *r+=v->br/100.0; *b+=v->bb/100.0; *l+=v->bl/100.0; }
+  if(with_padding) { *t+=v->pt/100.0; *r+=v->pr/100.0; *b+=v->pb/100.0; *l+=v->pl/100.0; }
+}
+/* A label's cell draws its text in the frame minus the padding and the border: the layer paints the background, the
+ * radius and the border over the whole node, the text stays inside. The view itself keeps the node's full frame, so
+ * hit-testing, the context menu, accessibility and sizing are unchanged. */
+static void on_label_draw_interior(Id self,Sel sel,Rect frame,Id view) {
+  Node *n=view ? node_for_view(view) : NULL;
+  Rect r=frame;
+  if(n && n->kind==2 && n->vis) {
+    double t,rr,b,l; vis_insets(n->vis,1,&t,&rr,&b,&l);
+    int flipped=((signed char (*)(Id,Sel))send_msg)(view,selector("isFlipped"))!=0;
+    r.origin.x+=l; r.size.width-=l+rr;
+    r.origin.y+= flipped ? t : b; r.size.height-=t+b;
+    if(r.size.width<0) r.size.width=0;
+    if(r.size.height<0) r.size.height=0;
+  }
+  void (*imp)(Id,Sel,Rect,Id)=(void (*)(Id,Sel,Rect,Id))get_impl(get_class("NSTextFieldCell"),sel);
+  if(imp) imp(self,sel,r,view);
+}
 /* A right click that no control handled reaches the content (or scroll document) view: show the context menu of the
  * innermost node under the pointer. */
 static void on_right_mouse_down(Id self,Sel sel,Id event) {
@@ -337,7 +368,10 @@ static void on_draw_image(Id self,Sel sel,Rect dirty) {
   Node *n=node_for_view(self); if(!n || !n->image) return;
   Rect b=rect_of(self,"bounds");
   Size isz=((Size (*)(Id,Sel))send_msg)(n->image,selector("size"));
-  double iw=isz.width, ih=isz.height, bw=b.size.width, bh=b.size.height;
+  /* the border is drawn by the layer over the node's whole frame: the picture lives inside it */
+  double it,ir,ib,il; vis_insets(n->vis,0,&it,&ir,&ib,&il);
+  double ox=il, oy=it;
+  double iw=isz.width, ih=isz.height, bw=b.size.width-il-ir, bh=b.size.height-it-ib;
   if(iw<=0 || ih<=0 || bw<=0 || bh<=0) return;
   Rect dst={{0,0},{bw,bh}}, src={{0,0},{iw,ih}};
   if(n->fit==0) {
@@ -352,6 +386,7 @@ static void on_draw_image(Id self,Sel sel,Rect dirty) {
     if(iw<=bw) { dst.origin.x=(bw-iw)/2; dst.size.width=iw; } else { src.origin.x=(iw-bw)/2; src.size.width=bw; }
     if(ih<=bh) { dst.origin.y=(bh-ih)/2; dst.size.height=ih; } else { src.origin.y=(ih-bh)/2; src.size.height=bh; }
   }
+  dst.origin.x+=ox; dst.origin.y+=oy; /* the view is flipped: the top inset is the y offset */
   /* image space is unflipped: the source rectangle counts from the bottom */
   src.origin.y=ih-(src.origin.y+src.size.height);
   ((void (*)(Id,Sel,Rect,Rect,unsigned long,double,signed char,Id))send_msg)(n->image,
@@ -409,16 +444,21 @@ static int split_tabs(char *line,char **fields,int max) {
 }
 static int parse_visual(const unsigned char *text,int len,int bw100,Vis *v) {
   char *buf=copy_cstr(text,len); if(!buf) return -1;
-  char *f[10]; int n=split_tabs(buf,f,10);
-  int ok = n==10 && strcmp(f[0],"v1")==0
+  char *f[20]; int n=split_tabs(buf,f,20);
+  int ok = n==20 && strcmp(f[0],"v2")==0
     && parse_color(f[1],&v->has_color,&v->color)==0
     && parse_color(f[2],&v->has_bg,&v->bg)==0
     && parse_color(f[3],&v->has_bc,&v->bc)==0;
   if(ok) {
     v->size100=atoi(f[4]); v->weight=atoi(f[5]); v->align=atoi(f[6]);
     v->radius100=atoi(f[7]); v->opacity1000=atoi(f[8]); v->bw100=bw100;
+    v->bt=atoi(f[9]); v->br=atoi(f[10]); v->bb=atoi(f[11]); v->bl=atoi(f[12]);
+    v->pt=atoi(f[13]); v->pr=atoi(f[14]); v->pb=atoi(f[15]); v->pl=atoi(f[16]);
+    if(v->bt<0) v->bt=0; if(v->br<0) v->br=0; if(v->bb<0) v->bb=0; if(v->bl<0) v->bl=0;
+    if(v->pt<0) v->pt=0; if(v->pr<0) v->pr=0; if(v->pb<0) v->pb=0; if(v->pl<0) v->pl=0;
+    v->clip=atoi(f[17])!=0; v->scroll_x=atoi(f[18])!=0;
     size_t k=0;
-    for(const char *c=f[9];*c && k<sizeof v->family-1;c++) v->family[k++]=*c;
+    for(const char *c=f[19];*c && k<sizeof v->family-1;c++) v->family[k++]=*c;
     v->family[k]=0;
   }
   free(buf);
@@ -473,12 +513,53 @@ static void style_button_title(Node *n) {
   if(as) { MV1(n->view,"setAttributedTitle:",as); MV0(as,"release"); }
   MV0(para,"release");
 }
+/* Per-side borders. A CALayer has one border width for all four sides; when the four widths differ (borderBottomWidth: 1
+ * alone, say) the layer's own border is switched off and each non-zero side is drawn as a thin coloured sublayer along its
+ * edge, so a side with no border paints nothing over the content. The sublayers follow the view's bounds (this runs
+ * after every style change and every frame change). With equal widths the layer border is used and no sublayer exists. */
+static void update_side_borders(Node *n) {
+  Id outer = n->view ? n->view : n->deco;
+  const Vis *v=n->vis;
+  int uniform = !outer || !v || !v->has_bc || (v->bt==v->br && v->br==v->bb && v->bb==v->bl);
+  if(uniform) {
+    for(int i=0;i<4;i++) if(n->sides[i]) { MV0(n->sides[i],"removeFromSuperlayer"); MV0(n->sides[i],"release"); n->sides[i]=NULL; }
+    return;
+  }
+  if(!((signed char (*)(Id,Sel))send_msg)(outer,selector("wantsLayer"))) MVL(outer,"setWantsLayer:",1);
+  Id layer=M0(outer,"layer"); if(!layer) return;
+  Rect b=rect_of(outer,"bounds");
+  double w=b.size.width, h=b.size.height;
+  int flipped=((signed char (*)(Id,Sel))send_msg)(layer,selector("isGeometryFlipped"))!=0;
+  double wd[4]={v->bt/100.0,v->br/100.0,v->bb/100.0,v->bl/100.0}; /* top, right, bottom, left */
+  Rect fr[4];
+  fr[0].origin.x=0; fr[0].origin.y=flipped ? 0 : h-wd[0]; fr[0].size.width=w; fr[0].size.height=wd[0];
+  fr[2].origin.x=0; fr[2].origin.y=flipped ? h-wd[2] : 0; fr[2].size.width=w; fr[2].size.height=wd[2];
+  fr[1].origin.x=w-wd[1]; fr[1].origin.y=0; fr[1].size.width=wd[1]; fr[1].size.height=h;
+  fr[3].origin.x=0; fr[3].origin.y=0; fr[3].size.width=wd[3]; fr[3].size.height=h;
+  Id tx=get_class("CATransaction");
+  MV0(tx,"begin"); MVL(tx,"setDisableActions:",1); /* no implicit animation of the edges */
+  for(int i=0;i<4;i++) {
+    if(wd[i]<=0) {
+      if(n->sides[i]) { MV0(n->sides[i],"removeFromSuperlayer"); MV0(n->sides[i],"release"); n->sides[i]=NULL; }
+      continue;
+    }
+    if(!n->sides[i]) {
+      n->sides[i]=M0(M0(get_class("CALayer"),"alloc"),"init");
+      if(!n->sides[i]) continue;
+      MV1(layer,"addSublayer:",n->sides[i]);
+    }
+    ((void (*)(Id,Sel,void *))send_msg)(n->sides[i],selector("setBackgroundColor:"),cg_color(v->bc));
+    ((void (*)(Id,Sel,Rect))send_msg)(n->sides[i],selector("setFrame:"),fr[i]);
+  }
+  MV0(tx,"commit");
+}
 static void apply_visual(Node *n,const Vis *v) {
   Id outer = n->view ? n->view : n->deco;
   if(!outer) return;
   if(!n->vis) n->vis=calloc(1,sizeof(Vis));
   if(n->vis) { *n->vis=*v; n->has_vis=1; }
-  int border = v->has_bc && v->bw100>0;
+  int border = v->has_bc && (v->bt|v->br|v->bb|v->bl)>0;
+  int uniform_border = v->bt==v->br && v->br==v->bb && v->bb==v->bl;
   int deco = v->has_bg || border || v->radius100>0;
   /* layer decoration */
   if(deco || n->kind==1 || n->kind==4) MVL(outer,"setWantsLayer:",1);
@@ -486,12 +567,15 @@ static void apply_visual(Node *n,const Vis *v) {
   int own_bg = (n->kind==9 || n->kind==5 || n->kind==2);
   if(layer) {
     ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBackgroundColor:"),v->has_bg && n->kind!=9 ? cg_color(v->bg) : NULL);
-    ((void (*)(Id,Sel,double))send_msg)(layer,selector("setBorderWidth:"),(v->has_bc && v->bw100>0) ? (double)v->bw100/100.0 : 0.0);
+    /* equal sides use the layer's own border; different sides are edge sublayers (update_side_borders) */
+    ((void (*)(Id,Sel,double))send_msg)(layer,selector("setBorderWidth:"),(border && uniform_border) ? (double)v->bt/100.0 : 0.0);
     ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBorderColor:"),v->has_bc ? cg_color(v->bc) : NULL);
     ((void (*)(Id,Sel,double))send_msg)(layer,selector("setCornerRadius:"),(double)v->radius100/100.0);
     /* a corner radius must clip the content too (an image, the text of a text area), not only the background */
-    MVL(layer,"setMasksToBounds:",v->radius100>0 ? 1 : 0);
+    /* (overflow: hidden|clip clips the node's own layer too; descendants are separate sibling views, see platform-hosts.md) */
+    MVL(layer,"setMasksToBounds:",(v->radius100>0 || v->clip) ? 1 : 0);
   }
+  update_side_borders(n);
   (void)own_bg;
   ((void (*)(Id,Sel,double))send_msg)(outer,selector("setAlphaValue:"),(double)v->opacity1000/1000.0);
   /* text */
@@ -533,7 +617,12 @@ static void apply_visual(Node *n,const Vis *v) {
     if(n->kind==3) MVL(n->view,"setBordered:",(v->has_bg || border) ? 0 : 1); /* the layer is the face of a filled or outlined button */
     style_button_title(n);
     break;
+  case 6:
+    /* overflowX: scroll turns the horizontal scroller on (it autohides unless the content is wider) */
+    MVL(n->view,"setHasHorizontalScroller:",v->scroll_x ? 1 : 0);
+    break;
   }
+  if(n->kind==2 || n->kind==10) MVL(n->view,"setNeedsDisplay:",1); /* the text / picture is inset by the padding and the border */
   if(getenv("LUNA_VISUAL_READBACK")) {
     double sz = n->kind==9 ? point_size(M0(n->inner,"font")) : (n->kind==2 || n->kind==5) ? point_size(M0(n->view,"font")) : 0.0;
     double alpha=((double (*)(Id,Sel))send_msg)(outer,selector("alphaValue"));
@@ -592,7 +681,7 @@ int luna_macos_open(void) {
 #if defined(__x86_64__)
     LOAD(send_stret,objc,"objc_msgSend_stret");
 #endif
-    LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod"); LOAD(set_class,objc,"object_setClass");
+    LOAD(allocate_class,objc,"objc_allocateClassPair"); LOAD(register_class,objc,"objc_registerClassPair"); LOAD(add_method,objc,"class_addMethod"); LOAD(set_class,objc,"object_setClass"); LOAD(get_impl,objc,"class_getMethodImplementation");
   }
   pool=M0(M0(get_class("NSAutoreleasePool"),"alloc"),"init");
   if(!class_registered) {
@@ -630,6 +719,9 @@ int luna_macos_open(void) {
     Id label_cls=allocate_class(get_class("NSTextField"),"LunaLabel",0); if(!label_cls) goto fail;
     if(!add_method(label_cls,selector("menuForEvent:"),(void *)on_label_menu,"@@:@")) goto fail;
     register_class(label_cls);
+    Id cell_cls=allocate_class(get_class("NSTextFieldCell"),"LunaLabelCell",0); if(!cell_cls) goto fail;
+    if(!add_method(cell_cls,selector("drawInteriorWithFrame:inView:"),(void *)on_label_draw_interior,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}@")) goto fail;
+    register_class(cell_cls);
     class_registered=1;
   }
   target=M0(M0(get_class("LunaNativeTarget"),"alloc"),"init");
@@ -751,6 +843,7 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
     view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("wrappingLabelWithString:"),s);
     if(view) ((void (*)(Id,Sel,int))send_msg)(view,selector("setSelectable:"),0);
     if(view) set_class(view,get_class("LunaLabel"));
+    if(view) { Id cell=M0(view,"cell"); if(cell) set_class(cell,get_class("LunaLabelCell")); } /* insets the text by the padding and the border */
   }
   if(kind==3 || kind==8) {
     view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,target,selector(kind==8 ? "lunaToggle:" : "lunaClick:"));
@@ -1464,6 +1557,7 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   if(n->view) {
     Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r);
     if(n->kind==6) { Rect d={{0,0},{cw,ch}}; ((void (*)(Id,Sel,Rect))send_msg)(n->inner,selector("setFrame:"),d); }
+    if(n->sides[0] || n->sides[1] || n->sides[2] || n->sides[3]) update_side_borders(n);
     if(n->kind==9 && n->inner) {
       /* The text view fills the visible area (so its background shows and a click anywhere in it lands in the text)
        * and still grows with its text: minSize is the visible size, sizeToFit applies it. */
@@ -1480,6 +1574,7 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
     }
   } else if(n->deco) {
     Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->deco,selector("setFrame:"),r);
+    if(n->sides[0] || n->sides[1] || n->sides[2] || n->sides[3]) update_side_borders(n);
     if(n->cursor>0) {
       Win *win=find_win(n->win_id);
       if(win && win->window && n->host) MV1(win->window,"invalidateCursorRectsForView:",n->host);
