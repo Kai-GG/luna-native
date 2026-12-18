@@ -18,8 +18,12 @@ extern "C" fn shim_start(
   body_len : Int32,
   has_body : Int32,
   timeout_ms : Int32,
-  max_bytes : Int32,
+  max_bytes : Int64,
+  stream : Int32,
 ) -> @native.Handle = "luna_net_windows_start"
+
+///|
+extern "C" fn shim_stream_next(h : @native.Handle) -> Int32 = "luna_net_windows_stream_next"
 
 ///|
 extern "C" fn shim_valid(h : @native.Handle) -> Int32 = "luna_net_windows_valid"
@@ -94,6 +98,7 @@ impl @native.Shim for WindowsShim with fn start(
   has_body,
   timeout_ms,
   max_bytes,
+  stream,
 ) {
   shim_start(
     verb,
@@ -111,7 +116,17 @@ impl @native.Shim for WindowsShim with fn start(
     },
     timeout_ms,
     max_bytes,
+    if stream {
+      1
+    } else {
+      0
+    },
   )
+}
+
+///|
+impl @native.Shim for WindowsShim with fn stream_next(_self, h) {
+  shim_stream_next(h)
 }
 
 ///|
@@ -177,6 +192,17 @@ pub impl @net.HttpClient for NativeHttpClient with fn execute(self, req, cancel)
 }
 
 ///|
+pub impl @net.StreamingHttpClient for NativeHttpClient with fn execute_stream(
+  self,
+  req,
+  cancel,
+  max_bytes,
+  on_event,
+) {
+  self.inner.execute_stream_once(req, cancel, max_bytes, on_event)
+}
+
+///|
 /// Perform `req` (redirects, timeout, size cap and cancellation as documented
 /// in `docs/networking.md`) on the native stack. Await it inside any
 /// `core/async` task; it never blocks the thread that runs the UI loop.
@@ -194,4 +220,38 @@ pub async fn fetch_with_cancel(
   token : @net.CancelToken,
 ) -> @net.HttpResponse raise @net.HttpError {
   @net.send(NativeHttpClient::new(), req, cancel=token)
+}
+
+///|
+/// Stream `req` (see `@net.fetch_stream`): head and body chunks reach
+/// `on_event` as they arrive from the network, with the shared redirect engine,
+/// `max_bytes` cap (default unlimited), `on_progress` and cancellation. Await
+/// it inside any `core/async` task; it never blocks the thread that runs the
+/// UI loop.
+pub async fn fetch_stream(
+  req : @net.HttpRequest,
+  on_event : async (@net.StreamEvent) -> Unit raise @net.HttpError,
+  cancel~ : @net.CancelToken = @net.CancelToken::new(),
+  max_bytes~ : Int64? = None,
+  on_progress~ : (@net.HttpProgress) -> Unit = _ => (),
+) -> @net.HttpProgress raise @net.HttpError {
+  @net.fetch_stream(
+    NativeHttpClient::new(),
+    req,
+    on_event,
+    cancel~,
+    max_bytes~,
+    on_progress~,
+  )
+}
+
+///|
+/// Stream a Server-Sent Events endpoint (see `@net.fetch_sse`).
+pub async fn fetch_sse(
+  req : @net.HttpRequest,
+  on_event : async (@net.SseEvent) -> Unit raise @net.HttpError,
+  cancel~ : @net.CancelToken = @net.CancelToken::new(),
+  on_progress~ : (@net.HttpProgress) -> Unit = _ => (),
+) -> Unit raise @net.HttpError {
+  @net.fetch_sse(NativeHttpClient::new(), req, on_event, cancel~, on_progress~)
 }

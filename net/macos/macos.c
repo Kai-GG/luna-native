@@ -11,7 +11,15 @@
  * the portable redirect policy in MoonBit (which strips credentials across
  * origins) sees every 3xx. NSURLSession calls the delegate on its own queue;
  * completion is one byte written to a pipe the MoonBit side waits on through
- * core/async, and no MoonBit memory is touched from the delegate queue. */
+ * core/async, and no MoonBit memory is touched from the delegate queue.
+ *
+ * Streaming mode (start(..., stream=1)): the delegate pushes the response head
+ * and every didReceiveData chunk into a bounded queue (the callback blocks on
+ * a condition variable while the queue is full, which stops NSURLSession
+ * reading the socket: backpressure) and wakes the pipe once per burst; the
+ * awaiting task drains it with luna_net_macos_stream_next. In this mode
+ * timeout_ms is an idle timeout (timeoutIntervalForRequest), not a limit on
+ * the whole transfer. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +78,10 @@ static const char *utf8(Id s) { return s ? (const char *)MP0(s, "UTF8String") : 
 /* ---- request state ---- */
 static atomic_int live_reqs; /* requests started and not yet fully released */
 
+#define STREAM_QUEUE_HIGH ((size_t)256 * 1024) /* backpressure: the delegate waits above this */
+
+typedef struct Chunk { struct Chunk *next; size_t len; uint8_t data[]; } Chunk;
+
 typedef struct Req {
   atomic_int refs;
   atomic_int cancel_flag;
@@ -77,7 +89,13 @@ typedef struct Req {
   int signaled, gate_closed;
   int rfd, wfd;
   Id task, session; /* retained until the request completes */
-  int64_t max_bytes;
+  int64_t max_bytes; /* < 0: unlimited (streaming only) */
+  /* streaming state, all guarded by `lock` */
+  int stream, head_ready, head_taken, done, notified;
+  Chunk *q_head, *q_tail, *cur; /* `cur` is the chunk handed to the awaiting task */
+  size_t q_bytes;
+  pthread_cond_t space;
+  int64_t total; /* delegate queue only */
   int status, http_status, too_large;
   char err[256];
   uint8_t *body; size_t body_len, body_cap;
@@ -88,6 +106,9 @@ static void req_unref(Req *r) {
   if (atomic_fetch_sub(&r->refs, 1) != 1) return;
   if (r->wfd >= 0) close(r->wfd);
   pthread_mutex_destroy(&r->lock);
+  pthread_cond_destroy(&r->space);
+  while (r->q_head) { Chunk *c = r->q_head; r->q_head = c->next; free(c); }
+  free(r->cur);
   free(r->body); free(r->hdrs);
   free(r);
   atomic_fetch_sub(&live_reqs, 1);
@@ -102,6 +123,31 @@ static void signal_done(Req *r) {
     do { n = write(r->wfd, &c, 1); } while (n < 0 && errno == EINTR);
   }
   pthread_mutex_unlock(&r->lock);
+}
+
+/* Streaming: write one wake-up byte unless one is already pending. The
+ * awaiting task clears `notified` (in stream_next) only after draining. */
+static void notify_event(Req *r) {
+  pthread_mutex_lock(&r->lock);
+  if (!r->gate_closed && !r->notified) {
+    r->notified = 1;
+    char c = 'x';
+    ssize_t n;
+    do { n = write(r->wfd, &c, 1); } while (n < 0 && errno == EINTR);
+  }
+  pthread_mutex_unlock(&r->lock);
+}
+
+/* The transfer is over (status/err are set): wake the awaiting task. */
+static void complete(Req *r) {
+  if (r->stream) {
+    pthread_mutex_lock(&r->lock);
+    r->done = 1;
+    pthread_mutex_unlock(&r->lock);
+    notify_event(r);
+  } else {
+    signal_done(r);
+  }
 }
 
 static int buf_append(uint8_t **buf, size_t *len, size_t *cap, const void *data, size_t n) {
@@ -156,6 +202,12 @@ static void on_response(Id self, Sel cmd, Id session, Id data_task, Id response,
       buf_append(&r->hdrs, &r->hdrs_len, &r->hdrs_cap, "\n", 1);
     }
   }
+  if (r && r->stream) {
+    pthread_mutex_lock(&r->lock);
+    r->head_ready = 1;
+    pthread_mutex_unlock(&r->lock);
+    notify_event(r);
+  }
   ((void (*)(void *, long))((Block *)handler)->invoke)(handler, 1 /* NSURLSessionResponseAllow */);
 }
 
@@ -164,6 +216,29 @@ static void on_data(Id self, Sel cmd, Id session, Id data_task, Id data) {
   Req *r = delegate_req(self);
   if (!r || r->too_large) return;
   unsigned long n = MUL0(data, "length");
+  if (r->stream) {
+    if (r->max_bytes >= 0 && r->total + (int64_t)n > r->max_bytes) {
+      r->too_large = 1;
+      MV0(data_task, "cancel");
+      return;
+    }
+    if (n == 0) return;
+    Chunk *c = malloc(sizeof *c + n);
+    if (!c) { r->too_large = 1; MV0(data_task, "cancel"); return; } /* out of memory: abort the transfer */
+    c->next = NULL; c->len = n;
+    memcpy(c->data, MP0(data, "bytes"), n);
+    pthread_mutex_lock(&r->lock);
+    while (r->q_bytes >= STREAM_QUEUE_HIGH && !atomic_load(&r->cancel_flag))
+      pthread_cond_wait(&r->space, &r->lock); /* backpressure: the consumer is behind */
+    if (atomic_load(&r->cancel_flag)) { pthread_mutex_unlock(&r->lock); free(c); return; }
+    if (r->q_tail) r->q_tail->next = c; else r->q_head = c;
+    r->q_tail = c;
+    r->q_bytes += n;
+    pthread_mutex_unlock(&r->lock);
+    r->total += (int64_t)n;
+    notify_event(r);
+    return;
+  }
   if ((int64_t)(r->body_len + n) > r->max_bytes) {
     r->too_large = 1;
     MV0(data_task, "cancel");
@@ -207,7 +282,7 @@ static void on_complete(Id self, Sel cmd, Id session, Id task, Id error) {
   Id t = r->task, s = r->session;
   r->task = NULL; r->session = NULL;
   pthread_mutex_unlock(&r->lock);
-  signal_done(r);
+  complete(r);
   set_ivar(self, ivar_req, NULL);
   MV0(session, "finishTasksAndInvalidate");
   if (t) MV0(t, "release");
@@ -255,13 +330,13 @@ static char *dup_n(const uint8_t *p, int n) {
 static void *failed_start(Req *r, int status, const char *msg) {
   set_error(r, status, msg);
   atomic_fetch_sub(&r->refs, 1); /* no delegate will hold one */
-  signal_done(r);
+  complete(r);
   return r;
 }
 
 void *luna_net_macos_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
                            const uint8_t *headers, int hlen, const uint8_t *body, int blen,
-                           int has_body, int timeout_ms, int max_bytes) {
+                           int has_body, int timeout_ms, int64_t max_bytes, int stream) {
   pthread_once(&objc_once, load_objc);
   Req *r = calloc(1, sizeof *r);
   if (!r) return NULL;
@@ -275,7 +350,9 @@ void *luna_net_macos_start(const uint8_t *method, int mlen, const uint8_t *url, 
   atomic_init(&r->refs, 2); /* the caller's and the delegate's */
   atomic_init(&r->cancel_flag, 0);
   pthread_mutex_init(&r->lock, NULL);
-  r->max_bytes = max_bytes < 0 ? 0 : max_bytes;
+  pthread_cond_init(&r->space, NULL);
+  r->stream = stream != 0;
+  r->max_bytes = (max_bytes < 0 && !r->stream) ? 0 : max_bytes;
   if (!objc_ok) return failed_start(r, ST_NETWORK, "Foundation (NSURLSession) is not available");
 
   char *verb = dup_n(method, mlen), *url_c = dup_n(url, ulen), *blob = dup_n(headers, hlen);
@@ -297,8 +374,9 @@ void *luna_net_macos_start(const uint8_t *method, int mlen, const uint8_t *url, 
     MV1(config, "setURLCache:", NULL);
     MV1(config, "setURLCredentialStorage:", NULL);
     MVL(config, "setRequestCachePolicy:", 4); /* NSURLRequestReloadIgnoringLocalAndRemoteCacheData */
+    /* a stream is bounded by silence (the request timeout is an idle timeout), not by total time */
     MVD(config, "setTimeoutIntervalForRequest:", seconds);
-    MVD(config, "setTimeoutIntervalForResource:", seconds);
+    MVD(config, "setTimeoutIntervalForResource:", stream ? 365.0 * 24 * 3600 : seconds);
     MVB(config, "setWaitsForConnectivity:", 0);
 
     Id req = M1(cls_request, "requestWithURL:", nsurl);
@@ -347,15 +425,45 @@ void luna_net_macos_cancel(void *h) {
   Req *r = h;
   atomic_store(&r->cancel_flag, 1);
   pthread_mutex_lock(&r->lock);
+  pthread_cond_broadcast(&r->space); /* a delegate callback parked on backpressure */
   Id t = r->task ? M0(r->task, "retain") : NULL;
+  Id s = r->session ? M0(r->session, "retain") : NULL;
   pthread_mutex_unlock(&r->lock);
-  if (t) {
+  if (t || s) {
     Id pool = pool_new();
-    MV0(t, "cancel");
-    MV0(t, "release");
+    if (t) MV0(t, "cancel");
+    if (s && r->stream) MV0(s, "invalidateAndCancel"); /* drop the connection now */
+    if (t) MV0(t, "release");
+    if (s) MV0(s, "release");
     pool_drain(pool);
   }
-  signal_done(r); /* wake the waiter now; the delegate callback finishes the teardown */
+  /* wake the waiter now; the delegate callback finishes the teardown */
+  if (r->stream) notify_event(r); else signal_done(r);
+}
+
+/* Streaming: the next event for the awaiting task. 0 nothing yet (the wake-up
+ * flag is re-armed: wait on the pipe), 1 head ready (http_status and part 1
+ * are valid), 2 a body chunk (part 3), 3 finished (status() is valid), 4
+ * cancelled. Chunks queued before the end are delivered before 3. */
+int luna_net_macos_stream_next(void *h) {
+  Req *r = h;
+  int k;
+  pthread_mutex_lock(&r->lock);
+  free(r->cur); r->cur = NULL;
+  if (atomic_load(&r->cancel_flag)) k = 4;
+  else if (r->head_ready && !r->head_taken) { r->head_taken = 1; k = 1; }
+  else if (r->q_head) {
+    Chunk *c = r->q_head;
+    r->q_head = c->next;
+    if (!r->q_head) r->q_tail = NULL;
+    r->q_bytes -= c->len;
+    r->cur = c;
+    pthread_cond_broadcast(&r->space);
+    k = 2;
+  } else if (r->done) k = 3;
+  else { r->notified = 0; k = 0; }
+  pthread_mutex_unlock(&r->lock);
+  return k;
 }
 
 void luna_net_macos_close_gate(void *h) {
@@ -374,6 +482,7 @@ int luna_net_macos_part_len(void *h, int part) {
   case 0: return (int)strlen(r->err);
   case 1: return (int)r->hdrs_len;
   case 2: return (int)r->body_len;
+  case 3: return r->cur ? (int)r->cur->len : 0;
   default: return 0;
   }
 }
@@ -382,7 +491,7 @@ int luna_net_macos_part_copy(void *h, int part, uint8_t *dst, int cap) {
   Req *r = h;
   const void *src = NULL;
   int n = luna_net_macos_part_len(h, part);
-  if (part == 0) src = r->err; else if (part == 1) src = r->hdrs; else if (part == 2) src = r->body;
+  if (part == 0) src = r->err; else if (part == 1) src = r->hdrs; else if (part == 2) src = r->body; else if (part == 3 && r->cur) src = r->cur->data;
   if (n > cap) n = cap;
   if (n > 0 && src) memcpy(dst, src, (size_t)n); else n = 0;
   return n;
@@ -397,12 +506,13 @@ int luna_net_macos_supported(void) { return 1; }
 #else /* !__APPLE__: the symbols exist so every platform links; they never run */
 void *luna_net_macos_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
                            const uint8_t *headers, int hlen, const uint8_t *body, int blen,
-                           int has_body, int timeout_ms, int max_bytes) {
-  (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
+                           int has_body, int timeout_ms, int64_t max_bytes, int stream) {
+  (void)stream; (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
   (void)has_body; (void)timeout_ms; (void)max_bytes;
   return NULL;
 }
 int luna_net_macos_valid(void *h) { (void)h; return 0; }
+int luna_net_macos_stream_next(void *h) { (void)h; return 3; }
 int luna_net_macos_fd(void *h) { (void)h; return -1; }
 void luna_net_macos_cancel(void *h) { (void)h; }
 void luna_net_macos_close_gate(void *h) { (void)h; }

@@ -11,7 +11,14 @@
  * handle, one hop only: CURLOPT_FOLLOWLOCATION is off, so the portable
  * redirect policy in MoonBit sees every 3xx. Completion is one byte written
  * to a pipe the MoonBit side waits on through core/async; cancel aborts the
- * transfer through curl_multi_wakeup and signals the same pipe immediately. */
+ * transfer through curl_multi_wakeup and signals the same pipe immediately.
+ *
+ * Streaming mode (start(..., stream=1)): the worker pushes the response head
+ * and each body chunk into a bounded queue as libcurl delivers them (the
+ * write callback blocks while the queue is full: backpressure) and wakes the
+ * pipe once per burst (`notified` coalesces wake-ups); the awaiting task
+ * drains it with luna_net_linux_stream_next. In this mode timeout_ms is an
+ * idle timeout, not a whole-transfer limit. */
 #define _GNU_SOURCE
 #include <stdint.h>
 
@@ -24,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* ---- the slice of the libcurl ABI we use (stable since 7.x) ---- */
@@ -53,7 +61,7 @@ enum {
   K_OPT_FOLLOWLOCATION = 52, K_OPT_NOSIGNAL = 99, K_OPT_HTTPGET = 80,
   K_OPT_SSL_VERIFYPEER = 64, K_OPT_SSL_VERIFYHOST = 81,
   K_OPT_TIMEOUT_MS = 155, K_OPT_CONNECTTIMEOUT_MS = 156,
-  K_OPT_PROTOCOLS = 181, K_OPT_POSTFIELDSIZE_LARGE = 30120,
+  K_OPT_PROTOCOLS = 181, K_OPT_SUPPRESS_CONNECT_HEADERS = 265, K_OPT_POSTFIELDSIZE_LARGE = 30120,
   K_INFO_RESPONSE_CODE = 0x200002
 };
 
@@ -107,6 +115,10 @@ enum { ST_OK = 0, ST_NETWORK = 1, ST_TLS = 2, ST_TIMEOUT = 3, ST_CANCELLED = 4, 
 
 static atomic_int live_reqs; /* requests started and not yet fully released */
 
+#define STREAM_QUEUE_HIGH ((size_t)256 * 1024) /* backpressure: the worker waits above this */
+
+typedef struct Chunk { struct Chunk *next; size_t len; uint8_t data[]; } Chunk;
+
 typedef struct Req {
   atomic_int refs;
   atomic_int cancel_flag;
@@ -119,7 +131,13 @@ typedef struct Req {
   size_t req_body_len;
   int has_body;
   int timeout_ms;
-  int64_t max_bytes;
+  int64_t max_bytes; /* < 0: unlimited (streaming only) */
+  /* streaming state, all guarded by `lock` */
+  int stream, head_ready, head_taken, done, notified;
+  Chunk *q_head, *q_tail, *cur; /* `cur` is the chunk handed to the awaiting task */
+  size_t q_bytes;
+  pthread_cond_t space;
+  int64_t total, last_activity_ms; /* worker thread only */
   /* results (valid once signaled by the worker) */
   int status, http_status, too_large;
   char err[256];
@@ -131,6 +149,9 @@ static void req_unref(Req *r) {
   if (atomic_fetch_sub(&r->refs, 1) != 1) return;
   if (r->wfd >= 0) close(r->wfd);
   pthread_mutex_destroy(&r->lock);
+  pthread_cond_destroy(&r->space);
+  while (r->q_head) { Chunk *c = r->q_head; r->q_head = c->next; free(c); }
+  free(r->cur);
   free(r->method); free(r->url); free(r->header_blob); free(r->req_body);
   free(r->body); free(r->hdrs);
   free(r);
@@ -147,6 +168,37 @@ static void signal_done(Req *r) {
     do { n = write(r->wfd, &c, 1); } while (n < 0 && errno == EINTR);
   }
   pthread_mutex_unlock(&r->lock);
+}
+
+/* Streaming: write one wake-up byte unless one is already pending. The
+ * awaiting task clears `notified` (in stream_next) only after draining. */
+static void notify_event(Req *r) {
+  pthread_mutex_lock(&r->lock);
+  if (!r->gate_closed && !r->notified) {
+    r->notified = 1;
+    char c = 'x';
+    ssize_t n;
+    do { n = write(r->wfd, &c, 1); } while (n < 0 && errno == EINTR);
+  }
+  pthread_mutex_unlock(&r->lock);
+}
+
+/* The transfer is over (status/err are set): wake the awaiting task. */
+static void complete(Req *r) {
+  if (r->stream) {
+    pthread_mutex_lock(&r->lock);
+    r->done = 1;
+    pthread_mutex_unlock(&r->lock);
+    notify_event(r);
+  } else {
+    signal_done(r);
+  }
+}
+
+static int64_t now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static int buf_append(uint8_t **buf, size_t *len, size_t *cap, const void *data, size_t n) {
@@ -166,6 +218,25 @@ static size_t on_body(char *p, size_t size, size_t nmemb, void *ud) {
   Req *r = ud;
   size_t n = size * nmemb;
   if (atomic_load(&r->cancel_flag)) return 0;
+  if (r->stream) {
+    if (r->max_bytes >= 0 && r->total + (int64_t)n > r->max_bytes) { r->too_large = 1; return 0; }
+    Chunk *c = malloc(sizeof *c + n);
+    if (!c) return 0;
+    c->next = NULL; c->len = n;
+    memcpy(c->data, p, n);
+    pthread_mutex_lock(&r->lock);
+    while (r->q_bytes >= STREAM_QUEUE_HIGH && !atomic_load(&r->cancel_flag))
+      pthread_cond_wait(&r->space, &r->lock); /* backpressure: the consumer is behind */
+    if (atomic_load(&r->cancel_flag)) { pthread_mutex_unlock(&r->lock); free(c); return 0; }
+    if (r->q_tail) r->q_tail->next = c; else r->q_head = c;
+    r->q_tail = c;
+    r->q_bytes += n;
+    pthread_mutex_unlock(&r->lock);
+    r->total += (int64_t)n;
+    r->last_activity_ms = now_ms();
+    notify_event(r);
+    return n;
+  }
   if ((int64_t)(r->body_len + n) > r->max_bytes) { r->too_large = 1; return 0; }
   return buf_append(&r->body, &r->body_len, &r->body_cap, p, n) ? n : 0;
 }
@@ -176,7 +247,27 @@ static size_t on_header(char *p, size_t size, size_t nmemb, void *ud) {
   Req *r = ud;
   size_t n = size * nmemb, end = n;
   while (end > 0 && (p[end - 1] == '\r' || p[end - 1] == '\n')) end--;
-  if (end >= 5 && memcmp(p, "HTTP/", 5) == 0) { r->hdrs_len = 0; return n; }
+  if (r->stream) {
+    r->last_activity_ms = now_ms();
+    if (r->head_ready) return n; /* trailers: the head was already handed over */
+    if (end == 0) { /* blank line: the head of a final (non-1xx) response is complete */
+      if (r->http_status >= 200) {
+        pthread_mutex_lock(&r->lock);
+        r->head_ready = 1;
+        pthread_mutex_unlock(&r->lock);
+        notify_event(r);
+      }
+      return n;
+    }
+  }
+  if (end >= 5 && memcmp(p, "HTTP/", 5) == 0) {
+    r->hdrs_len = 0;
+    if (r->stream) { /* "HTTP/1.1 200 OK" */
+      char *sp = memchr(p, ' ', end);
+      r->http_status = sp ? atoi(sp + 1) : 0;
+    }
+    return n;
+  }
   char *colon = memchr(p, ':', end);
   if (!colon) return n; /* blank line or malformed */
   size_t nlen = (size_t)(colon - p);
@@ -229,9 +320,11 @@ static void perform(Req *r) {
   curl.easy_setopt(e, K_OPT_HEADERFUNCTION, (void *)on_header);
   curl.easy_setopt(e, K_OPT_HEADERDATA, r);
   if (r->timeout_ms > 0) {
-    curl.easy_setopt(e, K_OPT_TIMEOUT_MS, (long)r->timeout_ms);
+    /* a stream is bounded by silence (checked below), not by total time */
+    if (!r->stream) curl.easy_setopt(e, K_OPT_TIMEOUT_MS, (long)r->timeout_ms);
     curl.easy_setopt(e, K_OPT_CONNECTTIMEOUT_MS, (long)r->timeout_ms);
   }
+  if (r->stream) curl.easy_setopt(e, K_OPT_SUPPRESS_CONNECT_HEADERS, 1L);
   if (is_head) {
     curl.easy_setopt(e, K_OPT_NOBODY, 1L);
   } else if (r->has_body || is_post) {
@@ -272,11 +365,13 @@ static void perform(Req *r) {
   r->multi = m;
   pthread_mutex_unlock(&r->lock);
   curl.multi_add_handle(m, e);
-  int running = 1, aborted = 0, result = K_CURLE_OK;
+  int running = 1, aborted = 0, timed_out = 0, result = K_CURLE_OK;
+  r->last_activity_ms = now_ms();
   while (running) {
     curl.multi_perform(m, &running);
     if (!running) break;
     if (atomic_load(&r->cancel_flag)) { aborted = 1; break; }
+    if (r->stream && r->timeout_ms > 0 && now_ms() - r->last_activity_ms > r->timeout_ms) { timed_out = 1; break; }
     curl.multi_poll(m, NULL, 0, 100, NULL); /* 100 ms is only the fallback; wakeup is immediate */
   }
   if (!aborted) {
@@ -290,10 +385,11 @@ static void perform(Req *r) {
   pthread_mutex_unlock(&r->lock);
   curl.multi_remove_handle(m, e);
   if (aborted) { fail(r, ST_CANCELLED, "cancelled"); goto done; }
+  if (timed_out) { fail(r, ST_TIMEOUT, "stream idle timeout"); goto done; }
   if (result == K_CURLE_OK) {
     long code = 0;
     curl.easy_getinfo(e, K_INFO_RESPONSE_CODE, &code);
-    r->http_status = (int)code;
+    if (!r->stream) r->http_status = (int)code; /* a stream took it from the status line */
     r->status = ST_OK;
   } else if (atomic_load(&r->cancel_flag) || result == K_CURLE_ABORTED_BY_CALLBACK) {
     fail(r, ST_CANCELLED, "cancelled");
@@ -317,7 +413,7 @@ done:
 static void *worker(void *arg) {
   Req *r = arg;
   perform(r);
-  signal_done(r);
+  complete(r);
   req_unref(r);
   return NULL;
 }
@@ -333,7 +429,7 @@ static char *dup_n(const uint8_t *p, int n) {
 
 void *luna_net_linux_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
                            const uint8_t *headers, int hlen, const uint8_t *body, int blen,
-                           int has_body, int timeout_ms, int max_bytes) {
+                           int has_body, int timeout_ms, int64_t max_bytes, int stream) {
   pthread_once(&curl_once, load_curl);
   Req *r = calloc(1, sizeof *r);
   if (!r) return NULL;
@@ -346,6 +442,8 @@ void *luna_net_linux_start(const uint8_t *method, int mlen, const uint8_t *url, 
   atomic_init(&r->refs, 2); /* the caller's and the worker's */
   atomic_init(&r->cancel_flag, 0);
   pthread_mutex_init(&r->lock, NULL);
+  pthread_cond_init(&r->space, NULL);
+  r->stream = stream != 0;
   r->method = dup_n(method, mlen); r->url = dup_n(url, ulen); r->header_blob = dup_n(headers, hlen);
   r->has_body = has_body;
   if (has_body && blen > 0) {
@@ -353,7 +451,7 @@ void *luna_net_linux_start(const uint8_t *method, int mlen, const uint8_t *url, 
     if (r->req_body) { memcpy(r->req_body, body, (size_t)blen); r->req_body_len = (size_t)blen; }
   }
   r->timeout_ms = timeout_ms;
-  r->max_bytes = max_bytes < 0 ? 0 : max_bytes;
+  r->max_bytes = (max_bytes < 0 && !r->stream) ? 0 : max_bytes;
   if (!r->method || !r->url || !r->header_blob || (has_body && blen > 0 && !r->req_body)) {
     close(r->rfd); r->rfd = -1;
     atomic_store(&r->refs, 1);
@@ -368,7 +466,7 @@ void *luna_net_linux_start(const uint8_t *method, int mlen, const uint8_t *url, 
     pthread_attr_destroy(&attr);
     fail(r, ST_NETWORK, "cannot start request thread");
     atomic_fetch_sub(&r->refs, 1); /* the worker's reference */
-    signal_done(r);
+    complete(r);
     return r;
   }
   pthread_attr_destroy(&attr);
@@ -382,9 +480,35 @@ void luna_net_linux_cancel(void *h) {
   Req *r = h;
   atomic_store(&r->cancel_flag, 1);
   pthread_mutex_lock(&r->lock);
+  pthread_cond_broadcast(&r->space); /* a write callback parked on backpressure */
   if (r->multi && curl.multi_wakeup) curl.multi_wakeup(r->multi);
   pthread_mutex_unlock(&r->lock);
-  signal_done(r); /* wake the waiter now; the worker winds down on its own */
+  if (r->stream) notify_event(r); else signal_done(r); /* wake the waiter now; the worker winds down on its own */
+}
+
+/* Streaming: the next event for the awaiting task. 0 nothing yet (the wake-up
+ * flag is re-armed: wait on the pipe), 1 head ready (http_status and part 1
+ * are valid), 2 a body chunk (part 3), 3 finished (status() is valid), 4
+ * cancelled. Chunks queued before the end are delivered before 3. */
+int luna_net_linux_stream_next(void *h) {
+  Req *r = h;
+  int k;
+  pthread_mutex_lock(&r->lock);
+  free(r->cur); r->cur = NULL;
+  if (atomic_load(&r->cancel_flag)) k = 4;
+  else if (r->head_ready && !r->head_taken) { r->head_taken = 1; k = 1; }
+  else if (r->q_head) {
+    Chunk *c = r->q_head;
+    r->q_head = c->next;
+    if (!r->q_head) r->q_tail = NULL;
+    r->q_bytes -= c->len;
+    r->cur = c;
+    pthread_cond_broadcast(&r->space);
+    k = 2;
+  } else if (r->done) k = 3;
+  else { r->notified = 0; k = 0; }
+  pthread_mutex_unlock(&r->lock);
+  return k;
 }
 
 void luna_net_linux_close_gate(void *h) {
@@ -403,6 +527,7 @@ int luna_net_linux_part_len(void *h, int part) {
   case 0: return (int)strlen(r->err);
   case 1: return (int)r->hdrs_len;
   case 2: return (int)r->body_len;
+  case 3: return r->cur ? (int)r->cur->len : 0;
   default: return 0;
   }
 }
@@ -411,7 +536,7 @@ int luna_net_linux_part_copy(void *h, int part, uint8_t *dst, int cap) {
   Req *r = h;
   const void *src = NULL;
   int n = luna_net_linux_part_len(h, part);
-  if (part == 0) src = r->err; else if (part == 1) src = r->hdrs; else if (part == 2) src = r->body;
+  if (part == 0) src = r->err; else if (part == 1) src = r->hdrs; else if (part == 2) src = r->body; else if (part == 3 && r->cur) src = r->cur->data;
   if (n > cap) n = cap;
   if (n > 0 && src) memcpy(dst, src, (size_t)n); else n = 0;
   return n;
@@ -426,12 +551,13 @@ int luna_net_linux_supported(void) { return 1; }
 #else /* !__linux__: the symbols exist so every platform links; they never run */
 void *luna_net_linux_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
                            const uint8_t *headers, int hlen, const uint8_t *body, int blen,
-                           int has_body, int timeout_ms, int max_bytes) {
-  (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
+                           int has_body, int timeout_ms, int64_t max_bytes, int stream) {
+  (void)stream; (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
   (void)has_body; (void)timeout_ms; (void)max_bytes;
   return 0;
 }
 int luna_net_linux_valid(void *h) { (void)h; return 0; }
+int luna_net_linux_stream_next(void *h) { (void)h; return 3; }
 int luna_net_linux_fd(void *h) { (void)h; return -1; }
 void luna_net_linux_cancel(void *h) { (void)h; }
 void luna_net_linux_close_gate(void *h) { (void)h; }

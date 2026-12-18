@@ -113,3 +113,47 @@ async test "real https to a public site (system trust store)" {
   guard supported() else { return }
   @testkit.scenario_real_https(NativeHttpClient::new())
 }
+
+///|
+async test "stream: incremental delivery" {
+  guard supported() else { return }
+  @testkit.scenario_stream_incremental(NativeHttpClient::new())
+}
+
+///|
+async test "stream: sse" {
+  guard supported() else { return }
+  @testkit.scenario_sse(NativeHttpClient::new())
+}
+
+///|
+async test "stream: download progress" {
+  guard supported() else { return }
+  @testkit.scenario_download_progress(NativeHttpClient::new())
+}
+
+///|
+async test "stream: redirect then stream" {
+  guard supported() else { return }
+  @testkit.scenario_stream_redirect(NativeHttpClient::new())
+}
+
+///|
+async test "stream: cancel" {
+  guard supported() else { return }
+  @testkit.scenario_stream_cancel(NativeHttpClient::new())
+}
+
+///|
+async test "stream: errors, cap, idle timeout, backpressure" {
+  guard supported() else { return }
+  @testkit.scenario_stream_errors(NativeHttpClient::new())
+}
+
+///|
+async test "stream: no leaks" {
+  guard supported() else { return }
+  @testkit.scenario_stream_no_leaks(NativeHttpClient::new(), () => {
+    live_requests() + live_handles()
+  })
+}

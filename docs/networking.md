@@ -5,6 +5,8 @@
 > （Schannel），Linux 用 `libcurl`（运行时 `dlopen`）——都使用系统 TLS 与系统代理，macOS 与 Windows 不依赖 OpenSSL。
 > 平台层只发**单跳**请求（自动重定向关闭），重定向由 MoonBit 统一处理并在跨源时剥离凭据。请求在原生线程里执行，
 > 通过管道唤醒 `core/async` 任务，所以等待请求永远不会卡住界面事件循环，任务被取消时请求立即中止。
+> v0.5.0 起还支持**流式**响应（`fetch_stream` / `fetch_sse`）：响应头和每个数据块一到达就交给回调（不在内存里缓冲整个响应体），
+> 带下载进度（`HttpProgress`）、有界队列背压、可随时取消，并自带可移植的 SSE 解析器（`SseParser`）；三个平台共用同一套重定向引擎。
 
 This fills the gap noted in [`architecture.md` §5.2](architecture.md): `core/async/http` speaks HTTPS through OpenSSL
 (`libssl`/`libcrypto`, loaded at run time) on Linux and macOS, so a standalone macOS `.app` had no TLS stack unless it
@@ -14,9 +16,10 @@ shipped OpenSSL. `net/` uses each OS's own stack instead.
 
 ```
 net/            portable: HttpMethod, HttpRequest, HttpResponse, HttpError, RedirectPolicy, CancelToken,
-                Url (parse / resolve), the HttpClient trait, `send` (the redirect engine), MockHttpClient
+                Url (parse / resolve), the HttpClient trait, `send` (the redirect engine), MockHttpClient,
+                streaming: StreamingHttpClient, `fetch_stream`, HttpProgress, SseParser, `fetch_sse`
                 -> native AND js targets, imports no other Luna package
-net/native      native only: the `Shim` C-ABI trait and NativeClient[S] (pipe + core/async glue)
+net/native      native only: the `Shim` C-ABI trait and NativeClient[S] (pipe + core/async glue, buffered and streaming)
 net/linux       libcurl shim (linux.c)        net/macos   NSURLSession shim (macos.c)
 net/windows     WinHTTP shim (windows.c)
 net/testkit     loopback HTTP server, TLS test server and the integration scenarios every backend must pass
@@ -47,6 +50,7 @@ let req = @net.HttpRequest::new(
 | `HttpError` | `InvalidUrl`, `UnsupportedScheme`, `Network(msg)`, `Tls(msg)`, `Timeout`, `Cancelled`, `TooManyRedirects`, `ResponseTooLarge` |
 | `HttpClient` | trait with one method, `execute` = **one** hop, no redirects; implemented by the three backends and `MockHttpClient` |
 | `send(client, req, cancel?)` | runs `execute` and applies the redirect policy; this is the function to call |
+| `fetch_stream(client, req, on_event, ...)` | the streaming counterpart of `send` (see [Streaming](#streaming-chunked-bodies-progress-and-server-sent-events)) |
 | `CancelToken` | `cancel()` from anywhere aborts the request with `HttpError::Cancelled` |
 
 **`4xx`/`5xx` are responses, not errors.** `HttpError` means the exchange itself failed (DNS, connect, TLS, timeout,
@@ -91,7 +95,9 @@ that a `Set-Cookie` response is not replayed on the next request.
 | OpenSSL | whatever the system libcurl uses (never ours) | **none** (the binary links only libSystem; CI checks `otool -L`) | **none** |
 | Proxy | `http_proxy` / `https_proxy` / `no_proxy` (libcurl) | system proxy settings (CFNetwork) | `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`, falling back to `DEFAULT_PROXY` |
 | Worker | one detached `pthread` + private `curl_multi` per request | `NSURLSession` delegate queue | one `_beginthreadex` thread, synchronous WinHTTP |
-| Cancel | `curl_multi_wakeup`, transfer removed | `-[NSURLSessionTask cancel]` | `WinHttpCloseHandle` on the in-flight handles |
+| Cancel | `curl_multi_wakeup`, transfer removed | `-[NSURLSessionTask cancel]`, `-[NSURLSession invalidateAndCancel]` (streams) | `WinHttpCloseHandle` on the in-flight handles |
+| Streaming | write callback pushes each chunk to the bounded queue | `NSURLSessionDataDelegate` (`didReceiveResponse` / `didReceiveData`) pushes to it | `WinHttpReadData` loop pushes each chunk |
+| Stream idle timeout | checked by the worker loop (time since the last byte); `CONNECTTIMEOUT_MS` | `timeoutIntervalForRequest` (resource timeout off) | WinHTTP per-operation timeouts |
 | Compression | gzip/deflate/br decoded by libcurl | decoded by the system | `WINHTTP_OPTION_DECOMPRESSION` (Windows 8.1+) |
 | Link flags to add | `-ldl -lpthread` in the app's `moon.pkg` (as `cmd/async_io` does) | none | none (`#pragma comment(lib, "winhttp.lib")`) |
 
@@ -108,10 +114,83 @@ Behavioural differences worth knowing:
 - **App Transport Security (macOS app bundles).** ATS applies to a bundled `.app` and blocks cleartext `http://` to non-local
   hosts unless the app's `Info.plist` sets `NSAppTransportSecurity`; the shim reports it as `Network("App Transport Security
   blocked ...")`. HTTPS is unaffected. Bare executables (tests, CLIs) are not subject to ATS.
-- **No streaming.** The body is buffered in memory up to `max_response_bytes` (abort as soon as it is exceeded, so a hostile
-  3 GB response costs at most the cap). There is no request-body streaming or upload progress.
+- **Buffered `send` holds the body in memory** up to `max_response_bytes` (abort as soon as it is exceeded, so a hostile
+  3 GB response costs at most the cap). For large downloads and event streams use `fetch_stream` below. There is no
+  request-body streaming or upload progress.
 - No client certificates, custom CA bundles, certificate pinning or HTTP/2-specific controls; they come from the system
   configuration.
+
+## Streaming: chunked bodies, progress and Server-Sent Events
+
+`send` returns when the whole body is in memory. `fetch_stream` hands you the response **as it arrives**: the head as soon
+as the status line and headers are in, then every body piece, with no whole-body buffer anywhere (not in C, not in
+MoonBit). It runs through the same redirect engine as `send`, so a `3xx` is followed (credentials stripped across origins)
+*before* anything reaches you, and the head you see is the final one.
+
+```moonbit
+let total = @net_linux.fetch_stream(   // or @net_macos / @net_windows, or @net.fetch_stream(client, ...)
+  @net.HttpRequest::get("https://example.com/big.bin", timeout_ms=15000),
+  async fn(ev) {
+    match ev {
+      Headers(h) => show_status(h.status, h.header("content-type"))   // h.url is the final URL
+      Chunk(bytes) => file.write(bytes)                               // may suspend: this is the backpressure point
+    }
+  },
+  cancel=token,                                          // token.cancel() aborts the native transfer at once
+  max_bytes=Some(512L * 1024L * 1024L),                  // default None = unlimited
+  on_progress=p => bar.set(p.bytes_received, p.total_bytes),
+)  // -> HttpProgress of the finished body; raises HttpError (Cancelled, Timeout, ResponseTooLarge, Network, ...)
+```
+
+| Item | Notes |
+| --- | --- |
+| `StreamEvent` | `Headers(StreamHead)` exactly once, then `Chunk(Bytes)` zero or more times. `StreamHead` = `status`, `url` (final), `headers`, `content_length : Int64?`, plus `header(name)` and `ok()` |
+| `HttpProgress` | `{ bytes_received : Int64, total_bytes : Int64? }`; reported with `bytes_received = 0` when the head arrives, then after each chunk. `total_bytes` is the `Content-Length` and is `None` for chunked/SSE responses **and for content-encoded bodies** (the stack decodes gzip/deflate/br, so the wire length is not the decoded length) |
+| `max_bytes` | caps the *body*; default `None` (unlimited, so an event stream can run for days). When set, exceeding it raises `ResponseTooLarge` and aborts the transfer. `HttpRequest::max_response_bytes` is **not** used for streams |
+| `timeout_ms` | an **idle** timeout for streams: the longest silence tolerated (connecting, waiting for the head, between bytes); `<= 0` disables it. Nothing limits the total time |
+| `on_event` | raising an `HttpError` from the callback aborts the transfer and is the error `fetch_stream` raises |
+| `StreamingHttpClient` | the one-hop trait the backends and `MockHttpClient` implement (`execute_stream`); `fetch_stream` adds redirects, the byte cap, progress and `Cancelled` on top |
+
+**Backpressure.** Each native backend owns a bounded queue (256 KiB) between its network thread and the awaiting task. When
+`on_event` is slow, the queue fills and the network thread stops reading (libcurl's write callback, `NSURLSession`'s
+delegate callback and the `WinHttpReadData` loop all block on a condition variable), so TCP flow control pushes back on
+the server and memory stays bounded, whatever the body size. Chunks are never dropped or reordered. The awaiting task
+yields to the event loop every 16 events, so a fast stream cannot starve the UI.
+
+**Cancellation.** `CancelToken::cancel`, cancelling the awaiting task, an error raised by `on_event` or the byte cap all
+abort the in-flight native transfer immediately (`curl_multi_wakeup` + removing the transfer, `-[NSURLSessionTask cancel]`
++ `-[NSURLSession invalidateAndCancel]`, `WinHttpCloseHandle`), which closes the connection (the integration tests assert
+the server sees the client disconnect), and wake the waiter at once; the handle is reference-counted exactly as for
+buffered requests, so nothing leaks (the `live_requests()` / `live_handles()` counters return to zero after streams that
+completed, were cancelled, timed out, failed or followed a redirect).
+
+### Server-Sent Events
+
+`SseParser` is a portable, incremental implementation of the WHATWG event-stream format: `feed(chunk) -> Array[SseEvent]`
+accepts any split (inside a line, inside a UTF-8 character, between the CR and LF of a CRLF), handles `\n`, `\r\n` and `\r`
+line endings, a leading BOM, comments, multi-line `data:`, `event:`, `id:` (`last_event_id()` keeps the sticky value for a
+`Last-Event-ID` header) and `retry:` (`retry_ms()`). Events have `event` (default `"message"`), `data`, `id : String?` and
+`retry : Int?`. `finish()` follows the spec and discards an event that never got its blank line; `finish(flush_incomplete=true)`
+dispatches it anyway for lenient servers.
+
+```moonbit
+@net_linux.fetch_sse(
+  @net.HttpRequest::get("https://example.com/events", headers=[("Last-Event-ID", last_id)], timeout_ms=45000),
+  async fn(e) { println("\{e.event}: \{e.data}") },
+  cancel=token,
+)
+```
+
+`fetch_sse` = `fetch_stream` + `SseParser`: it adds `Accept: text/event-stream` and `Cache-Control: no-cache` unless you set
+them, requires a `2xx` response with a `text/event-stream` content type (otherwise `Network("event stream: ...")`), and
+runs until the server closes, the token fires or the callback raises. It does **not** reconnect: use `last_event_id` /
+`retry` in your own loop. Because `timeout_ms` is an idle timeout, either have the server send comment heartbeats
+(`: ping`) more often than that, or pass `timeout_ms=0` for a stream that may stay silent.
+
+`MockHttpClient` scripts all of this headlessly on every target: `on_stream(url, chunks, status?, headers?)` for a fixed
+sequence of chunks, or `route_stream(url, fn(req) { MockStream::new(status?, headers?, steps=[Chunk(..), Fail(err), ..]) })`
+for per-request scripts and mid-stream failures. Mid-stream cancellation is a token cancelled from the callback (the mock
+checks it before every step). A scripted stream also answers a buffered `send` with the concatenated body.
 
 ## Async: how a request waits without blocking the UI
 
@@ -130,6 +209,11 @@ Behavioural differences worth knowing:
    reference-counted (one reference for the caller, one for the worker): an abandoned worker finishes and frees itself later.
    A `close_gate` handshake under a lock guarantees nothing writes to the pipe after MoonBit closed its read end (no
    `SIGPIPE`, no write to a recycled descriptor). `cancel` is the only call that is safe from any thread.
+
+For streams the same pipe carries **coalesced** wake-ups: the worker writes a byte only when none is pending (on the head,
+on a chunk, on completion), the task then drains the queue with `Shim::stream_next` (head / chunk / finished / cancelled)
+until it is empty before waiting on the pipe again, so a flood of tiny chunks cannot fill the pipe and an event is never
+missed.
 
 The tests prove it: a `/slow` (1 s) response while a 50 ms ticker keeps running (>= 8 ticks), five overlapping slow requests
 finishing in about one second, cancelling the task or the token aborting a hanging request in well under 1.5 s, and a
@@ -174,10 +258,12 @@ let r = @net.send(mock, @net.HttpRequest::get("https://api.test/old"))  // 200 f
 
 | Layer | What | Where it runs |
 | --- | --- | --- |
-| `net/*_wbtest.mbt` (36 tests) | URL parsing and resolution, header lookup, redirects 301/302/303/307/308, cross-origin stripping, loops, `Manual`, byte cap, header injection, mock, cancel token | Linux native + JS; macOS and Windows native |
+| `net/*_wbtest.mbt` (36 tests, plus the streaming ones below) | URL parsing and resolution, header lookup, redirects 301/302/303/307/308, cross-origin stripping, loops, `Manual`, byte cap, header injection, mock, cancel token | Linux native + JS; macOS and Windows native |
 | `net/<os>/*_wbtest.mbt` (19 each, the same `net/testkit` scenarios) | loopback server: GET, POST + custom headers and body, 1 MiB body, PUT/PATCH/DELETE/custom/HEAD, 4xx/5xx, redirects (method rewriting, cross-origin credential stripping), loop, byte cap (5000 / 5001 / 3 MB), timeout, refused connection, bad URLs, no cookie leak, non-blocking concurrency, task cancel, token cancel, leak check | each OS, on its own backend |
 | HTTPS | a self-signed TLS server must fail with `HttpError::Tls` (checked for `127.0.0.1` and `localhost`); a real handshake with certificate validation against the system trust store succeeds for `https://example.com/` or `https://www.iana.org/` (needs outbound network, retried; a `Tls` error fails at once) | each OS |
-| `tests/net_fetch_<os> --selftest` | loopback + redirects + cross-origin + real HTTPS from a standalone binary | each OS |
+| `net/stream_wbtest.mbt`, `net/sse_wbtest.mbt` (16 tests) | `SseParser` (every possible chunk split, UTF-8 and CRLF split mid-sequence, BOM, comments, multi-line data, `id`/`retry`, `finish`), `fetch_stream`/`fetch_sse` on `MockHttpClient`: incremental delivery, progress, redirects + credential stripping before the body, `Manual`/`Follow(n)`, byte cap, mid-stream failure, cancellation | Linux native + JS; macOS and Windows native |
+| `net/<os>/*_wbtest.mbt` streaming (7 each, the same `net/testkit` scenarios) | loopback server: chunk 1 delivered while the server is still *waiting* to produce chunk 2 (true streaming) with a ticker proving the loop stays live; SSE with events split mid-UTF-8/CRLF arriving 40 ms apart; 80 kB download with monotonic progress ending at `Content-Length`; `302` into a stream and cross-origin credential stripping; cancel by token (callback and other task) and by task, checking the server sees the disconnect; byte cap, idle timeout, refused, connection dropped mid-body, raising callback, 3 MB through a slow consumer (backpressure); no leaked native requests/handles | each OS, on its own backend |
+| `tests/net_fetch_<os> --selftest` | loopback + redirects + cross-origin + streaming (chunked, SSE, progress, redirect, cancel) + real HTTPS from a standalone binary | each OS |
 | macOS binary | with `MACOSX_DEPLOYMENT_TARGET=13.0`: `scripts/verify-macos-binary.sh` (minos 13.0, system libraries only) and `otool -L` with a grep that fails on `libssl`/`libcrypto`/`libcurl` | macOS arm64 |
 
 Run locally: `moon test net --target native`, `moon test net --target js`, `moon test net/linux --target native`
@@ -191,5 +277,9 @@ Run locally: `moon test net --target native`, `moon test net --target js`, `moon
 - Windows cancellation relies on `WinHttpCloseHandle` aborting a blocked synchronous call; if a stack ignored that, the caller
   would still resume at once but the worker would linger until its timeout (the `live_*` counters in the leak test would show it).
 - The real-HTTPS tests depend on the public internet; the self-signed rejection test does not.
-- Responses are buffered, bodies and headers are copied once, and there is no connection reuse across requests (each request
+- Streams are one-way: no request-body streaming, no automatic SSE reconnect, and the idle timeout is measured by the platform
+  stack (Windows/macOS) or by the worker loop (Linux), so its precision is about a few hundred milliseconds. A response that
+  is gzip/deflate/br encoded reports no `total_bytes`. A server that drops a chunked stream without its terminating chunk
+  is reported as `Network(...)` on libcurl and `NSURLSession`; WinHTTP's behaviour there is verified only by the Windows CI.
+- Buffered `send` copies bodies and headers once, and there is no connection reuse across requests (each request
   opens a fresh session/handle, which costs a handshake but keeps requests isolated).
