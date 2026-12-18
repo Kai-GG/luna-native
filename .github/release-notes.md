@@ -5,18 +5,23 @@
 Luna Native 是一个实验性的 MoonBit 桌面 UI 框架：一个与平台无关的共享核心 + 三个独立的原生后端（Linux GTK 3、macOS AppKit、Windows Win32）。**实验性项目，不是生产版本。**
 本版附带三个预编译（`--release`）应用：
 
-- **Luna Repo Explorer** —— 本版旗舰：全部用 `.luna.tsx` 写成的 *GitHub 仓库浏览器与离线笔记工作台*。通过原生 HTTPS 读取仓库信息、Issue 和头像，并用本地文件保存书签、笔记与偏好；支持取消请求、网络错误 / 404 / 403 限流提示、`Mod+S` 保存、Markdown 导出；
-- **Luna TSX Todo** —— 由 `luna-tsx` 在编译期把 TSX 编译成 MoonBit 的待办应用，现已套用主题配色；
+- **Luna Repo Explorer** —— 全部用 `.luna.tsx` 写成的 *GitHub 仓库浏览器与离线笔记工作台*（0.4.0 引入）。通过原生 HTTPS 读取仓库信息、Issue 和头像，并用本地文件保存书签、笔记与偏好；本版修复了 Issue 行里徽章 / 药丸错位与被拉伸的问题，并打磨布局（`flexShrink: 0`、`flexWrap: wrap`）；
+- **Luna TSX Todo** —— 由 `luna-tsx` 在编译期把 TSX 编译成 MoonBit 的待办应用，套用主题配色；
 - **Luna Native** —— 计数器、文本输入、3 列 CSS Grid 操作栏、原生菜单、多窗口、剪贴板与对话框的示例应用。
 
-## 本版亮点（宿主协议 v6）
+## 本版亮点（v0.4.1，宿主协议 v7）
 
-- **视觉样式与明暗主题**：颜色、背景、字体（大小 / 字重 / 字体族）、边框颜色、圆角、透明度、文字对齐，三个后端都用原生方式绘制；`ThemePalette` 主题色板随系统亮 / 暗模式响应式切换；TSX 支持 `style={{ ... }}`。
-- **新控件与交互**：`Image`（PNG / JPEG，用系统解码器：GdkPixbuf / ImageIO / GDI+）、`Select`、`Progress`、`Slider`，上下文菜单 `ContextMenu`、快捷键 `Shortcut`（如 `Mod+S`），以及原地键控重排 `Move`——键控列表重排不再重建原生控件，焦点、已输入文字和滚动位置都保留。
-- **跨平台原生 HTTP/HTTPS，零 OpenSSL**：macOS `NSURLSession`、Windows `WinHTTP`（Schannel）、Linux `libcurl`（运行时加载），使用系统 TLS 与代理，非阻塞、可取消。macOS 二进制只链接 `libSystem`，没有 libssl / libcrypto / libcurl。
-- **TSX 开发体验**：组件 props 的编译期诊断（缺失 / 未知 / 重复，带 `file:line:col`）、Fragment、带索引的 `<For>`、响应式窗口标题，以及 `luna-tsx --watch` 增量重编译。
-- **Apache-2.0 `NOTICE`**：新增 `NOTICE`，列出 NSH、NSGo 与 Taffy 的署名；每个压缩包和每个 macOS `.app` 都附带 `LICENSE`、`NOTICE` 和 `taffy/LICENSE-MIT`。
-- 沿用 0.3 的纯 MoonBit **Taffy 布局引擎**、基于 `ExternalEventLoop` 的非阻塞异步 I/O 与 Solid 风格细粒度响应式。
+0.4.1 是 0.4.0 之后的**框架加固版本**（PR #22–#27）：对照真实的 Repo Explorer 审查并修复了每一层。
+
+- **宿主协议 v7（#27）**：叶子 `<Text>` 的 padding 在三个平台上都会向内缩进（修复徽章 / 药丸文字贴在左上角、药丸被拉伸）；分边的边框宽度（如 `borderBottomWidth: 1` 只画底边）；`overflow: hidden|clip`；GTK 上圆角 `<Image>` 按圆角裁剪（`borderRadius: 999` 的圆形头像）；水平滚动（`<Scroll>` 的 `overflowX: scroll`，GTK / AppKit / Win32 均已实现）。自定义宿主需要迁移：`SetVisualStyle(id, visual, box)`。
+- **核心与 Taffy 布局（#25）**：标签 `MinContent` 取最宽的不可断单词，并修复 `known.width` 换行（不再出现 `4 / .`、`ope / n` 这样的单词中间被压断）；`<Image>` 尺寸（不再重复计入 padding / border，也不会超出可用宽度）；`sync_children` 与重新挂接（reparenting）修复；受控输入的对账（被拒绝的编辑会回填）；已关闭的次级窗口的标题更新被丢弃；`ScrollTo` 在同一轮重排之后再执行；Tab 焦点跳过 `display: none`。
+- **TSX 编译器（#22）**：`%` 按 100 换算（原先错了 100 倍）；`inset` 默认为 `auto`；`<Grid>` / `<Block>` 在动态或展开样式下保持其 display；部分 `...spread`（padding / margin / border / inset / gap / overflow）保留基础样式的其余边与轴；`<Scroll overflowX>` 保留纵向滚动。
+- **三平台原生后端**：
+  - **macOS（#23）**：修复 `SetEnabled` / `SetSelected` / `SetSelection` 导致的崩溃；`<TextArea>` 高度与点击区域；原生 `Select` / `Progress` / `Slider` 度量；`masksToBounds` 圆角裁剪。
+  - **Linux GTK（#24）**：修复 `GdkPixbuf` 泄漏；`<Input>` 最小宽度；`0x0` 控件隐藏；滚动区域内的右键菜单裁剪。
+  - **Windows Win32（#26）**：次级窗口关闭顺序；带颜色容器的子控件背景；原生 `Select` / `Progress` / `Slider` 度量；多显示器 DPI 改进。
+- **`Luna Repo Explorer` 布局打磨**：序号 / 状态徽章 / 评论数不收缩（`flexShrink: 0`），侧栏信息行换行（`flexWrap: wrap`）。
+- 沿用 0.4.0 的特性：视觉样式与明暗主题、`Image` / `Select` / `Progress` / `Slider`、右键菜单与快捷键、跨平台原生 HTTP/HTTPS（零 OpenSSL，macOS 二进制只链接 `libSystem`）、Apache-2.0 `NOTICE`（每个压缩包和 `.app` 都附带 `LICENSE`、`NOTICE`、`taffy/LICENSE-MIT`）。
 
 ## 下载
 
@@ -51,18 +56,23 @@ Luna Native 是一个实验性的 MoonBit 桌面 UI 框架：一个与平台无�
 Luna Native is an experimental MoonBit desktop UI framework: a platform-independent shared core plus three independent native backends (Linux GTK 3, macOS AppKit, Windows Win32). **Experimental, not production software.**
 This release ships three prebuilt (`--release`) apps:
 
-- **Luna Repo Explorer** — the flagship of this release: a *GitHub Repo Explorer & Offline Notes Workbench* written entirely in `.luna.tsx`. It reads repository metadata, issues and the owner's avatar over native HTTPS and keeps bookmarks, notes and preferences in local files; it supports cancelling requests, network error / 404 / 403 rate-limit banners, `Mod+S` save and Markdown export;
-- **Luna TSX Todo** — a todo app compiled at build time from TSX to MoonBit by `luna-tsx`, now styled with the theme palette;
+- **Luna Repo Explorer** — a *GitHub Repo Explorer & Offline Notes Workbench* written entirely in `.luna.tsx` (introduced in 0.4.0). It reads repository metadata, issues and the owner's avatar over native HTTPS and keeps bookmarks, notes and preferences in local files; this release fixes the misaligned / stretched badges and pills in issue rows and polishes the layout (`flexShrink: 0`, `flexWrap: wrap`);
+- **Luna TSX Todo** — a todo app compiled at build time from TSX to MoonBit by `luna-tsx`, styled with the theme palette;
 - **Luna Native** — the sample app: counter, text input, a 3-column CSS Grid action bar, native menu, multiple windows, clipboard and dialogs.
 
-### Highlights (host protocol v6)
+### Highlights (v0.4.1, host protocol v7)
 
-- **Visual styling and light/dark theme**: colours, background, font (size / weight / family), border colour, corner radius, opacity and text alignment, painted natively on all three backends; a `ThemePalette` that follows the system light/dark mode reactively; TSX `style={{ ... }}`.
-- **New widgets and interactions**: `Image` (PNG / JPEG, decoded by the OS: GdkPixbuf / ImageIO / GDI+), `Select`, `Progress`, `Slider`, `ContextMenu`, `Shortcut` (e.g. `Mod+S`), and in-place keyed reordering with `Move` — reordering a keyed list no longer recreates native controls, so focus, typed text and scroll position survive.
-- **Cross-platform native HTTP/HTTPS with zero OpenSSL**: macOS `NSURLSession`, Windows `WinHTTP` (Schannel), Linux `libcurl` (loaded at run time), using system TLS and proxy settings, non-blocking and cancellable. The macOS binaries link `libSystem` only: no libssl, libcrypto or libcurl.
-- **TSX developer experience**: compile-time diagnostics for component props (missing / unknown / duplicate, with `file:line:col`), fragments, `<For>` with an index, a reactive window title, and `luna-tsx --watch` incremental recompiling.
-- **Apache-2.0 `NOTICE`**: a new `NOTICE` credits NSH, NSGo and Taffy; every archive and every macOS `.app` ships `LICENSE`, `NOTICE` and `taffy/LICENSE-MIT`.
-- Carried over from 0.3: the pure MoonBit **Taffy layout engine**, non-blocking async I/O on the `ExternalEventLoop`, and Solid-style fine-grained reactivity.
+0.4.1 is the **framework-hardening release** after 0.4.0 (PRs #22–#27): every layer was audited against the real Repo Explorer and fixed.
+
+- **Host protocol v7 (#27)**: leaf `<Text>` padding now insets the text on all three platforms (fixes badge / pill text stuck in the top-left corner and stretched pills); per-side border widths (`borderBottomWidth: 1` paints only the bottom edge); `overflow: hidden|clip`; GTK `<Image>` clipped to its corner radius (circular avatars with `borderRadius: 999`); horizontal scrolling (`overflowX: scroll` on `<Scroll>`, on GTK, AppKit and Win32). Custom hosts must migrate to `SetVisualStyle(id, visual, box)`.
+- **Core and Taffy layout (#25)**: a label's `MinContent` is its widest unbreakable word and `known.width` wrapping is fixed (no more crushing mid-word such as `4 / .` or `ope / n`); `<Image>` sizing (padding and border no longer counted twice, never wider than offered); `sync_children` and reparenting fixes; controlled-input reconciliation (refused edits are sent back); a queued title for a closed secondary window is dropped; `ScrollTo` is applied after the same turn's relayout; Tab skips `display: none`.
+- **TSX compiler (#22)**: `%` is divided by 100 (it was 100x too large); `inset` defaults to `auto`; `<Grid>` / `<Block>` keep their display under dynamic or spread styles; partial `...spread` (padding / margin / border / inset / gap / overflow) keeps the base's other sides and axes; `<Scroll overflowX>` keeps vertical scrolling.
+- **Three native backends**:
+  - **macOS (#23)**: fixes crashes in `SetEnabled` / `SetSelected` / `SetSelection`; `<TextArea>` height and click area; native `Select` / `Progress` / `Slider` measurement; `masksToBounds` clipping.
+  - **Linux GTK (#24)**: `GdkPixbuf` leak fix; `<Input>` min-width; `0x0` widgets are hidden; context-menu clipping inside scroll areas.
+  - **Windows Win32 (#26)**: secondary-window close order; background of children of coloured containers; native `Select` / `Progress` / `Slider` measurement; multi-monitor DPI improvements.
+- **Luna Repo Explorer layout polish**: the rank, state badge and comment count never shrink (`flexShrink: 0`) and the sidebar facts row wraps (`flexWrap: wrap`).
+- Carried over from 0.4.0: visual styling and light/dark theme, `Image` / `Select` / `Progress` / `Slider`, context menus and shortcuts, cross-platform native HTTP/HTTPS with zero OpenSSL (the macOS binaries link `libSystem` only), and the Apache-2.0 `NOTICE` (every archive and `.app` ships `LICENSE`, `NOTICE` and `taffy/LICENSE-MIT`).
 
 ### Downloads
 

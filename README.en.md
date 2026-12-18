@@ -41,7 +41,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 
 Skip the build: download the prebuilt `--release` binaries from
 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run three apps:
-**Luna Repo Explorer** (the v0.4.0 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
+**Luna Repo Explorer** (the v0.4.1 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
 
 | Platform | Archives | Notes |
 | --- | --- | --- |
