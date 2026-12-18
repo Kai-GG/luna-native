@@ -26,7 +26,8 @@
 /// - `/dl/<n>`           `Content-Length: n` body of `n` bytes in 8 pieces, 20 ms apart
 /// - `/infinite`         chunked `tick\n` every 20 ms until the client goes away
 ///                       (`infinite_open` counts the connections still being served)
-/// - `/trunc`            chunked, sends a little, then drops the connection
+/// - `/trunc`            declares `Content-Length: 1000`, sends 8 bytes, then drops the connection
+///                       (a chunked body cut short is not reliably an error: NSURLSession reports a clean end)
 pub struct TestServer {
   port : Int32
   other_port : Ref[Int32]
@@ -228,7 +229,7 @@ async fn serve(
       @async.sleep(20)
     }
   } else if path == "/trunc" {
-    stream_head(conn, "text/event-stream")
+    stream_head(conn, "text/event-stream", length=Some(1000))
     stream_write(conn, b"partial\n")
     @async.sleep(50)
     conn.close()

@@ -280,6 +280,10 @@ Run locally: `moon test net --target native`, `moon test net --target js`, `moon
 - Streams are one-way: no request-body streaming, no automatic SSE reconnect, and the idle timeout is measured by the platform
   stack (Windows/macOS) or by the worker loop (Linux), so its precision is about a few hundred milliseconds. A response that
   is gzip/deflate/br encoded reports no `total_bytes`. A server that drops a chunked stream without its terminating chunk
-  is reported as `Network(...)` on libcurl and `NSURLSession`; WinHTTP's behaviour there is verified only by the Windows CI.
+  is reported as `Network(...)` by libcurl, but `NSURLSession` reports a clean end (the test therefore cuts a `Content-Length`
+  body short, which every backend reports as an error). `NSURLSession` may also hold back the first small pieces of a
+  response until it has a few hundred bytes unless the content type is one it streams at once (`text/event-stream`, which
+  is what `fetch_sse` serves, `application/x-ndjson`); observed in CI with `text/plain`. The streaming tests therefore use
+  `text/event-stream` for their incremental-delivery proofs.
 - Buffered `send` copies bodies and headers once, and there is no connection reuse across requests (each request
   opens a fresh session/handle, which costs a handshake but keeps requests isolated).
