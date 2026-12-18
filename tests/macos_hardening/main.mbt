@@ -55,6 +55,9 @@ extern "C" fn luna_macos_debug_hit(win : Int32, x : Int32, y : Int32) -> Int32 =
 extern "C" fn luna_macos_debug_return(id : Int32) -> Int32 = "luna_macos_debug_return"
 
 ///|
+extern "C" fn luna_macos_debug_rect(id : Int32, what : Int32) -> Int32 = "luna_macos_debug_rect"
+
+///|
 #borrow(text)
 extern "C" fn luna_macos_debug_drop(
   win : Int32,
@@ -517,6 +520,11 @@ fn expect_events(
 ) -> Unit {
   let got = drain_interaction(host)
   if got != expected {
+    for id in [51, 52, 54] {
+      println(
+        "luna-hardening: window rect of \{id}: \{luna_macos_debug_rect(id, 0)},\{luna_macos_debug_rect(id, 1)} \{luna_macos_debug_rect(id, 2)}x\{luna_macos_debug_rect(id, 3)}",
+      )
+    }
     println(
       "luna-hardening: \{what}: expected \{@debug.to_string(expected)} but got \{@debug.to_string(got)}",
     )

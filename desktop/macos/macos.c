@@ -768,15 +768,25 @@ static Rect rect_to_window(Id view,Rect r) {
 #endif
   return o;
 }
-/* The node's rectangle in window coordinates, clipped by the scroll views around it; 0 when it is hidden or scrolled out. */
+/* The node's rectangle in window coordinates (its bounds), clipped by the clip views of the scroll views around it;
+ * 0 when it is hidden, detached or scrolled out. */
 static int node_window_rect(Node *n,Rect *out) {
   Id outer=OUTER_OF(n); if(!outer) return 0;
   if(!M0(outer,"window")) return 0;
   if((unsigned char)ML0(outer,"isHiddenOrHasHiddenAncestor")) return 0;
-  Rect vis=rect_of(outer,"visibleRect");
-  if(vis.size.width<=0 || vis.size.height<=0) return 0;
-  *out=rect_to_window(outer,vis);
-  return out->size.width>0 && out->size.height>0;
+  Rect r=rect_to_window(outer,rect_of(outer,"bounds"));
+  Id clip_cls=get_class("NSClipView");
+  for(Id sv=M0(outer,"superview");sv;sv=M0(sv,"superview")) {
+    if(!(unsigned char)((signed char (*)(Id,Sel,Id))send_msg)(sv,selector("isKindOfClass:"),clip_cls)) continue;
+    Rect c=rect_to_window(sv,rect_of(sv,"bounds"));
+    double x0=r.origin.x>c.origin.x ? r.origin.x : c.origin.x, y0=r.origin.y>c.origin.y ? r.origin.y : c.origin.y;
+    double x1=r.origin.x+r.size.width<c.origin.x+c.size.width ? r.origin.x+r.size.width : c.origin.x+c.size.width;
+    double y1=r.origin.y+r.size.height<c.origin.y+c.size.height ? r.origin.y+r.size.height : c.origin.y+c.size.height;
+    r.origin.x=x0; r.origin.y=y0; r.size.width=x1-x0; r.size.height=y1-y0;
+    if(r.size.width<=0 || r.size.height<=0) return 0;
+  }
+  *out=r;
+  return r.size.width>0 && r.size.height>0;
 }
 static int rect_has(Rect r,Point p) { return p.x>=r.origin.x && p.x<r.origin.x+r.size.width && p.y>=r.origin.y && p.y<r.origin.y+r.size.height; }
 /* The innermost interactive node of window `win_id` (with one of `mask`'s bits) under the window point. */
@@ -2026,6 +2036,13 @@ int luna_macos_debug_mouse(int win_id,int kind,int x,int y,int clicks) {
   MV1(w->window,"sendEvent:",ev);
   return 0;
 }
+/* The node's rectangle in window coordinates (points * 100): what 0..3 = x, y, w, h; -999999 when it has none. */
+int luna_macos_debug_rect(int id,int what) {
+  Node *n=find(id); Rect r;
+  if(!n || what<0 || what>3 || !node_window_rect(n,&r)) return -999999;
+  double a[4]={r.origin.x,r.origin.y,r.size.width,r.size.height}, d=a[what]*100.0;
+  return (int)(d+(d<0 ? -0.5 : 0.5));
+}
 /* The id of the node whose view receives a press at the content-view point (x, y) (what NSWindow's hit test finds), 0 when
  * it is a plain background view, -1 on failure. The core never sends a real press to a button from a test: NSButton
  * tracks the mouse in a modal loop until the real button goes up. */
@@ -2176,6 +2193,7 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) { (void)id;(v
 int luna_macos_debug(int id,int what) { (void)id;(void)what;return -999999; }
 int luna_macos_debug_pixels(int win_id,int what,int x0,int y0,int x1,int y1,int rgb) { (void)win_id;(void)what;(void)x0;(void)y0;(void)x1;(void)y1;(void)rgb;return -1; }
 int luna_macos_debug_mouse(int win_id,int kind,int x,int y,int clicks) { (void)win_id;(void)kind;(void)x;(void)y;(void)clicks;return -1; }
+int luna_macos_debug_rect(int id,int what) { (void)id;(void)what;return -999999; }
 int luna_macos_debug_return(int id) { (void)id;return -1; }
 int luna_macos_debug_hit(int win_id,int x,int y) { (void)win_id;(void)x;(void)y;return -1; }
 int luna_macos_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
