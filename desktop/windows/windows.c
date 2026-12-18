@@ -2186,18 +2186,20 @@ int luna_windows_debug_return(int id) {
   key_event(&m);
   return 0;
 }
+/* DROPFILES is declared in <shlobj.h>, which this file does not include. */
+typedef struct { DWORD pFiles; POINT pt; BOOL fNC; BOOL fWide; } LunaDropFiles;
 /* Drops the newline separated local paths on a window as a real WM_DROPFILES; how many files it carried, -1 on failure. */
 int luna_windows_debug_drop(int win_id,const unsigned char *text,int len) {
   Win *w=find_win(win_id); if(!w || !w->window) return -1;
   wchar_t *ws=wide(text,len); if(!ws) return -1;
   size_t chars=wcslen(ws), files=0;
   for(size_t i=0;i<chars;i++) { if(ws[i]==L'\n') ws[i]=0; }
-  size_t bytes=sizeof(DROPFILES)+(chars+2)*sizeof(wchar_t);
+  size_t bytes=sizeof(LunaDropFiles)+(chars+2)*sizeof(wchar_t);
   HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,bytes);
   if(!h) { free(ws); return -1; }
-  DROPFILES *df=(DROPFILES *)GlobalLock(h);
-  df->pFiles=sizeof(DROPFILES); df->fWide=TRUE;
-  wchar_t *dst=(wchar_t *)((char *)df+sizeof(DROPFILES));
+  LunaDropFiles *df=(LunaDropFiles *)GlobalLock(h);
+  df->pFiles=sizeof(LunaDropFiles); df->fWide=TRUE;
+  wchar_t *dst=(wchar_t *)((char *)df+sizeof(LunaDropFiles));
   for(size_t i=0;i<=chars;i++) dst[i]=ws[i];
   dst[chars+1]=0;
   for(size_t i=0;i<=chars;i++) if(ws[i]==0 && (i==0 || ws[i-1]!=0)) files++;

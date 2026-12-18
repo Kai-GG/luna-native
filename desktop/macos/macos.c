@@ -1972,7 +1972,9 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
  * 10 = the control drawsBackground; 11 = control index - decoration index among the host's subviews (1 = right behind);
  * 12/13 = alphaValue * 1000 of the decoration / of the control. Missing things give -999999. */
 int luna_macos_debug(int id,int what) {
-  Node *n=find(id); if(!n || !n->view) return -999999;
+  Node *n=find(id);
+  if(n && what>=14 && what<=16) return what==14 ? n->interact : what==15 ? n->hover : n->pressed; /* containers have no control view */
+  if(!n || !n->view) return -999999;
   Id outer=OUTER_OF(n);
   if(what>=0 && what<=7) {
     Rect r=rect_of(what<4 ? outer : n->view,"frame");
@@ -1996,9 +1998,6 @@ int luna_macos_debug(int id,int what) {
   case 13: return (int)(((double (*)(Id,Sel))send_msg)(n->view,selector("alphaValue"))*1000.0+0.5);
   /* protocol v8: 14 the interactive bits, 15 hovered, 16 pressed, 17 an input shows bullets (its cell is a secure cell),
    * 18 placeholder length in bytes (-1 none), 19 the control's class is NSSecureTextField */
-  case 14: return n->interact;
-  case 15: return n->hover;
-  case 16: return n->pressed;
   case 17: if(n->kind!=5) return -999999;
     return (int)(unsigned char)((signed char (*)(Id,Sel,Id))send_msg)(M0(n->view,"cell"),selector("isKindOfClass:"),get_class("NSSecureTextFieldCell"));
   case 18: { if(n->kind!=5) return -999999;
