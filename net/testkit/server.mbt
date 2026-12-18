@@ -14,7 +14,10 @@
 /// - `/empty`            200 with an empty body
 /// - `/cookie`           sets a cookie; `/headers` then must not see it back
 ///
-/// Streaming routes (each write is flushed, so the client sees it at once):
+/// Streaming routes (each write is flushed, so the client sees it at once). They
+/// answer `text/event-stream`: NSURLSession (macOS) may hold back the first
+/// small pieces of other content types until it has a few hundred bytes, so a
+/// test of *incremental* delivery has to use a type it streams immediately:
 ///
 /// - `/stream/gated`     chunked: `first\n`, then waits for `gate` and sends `second\n`
 ///                       (`chunk2_sent` records that it did, so a test can prove
@@ -181,7 +184,7 @@ async fn serve(
   } else if path == "/empty" {
     reply(conn, 200, b"")
   } else if path == "/stream/gated" {
-    stream_head(conn, "text/plain")
+    stream_head(conn, "text/event-stream")
     stream_write(conn, b"first\n")
     let mut waited = 0
     while !srv.gate.val && waited < 8000 {
@@ -215,7 +218,7 @@ async fn serve(
     }
     conn.end_response()
   } else if path == "/infinite" {
-    stream_head(conn, "text/plain")
+    stream_head(conn, "text/event-stream")
     srv.infinite_open.val += 1
     defer {
       srv.infinite_open.val -= 1
@@ -225,7 +228,7 @@ async fn serve(
       @async.sleep(20)
     }
   } else if path == "/trunc" {
-    stream_head(conn, "text/plain")
+    stream_head(conn, "text/event-stream")
     stream_write(conn, b"partial\n")
     @async.sleep(50)
     conn.close()

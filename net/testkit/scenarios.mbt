@@ -518,7 +518,7 @@ pub async fn[C : @net.HttpClient] scenario_no_leaks(
       @async.sleep(50)
       waited += 50
     }
-    assert_eq(live(), 0)
+    ensure(live() == 0, () => "live requests/handles: \{live()}")
   })
 }
 
@@ -593,6 +593,29 @@ async fn[C : @net.StreamingHttpClient] stream_run(
 }
 
 ///|
+fn ensure_ok(s : Streamed, what : String) -> Unit raise {
+  match s.error {
+    None => ()
+    Some(e) => fail("\{what}: stream failed with \{e} after \{s.total()} bytes")
+  }
+}
+
+///|
+fn show_err(e : @net.HttpError?) -> String {
+  match e {
+    None => "no error"
+    Some(x) => "\{x}"
+  }
+}
+
+///|
+fn ensure(cond : Bool, msg : () -> String) -> Unit raise {
+  if !cond {
+    fail(msg())
+  }
+}
+
+///|
 async fn wait_until(cond : () -> Bool, ms : Int32) -> Bool {
   let mut waited = 0
   while !cond() && waited < ms {
@@ -633,7 +656,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_incremental(
           }
         },
       )
-      assert_true(s.error is None)
+      ensure_ok(s, "s")
       assert_true(saw_first_before_second.val)
       assert_eq(s.head.val.unwrap().status, 200)
       assert_eq(s.head.val.unwrap().content_length, None)
@@ -696,7 +719,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_download_progress(
       client,
       @net.HttpRequest::new(Get, srv.url("/dl/\{n}"), timeout_ms=5000),
     )
-    assert_true(s.error is None)
+    ensure_ok(s, "s")
     assert_eq(s.head.val.unwrap().content_length, Some(n.to_int64()))
     assert_eq(s.total(), n)
     assert_true(s.progress.length() >= 3)
@@ -723,7 +746,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_redirect(
       client,
       @net.HttpRequest::new(Get, a.url("/r/302/dl/4096"), timeout_ms=5000),
     )
-    assert_true(s.error is None)
+    ensure_ok(s, "s")
     let h = s.head.val.unwrap()
     assert_eq(h.status, 200)
     assert_eq(h.url, a.url("/dl/4096"))
@@ -737,7 +760,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_redirect(
         timeout_ms=5000,
       ),
     )
-    assert_true(x.error is None)
+    ensure_ok(x, "x")
     let body = x.text()
     assert_false(body.contains("authorization"))
     assert_true(body.contains("x-keep: k"))
@@ -746,7 +769,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_redirect(
       client,
       @net.HttpRequest::new(Get, a.url("/r/302/hello"), redirect=Follow(0)),
     )
-    assert_eq(z.error, Some(@net.HttpError::TooManyRedirects))
+    ensure(z.error == Some(@net.HttpError::TooManyRedirects), () => "z: expected TooManyRedirects, got \{show_err(z.error)} after \{z.total()} bytes")
     assert_true(z.head.val is None)
   })
 }
@@ -768,9 +791,9 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
       cancel=token,
       each=fn(st) { if st.chunks.length() == 3 { token.cancel() } },
     )
-    assert_eq(s.error, Some(@net.HttpError::Cancelled))
-    assert_true(@async.now() - t0 < 2000L)
-    assert_true(wait_until(() => srv.infinite_open.val == 0, 5000))
+    ensure(s.error == Some(@net.HttpError::Cancelled), () => "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes")
+    ensure(@async.now() - t0 < 2000L, () => "cancel from callback took \{@async.now() - t0} ms")
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // 2. another task cancels the token while the stream is idle-slow
     let token2 = @net.CancelToken::new()
     @async.with_task_group(group => {
@@ -784,12 +807,12 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
         @net.HttpRequest::new(Get, srv.url("/infinite"), timeout_ms=10000),
         cancel=token2,
       )
-      assert_eq(s2.error, Some(@net.HttpError::Cancelled))
+      ensure(s2.error == Some(@net.HttpError::Cancelled), () => "s2: expected Cancelled, got \{show_err(s2.error)} after \{s2.total()} bytes")
       assert_true(s2.chunks.length() >= 1)
       assert_true(@async.now() - t1 < 2500L)
       group.return_immediately()
     })
-    assert_true(wait_until(() => srv.infinite_open.val == 0, 5000))
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // 3. cancelling the awaiting task unwinds it
     @async.with_task_group(group => {
       let finished = Ref(false)
@@ -807,7 +830,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
         },
         allow_failure=true,
       )
-      assert_true(wait_until(() => srv.infinite_open.val == 1, 5000))
+      ensure(wait_until(() => srv.infinite_open.val == 1, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
       @async.sleep(60)
       let t2 = @async.now()
       task.cancel()
@@ -815,7 +838,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
       assert_true(@async.now() - t2 < 2000L)
       group.return_immediately()
     })
-    assert_true(wait_until(() => srv.infinite_open.val == 0, 5000))
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
   })
 }
 
@@ -832,16 +855,16 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       @net.HttpRequest::new(Get, srv.url("/infinite"), timeout_ms=5000),
       max_bytes=Some(20L),
     )
-    assert_eq(capped.error, Some(@net.HttpError::ResponseTooLarge))
+    ensure(capped.error == Some(@net.HttpError::ResponseTooLarge), () => "capped: expected ResponseTooLarge, got \{show_err(capped.error)} after \{capped.total()} bytes")
     assert_true(capped.total() <= 20)
-    assert_true(wait_until(() => srv.infinite_open.val == 0, 5000))
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // idle timeout: the server never answers
     let t0 = @async.now()
     let idle = stream_run(
       client,
       @net.HttpRequest::new(Get, srv.url("/hang"), timeout_ms=300),
     )
-    assert_eq(idle.error, Some(@net.HttpError::Timeout))
+    ensure(idle.error == Some(@net.HttpError::Timeout), () => "idle: expected Timeout, got \{show_err(idle.error)} after \{idle.total()} bytes")
     assert_true(@async.now() - t0 < 5000L)
     // refused
     let port = closed_port()
@@ -849,13 +872,13 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       client,
       @net.HttpRequest::get("http://127.0.0.1:\{port}/"),
     )
-    assert_true(refused.error is Some(Network(_)))
+    ensure(refused.error is Some(Network(_)), () => "refused: \{show_err(refused.error)}")
     // dropped mid-body: what arrived is delivered, then the stream fails
     let cut = stream_run(
       client,
       @net.HttpRequest::new(Get, srv.url("/trunc"), timeout_ms=5000),
     )
-    assert_true(cut.error is Some(Network(_)))
+    ensure(cut.error is Some(Network(_)), () => "cut: expected Network, got \{show_err(cut.error)} text=\{cut.text()}")
     assert_eq(cut.text(), "partial\n")
     // a raising callback aborts the transfer and surfaces its error
     let boom = try
@@ -874,7 +897,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       _ => None
     }
     assert_eq(boom, Some(@net.HttpError::Network("stop")))
-    assert_true(wait_until(() => srv.infinite_open.val == 0, 5000))
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // 3 MB read slowly: backpressure must not lose or reorder bytes
     let n = 3 * 1000 * 1000
     let slow = stream_run(
@@ -882,7 +905,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       @net.HttpRequest::new(Get, srv.url("/big/\{n}"), timeout_ms=10000),
       each=async fn(st) { if st.chunks.length() % 8 == 0 { @async.sleep(2) } },
     )
-    assert_true(slow.error is None)
+    ensure_ok(slow, "slow")
     assert_eq(slow.total(), n)
     assert_true(slow.chunks.all(c => c.iter().all(b => b == b'x')))
   })
@@ -915,14 +938,14 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
         cancel=token,
         each=fn(st) { if st.chunks.length() == 2 { token.cancel() } },
       )
-      assert_eq(s.error, Some(@net.HttpError::Cancelled))
+      ensure(s.error == Some(@net.HttpError::Cancelled), () => "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes")
     }
     for _ in 0..<5 {
       let s = stream_run(
         client,
         @net.HttpRequest::new(Get, srv.url("/hang"), timeout_ms=60),
       )
-      assert_eq(s.error, Some(@net.HttpError::Timeout))
+      ensure(s.error == Some(@net.HttpError::Timeout), () => "s: expected Timeout, got \{show_err(s.error)} after \{s.total()} bytes")
     }
     let port = closed_port()
     for _ in 0..<5 {
@@ -933,7 +956,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
       assert_true(s.error is Some(_))
     }
     assert_true(wait_until(() => live() == 0, 10000))
-    assert_eq(live(), 0)
-    assert_true(wait_until(() => srv.infinite_open.val == 0, 5000))
+    ensure(live() == 0, () => "live requests/handles: \{live()}")
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
   })
 }
