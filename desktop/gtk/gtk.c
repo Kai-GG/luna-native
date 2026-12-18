@@ -10,7 +10,8 @@
  * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded,
  * 19 clicked, 20 double-clicked, 21 pointer-entered, 22 pointer-exited,
  * 23 pointer-down, 24 pointer-up, 25 submitted, 26 files-dropped (id=window,
- * text = the paths joined by newlines). */
+ * text = the paths joined by newlines), 27 pointer-dragged (a, b = the offset in
+ * logical pixels from the press position, window space). */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -27,6 +28,8 @@ typedef struct { int x,y,width,height; } Allocation;
 typedef struct { int type; void *window; signed char send_event; unsigned int time; unsigned int state; unsigned int keyval; } KeyEvent;
 /* GdkEventButton / GdkEventCrossing, field for field */
 typedef struct { int type; void *window; signed char send_event; unsigned int time; double x, y; double *axes; unsigned int state; unsigned int button; void *device; double x_root, y_root; } ButtonEvent;
+/* GdkEventMotion, field for field */
+typedef struct { int type; void *window; signed char send_event; unsigned int time; double x, y; double *axes; unsigned int state; short is_hint; void *device; double x_root, y_root; } MotionEvent;
 typedef struct { int type; void *window; signed char send_event; void *subwindow; unsigned int time; double x, y, x_root, y_root; int mode; int detail; int focus; unsigned int state; } CrossEvent;
 typedef struct { const char *target; unsigned flags; unsigned info; } TargetEntry;
 typedef struct Win {
@@ -58,7 +61,9 @@ typedef struct Node {
   unsigned pulse;   /* progress: GLib timer id while indeterminate */
   Widget *menu;     /* context menu (a GtkMenu kept for the node's life) */
   int menu_items;   /* its selectable items */
-  int interact;     /* pointer events asked for (1 click, 2 double click, 4 hover, 8 press); 0 tracks nothing */
+  int interact;     /* pointer events asked for (1 click, 2 double click, 4 hover, 8 press, 16 drag); 0 tracks nothing */
+  double prx, pry;  /* where the primary button went down (root coordinates): a drag is reported relative to it */
+  int ldx, ldy;     /* the last drag offset reported */
   int wired;        /* the node's event window has its button / crossing handlers */
   int xconn;        /* the node's widgets report crossings to the hover ancestors above it */
   int pressed, dbl, hover; /* the primary button is down on it / that press was the second of a double click / the pointer is on it */
@@ -1079,7 +1084,8 @@ static void on_focus(Widget *w, int id) {
 #define IA_DOUBLE 2
 #define IA_HOVER 4
 #define IA_PRESS 8
-#define GDK_BUTTON_MASKS (256|512|4096|8192) /* press, release, enter, leave */
+#define IA_DRAG 16
+#define GDK_BUTTON_MASKS (256|512|4096|8192|32) /* press, release, enter, leave, motion while button 1 is down */
 
 static int is_desc_of(Node *n, int root) {
   for (n=find(n->parent); n; n=find(n->parent)) if (n->id==root) return 1;
@@ -1134,8 +1140,9 @@ static int on_cross(Widget *w, CrossEvent *e, void *data) {
 static int on_ia_press(Widget *w, ButtonEvent *e, void *data) {
   (void)w;
   Node *n=find(ID(data));
-  if (!n || e->button!=1 || !(n->interact & (IA_CLICK|IA_DOUBLE|IA_PRESS))) return 0;
+  if (!n || e->button!=1 || !(n->interact & (IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG))) return 0;
   n->pressed=1;
+  n->prx=e->x_root; n->pry=e->y_root; n->ldx=0; n->ldy=0;
   n->dbl = e->type==5; /* GDK_2BUTTON_PRESS: the second press of a double click */
   if (n->interact & IA_PRESS) enqueue(23,n->id,0,0,NULL);
   return 1;
@@ -1155,6 +1162,15 @@ static int on_ia_release(Widget *w, ButtonEvent *e, void *data) {
   n->dbl=0;
   /* the pointer may have been dragged off the node while the button was down */
   update_hover_chain(n,e->x_root,e->y_root);
+  return 1;
+}
+/* Motion while the primary button is held (GDK implicit grab: the node's window gets it wherever the pointer goes). */
+static int on_ia_motion(Widget *w, MotionEvent *e, void *data) {
+  (void)w;
+  Node *n=find(ID(data));
+  if (!n || !n->pressed || !(n->interact & IA_DRAG)) return 0;
+  int dx=(int)(e->x_root - n->prx), dy=(int)(e->y_root - n->pry);
+  if (dx!=n->ldx || dy!=n->ldy) { n->ldx=dx; n->ldy=dy; enqueue(27,n->id,dx,dy,NULL); }
   return 1;
 }
 static void connect_cross_widget(Widget *w, int id) {
@@ -1195,17 +1211,18 @@ static int wire_interactive(Node *n) {
   widget_add_events(w,GDK_BUTTON_MASKS);
   signal_connect(w,"button-press-event",(void (*)(void))on_ia_press,data,NULL,0);
   signal_connect(w,"button-release-event",(void (*)(void))on_ia_release,data,NULL,0);
+  signal_connect(w,"motion-notify-event",(void (*)(void))on_ia_motion,data,NULL,0);
   signal_connect(w,"enter-notify-event",(void (*)(void))on_cross,data,NULL,0);
   signal_connect(w,"leave-notify-event",(void (*)(void))on_cross,data,NULL,0);
   n->wired=1;
   return 0;
 }
 static int set_interactive(Node *n, int mask) {
-  if (mask<0 || mask>15 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
+  if (mask<0 || mask>31 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
   if (mask==n->interact) return 0;
   if (mask!=0 && wire_interactive(n)!=0) return -1;
   if (n->hover && !(mask & IA_HOVER)) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
-  if (n->pressed && !(mask & (IA_CLICK|IA_DOUBLE|IA_PRESS))) n->pressed=0;
+  if (n->pressed && !(mask & (IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG))) n->pressed=0;
   n->interact=mask;
   if (mask & IA_HOVER) { connect_cross(n); connect_descendants(n); }
   return 0;
@@ -2273,7 +2290,8 @@ int luna_gtk_test_interactive(int id,int what) {
 }
 /* Run a node's pointer handler as GTK would with this event; (x, y) are in
  * the node's own coordinates. kind: 1 press, 2 double-click press, 3 release,
- * 4 enter, 5 leave, 6 right-button press. */
+ * 4 enter, 5 leave, 6 right-button press, 7 motion with the button held (x, y
+ * are then the offset from the press position, as the event would report it). */
 int luna_gtk_test_pointer(int id,int kind,int x,int y) {
   Node *n=find(id); if (!n) return -1;
   Widget *w=event_widget(n); if (!w) return -1;
@@ -2289,6 +2307,7 @@ int luna_gtk_test_pointer(int id,int kind,int x,int y) {
   case 3: be.type=7; return on_ia_release(w,&be,data) ? 1 : 0;
   case 4: case 5: ce.type=kind==4 ? 10 : 11; return on_cross(w,&ce,data);
   case 6: be.type=4; be.button=3; return on_ia_press(w,&be,data) ? 1 : 0;
+  case 7: { MotionEvent me; memset(&me,0,sizeof me); me.type=3; me.x_root=n->prx+x; me.y_root=n->pry+y; return on_ia_motion(w,&me,data); }
   }
   return -1;
 }

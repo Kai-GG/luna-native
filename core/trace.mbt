@@ -220,6 +220,7 @@ pub fn format_event(event : Event) -> String {
     PointerExited(id) => "pointer-exited id=\{id}"
     PointerDown(id) => "pointer-down id=\{id}"
     PointerUp(id) => "pointer-up id=\{id}"
+    PointerDragged(id, dx, dy) => "pointer-dragged id=\{id} dx=\{dx} dy=\{dy}"
     Submitted(id) => "submitted id=\{id}"
     FilesDropped(win, paths) =>
       "files-dropped window=\{win} paths=\{paths.map(quote).join(",")}"

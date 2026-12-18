@@ -7,7 +7,8 @@
  * 12 theme-changed, 13 menu-selected, 14 clipboard-read, 15 dialog-result,
  * 16 option-selected, 17 value-changed, 18 image-decoded, 19 clicked,
  * 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
- * 24 pointer-up, 25 submitted, 26 files-dropped.
+ * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = the
+ * offset from the press in logical pixels).
  * (9, composition, is not produced on Windows: EDIT keeps IME composition
  * internal.) */
 #include <stdlib.h>
@@ -75,7 +76,9 @@ typedef struct Node {
   HMENU ctx_menu;      /* the context menu (owned) */
   WNDPROC oldproc;     /* an EDIT subclassed to show the context menu */
   int ticks, last_pos; /* slider: highest position, last reported position */
-  int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press) and the pointer state */
+  int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press, 16 drag) and the pointer state */
+  POINT press_pt;      /* where the primary button went down (screen pixels): a drag is reported relative to it */
+  int ldx, ldy;        /* the last drag offset reported (logical px) */
   wchar_t *placeholder; /* input: the hint painted over the empty field (owned) */
   int password;        /* input: shows bullets */
   struct Node *par;    /* the parent node (NULL for a window root); outlives its children */
@@ -1496,7 +1499,7 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
   }
   if(op>=29 && op<=31) {
     Node *n=find(id); if(!n) return -1;
-    if(op==29) return set_interactive(n,a); /* a = bits: 1 click, 2 double-click, 4 hover, 8 press */
+    if(op==29) return set_interactive(n,a); /* a = bits: 1 click, 2 double-click, 4 hover, 8 press, 16 drag */
     if(op==30) return set_placeholder(n,text,len);
     return set_password(n,a);
   }
@@ -1767,6 +1770,7 @@ void luna_windows_wakeup(void) {
 #define IA_DOUBLE 2
 #define IA_HOVER 4
 #define IA_PRESS 8
+#define IA_DRAG 16
 static int test_inject;   /* tests inject the messages: no real TrackMouseEvent / cursor look-ups, real pointer messages ignored */
 static int injecting;     /* set while a test's own message is being handled */
 static HWND our_capture;  /* the window this backend captured the mouse on while a press is held */
@@ -1825,10 +1829,17 @@ static int mouse_msg(const MSG *m) {
   POINT pt={0,0};
   if(t!=WM_MOUSELEAVE) { pt.x=(short)LOWORD(m->lParam); pt.y=(short)HIWORD(m->lParam); ClientToScreen(m->hwnd,&pt); }
   switch(t) {
-  case WM_MOUSEMOVE:
+  case WM_MOUSEMOVE: {
     hover_update(w->id,pt,0);
+    /* the primary button is held on a node that wants drags: report the offset from the press, in logical pixels */
+    Node *dn=NULL; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->pressed && x->win_id==w->id && (x->interact&IA_DRAG)) { dn=x; break; }
+    if(dn) {
+      int s=w->scale>0 ? w->scale : 100;
+      int dx=MulDiv(pt.x-dn->press_pt.x,100,s), dy=MulDiv(pt.y-dn->press_pt.y,100,s);
+      if(dx!=dn->ldx || dy!=dn->ldy) { dn->ldx=dx; dn->ldy=dy; enqueue(27,dn->id,dx,dy,NULL); }
+    }
     if(!test_inject) { TRACKMOUSEEVENT te; memset(&te,0,sizeof te); te.cbSize=sizeof te; te.dwFlags=TME_LEAVE; te.hwndTrack=m->hwnd; TrackMouseEvent(&te); }
-    return 0;
+    return 0; }
   case WM_MOUSELEAVE: {
     /* the pointer may only have moved onto a child window of the same top-level window */
     int outside=1;
@@ -1840,10 +1851,11 @@ static int mouse_msg(const MSG *m) {
     return 0; }
   case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
     if(!is_surface(m->hwnd)) return 0;
-    Node *n=pick_target(w->id,pt,IA_CLICK|IA_DOUBLE|IA_PRESS);
+    Node *n=pick_target(w->id,pt,IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG);
     if(!n) return 0;
     for(Node *x=nodes;x;x=x->next) x->pressed=0; /* a lost release must not leave a stale press behind */
     n->pressed=1;
+    n->press_pt=pt; n->ldx=0; n->ldy=0;
     n->dbl=t==WM_LBUTTONDBLCLK;
     if(n->interact&IA_PRESS) enqueue(23,n->id,0,0,NULL);
     return 1; }
@@ -1865,10 +1877,10 @@ static int mouse_msg(const MSG *m) {
   return 0;
 }
 static int set_interactive(Node *n,int mask) {
-  if(mask<0 || mask>15 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
+  if(mask<0 || mask>31 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
   if(mask==n->interact) return 0;
   if(n->hover && !(mask&IA_HOVER)) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
-  if(n->pressed && !(mask&(IA_CLICK|IA_DOUBLE|IA_PRESS))) n->pressed=0;
+  if(n->pressed && !(mask&(IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG))) n->pressed=0;
   n->interact=mask;
   return 0;
 }
@@ -2165,7 +2177,7 @@ int luna_windows_debug_mouse(int win_id,int kind,int x,int y) {
     hover_update(win_id,screen,kind==3);
     return 0;
   }
-  UINT msg= kind==1 ? WM_LBUTTONDOWN : kind==2 ? WM_LBUTTONUP : kind==4 ? WM_LBUTTONDBLCLK : 0;
+  UINT msg= kind==1 ? WM_LBUTTONDOWN : kind==2 ? WM_LBUTTONUP : kind==4 ? WM_LBUTTONDBLCLK : kind==5 ? WM_MOUSEMOVE : 0;
   if(!msg) return -1;
   POINT local; HWND target=child_at(w->window,client,&local);
   /* handled at once by the message loop's own routine (a poll returns early while events are queued, so a posted

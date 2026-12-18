@@ -447,7 +447,7 @@ test "placeholder and password are diffed, bound and validated" {
     Err(InvalidWidget(2, "only containers, labels and images are interactive")),
   )
   assert_eq(
-    validate(column(1, [row(2, []).with_interactive(16)])),
+    validate(column(1, [row(2, []).with_interactive(32)])),
     Err(InvalidWidget(2, "unknown interactive bits")),
   )
   let host = MemoryHost::new(width=100, height=100)

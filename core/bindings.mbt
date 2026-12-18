@@ -599,6 +599,22 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_many(
   key : (T) -> K,
   render : (() -> T, () -> Int32) -> Array[Element],
 ) -> Unit {
+  self.for_each_core(id, items, key, render, fn() { 0 })
+}
+
+///|
+/// `for_each_many` where the first item of `items()` sits at position
+/// `first()` (read untracked, in the same run) instead of 0: the index
+/// accessors of the rows are absolute. `virtual_list` renders a window of a
+/// longer list this way.
+fn[T : Eq, K : Hash + Eq] Runtime::for_each_core(
+  self : Runtime,
+  id : Int32,
+  items : () -> Array[T],
+  key : (T) -> K,
+  render : (() -> T, () -> Int32) -> Array[Element],
+  first : () -> Int32,
+) -> Unit {
   let rows : Ref[@hashmap.HashMap[K, ForRow[T]]] = Ref(@hashmap.HashMap([]))
   self.on_cleanup(fn() {
     for _, row in rows.val {
@@ -611,7 +627,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_many(
     let next : @hashmap.HashMap[K, ForRow[T]] = @hashmap.HashMap([])
     let order : Array[Element] = Array(capacity=list.length())
     self.untrack(fn() {
-      let mut position : Int32 = 0
+      let mut position : Int32 = first()
       for it in list {
         let k = key(it)
         if next.contains(k) {

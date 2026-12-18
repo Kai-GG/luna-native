@@ -55,7 +55,7 @@ jobs:
           moon build cmd/luna-tsx --target native
           timeout 60s sh tests/tsx-watch.sh
       - name: Generated MoonBit is up to date (luna-tsx --check)
-        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx
+        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx tests/tsx_fixtures/interact.luna.tsx tests/gtk_wave2/app.luna.tsx
       - name: All tests (native, GTK white-box under Xvfb)
         run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
       - name: Build every backend and test tool
@@ -65,7 +65,7 @@ jobs:
           moon build cmd/tsx_todo cmd/tsx_todo_windows cmd/tsx_todo_macos cmd/luna-tsx --target native
           moon build cmd/widgets cmd/widgets_windows cmd/widgets_macos --target native
           moon build cmd/repo_explorer cmd/repo_explorer_windows cmd/repo_explorer_macos --target native
-          moon build tests/gtk_input tests/gtk_interact tests/gtk_text tests/macos_hardening tests/windows_hardening --target native
+          moon build tests/gtk_input tests/gtk_interact tests/gtk_text tests/gtk_wave2 tests/macos_hardening tests/windows_hardening --target native
           moon build tests/net_fetch_linux tests/net_fetch_macos tests/net_fetch_windows --target native
       - name: Package layering
         run: sh tests/layering.sh
@@ -75,6 +75,8 @@ jobs:
         run: timeout 120s xvfb-run -a sh tests/gtk-app.sh
       - name: Pointer interaction, input placeholder / Enter and OpenExternal end-to-end (xdotool)
         run: timeout 120s xvfb-run -a sh tests/gtk-interact.sh
+      - name: Wave 2A end-to-end (xdotool, 1,500-row VirtualList by wheel and ScrollTo, SplitPane drag, Tabs, TSX v8 props)
+        run: timeout 150s xvfb-run -a sh tests/gtk-wave2.sh
       - name: TSX todo end-to-end (xdotool, incremental patches from a compiled TSX app)
         run: LUNA_REQUIRE_PIXELS=1 timeout 120s xvfb-run -a sh tests/gtk-tsx.sh
       - name: Widgets gallery end-to-end (images decoded by GdkPixbuf and painted, select, slider, progress, context menu, shortcuts, keyed reorder)
@@ -121,7 +123,7 @@ jobs:
           moon build cmd/async_io_macos --target native
           moon build tests/text_macos --target native
           moon build tests/macos_hardening --target native
-      - name: AppKit backend hardening (SetEnabled on image/progress, out-of-range SetSelected/SetSelection, native measurement, deep trees, v8 pointer interaction / placeholder / password / Return / drops / OpenExternal safety)
+      - name: AppKit backend hardening (SetEnabled on image/progress, out-of-range SetSelected/SetSelection, native measurement, deep trees, v8 pointer interaction / drag / placeholder / password / Return / drops / OpenExternal safety)
         run: sh tests/macos-hardening.sh "$(pwd)/_build/native/debug/build/tests/macos_hardening/macos_hardening.exe"
       - name: Sample app UI test (System Events + CGEvent)
         run: |

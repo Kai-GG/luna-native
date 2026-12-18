@@ -10,7 +10,7 @@
  * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
  * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded,
  * 19 clicked, 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
- * 24 pointer-up, 25 submitted, 26 files-dropped. */
+ * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = offset from the press in points). */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -57,7 +57,9 @@ typedef struct Node {
   Id menu;   /* the context menu (an NSMenu, retained) */
   int ord;   /* position among the siblings (the order the core keeps) */
   struct Node *par; /* the parent node (NULL for a window root); outlives its children */
-  int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press) and the pointer state */
+  int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press, 16 drag) and the pointer state */
+  double prx, pry;   /* where the primary button went down (window points): a drag is reported relative to it */
+  int ldx, ldy;      /* the last drag offset reported */
   int password;      /* input: shows bullets (a secure cell is installed) */
   int slide_last;    /* slider: the last integer position known to the core (set by SetSliderPosition or reported), so a drag reports each position once */
   struct Node *next;
@@ -315,7 +317,7 @@ static signed char on_flipped(Id self,Sel sel) { (void)self;(void)sel; return 1;
 static Id on_hit_test(Id self,Sel sel,Point p) {
   (void)sel;
   for(Node *n=nodes;n;n=n->next) {
-    if(!n->dead && n->deco==self && (n->menu || (n->interact&(1|2|8)))) {
+    if(!n->dead && n->deco==self && (n->menu || (n->interact&(1|2|8|16)))) {
       Rect f=rect_of(self,"frame");
       if(p.x>=f.origin.x && p.x<f.origin.x+f.size.width && p.y>=f.origin.y && p.y<f.origin.y+f.size.height) return self;
     }
@@ -756,6 +758,7 @@ static Win *open_win(int id,const char *title,int w,int h) {
 #define IA_DOUBLE 2
 #define IA_HOVER 4
 #define IA_PRESS 8
+#define IA_DRAG 16
 #define MV1R(obj,name,arg) ((Id (*)(Id,Sel,Id))send_msg)(obj,selector(name),arg)
 static int node_cmp(const Node *a,const Node *b);
 static int node_depth(const Node *n);
@@ -813,10 +816,11 @@ static void hover_update(int win_id,Point p,int outside) {
 static int pointer_down(Id event) {
   Win *w=win_for_nswindow(M0(event,"window")); if(!w) return 0;
   Point p=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
-  Node *n=pick_target(w->id,p,IA_CLICK|IA_DOUBLE|IA_PRESS);
+  Node *n=pick_target(w->id,p,IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG);
   if(!n) return 0;
   for(Node *x=nodes;x;x=x->next) x->pressed=0; /* a lost mouse-up must not leave a stale press behind */
   n->pressed=1;
+  n->prx=p.x; n->pry=p.y; n->ldx=0; n->ldy=0;
   n->dbl=ML0(event,"clickCount")>=2;
   if(n->interact&IA_PRESS) enqueue(23,n->id,0,0,NULL);
   return 1;
@@ -837,6 +841,16 @@ static int pointer_up(Id event) {
   hover_update(w->id,p,0); /* the pointer may have been dragged off the node while the button was down */
   return 1;
 }
+/* The primary button is held and the pointer moved: report the offset from the press (window points, y down). */
+static int pointer_drag(Id event) {
+  Win *w=win_for_nswindow(M0(event,"window")); if(!w) return 0;
+  Node *n=NULL; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->pressed && x->win_id==w->id) { n=x; break; }
+  if(!n || !(n->interact&IA_DRAG)) return 0;
+  Point p=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
+  int dx=(int)(p.x-n->prx), dy=(int)(n->pry-p.y);
+  if(dx!=n->ldx || dy!=n->ldy) { n->ldx=dx; n->ldy=dy; enqueue(27,n->id,dx,dy,NULL); }
+  return 1;
+}
 /* A view that is not interactive itself passes an unclaimed press on to the next responder, as NSView does. */
 static void on_mouse_down(Id self,Sel sel,Id event) {
   (void)sel;
@@ -847,6 +861,11 @@ static void on_mouse_up(Id self,Sel sel,Id event) {
   (void)sel;
   if(pointer_up(event)) return;
   Id next=M0(self,"nextResponder"); if(next) MV1(next,"mouseUp:",event);
+}
+static void on_mouse_dragged(Id self,Sel sel,Id event) {
+  (void)sel;
+  if(pointer_drag(event)) return;
+  Id next=M0(self,"nextResponder"); if(next) MV1(next,"mouseDragged:",event);
 }
 static signed char on_accepts_first_mouse(Id self,Sel sel,Id event) { (void)self;(void)sel;(void)event; return 1; }
 static void on_mouse_moved(Id self,Sel sel,Id event) {
@@ -871,11 +890,11 @@ static void ensure_tracking(Win *w) {
   w->tracking=1;
 }
 static int set_interactive(Node *n,int mask) {
-  if(mask<0 || mask>15 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
+  if(mask<0 || mask>31 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
   Win *w=find_win(n->win_id); if(!w) return -1;
   if(mask==n->interact) return 0;
   if(n->hover && !(mask&IA_HOVER)) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
-  if(n->pressed && !(mask&(IA_CLICK|IA_DOUBLE|IA_PRESS))) n->pressed=0;
+  if(n->pressed && !(mask&(IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG))) n->pressed=0;
   n->interact=mask;
   if(mask&IA_HOVER) ensure_tracking(w);
   return 0;
@@ -1069,6 +1088,7 @@ int luna_macos_open(void) {
        !add_method(flipped_cls,selector("rightMouseDown:"),(void *)on_right_mouse_down,"v@:@") ||
        !add_method(flipped_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(flipped_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(flipped_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
        !add_method(flipped_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@") ||
        !add_method(flipped_cls,selector("draggingEntered:"),(void *)on_dragging_entered,"Q@:@") ||
        !add_method(flipped_cls,selector("draggingUpdated:"),(void *)on_dragging_entered,"Q@:@") ||
@@ -1079,6 +1099,7 @@ int luna_macos_open(void) {
        !add_method(deco_cls,selector("hitTest:"),(void *)on_hit_test,"@@:{CGPoint=dd}") ||
        !add_method(deco_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(deco_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(deco_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
        !add_method(deco_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(deco_cls);
     Id image_cls=allocate_class(get_class("NSView"),"LunaImageView",0); if(!image_cls) goto fail;
@@ -1086,12 +1107,14 @@ int luna_macos_open(void) {
        !add_method(image_cls,selector("drawRect:"),(void *)on_draw_image,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}") ||
        !add_method(image_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(image_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(image_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
        !add_method(image_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(image_cls);
     Id label_cls=allocate_class(get_class("NSTextField"),"LunaLabel",0); if(!label_cls) goto fail;
     if(!add_method(label_cls,selector("menuForEvent:"),(void *)on_label_menu,"@@:@") ||
        !add_method(label_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(label_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(label_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
        !add_method(label_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(label_cls);
     class_registered=1;
@@ -1578,7 +1601,7 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
     }
   }
   switch(op) {
-  case 29: { /* set-interactive: a = bits (1 click, 2 double-click, 4 hover, 8 press) */
+  case 29: { /* set-interactive: a = bits (1 click, 2 double-click, 4 hover, 8 press, 16 drag) */
     Node *n=find(id); if(!n) return -1;
     return set_interactive(n,a); }
   case 30: { /* set-placeholder: payload = the text */
@@ -2018,7 +2041,8 @@ int luna_macos_debug(int id,int what) {
   return -999999;
 }
 /* Pointer injection for tests (window points from the top left of the content view). kind: 0 the pointer moves there
- * (what the tracking area reports), 1 a left press, 2 a left release, 3 the pointer leaves the window. A press and a
+ * (what the tracking area reports), 1 a left press, 2 a left release, 3 the pointer leaves the window, 4 the pointer
+ * moves there with the left button held (a drag). A press and a
  * release are real NSEvents sent through NSWindow, so the hit test and the view's mouseDown: / mouseUp: run. `clicks` is
  * the event's clickCount. 0 on success. */
 int luna_macos_debug_mouse(int win_id,int kind,int x,int y,int clicks) {
@@ -2027,11 +2051,11 @@ int luna_macos_debug_mouse(int win_id,int kind,int x,int y,int clicks) {
   Point wp=((Point (*)(Id,Sel,Point,Id))send_msg)(w->content,selector("convertPoint:toView:"),cp,NULL);
   if(kind==0) { hover_update(win_id,wp,0); return 0; }
   if(kind==3) { Point none={-1e9,-1e9}; hover_update(win_id,none,1); return 0; }
-  if(kind!=1 && kind!=2) return -1;
+  if(kind!=1 && kind!=2 && kind!=4) return -1;
   long num=ML0(w->window,"windowNumber");
   Id ev=((Id (*)(Id,Sel,unsigned long,Point,unsigned long,double,long,Id,long,long,float))send_msg)(get_class("NSEvent"),
     selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
-    kind==1 ? 1UL : 2UL,wp,0UL,0.0,num,NULL,0L,(long)(clicks>0 ? clicks : 1),kind==1 ? 1.0f : 0.0f);
+    kind==1 ? 1UL : kind==2 ? 2UL : 6UL,wp,0UL,0.0,num,NULL,0L,(long)(clicks>0 ? clicks : 1),kind==2 ? 0.0f : 1.0f);
   if(!ev) return -1;
   MV1(w->window,"sendEvent:",ev);
   return 0;

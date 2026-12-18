@@ -98,6 +98,10 @@ priv struct ReactiveState {
   /// `on_click` & co, by element ID (see `interaction.mbt`).
   handlers : @hashmap.HashMap[Int32, NodeHandlers]
   mut drop_handler : ((Int32, Array[String]) -> Unit)?
+  /// `on_window_file_drop` handlers by window ID.
+  window_drops : @hashmap.HashMap[Int32, (Array[String]) -> Unit]
+  /// `on_frame` watchers by element ID (see `interaction.mbt`).
+  frame_watch : @hashmap.HashMap[Int32, FrameWatch]
   /// Elements with a non-zero pointer state, so a vanished node can be reset.
   pointer_ids : @hashset.HashSet[Int32]
   ui_dirty : Array[Int32]
@@ -125,6 +129,8 @@ fn ReactiveState::new() -> ReactiveState {
     ui: @hashmap.HashMap([]),
     handlers: @hashmap.HashMap([]),
     drop_handler: None,
+    window_drops: @hashmap.HashMap([]),
+    frame_watch: @hashmap.HashMap([]),
     pointer_ids: @hashset.HashSet([]),
     ui_dirty: [],
     ui_dirty_set: @hashset.HashSet([]),

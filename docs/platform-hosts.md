@@ -243,6 +243,7 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
 | 容器的点击 | 容器的装饰事件盒（`deco`，在子节点下方）接收按下/释放；label、image 另外叠一个只输入的透明事件盒（`ev`）。`button`/`entry` 有自己的 GDK 窗口，保留自己的点击 | `LunaDecoView` 在节点可交互时让 `hitTest:` 返回自己（空白的卡片区域），其余像素落在 label/image/按钮自己的视图上；`LunaLabel`、`LunaImageView`、`LunaDecoView`、`LunaFlippedView` 的 `mouseDown:`/`mouseUp:` 都走同一个按几何选择最内层节点的函数；`acceptsFirstMouse:` 为真（后台窗口的第一次点击也生效） | 列/行没有窗口，label 是 `STATIC`：消息泵 `pump_message` 在派发每条鼠标消息前按几何选择节点。只有“表面”（窗口、滚动面板、label、image）上的点击参与，按钮、输入框等控件上的点击不参与；按下后 `SetCapture`，释放在窗口外也能收到 |
 | 悬停 | 所有带窗口的后代把 enter/leave 转给悬停节点，再按根坐标几何裁决 | 窗口内容视图上的一个 `NSTrackingArea`（`MouseMoved \| EnteredAndExited \| ActiveAlways \| InVisibleRect`），目标对象的 `mouseMoved:`/`mouseExited:` 按几何裁决 | `WM_MOUSEMOVE` 按几何裁决；`TrackMouseEvent(TME_LEAVE)` 的 `WM_MOUSELEAVE` 先用 `WindowFromPoint` 确认指针不是只移到了同一窗口的子控件上 |
 | 双击 | `GDK_2BUTTON_PRESS` | `NSEvent.clickCount >= 2` | 三个窗口类带 `CS_DBLCLKS`，`WM_LBUTTONDBLCLK` |
+| 拖动（`interact_drag`，事件 27） | 按下时记录根坐标，`motion-notify-event`（`button-1` 掩码）发出相对按下点的偏移 | `mouseDragged:`（窗口内容视图、deco、flipped、image、label 类）把窗口点与按下点之差（y 翻转为向下）发出 | `SetCapture` 后 `WM_MOUSEMOVE`（左键按下）以窗口缩放换算成逻辑像素的偏移 |
 | `placeholder` | `gtk_entry_set_placeholder_text` | `NSTextFieldCell.placeholderString` | 在 `EDIT` 子类里于空文本时用系统灰色文字叠画（不依赖 `EM_SETCUEBANNER` 需要的可视样式清单；`WM_PAINT`/`WM_PRINTCLIENT`） |
 | `password` | `gtk_entry_set_visibility(false)` | 换成 `NSSecureTextFieldCell`（保持文本、字体、对齐、边框、占位符；有焦点时重新取得焦点） | `EM_SETPASSWORDCHAR`（●） |
 | `Submitted` | `activate` 信号 | 文本框代理 `control:textView:doCommandBySelector:` 收到 `insertNewline:`（返回已处理，焦点和文本保留） | 消息泵在 `WM_KEYDOWN VK_RETURN`（非自动重复）时，焦点在单行 `EDIT` 上 |
@@ -260,3 +261,10 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
     Win32 把消息交给指针下的子窗口、经消息循环自己的 `pump_message` 处理（鼠标钩子、控件窗口过程、`SetCapture` 都会运行；不经过系统消息队列），悬停同样直接喂给几何追踪。**没有人工在真机上目视验证**，也没有用真实鼠标在 macOS/Windows 上拖放文件的测试（`FilesDropped` 走与真实拖放相同的解析函数，Win32 是真实的 `WM_DROPFILES`，AppKit 是私有 `NSPasteboard`）。
 - **验证**：核心单测（`core/interaction_wbtest.mbt`：处理器选择加入与清理、点击/双击、悬停与按下外观的增量 `SetVisualStyle`、不破坏 `bind_visual_style` 与 `ThemeChanged`、占位符/密码/Enter、`FilesDropped`、OpenExternal 校验）；GTK 白盒（`desktop/gtk/interact_wbtest.mbt`）；
   `tests/gtk-interact.sh`（Xvfb + xdotool 真实指针与键盘：悬停、按下、双击、点击 label 穿到卡片、卡片里的按钮不触发卡片、输入占位符与 Enter、OpenExternal）；`tests/macos-hardening.sh`、`tests/windows-hardening.ps1` 的 v8 检查。
+
+### Wave 2A：拖动、VirtualList、SplitPane 与 Tabs
+
+- `interact_drag`（位 16）与事件 27 `PointerDragged(id, dx, dy)` 是三个后端上唯一的新宿主能力，协议版本仍是 8；`dx`/`dy` 是相对按下点的偏移，逻辑像素、y 向下。`VirtualList`、`Tabs` 与 `SplitPane` 的其余部分完全在核心里（只用已有补丁：创建/删除行、`SetStyle`、`SetVisualStyle`、`ScrollTo`），不需要任何宿主代码。
+- **验证**：核心（`core/virtual_list_wbtest.mbt`、`core/split_tabs_wbtest.mbt`）；GTK 白盒（`desktop/gtk/interact_wbtest.mbt` 的拖动）；`tests/gtk-wave2.sh`（Xvfb + xdotool：1,500 行 `VirtualList` 的滚轮滚动与 `ScrollTo`，只有一个窗口的行是原生控件；分隔条拖动及两侧最小值夹取；标签切换；TSX v8 props）；
+  `tests/macos-hardening.sh`、`tests/windows-hardening.ps1` 的拖动检查（`PointerDown, PointerDragged(10,-10), PointerDragged(-40,5), PointerUp, Clicked`）。
+- **诚实限制**：macOS 与 Windows 的拖动代码在 Linux 开发机上只有语法检查，**运行行为只由 CI 的硬化测试覆盖**（AppKit 的 `NSEventTypeLeftMouseDragged` 经 `sendEvent:`，Win32 的 `WM_MOUSEMOVE` 经消息泵），没有在真机上用真实鼠标拖动验证。`VirtualList` 要求等高的行（`itemHeight` 建议为整数像素）。容器不能获得键盘焦点，所以分隔条没有键盘调整。

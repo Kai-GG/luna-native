@@ -464,6 +464,10 @@ pub fn[H : Host, A : App] Session::start(
   if runtime.take_quit() {
     session.finish()
   }
+  match session.settle_frames() {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
   Ok(session)
 }
 
@@ -756,6 +760,62 @@ fn[H : Host, A] Session::relayout(
 pub fn[H : Host, A : App] Session::flush(
   self : Session[H, A],
 ) -> Result[Bool, RunError] {
+  match self.flush_once() {
+    Ok(true) => self.settle_frames()
+    other => other
+  }
+}
+
+///|
+/// The frame sizes `Runtime::on_frame` watchers asked about, as placed now;
+/// true when one of them changed and ran its callback.
+fn[H, A] Session::notify_frames(self : Session[H, A]) -> Bool {
+  let rt = self.runtime
+  if rt.reactive.frame_watch.length() == 0 {
+    return false
+  }
+  let ids : Array[Int32] = []
+  for id, _ in rt.reactive.frame_watch {
+    ids.push(id)
+  }
+  let mut ran = false
+  for id in ids {
+    let mut found : Frame? = None
+    for _, mw in self.mounted {
+      if found is None {
+        found = mw.placer.frames.get(id)
+      }
+    }
+    match found {
+      Some(f) => if rt.notify_frame(id, f.width, f.height) { ran = true }
+      None => ()
+    }
+  }
+  ran
+}
+
+///|
+/// After a window was placed: let the `on_frame` watchers see their new sizes
+/// and commit what they changed (a viewport-sized list mounts its rows).
+/// Bounded, so a layout that never settles cannot spin.
+fn[H : Host, A : App] Session::settle_frames(
+  self : Session[H, A],
+) -> Result[Bool, RunError] {
+  let mut rounds = 0
+  while rounds < 8 && !self.finished && self.notify_frames() {
+    rounds = rounds + 1
+    match self.flush_once() {
+      Ok(true) => ()
+      other => return other
+    }
+  }
+  Ok(!self.finished)
+}
+
+///|
+fn[H : Host, A : App] Session::flush_once(
+  self : Session[H, A],
+) -> Result[Bool, RunError] {
   if self.finished {
     return Ok(false)
   }
@@ -1045,7 +1105,7 @@ pub fn[H : Host, A : App] Session::handle_event(
       }
     }
   }
-  Ok(true)
+  self.settle_frames()
 }
 
 ///|

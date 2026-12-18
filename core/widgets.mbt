@@ -140,6 +140,8 @@ fn ext_of_menu(menu : Array[MenuItem]) -> Ext {
 /// - `interact_double_click`: `DoubleClicked(id)`.
 /// - `interact_hover`: `PointerEntered(id)` / `PointerExited(id)`.
 /// - `interact_press`: `PointerDown(id)` / `PointerUp(id)`.
+/// - `interact_drag`: `PointerDragged(id, dx, dy)` while the primary button is
+///   held down on the node after a press that started on it.
 pub let interact_click : Int32 = 1
 
 ///|
@@ -152,7 +154,10 @@ pub let interact_hover : Int32 = 4
 pub let interact_press : Int32 = 8
 
 ///|
-let interact_all : Int32 = 15
+pub let interact_drag : Int32 = 16
+
+///|
+let interact_all : Int32 = 31
 
 ///|
 /// The bit set a host is told for `ext`: the declared bits plus the ones a
@@ -165,6 +170,10 @@ fn effective_interactive(ext : Ext) -> Int32 {
   }
   if ext.pressed_style is Some(_) {
     m = m | interact_hover | interact_press
+  }
+  if (m & interact_drag) != 0 {
+    // a drag starts with a press on the node
+    m = m | interact_press
   }
   m
 }

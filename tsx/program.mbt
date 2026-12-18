@@ -300,8 +300,14 @@ fn Gen::gen_window(
   index : Int32,
   sink : Array[String],
 ) -> WindowOut? {
-  self.check_attrs(el, ["title", "width", "height", "icon", "onKeyDown"])
+  self.check_attrs(el, [
+    "title", "width", "height", "icon", "onKeyDown", "onFileDrop",
+  ])
   sink.push(self.mark(el.tag_off))
+  match self.handler_expr(el, "onFileDrop", 1) {
+    Some(h) => sink.push("rt.on_window_file_drop(\{index}, \{h})")
+    None => ()
+  }
   match find_attr(el, "onKeyDown") {
     Some(a) => {
       let out = self.attr_out(a)

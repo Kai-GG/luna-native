@@ -6,6 +6,8 @@ priv struct NodeHandlers {
   mut hover : ((Bool) -> Unit)?
   mut press : ((Bool) -> Unit)?
   mut submit : (() -> Unit)?
+  mut drag : ((Int32, Int32) -> Unit)?
+  mut scroll : ((Int32, Int32) -> Unit)?
 }
 
 ///|
@@ -23,6 +25,9 @@ fn NodeHandlers::interactive_bits(self : NodeHandlers) -> Int32 {
   if self.press is Some(_) {
     m = m | interact_press
   }
+  if self.drag is Some(_) {
+    m = m | interact_drag
+  }
   m
 }
 
@@ -37,6 +42,8 @@ fn Runtime::handlers_of(self : Runtime, id : Int32) -> NodeHandlers {
         hover: None,
         press: None,
         submit: None,
+        drag: None,
+        scroll: None,
       }
       self.reactive.handlers[id] = h
       h
@@ -121,6 +128,78 @@ pub fn Runtime::on_press(
 }
 
 ///|
+/// Run `f(dx, dy)` while the primary button is held down on element `id` and
+/// the pointer moves: `dx`, `dy` is the offset in logical pixels from where the
+/// button went down (`Event::PointerDragged`). Like `on_click` the node opts in
+/// with `SetInteractive` (`interact_drag`).
+pub fn Runtime::on_drag(
+  self : Runtime,
+  id : Int32,
+  f : (Int32, Int32) -> Unit,
+) -> Unit {
+  self.register_handler(id, fn(h, on) { h.drag = if on { Some(f) } else { None } })
+}
+
+///|
+/// Run `f(x, y)` when the `scroll` container `id` reports its offset
+/// (`Event::Scrolled`) and with the requested offset when the app calls
+/// `scroll_to` (hosts do not echo that). The host reports scroll containers
+/// without asking, so nothing is sent for this.
+pub fn Runtime::on_scroll(
+  self : Runtime,
+  id : Int32,
+  f : (Int32, Int32) -> Unit,
+) -> Unit {
+  let h = self.handlers_of(id)
+  h.scroll = Some(f)
+  self.on_cleanup(fn() { h.scroll = None })
+}
+
+///|
+/// Run `f(width, height)` with the placed size (logical pixels) of element
+/// `id`, once after its first layout and again whenever the size changes. The
+/// callback runs right after the session placed the window, may set signals
+/// and then commits again before the next event, so a binding can follow the
+/// size of the node (`virtual_list` sizes its row window to its viewport this
+/// way). One watcher per element; it is removed with the current owner.
+pub fn Runtime::on_frame(
+  self : Runtime,
+  id : Int32,
+  f : (Int32, Int32) -> Unit,
+) -> Unit {
+  let w : FrameWatch = { last: None, f, }
+  self.reactive.frame_watch[id] = w
+  self.on_cleanup(fn() {
+    match self.reactive.frame_watch.get(id) {
+      Some(cur) if physical_equal(cur, w) => self.reactive.frame_watch.remove(id)
+      _ => ()
+    }
+  })
+}
+
+///|
+priv struct FrameWatch {
+  mut last : (Int32, Int32)?
+  f : (Int32, Int32) -> Unit
+}
+
+///|
+/// Tell the frame watchers the sizes the placer found; true when one ran.
+fn Runtime::notify_frame(self : Runtime, id : Int32, w : Int32, h : Int32) -> Bool {
+  match self.reactive.frame_watch.get(id) {
+    Some(fw) =>
+      if fw.last != Some((w, h)) {
+        fw.last = Some((w, h))
+        (fw.f)(w, h)
+        true
+      } else {
+        false
+      }
+    None => false
+  }
+}
+
+///|
 /// Run `f` when Enter is pressed in the single-line `input` `id`
 /// (`Event::Submitted(id)`).
 pub fn Runtime::on_submit(self : Runtime, id : Int32, f : () -> Unit) -> Unit {
@@ -141,14 +220,33 @@ pub fn Runtime::on_file_drop(
 }
 
 ///|
+/// Run `f(paths)` when files are dropped on window `win_id` only (see
+/// `on_file_drop`, which sees the drops of every window). One handler per
+/// window; a later call replaces it, and it is removed with the current
+/// owner. What `<Window onFileDrop>` of the TSX DSL compiles to.
+pub fn Runtime::on_window_file_drop(
+  self : Runtime,
+  win_id : Int32,
+  f : (Array[String]) -> Unit,
+) -> Unit {
+  self.reactive.window_drops[win_id] = f
+  self.on_cleanup(fn() { self.reactive.window_drops.remove(win_id) })
+}
+
+///|
 /// Call the handlers registered for `event`.
 fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
   match event {
-    FilesDropped(win_id, paths) =>
+    FilesDropped(win_id, paths) => {
       match self.reactive.drop_handler {
         Some(f) => f(win_id, paths)
         None => ()
       }
+      match self.reactive.window_drops.get(win_id) {
+        Some(f) => f(paths)
+        None => ()
+      }
+    }
     Clicked(id) =>
       match self.reactive.handlers.get(id) {
         Some({ click: Some(f), .. }) => f()
@@ -182,6 +280,16 @@ fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
     Submitted(id) =>
       match self.reactive.handlers.get(id) {
         Some({ submit: Some(f), .. }) => f()
+        _ => ()
+      }
+    PointerDragged(id, dx, dy) =>
+      match self.reactive.handlers.get(id) {
+        Some({ drag: Some(f), .. }) => f(dx, dy)
+        _ => ()
+      }
+    Scrolled(id, x, y) =>
+      match self.reactive.handlers.get(id) {
+        Some({ scroll: Some(f), .. }) => f(x, y)
         _ => ()
       }
     _ => ()
