@@ -72,6 +72,9 @@ pub fn live_handles() -> Int32 {
 }
 
 ///|
+extern "C" fn shim_stage_count(stage : Int32) -> Int32 = "luna_net_windows_stage_count"
+
+///|
 extern "C" fn shim_supported() -> Int32 = "luna_net_windows_supported"
 
 ///|
@@ -254,4 +257,19 @@ pub async fn fetch_sse(
   on_progress~ : (@net.HttpProgress) -> Unit = _ => (),
 ) -> Unit raise @net.HttpError {
   @net.fetch_sse(NativeHttpClient::new(), req, on_event, cancel~, on_progress~)
+}
+
+///|
+/// Test hook: how many worker threads are in each stage of a request (1 open,
+/// 2 connect, 4 send, 5 receive response, 6 query data, 7 read data, 8 waiting
+/// for the consumer, 9 closing handles, 10 finished), as `stage=count` pairs.
+pub fn debug_stages() -> String {
+  let sb = StringBuilder()
+  for i in 1..<11 {
+    let n = shim_stage_count(i)
+    if n != 0 {
+      sb.write_string("stage\{i}=\{n} ")
+    }
+  }
+  sb.to_string()
 }

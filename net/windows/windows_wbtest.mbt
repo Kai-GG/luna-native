@@ -157,7 +157,7 @@ async test "stream: no leaks" {
     @testkit.scenario_stream_no_leaks(
       NativeHttpClient::new(),
       () => live_requests() + live_handles(),
-      describe=() => "(requests=\{live_requests()} handles=\{live_handles()})",
+      describe=() => "(requests=\{live_requests()} handles=\{live_handles()} \{debug_stages()})",
     )
   })
 }
