@@ -24,6 +24,56 @@ extern "C" fn exit_process(code : Int32) -> Unit = "exit"
 extern "C" fn c_flush_all(stream : Int64) -> Int32 = "fflush"
 
 ///|
+/// Test hooks of `desktop/windows/windows.c` (not part of the shim ABI).
+extern "C" fn luna_windows_debug(id : Int32, what : Int32) -> Int32 = "luna_windows_debug"
+
+///|
+extern "C" fn luna_windows_debug_mouse(
+  win : Int32,
+  kind : Int32,
+  x : Int32,
+  y : Int32,
+) -> Int32 = "luna_windows_debug_mouse"
+
+///|
+extern "C" fn luna_windows_debug_hit(
+  win : Int32,
+  x : Int32,
+  y : Int32,
+) -> Int32 = "luna_windows_debug_hit"
+
+///|
+extern "C" fn luna_windows_debug_return(id : Int32) -> Int32 = "luna_windows_debug_return"
+
+///|
+#borrow(text)
+extern "C" fn luna_windows_debug_drop(
+  win : Int32,
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_windows_debug_drop"
+
+///|
+extern "C" fn luna_windows_debug_drop_registered(win : Int32) -> Int32 = "luna_windows_debug_drop_registered"
+
+///|
+#borrow(text)
+extern "C" fn luna_windows_debug_external_ok(
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_windows_debug_external_ok"
+
+///|
+#borrow(text)
+extern "C" fn luna_windows_debug_last_external_is(
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_windows_debug_last_external_is"
+
+///|
+extern "C" fn luna_windows_debug_disable_external_open() -> Int32 = "luna_windows_debug_disable_external_open"
+
+///|
 fn check(ok : Bool, what : String, code : Int32) -> Unit {
   if !ok {
     println("luna-hardening: FAILED " + what)
@@ -237,6 +287,7 @@ fn main {
     83,
   )
   println("luna-hardening: deep tree create/move/remove ok")
+  check_interactions(host)
   println("luna-hardening: passed")
   ignore(c_flush_all(0L))
   if !hold {
@@ -253,4 +304,382 @@ fn main {
     }
   }
   host.close()
+}
+
+///|
+/// The v8 events and nothing else (focus, resize, key presses ... come from the other checks).
+fn drain_interaction(
+  host : @common.NativeHost[@windows.WinShim],
+) -> Array[@core.Event] {
+  let out = []
+  while true {
+    match host.try_next_typed_event() {
+      Some(e) =>
+        match e {
+          Clicked(_)
+          | DoubleClicked(_)
+          | PointerEntered(_)
+          | PointerExited(_)
+          | PointerDown(_)
+          | PointerUp(_)
+          | Submitted(_)
+          | FilesDropped(_, _) => out.push(e)
+          _ => ()
+        }
+      None => break
+    }
+  }
+  out
+}
+
+///|
+/// Pump the message loop until the posted pointer messages have been handled.
+fn settle(host : @common.NativeHost[@windows.WinShim]) -> Unit {
+  for _ in 0..<8 {
+    ignore(host.poll_native(10))
+  }
+}
+
+///|
+fn mouse(
+  host : @common.NativeHost[@windows.WinShim],
+  win : Int32,
+  kind : Int32,
+  x : Int32,
+  y : Int32,
+) -> Unit {
+  check(
+    luna_windows_debug_mouse(win, kind, x, y) == 0,
+    "inject mouse kind \{kind} at \{x},\{y}",
+    200,
+  )
+  settle(host)
+}
+
+///|
+fn text_arg(s : String) -> (Bytes, Int32) {
+  let b = @utf8.encode(s)
+  (b, b.length())
+}
+
+///|
+fn expect_events(
+  host : @common.NativeHost[@windows.WinShim],
+  expected : Array[@core.Event],
+  what : String,
+  code : Int32,
+) -> Unit {
+  settle(host)
+  let got = drain_interaction(host)
+  if got != expected {
+    println(
+      "luna-hardening: \{what}: expected \{@debug.to_string(expected)} but got \{@debug.to_string(got)}",
+    )
+  }
+  check(got == expected, what, code)
+}
+
+///|
+/// Protocol v8: pointer interaction, placeholder / password / Enter, dropped files, OpenExternal.
+/// The pointer messages are posted to the window under the point and handled by the real message loop (`pump_message`);
+/// hover is fed to the geometry tracking directly, and a button is probed with the hit test only.
+fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
+  let win : Int32 = 2
+  check(
+    host.apply([
+      @core.Patch::OpenWindow(win, "Interact", 400, 300),
+      @core.Patch::Create(50, -win, 0, "column", ""),
+      @core.Patch::Create(51, 50, 0, "column", ""),
+      @core.Patch::Create(52, 51, 0, "label", "inside the card"),
+      @core.Patch::Create(53, 51, 1, "button", "Inner"),
+      @core.Patch::Create(54, 50, 1, "label", "link"),
+      @core.Patch::Create(55, 50, 2, "input", ""),
+      @core.Patch::Create(56, 50, 3, "input", ""),
+    ]),
+    "interaction tree",
+    201,
+  )
+  check(
+    @core.Host::place(host, [
+      @core.Frame::new(50, 0, 0, 400, 300),
+      @core.Frame::new(51, 10, 10, 200, 80),
+      @core.Frame::new(52, 14, 14, 100, 20),
+      @core.Frame::new(53, 110, 40, 80, 30),
+      @core.Frame::new(54, 10, 100, 120, 24),
+      @core.Frame::new(55, 10, 140, 150, 28),
+      @core.Frame::new(56, 10, 180, 150, 28),
+    ]),
+    "place the interaction tree",
+    202,
+  )
+  settle(host)
+  ignore(drain_interaction(host))
+  check(
+    luna_windows_debug_drop_registered(win) == 1,
+    "the window accepts file drops",
+    203,
+  )
+  check(
+    luna_windows_debug_drop_registered(0) == 1,
+    "the main window accepts file drops",
+    204,
+  )
+
+  // Nothing was asked for: plain nodes track nothing.
+  mouse(host, win, 0, 20, 20)
+  mouse(host, win, 1, 20, 20)
+  mouse(host, win, 2, 20, 20)
+  expect_events(host, [], "a plain card reports nothing", 205)
+  check(
+    !host.apply([@core.Patch::SetInteractive(53, 1)]),
+    "a button is not interactive",
+    206,
+  )
+  check(
+    !host.apply([@core.Patch::SetInteractive(51, 16)]),
+    "unknown bits are refused",
+    207,
+  )
+  check(
+    !host.apply([@core.Patch::SetInteractive(51, -1)]),
+    "negative bits are refused",
+    208,
+  )
+  check(
+    !host.apply([@core.Patch::SetInteractive(99, 1)]),
+    "an unknown node is refused",
+    209,
+  )
+  check(
+    host.apply([
+      @core.Patch::SetInteractive(51, 15),
+      @core.Patch::SetInteractive(54, 5),
+    ]),
+    "SetInteractive on a card and a label",
+    210,
+  )
+  check(
+    luna_windows_debug(51, 0) == 15 && luna_windows_debug(54, 0) == 5,
+    "the interactive bits are kept",
+    211,
+  )
+  // The windows under the pointer: the label and the button keep their own windows, a card has none.
+  check(
+    luna_windows_debug_hit(win, 20, 20) == 52,
+    "the label inside the card is hit first",
+    212,
+  )
+  check(
+    luna_windows_debug_hit(win, 120, 50) == 53,
+    "the button inside the card has its own window",
+    213,
+  )
+  check(
+    luna_windows_debug_hit(win, 190, 80) == 0,
+    "the empty card area is a plain surface",
+    214,
+  )
+
+  // hover, then a click on the label inside the card clicks the card (the label itself is not interactive)
+  mouse(host, win, 0, 20, 20)
+  mouse(host, win, 1, 20, 20)
+  mouse(host, win, 2, 20, 20)
+  expect_events(
+    host,
+    [PointerEntered(51), PointerDown(51), PointerUp(51), Clicked(51)],
+    "a click on a label inside the card",
+    215,
+  )
+  // a double click: the first click reports Clicked, the second one DoubleClicked instead of a second Clicked
+  mouse(host, win, 1, 190, 80)
+  mouse(host, win, 2, 190, 80)
+  mouse(host, win, 4, 190, 80)
+  mouse(host, win, 2, 190, 80)
+  expect_events(
+    host,
+    [
+      PointerDown(51),
+      PointerUp(51),
+      Clicked(51),
+      PointerDown(51),
+      PointerUp(51),
+      DoubleClicked(51),
+    ],
+    "a double click on the card",
+    216,
+  )
+  // released away from the card: no click, and the pointer has left
+  mouse(host, win, 1, 190, 80)
+  mouse(host, win, 2, 300, 250)
+  expect_events(
+    host,
+    [PointerDown(51), PointerUp(51), PointerExited(51)],
+    "released away from the card",
+    217,
+  )
+  // moving over the card and out of the window
+  mouse(host, win, 0, 100, 60)
+  mouse(host, win, 3, 0, 0)
+  expect_events(
+    host,
+    [PointerEntered(51), PointerExited(51)],
+    "hover in and out",
+    218,
+  )
+
+  // the label: click + hover bits, no press
+  mouse(host, win, 0, 20, 105)
+  mouse(host, win, 1, 20, 105)
+  mouse(host, win, 2, 20, 105)
+  expect_events(
+    host,
+    [PointerEntered(54), Clicked(54)],
+    "a click on an interactive label",
+    219,
+  )
+  check(
+    host.apply([@core.Patch::SetInteractive(54, 4)]),
+    "the label keeps hover only",
+    220,
+  )
+  mouse(host, win, 1, 20, 105)
+  mouse(host, win, 2, 20, 105)
+  expect_events(host, [], "hover-only labels do not click", 221)
+  check(
+    host.apply([@core.Patch::SetInteractive(54, 0)]),
+    "the label stops tracking",
+    222,
+  )
+  expect_events(host, [PointerExited(54)], "turning it off ends the hover", 223)
+  check(
+    host.apply([@core.Patch::SetInteractive(51, 0)]),
+    "the card stops tracking",
+    224,
+  )
+  mouse(host, win, 1, 190, 80)
+  mouse(host, win, 2, 190, 80)
+  expect_events(host, [], "an uninteractive card reports nothing", 225)
+  println("luna-hardening: interactive containers, labels and hit testing ok")
+
+  // <Input>: placeholder, password, Enter
+  check(
+    host.apply([
+      @core.Patch::SetPlaceholder(55, "Search..."),
+      @core.Patch::SetPlaceholder(56, "Password"),
+    ]),
+    "placeholders",
+    230,
+  )
+  check(
+    luna_windows_debug(55, 4) == 9 && luna_windows_debug(56, 4) == 8,
+    "the placeholder reaches the field",
+    231,
+  )
+  check(
+    !host.apply([@core.Patch::SetPlaceholder(54, "no")]),
+    "only an input has a placeholder",
+    232,
+  )
+  check(luna_windows_debug(55, 3) == 0, "an input shows its text", 233)
+  check(host.apply([@core.Patch::SetPassword(56, true)]), "SetPassword on", 234)
+  check(
+    luna_windows_debug(56, 3) != 0,
+    "a password input has a password character",
+    235,
+  )
+  check(
+    host.apply([@core.Patch::SetText(56, "secret")]),
+    "text into the password input",
+    236,
+  )
+  check(
+    !host.apply([@core.Patch::SetPassword(54, true)]),
+    "only an input is a password",
+    237,
+  )
+  settle(host)
+  ignore(drain_interaction(host))
+  check(luna_windows_debug_return(55) == 0, "Enter in the input", 238)
+  expect_events(host, [Submitted(55)], "Enter reports Submitted", 239)
+  check(luna_windows_debug_return(56) == 0, "Enter in the password input", 240)
+  expect_events(
+    host,
+    [Submitted(56)],
+    "Enter in a password input reports Submitted",
+    241,
+  )
+  check(
+    host.apply([@core.Patch::SetPassword(56, false)]),
+    "SetPassword off",
+    242,
+  )
+  check(luna_windows_debug(56, 3) == 0, "the field shows its text again", 243)
+  println("luna-hardening: input placeholder, password and Submitted ok")
+
+  // dropped files (a real WM_DROPFILES)
+  let (drop, drop_len) = text_arg("C:\\tmp\\a b.txt\nC:\\tmp\\c.txt")
+  check(
+    luna_windows_debug_drop(win, drop, drop_len) == 2,
+    "a drop of two files",
+    250,
+  )
+  expect_events(
+    host,
+    [FilesDropped(win, ["C:\\tmp\\a b.txt", "C:\\tmp\\c.txt"])],
+    "the drop reports the paths",
+    251,
+  )
+  println("luna-hardening: file drop ok")
+
+  // OpenExternal: validated by the core and again by the backend; tests never launch anything
+  check(
+    luna_windows_debug_disable_external_open() == 0,
+    "disable the real launch",
+    259,
+  )
+  let unsafe_targets = [
+    "javascript:alert(1)", "file:///C:/a.app", "http:///x", "-rf", "C:\\a.exe", "report.bat",
+    "tel:123", "ftp://example.com/x", "", " https://example.com",
+  ]
+  for t in unsafe_targets {
+    let (b, n) = text_arg(t)
+    check(
+      luna_windows_debug_external_ok(b, n) == 0,
+      "the backend refuses \{t}",
+      260,
+    )
+    check(
+      !host.apply([@core.Patch::OpenExternal(t)]),
+      "the shim refuses \{t}",
+      261,
+    )
+  }
+  let safe_targets = [
+    "https://example.com/docs?a=1", "mailto:a@example.com", "C:\\tmp\\report.pdf",
+    "file:///C:/tmp/report.pdf",
+  ]
+  for t in safe_targets {
+    let (b, n) = text_arg(t)
+    check(
+      luna_windows_debug_external_ok(b, n) == 1,
+      "the backend accepts \{t}",
+      262,
+    )
+    check(
+      host.apply([@core.Patch::OpenExternal(t)]),
+      "the shim accepts \{t}",
+      263,
+    )
+    check(
+      luna_windows_debug_last_external_is(b, n) == 1,
+      "the target was recorded: \{t}",
+      264,
+    )
+  }
+  println("luna-hardening: OpenExternal safety ok")
+  check(
+    host.apply([@core.Patch::CloseWindow(win)]),
+    "close the interaction window",
+    270,
+  )
 }

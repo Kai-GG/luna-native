@@ -1,11 +1,13 @@
-/* Win32 backend: exports the luna_windows_* shim ABI v7 described in
+/* Win32 backend: exports the luna_windows_* shim ABI v8 described in
  * docs/host-protocol.md. Element kinds: 1 column, 2 label, 3 button, 4 row,
  * 5 input, 6 scroll, 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select,
  * 12 progress, 13 slider.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
  * 5 focus, 6 selection, 7 scrolled, 8 key, 10 close-requested, 11 activated,
  * 12 theme-changed, 13 menu-selected, 14 clipboard-read, 15 dialog-result,
- * 16 option-selected, 17 value-changed, 18 image-decoded.
+ * 16 option-selected, 17 value-changed, 18 image-decoded, 19 clicked,
+ * 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
+ * 24 pointer-up, 25 submitted, 26 files-dropped.
  * (9, composition, is not produced on Windows: EDIT keeps IME composition
  * internal.) */
 #include <stdlib.h>
@@ -20,6 +22,7 @@
 #define WM_MOUSEHWHEEL 0x020E
 #endif
 #include <commdlg.h>
+#include <shellapi.h>
 #include <wctype.h>
 #define COBJMACROS
 #include <objbase.h>
@@ -29,6 +32,7 @@
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
 #endif
 
 typedef struct Win {
@@ -71,6 +75,9 @@ typedef struct Node {
   HMENU ctx_menu;      /* the context menu (owned) */
   WNDPROC oldproc;     /* an EDIT subclassed to show the context menu */
   int ticks, last_pos; /* slider: highest position, last reported position */
+  int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press) and the pointer state */
+  wchar_t *placeholder; /* input: the hint painted over the empty field (owned) */
+  int password;        /* input: shows bullets */
   struct Node *par;    /* the parent node (NULL for a window root); outlives its children */
   int indeterminate, sweep; /* progress: sweeping, current sweep position (0..10000) */
   struct Node *next;
@@ -107,6 +114,11 @@ static Node *find(int id) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->id
 static Node *find_raw(int id) { for (Node *n=nodes;n;n=n->next) if(n->id==id) return n; return NULL; }
 static Node *by_widget(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->widget==w) return n; return NULL; }
 static Node *by_panel(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->panel==w) return n; return NULL; }
+/* protocol v8 (defined below, used by the window procedures and the set dispatcher) */
+static int set_interactive(Node *n,int mask);
+static int set_placeholder(Node *n,const unsigned char *text,int len);
+static int set_password(Node *n,int on);
+static int open_external(const char *target);
 static char *copy_cstr(const unsigned char *s,int len) {
   if (len<0 || memchr(s,0,(size_t)len)) return NULL;
   char *p=malloc((size_t)len+1); if (!p) return NULL;
@@ -122,7 +134,7 @@ static wchar_t *wide(const unsigned char *s,int len) {
   return p;
 }
 /* Events whose `id` is a node (the others carry a window, menu item or tag). */
-static int is_node_event(int kind) { return (kind>=2 && kind<=9) || kind==16 || kind==17 || kind==18; }
+static int is_node_event(int kind) { return (kind>=2 && kind<=9) || (kind>=16 && kind<=25); }
 static void wake(void) {
   Win *w0=find_win(0);
   if(w0 && w0->window) PostMessageW(w0->window,WM_APP,0,0);
@@ -145,6 +157,7 @@ static int detect_dark_theme(void) {
   return (rc==ERROR_SUCCESS && type==REG_DWORD && val==0) ? 1 : 0;
 }
 typedef HRESULT (WINAPI *DwmSetAttrFn)(HWND,DWORD,LPCVOID,DWORD);
+static void drop_files(Win *w,HDROP drop);
 static void apply_dark_titlebar(HWND hwnd,int dark) {
   if(!hwnd) return;
   HMODULE dwm=LoadLibraryW(L"dwmapi.dll"); if(!dwm) return;
@@ -375,6 +388,7 @@ static void free_node(Node *n) {
   if(n->widget && IsWindow(n->widget)) SendMessageW(n->widget,WM_SETFONT,0,FALSE);
   if(n->hfont) DeleteObject(n->hfont);
   free(n->vis);
+  free(n->placeholder);
   free(n);
 }
 static void drop_measure_font(void) { if(mfont_h) { DeleteObject(mfont_h); mfont_h=NULL; } }
@@ -713,6 +727,7 @@ static void append_menu_line(HMENU menu,char *p) {
 }
 #define EDIT_OLDPROC_PROP L"LunaEditOldProc"
 static LRESULT CALLBACK edit_menu_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp);
+static void paint_placeholder(Node *n,HWND w,HDC given);
 static int set_context_menu(Node *n,const unsigned char *data,int len) {
   if(n->ctx_menu) { DestroyMenu(n->ctx_menu); n->ctx_menu=NULL; }
   if(len==0) return 0;
@@ -773,6 +788,12 @@ static LRESULT CALLBACK edit_menu_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   if(msg==WM_CONTEXTMENU) {
     Node *n=by_widget(w);
     if(n && n->ctx_menu && show_context_menu(GetParent(w),w,lp)) return 0;
+  }
+  if(msg==WM_PAINT || msg==WM_PRINTCLIENT) {
+    LRESULT r=CallWindowProcW(old,w,msg,wp,lp);
+    Node *n=by_widget(w);
+    if(n && n->kind==5 && n->placeholder && n->placeholder[0] && GetWindowTextLengthW(w)==0) paint_placeholder(n,w,msg==WM_PRINTCLIENT ? (HDC)wp : NULL);
+    return r;
   }
   if(msg==WM_NCDESTROY) { /* last message: unhook before the original procedure frees its state */
     SetWindowLongPtrW(w,GWLP_WNDPROC,(LONG_PTR)old);
@@ -944,7 +965,14 @@ static int key_event(const MSG *m) {
   if(GetKeyState(VK_MENU)&0x8000) mods|=4;
   if((GetKeyState(VK_LWIN)|GetKeyState(VK_RWIN))&0x8000) mods|=8;
   if(vk==VK_TAB) { strcpy(name,"Tab"); swallow=1; }
-  else if(vk==VK_RETURN) strcpy(name,"Enter");
+  else if(vk==VK_RETURN) {
+    strcpy(name,"Enter");
+    /* Enter in a single-line <Input> also submits it (not on auto-repeat) */
+    if(m->message==WM_KEYDOWN && !(m->lParam&0x40000000)) {
+      HWND f=GetFocus(); Node *fn=f ? by_widget(f) : NULL;
+      if(fn && fn->kind==5) enqueue(25,fn->id,0,0,NULL);
+    }
+  }
   else if(vk==VK_ESCAPE) strcpy(name,"Escape");
   else if(vk>=VK_F1 && vk<=VK_F12) snprintf(name,sizeof name,"F%d",vk-VK_F1+1);
   else if(mods&(2|4|8)) {
@@ -1122,6 +1150,11 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         }
       }
       return 0;
+    case WM_DROPFILES: {
+      Win *win=win_for_hwnd(w);
+      if(win) { drop_files(win,(HDROP)wp); return 0; }
+      DragFinish((HDROP)wp);
+      return 0; }
     case WM_CLOSE: {
       Win *win=win_for_hwnd(w);
       if(win) { enqueue(10,win->id,0,0,NULL); return 0; }
@@ -1158,6 +1191,7 @@ static Win *open_win(int id,const wchar_t *title,int lw,int lh) {
   }
   if(id!=0) make_win_font(entry); /* its own default font at its own scale (window 0's is made by luna_windows_open) */
   apply_dark_titlebar(hwnd,last_dark);
+  DragAcceptFiles(hwnd,TRUE);
   { RECT c; GetClientRect(hwnd,&c); entry->width=c.right; entry->height=c.bottom; }
   ShowWindow(hwnd,SW_SHOW); UpdateWindow(hwnd);
   return entry;
@@ -1167,11 +1201,11 @@ int luna_windows_open(void) {
   if(wins || nodes) return -1;
   HINSTANCE instance=GetModuleHandleW(NULL);
   if(!class_registered) {
-    WNDCLASSW wc={0}; wc.lpfnWndProc=proc; wc.hInstance=instance; wc.lpszClassName=L"LunaNativePrototype"; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+    WNDCLASSW wc={0}; wc.style=CS_DBLCLKS; wc.lpfnWndProc=proc; wc.hInstance=instance; wc.lpszClassName=L"LunaNativePrototype"; wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
     if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
-    WNDCLASSW pc={0}; pc.lpfnWndProc=panel_proc; pc.hInstance=instance; pc.lpszClassName=L"LunaNativeScroll"; pc.hCursor=LoadCursor(NULL,IDC_ARROW); pc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+    WNDCLASSW pc={0}; pc.style=CS_DBLCLKS; pc.lpfnWndProc=panel_proc; pc.hInstance=instance; pc.lpszClassName=L"LunaNativeScroll"; pc.hCursor=LoadCursor(NULL,IDC_ARROW); pc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
     if(!RegisterClassW(&pc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
-    WNDCLASSW ic={0}; ic.style=CS_HREDRAW|CS_VREDRAW; ic.lpfnWndProc=image_proc; ic.hInstance=instance; ic.lpszClassName=L"LunaNativeImage"; ic.hCursor=LoadCursor(NULL,IDC_ARROW);
+    WNDCLASSW ic={0}; ic.style=CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS; ic.lpfnWndProc=image_proc; ic.hInstance=instance; ic.lpszClassName=L"LunaNativeImage"; ic.hCursor=LoadCursor(NULL,IDC_ARROW);
     if(!RegisterClassW(&ic) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return -1;
     class_registered=1;
   }
@@ -1460,6 +1494,16 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
       n->cursor=a; return 0;
     }
   }
+  if(op>=29 && op<=31) {
+    Node *n=find(id); if(!n) return -1;
+    if(op==29) return set_interactive(n,a); /* a = bits: 1 click, 2 double-click, 4 hover, 8 press */
+    if(op==30) return set_placeholder(n,text,len);
+    return set_password(n,a);
+  }
+  if(op==32) { /* open-external: payload = the target (id, a, b unused) */
+    char *t=copy_cstr(text,len); if(!t) return -1;
+    int rc=open_external(t); free(t); return rc;
+  }
   if(op>=20 && op<=28) {
     Node *n=find(id); if(!n) return -1;
     switch(op) {
@@ -1710,13 +1754,250 @@ void luna_windows_wakeup(void) {
   HWND h=wake_hwnd;
   if(h) PostMessageW(h,WM_LUNA_WAKE,0,0);
 }
+/* ---- Pointer interaction, input extras, file drops, OpenExternal (protocol v8, set ops 29..32) ----
+ *
+ * A column or row has no window of its own, and a label is a STATIC whose clicks arrive at the label, not at the card
+ * behind it. Every pointer message of the thread's message loop (pump_message) is therefore routed by geometry: the
+ * innermost (deepest, then topmost) interactive node whose rectangle holds the pointer receives the click, and there is
+ * no bubbling to interactive ancestors. A control that handles the mouse itself (button, input, slider ...) is not a
+ * "surface": its clicks are left alone, so a button inside a card does not click the card. Hover is geometry too:
+ * every hover-tracking node whose rectangle holds the pointer is hovered, which keeps a card hovered while the pointer
+ * is over a button inside it. */
+#define IA_CLICK 1
+#define IA_DOUBLE 2
+#define IA_HOVER 4
+#define IA_PRESS 8
+static int test_inject;   /* tests post the messages: no real TrackMouseEvent / cursor look-ups */
+static HWND our_capture;  /* the window this backend captured the mouse on while a press is held */
+/* The node's rectangle in screen coordinates, clipped by its host and the scroll panels around it; 0 when empty. */
+static int node_screen_rect(Node *n,RECT *out) {
+  HWND host=host_window(find(n->parent),n->win_id);
+  if(!host || !IsWindowVisible(host)) return 0;
+  RECT r; frame_rect(n,&r);
+  MapWindowPoints(host,NULL,(POINT *)&r,2);
+  RECT c; GetClientRect(host,&c); MapWindowPoints(host,NULL,(POINT *)&c,2);
+  if(!IntersectRect(&r,&r,&c)) return 0;
+  for(Node *sc=scroll_of(n);sc;sc=scroll_of(sc)) {
+    if(!sc->widget) continue;
+    GetClientRect(sc->widget,&c); MapWindowPoints(sc->widget,NULL,(POINT *)&c,2);
+    if(!IntersectRect(&r,&r,&c)) return 0;
+  }
+  *out=r;
+  return 1;
+}
+static int rect_has(const RECT *r,POINT p) { return p.x>=r->left && p.x<r->right && p.y>=r->top && p.y<r->bottom; }
+/* The innermost interactive node of window `win_id` (with one of `mask`'s bits) under the screen point. */
+static Node *pick_target(int win_id,POINT p,int mask) {
+  Node *best=NULL; int best_depth=-1;
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || n->win_id!=win_id || !(n->interact&mask)) continue;
+    RECT r; if(!node_screen_rect(n,&r) || !rect_has(&r,p)) continue;
+    int d=z_depth(n);
+    if(d>best_depth || (d==best_depth && best && z_cmp_nodes(n,best)>0)) { best=n; best_depth=d; }
+  }
+  return best;
+}
+/* Hover is whatever the geometry says; `outside` means the pointer left the window. */
+static void hover_update(int win_id,POINT p,int outside) {
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || n->win_id!=win_id || !(n->interact&IA_HOVER)) continue;
+    RECT r; int inside=!outside && node_screen_rect(n,&r) && rect_has(&r,p);
+    if(inside && !n->hover) { n->hover=1; enqueue(21,n->id,0,0,NULL); }
+    else if(!inside && n->hover) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
+  }
+}
+/* A window that is a plain surface for clicks: a window, a scroll panel, a label or an image. */
+static int is_surface(HWND h) {
+  if(win_for_hwnd(h) || by_panel(h)) return 1;
+  Node *n=by_widget(h);
+  return n && (n->kind==2 || n->kind==10);
+}
+/* Called by the message loop for every message before it is dispatched. Returns 1 when a node took a press (the loop
+ * then captures the mouse on the window so the release is seen wherever it happens). */
+static int mouse_msg(const MSG *m) {
+  UINT t=m->message;
+  if(t!=WM_MOUSEMOVE && t!=WM_LBUTTONDOWN && t!=WM_LBUTTONDBLCLK && t!=WM_LBUTTONUP && t!=WM_MOUSELEAVE) return 0;
+  HWND root=m->hwnd ? GetAncestor(m->hwnd,GA_ROOT) : NULL;
+  Win *w=root ? win_for_hwnd(root) : NULL;
+  if(!w) return 0;
+  POINT pt={0,0};
+  if(t!=WM_MOUSELEAVE) { pt.x=(short)LOWORD(m->lParam); pt.y=(short)HIWORD(m->lParam); ClientToScreen(m->hwnd,&pt); }
+  switch(t) {
+  case WM_MOUSEMOVE:
+    hover_update(w->id,pt,0);
+    if(!test_inject) { TRACKMOUSEEVENT te; memset(&te,0,sizeof te); te.cbSize=sizeof te; te.dwFlags=TME_LEAVE; te.hwndTrack=m->hwnd; TrackMouseEvent(&te); }
+    return 0;
+  case WM_MOUSELEAVE: {
+    /* the pointer may only have moved onto a child window of the same top-level window */
+    int outside=1;
+    if(!test_inject) {
+      POINT cp;
+      if(GetCursorPos(&cp)) { HWND h=WindowFromPoint(cp); if(h && GetAncestor(h,GA_ROOT)==w->window) { outside=0; pt=cp; } }
+    }
+    hover_update(w->id,pt,outside);
+    return 0; }
+  case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+    if(!is_surface(m->hwnd)) return 0;
+    Node *n=pick_target(w->id,pt,IA_CLICK|IA_DOUBLE|IA_PRESS);
+    if(!n) return 0;
+    for(Node *x=nodes;x;x=x->next) x->pressed=0; /* a lost release must not leave a stale press behind */
+    n->pressed=1;
+    n->dbl=t==WM_LBUTTONDBLCLK;
+    if(n->interact&IA_PRESS) enqueue(23,n->id,0,0,NULL);
+    return 1; }
+  case WM_LBUTTONUP: {
+    if(our_capture) { if(GetCapture()==our_capture) ReleaseCapture(); our_capture=NULL; }
+    Node *n=NULL; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->pressed && x->win_id==w->id) { n=x; break; }
+    if(!n) return 0;
+    n->pressed=0;
+    RECT r; int inside=node_screen_rect(n,&r) && rect_has(&r,pt);
+    if(n->interact&IA_PRESS) enqueue(24,n->id,0,0,NULL);
+    if(inside) {
+      if(n->dbl && (n->interact&IA_DOUBLE)) enqueue(20,n->id,0,0,NULL);
+      else if(n->interact&IA_CLICK) enqueue(19,n->id,0,0,NULL);
+    }
+    n->dbl=0;
+    hover_update(w->id,pt,0); /* the pointer may have been dragged off the node while the button was down */
+    return 0; }
+  }
+  return 0;
+}
+static int set_interactive(Node *n,int mask) {
+  if(mask<0 || mask>15 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
+  if(mask==n->interact) return 0;
+  if(n->hover && !(mask&IA_HOVER)) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
+  if(n->pressed && !(mask&(IA_CLICK|IA_DOUBLE|IA_PRESS))) n->pressed=0;
+  n->interact=mask;
+  return 0;
+}
+
+/* ---- <Input>: placeholder, password, Enter ---- */
+/* The placeholder is painted over the empty field by the EDIT subclass (edit_menu_proc), in the system's grey text
+ * colour, so it does not depend on the visual-styles manifest EM_SETCUEBANNER needs. */
+static void paint_placeholder(Node *n,HWND w,HDC given) {
+  HDC dc=given ? given : GetDC(w); if(!dc) return;
+  RECT r; SendMessageW(w,EM_GETRECT,0,(LPARAM)&r);
+  HFONT f=(HFONT)SendMessageW(w,WM_GETFONT,0,0);
+  HGDIOBJ old=f ? SelectObject(dc,f) : NULL;
+  int mode=SetBkMode(dc,TRANSPARENT);
+  COLORREF col=SetTextColor(dc,GetSysColor(COLOR_GRAYTEXT));
+  DrawTextW(dc,n->placeholder,-1,&r,DT_LEFT|DT_TOP|DT_NOPREFIX|DT_SINGLELINE);
+  SetTextColor(dc,col); SetBkMode(dc,mode);
+  if(old) SelectObject(dc,old);
+  if(!given) ReleaseDC(w,dc);
+}
+static int ensure_edit_subclass(Node *n) {
+  if(!n->widget || (n->kind!=5 && n->kind!=9)) return -1;
+  if(n->oldproc) return 0;
+  WNDPROC old=(WNDPROC)SetWindowLongPtrW(n->widget,GWLP_WNDPROC,(LONG_PTR)edit_menu_proc);
+  if(old && SetPropW(n->widget,EDIT_OLDPROC_PROP,(HANDLE)old)) { n->oldproc=old; return 0; }
+  if(old) SetWindowLongPtrW(n->widget,GWLP_WNDPROC,(LONG_PTR)old);
+  return -1;
+}
+static int set_placeholder(Node *n,const unsigned char *text,int len) {
+  if(n->kind!=5 || !n->widget) return -1;
+  wchar_t *w=wide(text,len); if(!w) return -1;
+  if(ensure_edit_subclass(n)!=0) { free(w); return -1; }
+  free(n->placeholder); n->placeholder=w;
+  InvalidateRect(n->widget,NULL,TRUE);
+  return 0;
+}
+#define LUNA_EM_SETPASSWORDCHAR 0x00CC
+#define LUNA_EM_GETPASSWORDCHAR 0x00D2
+static int set_password(Node *n,int on) {
+  if(n->kind!=5 || !n->widget) return -1;
+  n->password=on?1:0;
+  SendMessageW(n->widget,LUNA_EM_SETPASSWORDCHAR,(WPARAM)(on ? 0x25CF /* black circle */ : 0),0);
+  InvalidateRect(n->widget,NULL,TRUE);
+  return 0;
+}
+
+/* ---- Files dropped on a window (WM_DROPFILES) ---- */
+static void drop_files(Win *w,HDROP drop) {
+  UINT count=DragQueryFileW(drop,0xFFFFFFFFu,NULL,0);
+  size_t cap=1,used=0; char *joined=calloc(1,1); int found=0;
+  for(UINT i=0;i<count && joined;i++) {
+    UINT wl=DragQueryFileW(drop,i,NULL,0); if(!wl) continue;
+    wchar_t *ws=calloc((size_t)wl+1,sizeof(*ws)); if(!ws) break;
+    DragQueryFileW(drop,i,ws,wl+1);
+    char *u=dup_utf8(ws,(int)wl,0); free(ws);
+    if(!u) continue;
+    size_t ul=strlen(u);
+    if(ul==0 || strpbrk(u,"\r\n")) { free(u); continue; }
+    char *nb=realloc(joined,cap+ul+1);
+    if(!nb) { free(u); break; }
+    joined=nb; cap+=ul+1;
+    if(found) joined[used++]='\n';
+    memcpy(joined+used,u,ul); used+=ul; joined[used]=0;
+    free(u); found++;
+  }
+  DragFinish(drop);
+  if(found && joined) enqueue(26,w->id,0,0,joined); /* the queue owns the text now */
+  else free(joined);
+}
+
+/* ---- OpenExternal (set op 32): the same safety rules as core.is_safe_external_target ---- */
+static int ext_has_ctl(const char *s) { for(;*s;s++) if((unsigned char)*s<32 || (unsigned char)*s==127) return 1; return 0; }
+static int ext_blocked_ext(const char *t) {
+  static const char *bad[]={"exe","bat","cmd","com","scr","msi","ps1","vbs","vbe","wsf","jar","lnk","pif","app","command","sh","desktop","reg","hta","cpl","dll",NULL};
+  size_t end=strcspn(t,"?#");
+  while(end>0 && (t[end-1]=='.' || t[end-1]==' ')) end--;
+  long dot=-1,sep=-1;
+  for(size_t i=0;i<end;i++) { if(t[i]=='.') dot=(long)i; else if(t[i]=='/' || t[i]=='\\') sep=(long)i; }
+  if(dot<0 || dot<sep) return 0;
+  char ext[16]; size_t k=0;
+  if(end-(size_t)dot-1>=sizeof ext) return 0;
+  for(size_t i=(size_t)dot+1;i<end && k<sizeof ext-1;i++) ext[k++]=(char)tolower((unsigned char)t[i]);
+  ext[k]=0;
+  for(int i=0;bad[i];i++) if(strcmp(ext,bad[i])==0) return 1;
+  return 0;
+}
+static int ext_scheme_is(const char *t,size_t n,const char *name) {
+  size_t l=strlen(name);
+  if(n!=l) return 0;
+  for(size_t i=0;i<l;i++) if(tolower((unsigned char)t[i])!=name[i]) return 0;
+  return 1;
+}
+static int ext_prefix_is(const char *t,const char *prefix) {
+  for(;*prefix;t++,prefix++) if(tolower((unsigned char)*t)!=*prefix) return 0;
+  return 1;
+}
+static int external_target_ok(const char *t) {
+  size_t n=strlen(t);
+  if(n==0 || n>8192 || ext_has_ctl(t) || t[0]==' ' || t[n-1]==' ') return 0;
+  size_t i=0; int scheme=0;
+  if(isalpha((unsigned char)t[0])) {
+    for(i=1;t[i] && (isalnum((unsigned char)t[i]) || t[i]=='+' || t[i]=='-' || t[i]=='.');i++) {}
+    if(t[i]==':' && !(i==1 && (t[2]==0 || t[2]=='/' || t[2]=='\\'))) scheme=1;
+  }
+  if(!scheme) return t[0]!='-' && !ext_blocked_ext(t);
+  if(ext_scheme_is(t,i,"http")) return strncmp(t+4,"://",3)==0 && t[7] && t[7]!='/' && t[7]!='?' && t[7]!='#';
+  if(ext_scheme_is(t,i,"https")) return strncmp(t+5,"://",3)==0 && t[8] && t[8]!='/' && t[8]!='?' && t[8]!='#';
+  if(ext_scheme_is(t,i,"mailto")) return t[7]!=0;
+  if(ext_scheme_is(t,i,"file")) return ext_prefix_is(t,"file://") && t[7] && !ext_blocked_ext(t);
+  return 0;
+}
+static char last_external[8200];
+static int open_external(const char *target) {
+  if(!external_target_ok(target)) return -1;
+  snprintf(last_external,sizeof last_external,"%s",target);
+  const char *off=getenv("LUNA_DISABLE_EXTERNAL_OPEN");
+  if(off && *off && strcmp(off,"0")!=0) return 0; /* tests: validated and recorded, never launched */
+  wchar_t *w=wide((const unsigned char *)target,(int)strlen(target)); if(!w) return 0;
+  Win *w0=find_win(0);
+  ShellExecuteW(w0 ? w0->window : NULL,L"open",w,NULL,NULL,SW_SHOWNORMAL);
+  free(w);
+  return 0; /* best effort: a missing handler must not close the application */
+}
 static int ready_now(void) { return closed || head || next_resized_win(); }
 static void pump_message(MSG *msg) {
   if(msg->hwnd && msg->hwnd==wake_hwnd) { DispatchMessageW(msg); return; }
   int swallow=0;
   if(msg->message==WM_KEYDOWN || msg->message==WM_SYSKEYDOWN) swallow=key_event(msg);
+  int claimed=mouse_msg(msg); /* protocol v8: pointer interaction by geometry, before the control sees the message */
   HWND dlg=msg->hwnd ? GetAncestor(msg->hwnd,GA_ROOT) : NULL;
   if(!swallow && (!dlg || !IsDialogMessageW(dlg,msg))) { TranslateMessage(msg); DispatchMessageW(msg); }
+  if(claimed && IsWindow(msg->hwnd)) { SetCapture(msg->hwnd); our_capture=msg->hwnd; }
   poll_state();
 }
 /* Dispatch every queued message (bounded); returns how many were handled. */
@@ -1841,6 +2122,102 @@ int luna_windows_measure(int kind,const unsigned char *text,int len,int max_widt
   measured_height=text_h+8; return 160;
 }
 int luna_windows_measure_height(void) { return measured_height; }
+/* ---- Test hooks (tests/windows_hardening; not part of the shim ABI) ----
+ * luna_windows_debug(id, what): 0 interactive bits, 1 hovered, 2 pressed, 3 the password character (0 = none),
+ * 4 placeholder length in bytes (-1 none), 5 the input's window class is an EDIT with a placeholder subclass (1/0).
+ * luna_windows_debug_mouse(win, kind, x, y): a pointer message at the logical point (x, y) of the window's client area,
+ * posted to the child window under it as the system would (kind 1 left press, 2 left release, 4 left double-click
+ * press) or fed to the hover tracking directly (0 the pointer moves there, 3 it leaves the window). The first call
+ * switches off the real TrackMouseEvent / cursor look-ups: a test runs with the real pointer somewhere else. */
+static HWND child_at(HWND top,POINT client,POINT *local) {
+  HWND cur=top; POINT p=client;
+  for(int depth=0;depth<64;depth++) {
+    HWND c=ChildWindowFromPointEx(cur,p,CWP_SKIPINVISIBLE);
+    if(!c || c==cur) break;
+    POINT o={0,0}; MapWindowPoints(c,cur,&o,1);
+    p.x-=o.x; p.y-=o.y; cur=c;
+  }
+  *local=p; return cur;
+}
+int luna_windows_debug(int id,int what) {
+  Node *n=find(id); if(!n) return -999999;
+  switch(what) {
+  case 0: return n->interact;
+  case 1: return n->hover;
+  case 2: return n->pressed;
+  case 3: return n->kind==5 && n->widget ? (int)SendMessageW(n->widget,LUNA_EM_GETPASSWORDCHAR,0,0) : -999999;
+  case 4: { if(n->kind!=5) return -999999;
+    if(!n->placeholder) return -1;
+    return WideCharToMultiByte(CP_UTF8,0,n->placeholder,-1,NULL,0,NULL,NULL)-1; }
+  case 5: return n->kind==5 && n->oldproc ? 1 : 0;
+  }
+  return -999999;
+}
+int luna_windows_debug_mouse(int win_id,int kind,int x,int y) {
+  Win *w=find_win(win_id); if(!w || !w->window) return -1;
+  test_inject=1;
+  int s=w->scale>0 ? w->scale : 100;
+  POINT client={PXS(x,s),PXS(y,s)};
+  if(kind==0 || kind==3) {
+    POINT screen=client; ClientToScreen(w->window,&screen);
+    hover_update(win_id,screen,kind==3);
+    return 0;
+  }
+  UINT msg= kind==1 ? WM_LBUTTONDOWN : kind==2 ? WM_LBUTTONUP : kind==4 ? WM_LBUTTONDBLCLK : 0;
+  if(!msg) return -1;
+  POINT local; HWND target=child_at(w->window,client,&local);
+  return PostMessageW(target,msg,(WPARAM)(kind==2 ? 0 : MK_LBUTTON),MAKELPARAM(local.x,local.y)) ? 0 : -1;
+}
+/* The node whose own window is at the logical point (a control or a scroll panel), 0 for a plain surface. */
+int luna_windows_debug_hit(int win_id,int x,int y) {
+  Win *w=find_win(win_id); if(!w || !w->window) return -1;
+  int s=w->scale>0 ? w->scale : 100;
+  POINT client={PXS(x,s),PXS(y,s)}, local;
+  HWND h=child_at(w->window,client,&local);
+  Node *n=by_widget(h); if(!n) n=by_panel(h);
+  return n ? n->id : 0;
+}
+/* Enter in an input, through the same key handling the message loop uses. */
+int luna_windows_debug_return(int id) {
+  Node *n=find(id); if(!n || n->kind!=5 || !n->widget) return -1;
+  SetFocus(n->widget);
+  MSG m; memset(&m,0,sizeof m);
+  m.hwnd=n->widget; m.message=WM_KEYDOWN; m.wParam=VK_RETURN; m.lParam=1;
+  key_event(&m);
+  return 0;
+}
+/* Drops the newline separated local paths on a window as a real WM_DROPFILES; how many files it carried, -1 on failure. */
+int luna_windows_debug_drop(int win_id,const unsigned char *text,int len) {
+  Win *w=find_win(win_id); if(!w || !w->window) return -1;
+  wchar_t *ws=wide(text,len); if(!ws) return -1;
+  size_t chars=wcslen(ws), files=0;
+  for(size_t i=0;i<chars;i++) { if(ws[i]==L'\n') ws[i]=0; }
+  size_t bytes=sizeof(DROPFILES)+(chars+2)*sizeof(wchar_t);
+  HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,bytes);
+  if(!h) { free(ws); return -1; }
+  DROPFILES *df=(DROPFILES *)GlobalLock(h);
+  df->pFiles=sizeof(DROPFILES); df->fWide=TRUE;
+  wchar_t *dst=(wchar_t *)((char *)df+sizeof(DROPFILES));
+  for(size_t i=0;i<=chars;i++) dst[i]=ws[i];
+  dst[chars+1]=0;
+  for(size_t i=0;i<=chars;i++) if(ws[i]==0 && (i==0 || ws[i-1]!=0)) files++;
+  GlobalUnlock(h); free(ws);
+  SendMessageW(w->window,WM_DROPFILES,(WPARAM)h,0); /* DragFinish frees the handle */
+  return (int)files;
+}
+int luna_windows_debug_drop_registered(int win_id) {
+  Win *w=find_win(win_id); if(!w || !w->window) return -1;
+  return (GetWindowLongW(w->window,GWL_EXSTYLE)&WS_EX_ACCEPTFILES) ? 1 : 0;
+}
+/* Sets LUNA_DISABLE_EXTERNAL_OPEN=1 in the CRT environment (a test never launches anything). */
+int luna_windows_debug_disable_external_open(void) { return _putenv_s("LUNA_DISABLE_EXTERNAL_OPEN","1")==0 ? 0 : -1; }
+int luna_windows_debug_external_ok(const unsigned char *text,int len) {
+  char *t=copy_cstr(text,len); if(!t) return 0;
+  int ok=external_target_ok(t); free(t); return ok;
+}
+int luna_windows_debug_last_external_is(const unsigned char *text,int len) {
+  return (int)strlen(last_external)==len && memcmp(last_external,text,(size_t)len)==0;
+}
 void luna_windows_close(void) {
   while(wins) {
     Win *w=wins; wins=w->next;
@@ -1884,4 +2261,13 @@ int luna_windows_measure_height(void) { return 0; }
 int luna_windows_width(void) { return 0; }
 int luna_windows_height(void) { return 0; }
 int luna_windows_frame(int id,int x,int y,int w,int h,int cw,int ch) { (void)id;(void)x;(void)y;(void)w;(void)h;(void)cw;(void)ch;return -1; }
+int luna_windows_debug(int id,int what) { (void)id;(void)what;return -999999; }
+int luna_windows_debug_mouse(int win_id,int kind,int x,int y) { (void)win_id;(void)kind;(void)x;(void)y;return -1; }
+int luna_windows_debug_hit(int win_id,int x,int y) { (void)win_id;(void)x;(void)y;return -1; }
+int luna_windows_debug_return(int id) { (void)id;return -1; }
+int luna_windows_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
+int luna_windows_debug_drop_registered(int win_id) { (void)win_id;return -1; }
+int luna_windows_debug_disable_external_open(void) { return -1; }
+int luna_windows_debug_external_ok(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
+int luna_windows_debug_last_external_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 #endif

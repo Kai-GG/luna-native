@@ -315,11 +315,32 @@ fn[H, A] Session::commit_bindings(
       }
       _ => ()
     }
-    let target_style = match (ov.style, ov.visual) {
-      (None, None) => node.style
+    let next_ext = ext_with_override(node.kind, node.ext, ov)
+    // The style without the pointer looks: what a node that is not hovered
+    // or pressed shows. While the pointer is on the node the mounted style
+    // already carries the looks, so the recorded base is the way back.
+    let base_style = match (ov.style, ov.visual) {
+      (None, None) =>
+        match ov.base_style {
+          Some(b) => b
+          None => node.style
+        }
       (Some(s), None) => s
-      (None, Some(v)) => { ..node.style, visual: v, }
+      (None, Some(v)) => {
+        ..match ov.base_style {
+          Some(b) => b
+          None => node.style
+        },
+        visual: v,
+      }
       (Some(s), Some(v)) => { ..s, visual: v, }
+    }
+    let target_style = if ov.pointer != 0 {
+      ov.base_style = Some(base_style)
+      with_pointer_look(base_style, next_ext, ov.pointer)
+    } else {
+      ov.base_style = None
+      base_style
     }
     if !physical_equal(target_style, node.style) && target_style != node.style {
       // The children of a flex `scroll` container are laid out differently
@@ -340,7 +361,6 @@ fn[H, A] Session::commit_bindings(
       }
       next = { ..next, style: target_style, }
     }
-    let next_ext = ext_with_override(node.kind, node.ext, ov)
     if !physical_equal(next_ext, node.ext) && next_ext != node.ext {
       diff_ext(id, node.kind, node.ext, next_ext, out.patches)
       let (ow, oh) = intrinsic_of(node)

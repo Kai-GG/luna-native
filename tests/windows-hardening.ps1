@@ -4,6 +4,9 @@
 #  1. runs to completion: secondary window with context-menu EDITs closed over and
 #     over, native measurement of select / progress / slider, a >24 level tree
 #     created, moved and removed;
+#     then protocol v8: interactive cards / labels (posted pointer messages through the real
+#     message loop), <Input> placeholder / password / Enter, WM_DROPFILES and the OpenExternal
+#     safety rules;
 #  2. --hold: an unstyled label inside a coloured card must paint the card colour
 #     (not the white window colour), and a styled input inside it must keep its own
 #     surface (not the card colour); a padded green <Text> pill has its text box inset
@@ -98,6 +101,10 @@ foreach ($line in @(
   'luna-hardening: secondary window with context menus closes ok',
   'luna-hardening: native measurement of select/progress/slider ok',
   'luna-hardening: deep tree create/move/remove ok',
+  'luna-hardening: interactive containers, labels and hit testing ok',
+  'luna-hardening: input placeholder, password and Submitted ok',
+  'luna-hardening: file drop ok',
+  'luna-hardening: OpenExternal safety ok',
   'luna-hardening: passed')) {
   if (-not $out.Contains($line)) { throw "missing '$line'" }
 }

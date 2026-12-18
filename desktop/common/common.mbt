@@ -23,7 +23,12 @@ pub(open) trait Shim {
   /// 24 set-progress (`a`: fraction * 10000, `b`: 1 if indeterminate),
   /// 25 set-slider-ticks (`a`: the highest position), 26 set-slider-position
   /// (`a`), 27 set-context-menu (payload: `encode_menu_items`, empty clears),
-  /// 28 move (`a`: parent, `b`: the new index among its children).
+  /// 28 move (`a`: parent, `b`: the new index among its children),
+  /// 29 set-interactive (`a`: the `interact_*` bit set, `0` = none),
+  /// 30 set-placeholder (payload: the hint, empty clears),
+  /// 31 set-password (`a`: 1 = hide the characters),
+  /// 32 open-external (payload: a URL or a local path; the host re-checks it
+  /// and refuses with -1 what `core.is_safe_external_target` would refuse).
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
   /// Block for the next event and return its kind (see `next_typed_event`).
@@ -300,6 +305,19 @@ pub fn[S : Shim] NativeHost::apply_one(
       let b = @utf8.encode(encode_menu_items(items))
       self.shim.set(27, id, 0, 0, b, b.length())
     }
+    SetInteractive(id, flags) => self.shim.set(29, id, flags, 0, none, 0)
+    SetPlaceholder(id, text) => {
+      let b = @utf8.encode(text)
+      self.shim.set(30, id, 0, 0, b, b.length())
+    }
+    SetPassword(id, on) => self.shim.set(31, id, b2i(on), 0, none, 0)
+    OpenExternal(target) =>
+      if @core.is_safe_external_target(target) {
+        let b = @utf8.encode(target)
+        self.shim.set(32, 0, 0, 0, b, b.length())
+      } else {
+        -1
+      }
     Create(id, parent, index, kind, text) => {
       let b = @utf8.encode(text)
       self.shim.create(id, parent, index, kind_code(kind), b, b.length())
@@ -396,6 +414,22 @@ fn[S : Shim] NativeHost::event_text(self : NativeHost[S]) -> String {
 }
 
 ///|
+/// The paths of a `FilesDropped` event: the shim reports them joined by `\n`.
+fn split_paths(text : String) -> Array[String] {
+  let out : Array[String] = []
+  if text == "" {
+    return out
+  }
+  for p in text.split("\n") {
+    let s = p.to_owned()
+    if s != "" {
+      out.push(s)
+    }
+  }
+  out
+}
+
+///|
 fn[S : Shim] NativeHost::decode_event(
   self : NativeHost[S],
   kind : Int32,
@@ -427,6 +461,14 @@ fn[S : Shim] NativeHost::decode_event(
         None => ValueChanged(id, 0.0)
       }
     18 => ImageDecoded(id, a, b)
+    19 => Clicked(id)
+    20 => DoubleClicked(id)
+    21 => PointerEntered(id)
+    22 => PointerExited(id)
+    23 => PointerDown(id)
+    24 => PointerUp(id)
+    25 => Submitted(id)
+    26 => FilesDropped(id, split_paths(self.event_text()))
     _ => Closed
   }
 }

@@ -573,6 +573,7 @@ fn[H, A : App] Session::commit(
         out.want_layout(w, false)
       }
       self.full_commits = self.full_commits + 1
+      self.forget_vanished_pointers()
     } else if rt.has_ui_dirty() {
       let before = out.patches.length()
       match self.commit_bindings(rt.take_ui_dirty(), out) {
@@ -594,6 +595,46 @@ fn[H, A : App] Session::commit(
     rt.wake()
   }
   Ok(out)
+}
+
+///|
+/// Whether node `id` has a hover or pressed look, i.e. whether pointer events
+/// change what it shows.
+fn[H, A] Session::has_pointer_look(self : Session[H, A], id : Int32) -> Bool {
+  match find_mounted(self.mounted, id) {
+    Some((_, mw, path)) =>
+      match find_in_path(mw.win.root, path) {
+        Some(n) => n.ext.hover_style is Some(_) || n.ext.pressed_style is Some(_)
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
+/// Drop the pointer state of nodes a full commit unmounted: the host forgets
+/// them with the nodes, and an ID that is reused must not start hovered.
+fn[H, A] Session::forget_vanished_pointers(self : Session[H, A]) -> Unit {
+  let r = self.runtime.reactive
+  if r.pointer_ids.length() == 0 {
+    return
+  }
+  let gone : Array[Int32] = []
+  for id in r.pointer_ids {
+    if find_mounted(self.mounted, id) is None {
+      gone.push(id)
+    }
+  }
+  for id in gone {
+    r.pointer_ids.remove(id)
+    match r.ui.get(id) {
+      Some(o) => {
+        o.pointer = 0
+        o.base_style = None
+      }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -902,10 +943,22 @@ pub fn[H : Host, A : App] Session::handle_event(
           }
         Activated(win_id, active) => if active { self.active_window = win_id }
         ThemeChanged(theme) => runtime.set_theme_value(theme)
+        PointerEntered(id) =>
+          if self.has_pointer_look(id) {
+            runtime.track_pointer(id, pointer_hover, 0)
+          }
+        PointerExited(id) =>
+          runtime.track_pointer(id, 0, pointer_hover | pointer_down)
+        PointerDown(id) =>
+          if self.has_pointer_look(id) {
+            runtime.track_pointer(id, pointer_down, 0)
+          }
+        PointerUp(id) => runtime.track_pointer(id, 0, pointer_down)
         _ => ()
       }
       ignore(runtime.take_cancel_close())
       self.note_edit(event)
+      runtime.dispatch_handlers(event)
       app.on_event(event)
       match event {
         KeyPressed(key, mods) =>

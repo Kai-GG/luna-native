@@ -1,0 +1,371 @@
+///|
+/// The callbacks registered for one element with `Runtime::on_click` & co.
+priv struct NodeHandlers {
+  mut click : (() -> Unit)?
+  mut double_click : (() -> Unit)?
+  mut hover : ((Bool) -> Unit)?
+  mut press : ((Bool) -> Unit)?
+  mut submit : (() -> Unit)?
+}
+
+///|
+fn NodeHandlers::interactive_bits(self : NodeHandlers) -> Int32 {
+  let mut m = 0
+  if self.click is Some(_) {
+    m = m | interact_click
+  }
+  if self.double_click is Some(_) {
+    m = m | interact_double_click
+  }
+  if self.hover is Some(_) {
+    m = m | interact_hover
+  }
+  if self.press is Some(_) {
+    m = m | interact_press
+  }
+  m
+}
+
+///|
+fn Runtime::handlers_of(self : Runtime, id : Int32) -> NodeHandlers {
+  match self.reactive.handlers.get(id) {
+    Some(h) => h
+    None => {
+      let h : NodeHandlers = {
+        click: None,
+        double_click: None,
+        hover: None,
+        press: None,
+        submit: None,
+      }
+      self.reactive.handlers[id] = h
+      h
+    }
+  }
+}
+
+///|
+/// Recompute the interactive bits the registered handlers of `id` ask for and
+/// tell the session if they changed (a `SetInteractive` follows).
+fn Runtime::sync_handler_bits(self : Runtime, id : Int32) -> Unit {
+  let bits = match self.reactive.handlers.get(id) {
+    Some(h) => h.interactive_bits()
+    None => 0
+  }
+  let ov = self.override_of(id)
+  if ov.interactive != bits {
+    ov.interactive = bits
+    self.touch_ui(id)
+  }
+}
+
+///|
+fn Runtime::register_handler(
+  self : Runtime,
+  id : Int32,
+  set : (NodeHandlers, Bool) -> Unit,
+) -> Unit {
+  let h = self.handlers_of(id)
+  set(h, true)
+  self.sync_handler_bits(id)
+  // The handler lives as long as the scope that registered it.
+  self.on_cleanup(fn() {
+    set(h, false)
+    self.sync_handler_bits(id)
+  })
+}
+
+///|
+/// Run `f` when the primary button is pressed and released on element `id`
+/// (a container, label or image): the element opts in to `Clicked(id)` with a
+/// `SetInteractive` patch, so a node nobody listens to costs the host
+/// nothing. The handler belongs to the current owner and is removed when it is
+/// disposed. `Event::Clicked(id)` also reaches `App::on_event`.
+pub fn Runtime::on_click(self : Runtime, id : Int32, f : () -> Unit) -> Unit {
+  self.register_handler(id, fn(h, on) { h.click = if on { Some(f) } else { None } })
+}
+
+///|
+/// Run `f` on a double click of element `id` (see `on_click`).
+pub fn Runtime::on_double_click(
+  self : Runtime,
+  id : Int32,
+  f : () -> Unit,
+) -> Unit {
+  self.register_handler(id, fn(h, on) {
+    h.double_click = if on { Some(f) } else { None }
+  })
+}
+
+///|
+/// Run `f(true)` when the pointer enters element `id` and `f(false)` when it
+/// leaves it (see `on_click`). A visual hover effect needs no handler: use
+/// `hover_style`.
+pub fn Runtime::on_hover(
+  self : Runtime,
+  id : Int32,
+  f : (Bool) -> Unit,
+) -> Unit {
+  self.register_handler(id, fn(h, on) { h.hover = if on { Some(f) } else { None } })
+}
+
+///|
+/// Run `f(true)` when the primary button goes down on element `id` and
+/// `f(false)` when it comes up (see `on_click`).
+pub fn Runtime::on_press(
+  self : Runtime,
+  id : Int32,
+  f : (Bool) -> Unit,
+) -> Unit {
+  self.register_handler(id, fn(h, on) { h.press = if on { Some(f) } else { None } })
+}
+
+///|
+/// Run `f` when Enter is pressed in the single-line `input` `id`
+/// (`Event::Submitted(id)`).
+pub fn Runtime::on_submit(self : Runtime, id : Int32, f : () -> Unit) -> Unit {
+  self.register_handler(id, fn(h, on) { h.submit = if on { Some(f) } else { None } })
+}
+
+///|
+/// Run `f(win_id, paths)` when files are dropped on a window
+/// (`Event::FilesDropped`), with absolute local paths. One handler per
+/// runtime; a later call replaces it, and it is removed with the current
+/// owner.
+pub fn Runtime::on_file_drop(
+  self : Runtime,
+  f : (Int32, Array[String]) -> Unit,
+) -> Unit {
+  self.reactive.drop_handler = Some(f)
+  self.on_cleanup(fn() { self.reactive.drop_handler = None })
+}
+
+///|
+/// Call the handlers registered for `event`.
+fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
+  match event {
+    FilesDropped(win_id, paths) =>
+      match self.reactive.drop_handler {
+        Some(f) => f(win_id, paths)
+        None => ()
+      }
+    Clicked(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ click: Some(f), .. }) => f()
+        _ => ()
+      }
+    DoubleClicked(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ double_click: Some(f), .. }) => f()
+        _ => ()
+      }
+    PointerEntered(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ hover: Some(f), .. }) => f(true)
+        _ => ()
+      }
+    PointerExited(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ hover: Some(f), .. }) => f(false)
+        _ => ()
+      }
+    PointerDown(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ press: Some(f), .. }) => f(true)
+        _ => ()
+      }
+    PointerUp(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ press: Some(f), .. }) => f(false)
+        _ => ()
+      }
+    Submitted(id) =>
+      match self.reactive.handlers.get(id) {
+        Some({ submit: Some(f), .. }) => f()
+        _ => ()
+      }
+    _ => ()
+  }
+}
+
+///|
+/// Record what the pointer does to a node, so its hover and pressed looks
+/// follow. Returns nothing: a change just marks the node dirty and the next
+/// commit sends one `SetVisualStyle`.
+fn Runtime::track_pointer(
+  self : Runtime,
+  id : Int32,
+  set : Int32,
+  clear : Int32,
+) -> Unit {
+  let ov = match self.reactive.ui.get(id) {
+    Some(o) => o
+    None => if set == 0 { return } else { self.override_of(id) }
+  }
+  let next = (ov.pointer | set) & (clear ^ -1)
+  if next == ov.pointer {
+    return
+  }
+  ov.pointer = next
+  if next == 0 {
+    self.reactive.pointer_ids.remove(id)
+  } else {
+    self.reactive.pointer_ids.insert(id)
+  }
+  self.touch_ui(id)
+}
+
+///|
+let external_blocked_extensions : Array[String] = [
+  "exe", "bat", "cmd", "com", "scr", "msi", "ps1", "vbs", "vbe", "wsf", "jar", "lnk",
+  "pif", "app", "command", "sh", "desktop", "reg", "hta", "cpl", "dll",
+]
+
+///|
+fn has_control_char(text : String) -> Bool {
+  for c in text {
+    let n = c.to_int()
+    if n < 32 || n == 127 || (n >= 128 && n < 160) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn lower_ascii(c : Char) -> Char {
+  if c >= 'A' && c <= 'Z' {
+    (c.to_int() + 32).unsafe_to_char()
+  } else {
+    c
+  }
+}
+
+///|
+/// The URL scheme of `chars` (lower-case), if they start with one: a letter,
+/// then letters, digits, `+`, `-`, `.`, then `:`. A single letter followed by
+/// `:` and a path separator (or nothing) is a Windows drive, not a scheme.
+fn url_scheme(chars : Array[Char]) -> String? {
+  let out = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    let c = chars[i]
+    if c == ':' && i > 0 {
+      if i == 1 &&
+        (i + 1 >= chars.length() || chars[i + 1] == '\\' || chars[i + 1] == '/') {
+        return None
+      }
+      return Some(out.to_string())
+    }
+    let alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    let ok = alpha ||
+      (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'))
+    if !ok {
+      return None
+    }
+    out.write_char(lower_ascii(c))
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// Whether the last path component of `chars` (a path, or the path part of a
+/// `file://` URL) has an extension of a program or script. Trailing dots and
+/// spaces are ignored (Windows strips them), as are a query and a fragment.
+fn external_blocked_extension(chars : Array[Char]) -> Bool {
+  let mut end = chars.length()
+  for i = 0; i < chars.length(); i = i + 1 {
+    if chars[i] == '?' || chars[i] == '#' {
+      end = i
+      break
+    }
+  }
+  while end > 0 && (chars[end - 1] == '.' || chars[end - 1] == ' ') {
+    end = end - 1
+  }
+  let mut dot = -1
+  let mut sep = -1
+  for i = 0; i < end; i = i + 1 {
+    if chars[i] == '.' {
+      dot = i
+    } else if chars[i] == '/' || chars[i] == '\\' {
+      sep = i
+    }
+  }
+  if dot < 0 || dot < sep {
+    return false
+  }
+  let ext = StringBuilder()
+  for i = dot + 1; i < end; i = i + 1 {
+    ext.write_char(lower_ascii(chars[i]))
+  }
+  external_blocked_extensions.contains(ext.to_string())
+}
+
+///|
+fn starts_with_chars(chars : Array[Char], prefix : String) -> Bool {
+  let p = prefix.to_array()
+  if chars.length() < p.length() {
+    return false
+  }
+  for i = 0; i < p.length(); i = i + 1 {
+    if lower_ascii(chars[i]) != p[i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Whether `target` is something `Runtime::open_external` may hand to the
+/// system: an `http://`, `https://`, `mailto:` or `file://` URL, or a local
+/// path. Rejected: empty text, control characters (including NUL and line
+/// breaks), surrounding spaces, a leading `-` (a path that looks like a
+/// command-line option), any other scheme (`javascript:`, `data:`, `ms-*:`,
+/// `shell:` ...), a web URL without a host (`http:///x`), and paths to
+/// programs and scripts (`.exe`, `.bat`, `.sh`, `.app`, `.desktop` ...),
+/// because the system would run them rather than show them.
+pub fn is_safe_external_target(target : String) -> Bool {
+  if target == "" || target.length() > 8192 || has_control_char(target) {
+    return false
+  }
+  let chars = target.to_array()
+  if chars[0] == ' ' || chars[chars.length() - 1] == ' ' {
+    return false
+  }
+  match url_scheme(chars) {
+    Some(scheme) =>
+      if scheme == "http" || scheme == "https" {
+        let host_at = scheme.length() + 3
+        starts_with_chars(chars, scheme + "://") &&
+        chars.length() > host_at &&
+        chars[host_at] != '/' &&
+        chars[host_at] != '?' &&
+        chars[host_at] != '#'
+      } else if scheme == "mailto" {
+        chars.length() > 7
+      } else if scheme == "file" {
+        starts_with_chars(chars, "file://") &&
+        chars.length() > 7 &&
+        !external_blocked_extension(chars)
+      } else {
+        false
+      }
+    None => chars[0] != '-' && !external_blocked_extension(chars)
+  }
+}
+
+///|
+/// Ask the system to open `target` with its default handler (a browser for a
+/// URL, the associated application for a file) after the next commit
+/// (`Patch::OpenExternal`). Returns `false`, and queues nothing, when the
+/// target is not safe (see `is_safe_external_target`).
+pub fn Runtime::open_external(self : Runtime, target : String) -> Bool {
+  if !is_safe_external_target(target) {
+    self.record_error("open_external: refused unsafe target")
+    return false
+  }
+  self.queue_command(OpenExternal(target))
+  true
+}

@@ -18,6 +18,18 @@ priv struct NodeOverride {
   mut image : ImageSource?
   mut fit : ImageFit?
   mut menu : Array[MenuItem]?
+  /// `interact_*` bits added by `on_click` & co (OR-ed into the element's own).
+  mut interactive : Int32
+  mut hover : VisualStyle??
+  mut pressed : VisualStyle??
+  mut placeholder : String?
+  mut password : Bool?
+  /// What the pointer is doing on the node (`pointer_hover`, `pointer_down`);
+  /// the session maintains it from `PointerEntered`/`PointerDown`/... events.
+  mut pointer : Int32
+  /// The node's style before the pointer looks were merged into it, while
+  /// `pointer != 0`: what a binding update that touches no style starts from.
+  mut base_style : Style?
   mut children : Array[Element]?
   /// The child list last merged into the mounted tree; a child that is
   /// still `physical_equal` to its entry here is kept as mounted.
@@ -41,6 +53,13 @@ fn NodeOverride::new() -> NodeOverride {
     image: None,
     fit: None,
     menu: None,
+    interactive: 0,
+    hover: None,
+    pressed: None,
+    placeholder: None,
+    password: None,
+    pointer: 0,
+    base_style: None,
     children: None,
     installed: None,
   }
@@ -360,6 +379,86 @@ pub fn Runtime::bind_context_menu(
 }
 
 ///|
+/// Bind the look of a container, label or image while the pointer is over it
+/// (`None` = none). Merged over the normal visual style by the session; a
+/// hover that changes no text metric sends one `SetVisualStyle` and relayouts
+/// nothing.
+pub fn Runtime::bind_hover_style(
+  self : Runtime,
+  id : Int32,
+  f : () -> VisualStyle?,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let v = f().map(fn(v) { v.normalize() })
+      let ov = self.override_of(id)
+      if ov.hover != Some(v) {
+        ov.hover = Some(v)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the look of a container, label or image while the primary button is
+/// held down on it (see `bind_hover_style`).
+pub fn Runtime::bind_pressed_style(
+  self : Runtime,
+  id : Int32,
+  f : () -> VisualStyle?,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let v = f().map(fn(v) { v.normalize() })
+      let ov = self.override_of(id)
+      if ov.pressed != Some(v) {
+        ov.pressed = Some(v)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind the placeholder hint of an `input` (`""` = none).
+pub fn Runtime::bind_placeholder(
+  self : Runtime,
+  id : Int32,
+  f : () -> String,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let v = f()
+      let ov = self.override_of(id)
+      if ov.placeholder != Some(v) {
+        ov.placeholder = Some(v)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
+/// Bind whether an `input` hides its characters (password mode).
+pub fn Runtime::bind_password(
+  self : Runtime,
+  id : Int32,
+  f : () -> Bool,
+) -> Unit {
+  ignore(
+    Effect::new_render(self, fn() {
+      let v = f()
+      let ov = self.override_of(id)
+      if ov.password != Some(v) {
+        ov.password = Some(v)
+        self.touch_ui(id)
+      }
+    }),
+  )
+}
+
+///|
 /// Make the child list of container `id` dynamic: `f` returns all of the
 /// container's children and is re-run when a signal it reads changes. Only
 /// this container's subtree is reconciled (creates and removes for the
@@ -607,21 +706,36 @@ fn apply_overlay(
   }
   match ov {
     None => if kids_changed { { ..node, children: kids, } } else { node }
-    Some(o) =>
+    Some(o) => {
+      let ext = ext_with_override(node.kind, node.ext, o)
       {
         ..node,
-        ext: ext_with_override(node.kind, node.ext, o),
+        ext,
         text: o.text.unwrap_or(node.text),
-        style: match o.visual {
-          Some(v) => { ..o.style.unwrap_or(node.style), visual: v, }
-          None => o.style.unwrap_or(node.style)
-        },
+        style: overlay_style(node.style, ext, o),
         checked: o.checked.unwrap_or(node.checked),
         enabled: o.enabled.unwrap_or(node.enabled),
         cursor: o.cursor.unwrap_or(node.cursor),
         children: kids,
       }
+    }
   }
+}
+
+///|
+/// The style a node is shown with: the view's (or bound) style, its bound
+/// visual part, and while the pointer is on it the hover and pressed looks.
+fn overlay_style(view_style : Style, ext : Ext, o : NodeOverride) -> Style {
+  let base = match o.visual {
+    Some(v) => { ..o.style.unwrap_or(view_style), visual: v, }
+    None => o.style.unwrap_or(view_style)
+  }
+  if o.pointer == 0 {
+    o.base_style = None
+    return base
+  }
+  o.base_style = Some(base)
+  with_pointer_look(base, ext, o.pointer)
 }
 
 ///|
@@ -648,7 +762,12 @@ fn ext_with_override(kind : String, ext : Ext, o : NodeOverride) -> Ext {
     o.range is None &&
     o.image is None &&
     o.fit is None &&
-    o.menu is None {
+    o.menu is None &&
+    o.interactive == ext.listen &&
+    o.hover is None &&
+    o.pressed is None &&
+    o.placeholder is None &&
+    o.password is None {
     return ext
   }
   let options = o.options.unwrap_or(ext.options)
@@ -678,5 +797,17 @@ fn ext_with_override(kind : String, ext : Ext, o : NodeOverride) -> Ext {
     max,
     step,
     menu: o.menu.unwrap_or(ext.menu),
+    interactive: ext.interactive,
+    listen: o.interactive,
+    hover_style: match o.hover {
+      Some(h) => h
+      None => ext.hover_style
+    },
+    pressed_style: match o.pressed {
+      Some(p) => p
+      None => ext.pressed_style
+    },
+    placeholder: o.placeholder.unwrap_or(ext.placeholder),
+    password: o.password.unwrap_or(ext.password),
   }
 }

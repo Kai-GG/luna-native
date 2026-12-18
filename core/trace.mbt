@@ -176,6 +176,11 @@ pub fn format_patch(patch : Patch) -> String {
     SetValue(id, value) => "set-value id=\{id} value=\{value}"
     SetContextMenu(id, items) =>
       "set-context-menu id=\{id} items=\{items.length()}"
+    SetInteractive(id, flags) => "set-interactive id=\{id} flags=\{flags}"
+    SetPlaceholder(id, text) =>
+      "set-placeholder id=\{id} text=\{quote(text)}"
+    SetPassword(id, on) => "set-password id=\{id} password=\{on}"
+    OpenExternal(target) => "open-external target=\{quote(target)}"
   }
 }
 
@@ -209,6 +214,15 @@ pub fn format_event(event : Event) -> String {
     ValueChanged(id, value) => "value-changed id=\{id} value=\{value}"
     ImageDecoded(id, w, h) => "image-decoded id=\{id} size=\{w}x\{h}"
     ShortcutActivated(id) => "shortcut-activated id=\{id}"
+    Clicked(id) => "clicked id=\{id}"
+    DoubleClicked(id) => "double-clicked id=\{id}"
+    PointerEntered(id) => "pointer-entered id=\{id}"
+    PointerExited(id) => "pointer-exited id=\{id}"
+    PointerDown(id) => "pointer-down id=\{id}"
+    PointerUp(id) => "pointer-up id=\{id}"
+    Submitted(id) => "submitted id=\{id}"
+    FilesDropped(win, paths) =>
+      "files-dropped window=\{win} paths=\{paths.map(quote).join(",")}"
   }
 }
 

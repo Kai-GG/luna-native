@@ -40,6 +40,47 @@ extern "C" fn luna_macos_debug_pixels(
 ) -> Int32 = "luna_macos_debug_pixels"
 
 ///|
+extern "C" fn luna_macos_debug_mouse(
+  win : Int32,
+  kind : Int32,
+  x : Int32,
+  y : Int32,
+  clicks : Int32,
+) -> Int32 = "luna_macos_debug_mouse"
+
+///|
+extern "C" fn luna_macos_debug_hit(win : Int32, x : Int32, y : Int32) -> Int32 = "luna_macos_debug_hit"
+
+///|
+extern "C" fn luna_macos_debug_return(id : Int32) -> Int32 = "luna_macos_debug_return"
+
+///|
+#borrow(text)
+extern "C" fn luna_macos_debug_drop(
+  win : Int32,
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_macos_debug_drop"
+
+///|
+extern "C" fn luna_macos_debug_drop_registered(win : Int32) -> Int32 = "luna_macos_debug_drop_registered"
+
+///|
+#borrow(text)
+extern "C" fn luna_macos_debug_external_ok(text : Bytes, len : Int32) -> Int32 = "luna_macos_debug_external_ok"
+
+///|
+#borrow(text)
+extern "C" fn luna_macos_debug_last_external_is(
+  text : Bytes,
+  len : Int32,
+) -> Int32 = "luna_macos_debug_last_external_is"
+
+///|
+#borrow(name, value)
+extern "C" fn c_setenv(name : Bytes, value : Bytes, overwrite : Int32) -> Int32 = "setenv"
+
+///|
 fn dbg(id : Int32, what : Int32) -> Int32 {
   luna_macos_debug(id, what)
 }
@@ -230,6 +271,7 @@ fn main {
   )
   println("luna-hardening: deep tree create/remove ok")
   check_boxes(host)
+  check_interactions(host)
   host.close()
   println("luna-hardening: passed")
   ignore(c_flush_all(0L))
@@ -269,15 +311,45 @@ fn check_boxes(host : &@core.Host) -> Unit {
   let h = oh / 100
   let green = 0x00ff00
   let corner = luna_macos_debug_pixels(0, 1, x0 + 4, y0 + 4, 0, 0, 0)
-  println("luna-hardening: pill pixel at (4,4) = 0x\{corner.to_string(radix=16)}")
+  println(
+    "luna-hardening: pill pixel at (4,4) = 0x\{corner.to_string(radix=16)}",
+  )
   check(corner >= 0, "the window can be rendered into a bitmap", 105)
-  let top = luna_macos_debug_pixels(0, 0, x0 + 2, y0 + 2, x0 + w - 2, y0 + 10, green)
-  let left = luna_macos_debug_pixels(0, 0, x0 + 2, y0 + 2, x0 + 10, y0 + h - 2, green)
+  let top = luna_macos_debug_pixels(
+    0,
+    0,
+    x0 + 2,
+    y0 + 2,
+    x0 + w - 2,
+    y0 + 10,
+    green,
+  )
+  let left = luna_macos_debug_pixels(
+    0,
+    0,
+    x0 + 2,
+    y0 + 2,
+    x0 + 10,
+    y0 + h - 2,
+    green,
+  )
   let bottom = luna_macos_debug_pixels(
-    0, 0, x0 + 2, y0 + h - 10, x0 + w - 2, y0 + h - 2, green,
+    0,
+    0,
+    x0 + 2,
+    y0 + h - 10,
+    x0 + w - 2,
+    y0 + h - 2,
+    green,
   )
   let ink = luna_macos_debug_pixels(
-    0, 0, x0 + 12, y0 + 12, x0 + 12 + cw / 100, y0 + 12 + ch / 100, green,
+    0,
+    0,
+    x0 + 12,
+    y0 + 12,
+    x0 + 12 + cw / 100,
+    y0 + 12 + ch / 100,
+    green,
   )
   println(
     "luna-hardening: pill pixels off the background: top band \{top}, left band \{left}, bottom band \{bottom}, text box \{ink}",
@@ -298,7 +370,11 @@ fn check_boxes(host : &@core.Host) -> Unit {
   // 2. an input with only a background keeps its native bezel
   check(dbg(21, 8) == 0, "a background-only input has no decoration view", 111)
   check(dbg(21, 9) == 1, "a background-only input stays bezeled", 112)
-  check(dbg(21, 10) == 1, "a background-only input draws its own background", 113)
+  check(
+    dbg(21, 10) == 1,
+    "a background-only input draws its own background",
+    113,
+  )
   // 3. an input with a custom border: no bezel, text inside the border, centred
   check(dbg(22, 8) == 1, "a bordered input has a decoration view", 114)
   check(dbg(22, 9) == 0, "a bordered input drops the native bezel", 115)
@@ -306,11 +382,15 @@ fn check_boxes(host : &@core.Host) -> Unit {
   let ih = dbg(22, 3)
   let ty = dbg(22, 5)
   let th = dbg(22, 7)
-  let off = (ty + th / 2) - (iy + ih / 2)
+  let off = ty + th / 2 - (iy + ih / 2)
   println(
     "luna-hardening: bordered input outer y=\{iy} h=\{ih} text y=\{ty} h=\{th} centre offset \{off}",
   )
-  check(dbg(22, 4) - dbg(22, 0) >= 500, "the input text clears border + margin", 116)
+  check(
+    dbg(22, 4) - dbg(22, 0) >= 500,
+    "the input text clears border + margin",
+    116,
+  )
   check(off >= -100 && off <= 100, "the input text is vertically centred", 117)
   check(dbg(22, 11) == 1, "the input decoration is right behind the field", 118)
   println("luna-hardening: input bezel and border ok")
@@ -330,7 +410,11 @@ fn check_boxes(host : &@core.Host) -> Unit {
     "pad a plain label",
     121,
   )
-  check(dbg(24, 8) == 1 && dbg(24, 11) == 1, "padding adds a decoration view behind", 122)
+  check(
+    dbg(24, 8) == 1 && dbg(24, 11) == 1,
+    "padding adds a decoration view behind",
+    122,
+  )
   check(
     dbg(24, 4) - dbg(24, 0) == 800 && dbg(24, 5) - dbg(24, 1) == 800,
     "the new decoration insets the text by 8pt",
@@ -338,7 +422,11 @@ fn check_boxes(host : &@core.Host) -> Unit {
   )
   check(
     host.apply([
-      @core.Patch::SetVisualStyle(24, @core.VisualStyle::new(), @core.VisualBox::none()),
+      @core.Patch::SetVisualStyle(
+        24,
+        @core.VisualStyle::new(),
+        @core.VisualBox::none(),
+      ),
     ]),
     "unstyle the label",
     124,
@@ -371,4 +459,372 @@ fn check_boxes(host : &@core.Host) -> Unit {
     128,
   )
   println("luna-hardening: decoration lifecycle ok")
+}
+
+///|
+/// The v8 events and nothing else (focus, resize ... come from the other checks).
+fn drain_interaction(
+  host : @common.NativeHost[@macos.MacShim],
+) -> Array[@core.Event] {
+  let out = []
+  while true {
+    match host.try_next_typed_event() {
+      Some(e) =>
+        match e {
+          Clicked(_)
+          | DoubleClicked(_)
+          | PointerEntered(_)
+          | PointerExited(_)
+          | PointerDown(_)
+          | PointerUp(_)
+          | Submitted(_)
+          | FilesDropped(_, _) => out.push(e)
+          _ => ()
+        }
+      None => break
+    }
+  }
+  out
+}
+
+///|
+fn mouse(
+  win : Int32,
+  kind : Int32,
+  x : Int32,
+  y : Int32,
+  clicks : Int32,
+) -> Unit {
+  check(
+    luna_macos_debug_mouse(win, kind, x, y, clicks) == 0,
+    "inject mouse kind \{kind} at \{x},\{y}",
+    200,
+  )
+}
+
+///|
+fn text_arg(s : String) -> (Bytes, Int32) {
+  let b = @utf8.encode(s)
+  (b, b.length())
+}
+
+///|
+fn expect_events(
+  host : @common.NativeHost[@macos.MacShim],
+  expected : Array[@core.Event],
+  what : String,
+  code : Int32,
+) -> Unit {
+  let got = drain_interaction(host)
+  if got != expected {
+    println(
+      "luna-hardening: \{what}: expected \{@debug.to_string(expected)} but got \{@debug.to_string(got)}",
+    )
+  }
+  check(got == expected, what, code)
+}
+
+///|
+/// Protocol v8: pointer interaction, placeholder / password / Return, dropped files, OpenExternal.
+/// Presses and releases are real NSEvents sent through NSWindow (hit test, mouseDown:, mouseUp:); the tracking-area
+/// callbacks are fed by `luna_macos_debug_mouse` kind 0/3, and a button is probed with the hit test only (a real
+/// press would make NSButton track the mouse until a real release).
+fn check_interactions(host : @common.NativeHost[@macos.MacShim]) -> Unit {
+  let win : Int32 = 7
+  check(
+    host.apply([
+      @core.Patch::OpenWindow(win, "Interact", 400, 300),
+      @core.Patch::Create(50, -win, 0, "column", ""),
+      @core.Patch::Create(51, 50, 0, "column", ""),
+      @core.Patch::Create(52, 51, 0, "label", "inside the card"),
+      @core.Patch::Create(53, 51, 1, "button", "Inner"),
+      @core.Patch::Create(54, 50, 1, "label", "link"),
+      @core.Patch::Create(55, 50, 2, "input", ""),
+      @core.Patch::Create(56, 50, 3, "input", ""),
+    ]),
+    "interaction tree",
+    201,
+  )
+  check(
+    @core.Host::place(host, [
+      @core.Frame::new(50, 0, 0, 400, 300),
+      @core.Frame::new(51, 10, 10, 200, 80),
+      @core.Frame::new(52, 14, 14, 100, 20),
+      @core.Frame::new(53, 110, 40, 80, 30),
+      @core.Frame::new(54, 10, 100, 120, 24),
+      @core.Frame::new(55, 10, 140, 150, 28),
+      @core.Frame::new(56, 10, 180, 150, 28),
+    ]),
+    "place the interaction tree",
+    202,
+  )
+  ignore(drain_interaction(host))
+  check(
+    luna_macos_debug_drop_registered(win) == 1,
+    "the window accepts file drops",
+    203,
+  )
+  check(
+    luna_macos_debug_drop_registered(0) == 1,
+    "the main window accepts file drops",
+    204,
+  )
+
+  // Nothing was asked for: plain nodes track nothing.
+  mouse(win, 0, 20, 20, 0)
+  mouse(win, 1, 20, 20, 1)
+  mouse(win, 2, 20, 20, 1)
+  expect_events(host, [], "a plain card reports nothing", 205)
+  // Kinds that cannot be interactive, and bits that do not exist, are refused.
+  check(
+    !host.apply([@core.Patch::SetInteractive(53, 1)]),
+    "a button is not interactive",
+    206,
+  )
+  check(
+    !host.apply([@core.Patch::SetInteractive(51, 16)]),
+    "unknown bits are refused",
+    207,
+  )
+  check(
+    !host.apply([@core.Patch::SetInteractive(51, -1)]),
+    "negative bits are refused",
+    208,
+  )
+  check(
+    !host.apply([@core.Patch::SetInteractive(99, 1)]),
+    "an unknown node is refused",
+    209,
+  )
+  check(
+    host.apply([
+      @core.Patch::SetInteractive(51, 15),
+      @core.Patch::SetInteractive(54, 5),
+    ]),
+    "SetInteractive on a card and a label",
+    210,
+  )
+  check(
+    dbg(51, 14) == 15 && dbg(54, 14) == 5,
+    "the interactive bits are kept",
+    211,
+  )
+  // The hit test: the label and the button inside the card keep their own clicks, the empty card is the card's.
+  check(
+    luna_macos_debug_hit(win, 20, 20) == 52,
+    "the label inside the card is hit first",
+    212,
+  )
+  check(
+    luna_macos_debug_hit(win, 120, 50) == 53,
+    "the button inside the card is hit first",
+    213,
+  )
+  check(
+    luna_macos_debug_hit(win, 190, 80) == 51,
+    "the empty card area is the interactive card",
+    214,
+  )
+
+  // hover, then a click on the label inside the card clicks the card (the label itself is not interactive)
+  mouse(win, 0, 20, 20, 0)
+  mouse(win, 1, 20, 20, 1)
+  mouse(win, 2, 20, 20, 1)
+  expect_events(
+    host,
+    [PointerEntered(51), PointerDown(51), PointerUp(51), Clicked(51)],
+    "a click on a label inside the card",
+    215,
+  )
+  // a double click: the first click reports Clicked, the second one DoubleClicked instead of a second Clicked
+  mouse(win, 1, 190, 80, 1)
+  mouse(win, 2, 190, 80, 1)
+  mouse(win, 1, 190, 80, 2)
+  mouse(win, 2, 190, 80, 2)
+  expect_events(
+    host,
+    [
+      PointerDown(51),
+      PointerUp(51),
+      Clicked(51),
+      PointerDown(51),
+      PointerUp(51),
+      DoubleClicked(51),
+    ],
+    "a double click on the card",
+    216,
+  )
+  // released away from the card: no click, and the pointer has left
+  mouse(win, 1, 190, 80, 1)
+  mouse(win, 2, 300, 250, 1)
+  expect_events(
+    host,
+    [PointerDown(51), PointerUp(51), PointerExited(51)],
+    "released away from the card",
+    217,
+  )
+  // moving over the card and out of the window
+  mouse(win, 0, 100, 60, 0)
+  mouse(win, 3, 0, 0, 0)
+  expect_events(
+    host,
+    [PointerEntered(51), PointerExited(51)],
+    "hover in and out",
+    218,
+  )
+
+  // the label: click + hover bits, no press
+  mouse(win, 0, 20, 105, 0)
+  mouse(win, 1, 20, 105, 1)
+  mouse(win, 2, 20, 105, 1)
+  expect_events(
+    host,
+    [PointerEntered(54), Clicked(54)],
+    "a click on an interactive label",
+    219,
+  )
+  check(
+    host.apply([@core.Patch::SetInteractive(54, 4)]),
+    "the label keeps hover only",
+    220,
+  )
+  mouse(win, 1, 20, 105, 1)
+  mouse(win, 2, 20, 105, 1)
+  expect_events(host, [], "hover-only labels do not click", 221)
+  check(
+    host.apply([@core.Patch::SetInteractive(54, 0)]),
+    "the label stops tracking",
+    222,
+  )
+  expect_events(host, [PointerExited(54)], "turning it off ends the hover", 223)
+  check(
+    host.apply([@core.Patch::SetInteractive(51, 0)]),
+    "the card stops tracking",
+    224,
+  )
+  mouse(win, 1, 190, 80, 1)
+  mouse(win, 2, 190, 80, 1)
+  expect_events(host, [], "an uninteractive card reports nothing", 225)
+  check(
+    luna_macos_debug_hit(win, 190, 80) != 51,
+    "an uninteractive card is not hit",
+    226,
+  )
+  println("luna-hardening: interactive containers, labels and hit testing ok")
+
+  // <Input>: placeholder, password, Return
+  check(
+    host.apply([
+      @core.Patch::SetPlaceholder(55, "Search..."),
+      @core.Patch::SetPlaceholder(56, "Password"),
+    ]),
+    "placeholders",
+    230,
+  )
+  check(
+    dbg(55, 18) == 9 && dbg(56, 18) == 8,
+    "the placeholder reaches the field",
+    231,
+  )
+  check(
+    !host.apply([@core.Patch::SetPlaceholder(54, "no")]),
+    "only an input has a placeholder",
+    232,
+  )
+  check(dbg(55, 17) == 0 && dbg(55, 19) == 0, "an input shows its text", 233)
+  check(host.apply([@core.Patch::SetPassword(56, true)]), "SetPassword on", 234)
+  check(
+    dbg(56, 17) == 1 && dbg(56, 19) == 1,
+    "a password input is a secure field",
+    235,
+  )
+  check(dbg(56, 18) == 8, "a password input keeps its placeholder", 236)
+  check(
+    host.apply([@core.Patch::SetText(56, "secret")]),
+    "text into the password input",
+    237,
+  )
+  check(
+    !host.apply([@core.Patch::SetPassword(54, true)]),
+    "only an input is a password",
+    238,
+  )
+  ignore(drain_interaction(host))
+  check(luna_macos_debug_return(55) == 0, "Return in the input", 239)
+  expect_events(host, [Submitted(55)], "Return reports Submitted", 240)
+  check(luna_macos_debug_return(56) == 0, "Return in the password input", 241)
+  expect_events(
+    host,
+    [Submitted(56)],
+    "Return in a password input reports Submitted",
+    242,
+  )
+  check(
+    host.apply([@core.Patch::SetPassword(56, false)]),
+    "SetPassword off",
+    243,
+  )
+  check(
+    dbg(56, 17) == 0 && dbg(56, 19) == 0,
+    "the field shows its text again",
+    244,
+  )
+  println("luna-hardening: input placeholder, password and Submitted ok")
+
+  // dropped files
+  let (drop, drop_len) = text_arg("/tmp/a b.txt\n/tmp/c.txt")
+  check(
+    luna_macos_debug_drop(win, drop, drop_len) == 2,
+    "a drop of two files",
+    250,
+  )
+  expect_events(
+    host,
+    [FilesDropped(win, ["/tmp/a b.txt", "/tmp/c.txt"])],
+    "the drop reports the paths",
+    251,
+  )
+  println("luna-hardening: file drop ok")
+
+  // OpenExternal: validated by the core and again by the backend; tests never launch anything
+  ignore(c_setenv(b"LUNA_DISABLE_EXTERNAL_OPEN\x00", b"1\x00", 1))
+  let unsafe_targets = [
+    "javascript:alert(1)", "file:///tmp/a.app", "http:///x", "-rf", "C:\\a.exe",
+    "/tmp/run.sh", "tel:123", "ftp://example.com/x", "", " https://example.com",
+  ]
+  for t in unsafe_targets {
+    let (b, n) = text_arg(t)
+    check(
+      luna_macos_debug_external_ok(b, n) == 0,
+      "the backend refuses \{t}",
+      260,
+    )
+    check(
+      !host.apply([@core.Patch::OpenExternal(t)]),
+      "the shim refuses \{t}",
+      261,
+    )
+  }
+  let safe_targets = [
+    "https://example.com/docs?a=1", "mailto:a@example.com", "/tmp/report.pdf", "file:///tmp/report.pdf",
+  ]
+  for t in safe_targets {
+    let (b, n) = text_arg(t)
+    check(
+      luna_macos_debug_external_ok(b, n) == 1,
+      "the backend accepts \{t}",
+      262,
+    )
+    check(
+      host.apply([@core.Patch::OpenExternal(t)]),
+      "the shim accepts \{t}",
+      263,
+    )
+    check(
+      luna_macos_debug_last_external_is(b, n) == 1,
+      "the target was recorded: \{t}",
+      264,
+    )
+  }
+  println("luna-hardening: OpenExternal safety ok")
 }
