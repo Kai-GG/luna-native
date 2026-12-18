@@ -9,7 +9,14 @@
  * written to an anonymous pipe the MoonBit side waits on through core/async.
  * cancel() closes the in-flight WinHTTP handles (which aborts the blocked
  * call) and signals the pipe at once; every handle is closed exactly once
- * through close_handles(), on the success, error and cancel paths alike. */
+ * through close_handles(), on the success, error and cancel paths alike.
+ *
+ * Streaming mode (start(..., stream=1)): the worker pushes the response head
+ * and every WinHttpReadData chunk into a bounded queue as it arrives (it
+ * waits on a condition variable while the queue is full: backpressure) and
+ * wakes the pipe once per burst; the awaiting task drains it with
+ * luna_net_windows_stream_next. In this mode timeout_ms is WinHTTP's
+ * per-operation (idle) timeout only; there is no total-time limit. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +42,13 @@ enum { ST_OK = 0, ST_NETWORK = 1, ST_TLS = 2, ST_TIMEOUT = 3, ST_CANCELLED = 4, 
 
 static volatile LONG live_reqs;    /* requests started and not yet fully released */
 static volatile LONG live_handles; /* HINTERNET handles opened and not yet closed */
+static SRWLOCK registry_lock = SRWLOCK_INIT;
+static struct Req *registry[64]; /* test hook: live requests, to describe a stuck one */
+static volatile LONG stage_counts[16]; /* test hook: workers currently in each stage of perform() */
+
+#define STREAM_QUEUE_HIGH ((size_t)256 * 1024) /* backpressure: the worker waits above this */
+
+typedef struct Chunk { struct Chunk *next; size_t len; uint8_t data[1]; } Chunk;
 
 typedef struct Req {
   volatile LONG refs;
@@ -48,7 +62,14 @@ typedef struct Req {
   size_t req_body_len;
   int has_body;
   int timeout_ms;
-  int64_t max_bytes;
+  int64_t max_bytes; /* < 0: unlimited (streaming only) */
+  /* streaming state, all guarded by `lock` */
+  int stream, head_ready, head_taken, done, notified;
+  int stage; /* where the worker is (stage_counts), for diagnosing a stuck request */
+  Chunk *q_head, *q_tail, *cur; /* `cur` is the chunk handed to the awaiting task */
+  size_t q_bytes;
+  CONDITION_VARIABLE space;
+  int64_t total; /* worker thread only */
   int status, http_status;
   char err[256];
   uint8_t *body; size_t body_len, body_cap;
@@ -57,8 +78,13 @@ typedef struct Req {
 
 static void req_unref(Req *r) {
   if (InterlockedDecrement(&r->refs) != 0) return;
+  AcquireSRWLockExclusive(&registry_lock);
+  for (int i = 0; i < 64; i++) if (registry[i] == r) registry[i] = NULL;
+  ReleaseSRWLockExclusive(&registry_lock);
   if (r->wfd) CloseHandle(r->wfd);
   DeleteCriticalSection(&r->lock);
+  while (r->q_head) { Chunk *c = r->q_head; r->q_head = c->next; free(c); }
+  free(r->cur);
   free(r->method); free(r->url); free(r->header_blob); free(r->req_body);
   free(r->body); free(r->hdrs);
   free(r);
@@ -73,6 +99,30 @@ static void signal_done(Req *r) {
     WriteFile(r->wfd, "x", 1, &n, NULL);
   }
   LeaveCriticalSection(&r->lock);
+}
+
+/* Streaming: write one wake-up byte unless one is already pending. The
+ * awaiting task clears `notified` (in stream_next) only after draining. */
+static void notify_event(Req *r) {
+  EnterCriticalSection(&r->lock);
+  if (!r->gate_closed && !r->notified) {
+    DWORD n = 0;
+    r->notified = 1;
+    WriteFile(r->wfd, "x", 1, &n, NULL);
+  }
+  LeaveCriticalSection(&r->lock);
+}
+
+/* The transfer is over (status/err are set): wake the awaiting task. */
+static void complete(Req *r) {
+  if (r->stream) {
+    EnterCriticalSection(&r->lock);
+    r->done = 1;
+    LeaveCriticalSection(&r->lock);
+    notify_event(r);
+  } else {
+    signal_done(r);
+  }
 }
 
 /* Close every open handle exactly once (the swap under the lock makes this
@@ -140,6 +190,12 @@ static void fail_from_error(Req *r, const char *what) {
   else if (e == ERROR_WINHTTP_INVALID_URL) fail(r, ST_URL, msg);
   else if (e == ERROR_WINHTTP_UNRECOGNIZED_SCHEME) fail(r, ST_SCHEME, msg);
   else fail(r, ST_NETWORK, msg);
+}
+
+static void set_stage(Req *r, int n) {
+  if (r->stage) InterlockedDecrement(&stage_counts[r->stage]);
+  r->stage = n;
+  if (n) InterlockedIncrement(&stage_counts[n]);
 }
 
 static int cancelled(Req *r) { return InterlockedCompareExchange(&r->cancel_flag, 0, 0) != 0; }
@@ -225,6 +281,7 @@ static void perform(Req *r) {
   HINTERNET s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) { fail_from_error(r, "WinHttpOpen"); goto done; }
+  set_stage(r, 1);
   InterlockedIncrement(&live_handles);
   EnterCriticalSection(&r->lock);
   r->session = s;
@@ -234,6 +291,7 @@ static void perform(Req *r) {
   int t = r->timeout_ms > 0 ? r->timeout_ms : 0; /* 0 = no timeout */
   WinHttpSetTimeouts(s, t, t, t, t);
 
+  set_stage(r, 2);
   HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
   if (!c) { fail_from_error(r, "WinHttpConnect"); goto done; }
   InterlockedIncrement(&live_handles);
@@ -257,7 +315,9 @@ static void perform(Req *r) {
   if (wheaders[0] && !WinHttpAddRequestHeaders(q, wheaders, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { fail_from_error(r, "WinHttpAddRequestHeaders"); goto done; }
 
   DWORD blen = (DWORD)r->req_body_len;
+  set_stage(r, 4);
   if (!WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? r->req_body : WINHTTP_NO_REQUEST_DATA, blen, blen, 0)) { fail_from_error(r, "WinHttpSendRequest"); goto done; }
+  set_stage(r, 5);
   if (!WinHttpReceiveResponse(q, NULL)) { fail_from_error(r, "WinHttpReceiveResponse"); goto done; }
 
   DWORD code = 0, sz = sizeof code;
@@ -273,14 +333,64 @@ static void perform(Req *r) {
     }
     free(raw);
   }
+  /* A stream cannot tell a short body from a clean end by itself (WinHTTP
+   * reports 0 bytes available in both cases), so remember the declared length
+   * of an un-encoded, non-HEAD response and check it at the end. */
+  int64_t expected = -1;
+  if (r->stream && strcmp(r->method, "HEAD") != 0 && code != 204 && code != 304) {
+    DWORD clen = 0, csz = sizeof clen, enc_len = 0;
+    WinHttpQueryHeaders(q, WINHTTP_QUERY_CONTENT_ENCODING, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &enc_len, WINHTTP_NO_HEADER_INDEX);
+    int encoded = enc_len > 0; /* the call fails with INSUFFICIENT_BUFFER (len > 0) when the header exists */
+    if (!encoded && WinHttpQueryHeaders(q, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &clen, &csz, WINHTTP_NO_HEADER_INDEX))
+      expected = (int64_t)clen;
+  }
+  if (r->stream) {
+    EnterCriticalSection(&r->lock);
+    r->head_ready = 1;
+    LeaveCriticalSection(&r->lock);
+    notify_event(r);
+  }
 
   uint8_t chunk[16384];
-  ULONGLONG deadline = r->timeout_ms > 0 ? GetTickCount64() + (ULONGLONG)r->timeout_ms : 0;
+  ULONGLONG deadline = (r->timeout_ms > 0 && !r->stream) ? GetTickCount64() + (ULONGLONG)r->timeout_ms : 0;
   for (;;) {
-    DWORD got = 0;
+    DWORD got = 0, want = sizeof chunk;
     if (cancelled(r)) { fail(r, ST_CANCELLED, "cancelled"); goto done; }
-    if (!WinHttpReadData(q, chunk, sizeof chunk, &got)) { fail_from_error(r, "WinHttpReadData"); goto done; }
+    if (r->stream) {
+      /* Wait until some data is there instead of letting a synchronous
+       * WinHttpReadData try to fill the whole buffer: a streamed piece must
+       * reach the caller as soon as it arrives. 0 available = end of body. */
+      DWORD avail = 0;
+      set_stage(r, 6);
+      if (!WinHttpQueryDataAvailable(q, &avail)) { fail_from_error(r, "WinHttpQueryDataAvailable"); goto done; }
+      if (avail == 0) {
+        if (expected >= 0 && r->total < expected) { fail(r, ST_NETWORK, "connection closed before the full response body arrived"); goto done; }
+        break;
+      }
+      if (avail < want) want = avail;
+    }
+    set_stage(r, 7);
+    if (!WinHttpReadData(q, chunk, want, &got)) { fail_from_error(r, "WinHttpReadData"); goto done; }
     if (got == 0) break;
+    if (r->stream) {
+      if (r->max_bytes >= 0 && r->total + (int64_t)got > r->max_bytes) { fail(r, ST_TOO_LARGE, "response too large"); goto done; }
+      Chunk *c = (Chunk *)malloc(sizeof(Chunk) + got);
+      if (!c) { fail(r, ST_NETWORK, "out of memory"); goto done; }
+      c->next = NULL; c->len = got;
+      memcpy(c->data, chunk, got);
+      set_stage(r, 8);
+      EnterCriticalSection(&r->lock);
+      while (r->q_bytes >= STREAM_QUEUE_HIGH && !cancelled(r))
+        SleepConditionVariableCS(&r->space, &r->lock, INFINITE); /* backpressure: the consumer is behind */
+      if (cancelled(r)) { LeaveCriticalSection(&r->lock); free(c); fail(r, ST_CANCELLED, "cancelled"); goto done; }
+      if (r->q_tail) r->q_tail->next = c; else r->q_head = c;
+      r->q_tail = c;
+      r->q_bytes += got;
+      LeaveCriticalSection(&r->lock);
+      r->total += (int64_t)got;
+      notify_event(r);
+      continue;
+    }
     if ((int64_t)(r->body_len + got) > r->max_bytes) { fail(r, ST_TOO_LARGE, "response too large"); goto done; }
     if (!buf_append(&r->body, &r->body_len, &r->body_cap, chunk, got)) { fail(r, ST_NETWORK, "out of memory"); goto done; }
     if (deadline && GetTickCount64() > deadline) { fail(r, ST_TIMEOUT, "request timed out"); goto done; }
@@ -288,6 +398,7 @@ static void perform(Req *r) {
   r->status = ST_OK;
 
 done:
+  set_stage(r, 9);
   close_handles(r);
   free(wurl); free(wmethod); free(host); free(wagent); free(wheaders);
 }
@@ -295,7 +406,9 @@ done:
 static unsigned __stdcall worker(void *arg) {
   Req *r = (Req *)arg;
   perform(r);
-  signal_done(r);
+  set_stage(r, 10);
+  complete(r);
+  set_stage(r, 0);
   req_unref(r);
   return 0;
 }
@@ -311,15 +424,20 @@ static char *dup_n(const uint8_t *p, int n) {
 
 void *luna_net_windows_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
                              const uint8_t *headers, int hlen, const uint8_t *body, int blen,
-                             int has_body, int timeout_ms, int max_bytes) {
+                             int has_body, int timeout_ms, int64_t max_bytes, int stream) {
   Req *r = (Req *)calloc(1, sizeof *r);
   if (!r) return NULL;
   InterlockedIncrement(&live_reqs);
   HANDLE rd = NULL, wr = NULL;
+  AcquireSRWLockExclusive(&registry_lock);
+  for (int i = 0; i < 64; i++) if (!registry[i]) { registry[i] = r; break; }
+  ReleaseSRWLockExclusive(&registry_lock);
   if (!CreatePipe(&rd, &wr, NULL, 0)) { free(r); InterlockedDecrement(&live_reqs); return NULL; }
   r->rfd = rd; r->wfd = wr;
   r->refs = 2; /* the caller's and the worker's */
   InitializeCriticalSection(&r->lock);
+  InitializeConditionVariable(&r->space);
+  r->stream = stream != 0;
   r->method = dup_n(method, mlen); r->url = dup_n(url, ulen); r->header_blob = dup_n(headers, hlen);
   r->has_body = has_body;
   if (has_body && blen > 0) {
@@ -327,7 +445,7 @@ void *luna_net_windows_start(const uint8_t *method, int mlen, const uint8_t *url
     if (r->req_body) { memcpy(r->req_body, body, (size_t)blen); r->req_body_len = (size_t)blen; }
   }
   r->timeout_ms = timeout_ms;
-  r->max_bytes = max_bytes < 0 ? 0 : max_bytes;
+  r->max_bytes = (max_bytes < 0 && !r->stream) ? 0 : max_bytes;
   if (!r->method || !r->url || !r->header_blob || (has_body && blen > 0 && !r->req_body)) {
     CloseHandle(r->rfd); r->rfd = NULL;
     r->refs = 1;
@@ -338,7 +456,7 @@ void *luna_net_windows_start(const uint8_t *method, int mlen, const uint8_t *url
   if (!th) {
     fail(r, ST_NETWORK, "cannot start request thread");
     InterlockedDecrement(&r->refs); /* the worker's reference */
-    signal_done(r);
+    complete(r);
     return r;
   }
   CloseHandle((HANDLE)th);
@@ -351,8 +469,37 @@ void *luna_net_windows_fd(void *h) { HANDLE fd = ((Req *)h)->rfd; ((Req *)h)->rf
 void luna_net_windows_cancel(void *h) {
   Req *r = (Req *)h;
   InterlockedExchange(&r->cancel_flag, 1);
+  EnterCriticalSection(&r->lock);
+  WakeAllConditionVariable(&r->space); /* a worker parked on backpressure (under the lock: no missed wake-up) */
+  LeaveCriticalSection(&r->lock);
   close_handles(r); /* aborts the call the worker is blocked in */
-  signal_done(r);   /* wake the waiter now; the worker winds down on its own */
+  /* wake the waiter now; the worker winds down on its own */
+  if (r->stream) notify_event(r); else signal_done(r);
+}
+
+/* Streaming: the next event for the awaiting task. 0 nothing yet (the wake-up
+ * flag is re-armed: wait on the pipe), 1 head ready (http_status and part 1
+ * are valid), 2 a body chunk (part 3), 3 finished (status() is valid), 4
+ * cancelled. Chunks queued before the end are delivered before 3. */
+int luna_net_windows_stream_next(void *h) {
+  Req *r = (Req *)h;
+  int k;
+  EnterCriticalSection(&r->lock);
+  free(r->cur); r->cur = NULL;
+  if (cancelled(r)) k = 4;
+  else if (r->head_ready && !r->head_taken) { r->head_taken = 1; k = 1; }
+  else if (r->q_head) {
+    Chunk *c = r->q_head;
+    r->q_head = c->next;
+    if (!r->q_head) r->q_tail = NULL;
+    r->q_bytes -= c->len;
+    r->cur = c;
+    WakeAllConditionVariable(&r->space);
+    k = 2;
+  } else if (r->done) k = 3;
+  else { r->notified = 0; k = 0; }
+  LeaveCriticalSection(&r->lock);
+  return k;
 }
 
 void luna_net_windows_close_gate(void *h) {
@@ -371,6 +518,7 @@ int luna_net_windows_part_len(void *h, int part) {
   case 0: return (int)strlen(r->err);
   case 1: return (int)r->hdrs_len;
   case 2: return (int)r->body_len;
+  case 3: return r->cur ? (int)r->cur->len : 0;
   default: return 0;
   }
 }
@@ -379,7 +527,7 @@ int luna_net_windows_part_copy(void *h, int part, uint8_t *dst, int cap) {
   Req *r = (Req *)h;
   const void *src = NULL;
   int n = luna_net_windows_part_len(h, part);
-  if (part == 0) src = r->err; else if (part == 1) src = r->hdrs; else if (part == 2) src = r->body;
+  if (part == 0) src = r->err; else if (part == 1) src = r->hdrs; else if (part == 2) src = r->body; else if (part == 3 && r->cur) src = r->cur->data;
   if (n > cap) n = cap;
   if (n > 0 && src) memcpy(dst, src, (size_t)n); else n = 0;
   return n;
@@ -390,17 +538,36 @@ void luna_net_windows_release(void *h) { req_unref((Req *)h); }
 /* Test hooks: requests not fully released, and WinHTTP handles still open. */
 int luna_net_windows_live(void) { return (int)live_reqs; }
 int luna_net_windows_live_handles(void) { return (int)live_handles; }
+/* Test hook: describe the i-th live request ("" if none) into buf. */
+int luna_net_windows_describe(int i, uint8_t *buf, int cap) {
+  int n = 0;
+  AcquireSRWLockShared(&registry_lock);
+  Req *r = (i >= 0 && i < 64) ? registry[i] : NULL;
+  if (r && cap > 0) {
+    char tmp[600];
+    n = snprintf(tmp, sizeof tmp, "[%s %s stage=%d refs=%ld cancel=%ld stream=%d done=%d status=%d err=%s]",
+                 r->method ? r->method : "?", r->url ? r->url : "?", r->stage, (long)r->refs,
+                 (long)r->cancel_flag, r->stream, r->done, r->status, r->err);
+    if (n < 0) n = 0;
+    if (n > cap) n = cap;
+    memcpy(buf, tmp, (size_t)n);
+  }
+  ReleaseSRWLockShared(&registry_lock);
+  return n;
+}
+int luna_net_windows_stage_count(int stage) { return (stage >= 0 && stage < 16) ? (int)stage_counts[stage] : 0; }
 int luna_net_windows_supported(void) { return 1; }
 
 #else /* !_WIN32: the symbols exist so every platform links; they never run */
 void *luna_net_windows_start(const uint8_t *method, int mlen, const uint8_t *url, int ulen,
                              const uint8_t *headers, int hlen, const uint8_t *body, int blen,
-                             int has_body, int timeout_ms, int max_bytes) {
-  (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
+                             int has_body, int timeout_ms, int64_t max_bytes, int stream) {
+  (void)stream; (void)method; (void)mlen; (void)url; (void)ulen; (void)headers; (void)hlen; (void)body; (void)blen;
   (void)has_body; (void)timeout_ms; (void)max_bytes;
   return 0;
 }
 int luna_net_windows_valid(void *h) { (void)h; return 0; }
+int luna_net_windows_stream_next(void *h) { (void)h; return 3; }
 void *luna_net_windows_fd(void *h) { (void)h; return 0; }
 void luna_net_windows_cancel(void *h) { (void)h; }
 void luna_net_windows_close_gate(void *h) { (void)h; }
@@ -411,5 +578,7 @@ int luna_net_windows_part_copy(void *h, int part, uint8_t *dst, int cap) { (void
 void luna_net_windows_release(void *h) { (void)h; }
 int luna_net_windows_live(void) { return 0; }
 int luna_net_windows_live_handles(void) { return 0; }
+int luna_net_windows_stage_count(int stage) { (void)stage; return 0; }
+int luna_net_windows_describe(int i, uint8_t *buf, int cap) { (void)i; (void)buf; (void)cap; return 0; }
 int luna_net_windows_supported(void) { return 0; }
 #endif

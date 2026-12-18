@@ -12,6 +12,10 @@ pub let default_max_response_bytes : Int32
 
 pub let default_timeout_ms : Int32
 
+pub async fn[C : StreamingHttpClient] fetch_sse(C, HttpRequest, async (SseEvent) -> Unit raise HttpError, cancel? : CancelToken, on_progress? : (HttpProgress) -> Unit) -> Unit raise HttpError
+
+pub async fn[C : StreamingHttpClient] fetch_stream(C, HttpRequest, async (StreamEvent) -> Unit raise HttpError, cancel? : CancelToken, max_bytes? : Int64?, on_progress? : (HttpProgress) -> Unit) -> HttpProgress raise HttpError
+
 pub async fn[C : HttpClient] send(C, HttpRequest, cancel? : CancelToken) -> HttpResponse raise HttpError
 
 // Errors
@@ -53,6 +57,12 @@ pub(all) enum HttpMethod {
 pub fn HttpMethod::name(Self) -> String
 pub fn HttpMethod::parse(String) -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) struct HttpProgress {
+  bytes_received : Int64
+  total_bytes : Int64?
+}
+
 pub(all) struct HttpRequest {
   method : HttpMethod
   url : String
@@ -82,20 +92,75 @@ pub fn HttpResponse::text(Self) -> String
 pub struct MockHttpClient {
   routes : Array[(HttpMethod?, String, (HttpRequest) -> HttpResponse raise HttpError)]
   log : Array[HttpRequest]
+  streams : Array[(HttpMethod?, String, (HttpRequest) -> MockStream raise HttpError)]
 }
 pub fn MockHttpClient::new() -> Self
 pub fn MockHttpClient::on(Self, String, Int32, headers? : Array[(String, String)], body? : Bytes, only? : HttpMethod?) -> Self
+pub fn MockHttpClient::on_stream(Self, String, Array[Bytes], status? : Int32, headers? : Array[(String, String)], only? : HttpMethod?) -> Self
 pub fn MockHttpClient::redirect(Self, String, String, status? : Int32, only? : HttpMethod?) -> Self
 pub fn MockHttpClient::request_count(Self) -> Int32
 pub fn MockHttpClient::requests(Self) -> Array[HttpRequest]
 pub fn MockHttpClient::route(Self, String, (HttpRequest) -> HttpResponse raise HttpError, only? : HttpMethod?) -> Self
+pub fn MockHttpClient::route_stream(Self, String, (HttpRequest) -> MockStream raise HttpError, only? : HttpMethod?) -> Self
 pub impl HttpClient for MockHttpClient
+pub impl StreamingHttpClient for MockHttpClient
+
+pub(all) enum MockStep {
+  Chunk(Bytes)
+  Fail(HttpError)
+}
+
+pub(all) struct MockStream {
+  status : Int32
+  headers : Array[(String, String)]
+  steps : Array[MockStep]
+}
+pub fn MockStream::new(status? : Int32, headers? : Array[(String, String)], steps? : Array[MockStep]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RedirectPolicy {
   Follow(Int32)
   Manual
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SseEvent {
+  event : String
+  data : String
+  id : String?
+  retry : Int32?
+}
+
+pub struct SseParser {
+  line : Array[Byte]
+  mut skip_lf : Bool
+  mut started : Bool
+  mut event_type : String
+  data_lines : Array[String]
+  mut event_id : String?
+  mut event_retry : Int32?
+  mut last_id : String
+  mut retry_ms : Int32?
+}
+pub fn SseParser::feed(Self, Bytes) -> Array[SseEvent]
+pub fn SseParser::finish(Self, flush_incomplete? : Bool) -> Array[SseEvent]
+pub fn SseParser::last_event_id(Self) -> String
+pub fn SseParser::new() -> Self
+pub fn SseParser::retry_ms(Self) -> Int32?
+
+pub(all) enum StreamEvent {
+  Headers(StreamHead)
+  Chunk(Bytes)
+}
+
+pub(all) struct StreamHead {
+  status : Int32
+  url : String
+  headers : Array[(String, String)]
+  content_length : Int64?
+}
+pub fn StreamHead::header(Self, String) -> String?
+pub fn StreamHead::ok(Self) -> Bool
 
 pub struct Url {
   scheme : String
@@ -115,4 +180,8 @@ pub impl Show for Url
 // Traits
 pub(open) trait HttpClient {
   async fn execute(Self, HttpRequest, CancelToken) -> HttpResponse raise HttpError
+}
+
+pub(open) trait StreamingHttpClient {
+  async fn execute_stream(Self, HttpRequest, CancelToken, Int64, async (StreamEvent) -> Bool raise HttpError) -> Unit raise HttpError
 }

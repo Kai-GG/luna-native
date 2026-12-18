@@ -13,12 +13,33 @@
 /// - `/big/<n>`          200 with n bytes of `x`
 /// - `/empty`            200 with an empty body
 /// - `/cookie`           sets a cookie; `/headers` then must not see it back
+///
+/// Streaming routes (each write is flushed, so the client sees it at once). They
+/// answer `text/event-stream`: NSURLSession (macOS) may hold back the first
+/// small pieces of other content types until it has a few hundred bytes, so a
+/// test of *incremental* delivery has to use a type it streams immediately:
+///
+/// - `/stream/gated`     chunked: `first\n`, then waits for `gate` and sends `second\n`
+///                       (`chunk2_sent` records that it did, so a test can prove
+///                       the first chunk arrived before the second existed)
+/// - `/sse`              `text/event-stream`: 3 events 40 ms apart, one split mid-UTF-8
+/// - `/dl/<n>`           `Content-Length: n` body of `n` bytes in 8 pieces, 20 ms apart
+/// - `/infinite`         chunked `tick\n` every 20 ms until the client goes away
+///                       (`infinite_open` counts the connections still being served)
+/// - `/trunc`            declares `Content-Length: 1000`, sends 8 bytes, then drops the connection
+///                       (a chunked body cut short is not reliably an error: NSURLSession reports a clean end)
 pub struct TestServer {
   port : Int32
   other_port : Ref[Int32]
   hits : Ref[Int32]
   /// The last `Cookie` header any request carried (for the cookie-leak test).
   last_cookie : Ref[String?]
+  /// `/stream/gated` waits for this before it sends its second chunk.
+  gate : Ref[Bool]
+  /// True once `/stream/gated` has written its second chunk.
+  chunk2_sent : Ref[Bool]
+  /// Connections currently inside `/infinite` (0 once every client is gone).
+  infinite_open : Ref[Int32]
 }
 
 ///|
@@ -61,6 +82,28 @@ async fn reply(
     conn.write(body)
   }
   conn.end_response()
+}
+
+///|
+/// Start a streaming (chunked unless `length` is given) response.
+async fn stream_head(
+  conn : @http.ServerConnection,
+  content_type : String,
+  length~ : Int32? = None,
+) -> Unit {
+  let headers = [("Content-Type", content_type)]
+  match length {
+    Some(n) => headers.push(("Content-Length", n.to_string()))
+    None => ()
+  }
+  conn.send_response(200, "T", extra_headers=hmap(headers))
+  conn.flush_partial_data()
+}
+
+///|
+async fn stream_write(conn : @http.ServerConnection, data : Bytes) -> Unit {
+  conn.write(data)
+  conn.flush_partial_data()
 }
 
 ///|
@@ -141,6 +184,55 @@ async fn serve(
     reply(conn, 200, Bytes::make(n, b'x'))
   } else if path == "/empty" {
     reply(conn, 200, b"")
+  } else if path == "/stream/gated" {
+    stream_head(conn, "text/event-stream")
+    stream_write(conn, b"first\n")
+    let mut waited = 0
+    while !srv.gate.val && waited < 8000 {
+      @async.sleep(10)
+      waited += 10
+    }
+    srv.chunk2_sent.val = true
+    stream_write(conn, b"second\n")
+    conn.end_response()
+  } else if path == "/sse" {
+    stream_head(conn, "text/event-stream")
+    stream_write(conn, b": hello\n\nid: 1\nevent: first\ndata: one\n\n")
+    @async.sleep(40)
+    // "é" (C3 A9) split across two writes, and the CR LF of the blank line too
+    stream_write(conn, b"id: 2\ndata: h\xC3")
+    @async.sleep(40)
+    stream_write(conn, b"\xA9llo\r")
+    @async.sleep(40)
+    stream_write(conn, b"\n\r\n: ping\n\ndata: a\ndata: b\nretry: 2500\n\n")
+    conn.end_response()
+  } else if path.has_prefix("/dl/") {
+    let n = int_after(path, "/dl/")
+    stream_head(conn, "application/octet-stream", length=Some(n))
+    let piece = n / 8
+    let mut sent = 0
+    for i in 0..<8 {
+      let len = if i == 7 { n - sent } else { piece }
+      stream_write(conn, Bytes::make(len, b'd'))
+      sent += len
+      @async.sleep(20)
+    }
+    conn.end_response()
+  } else if path == "/infinite" {
+    stream_head(conn, "text/event-stream")
+    srv.infinite_open.val += 1
+    defer {
+      srv.infinite_open.val -= 1
+    }
+    while true {
+      stream_write(conn, b"tick\n")
+      @async.sleep(20)
+    }
+  } else if path == "/trunc" {
+    stream_head(conn, "text/event-stream", length=Some(1000))
+    stream_write(conn, b"partial\n")
+    @async.sleep(50)
+    conn.close()
   } else if path == "/cookie" {
     reply(conn, 200, b"set", headers=[("Set-Cookie", "session=abc123; Path=/")])
   } else {
@@ -160,12 +252,18 @@ pub async fn with_servers(f : async (TestServer, TestServer) -> Unit) -> Unit {
       other_port: Ref(0),
       hits: Ref(0),
       last_cookie: Ref(None),
+      gate: Ref(false),
+      chunk2_sent: Ref(false),
+      infinite_open: Ref(0),
     }
     let b = {
       port: sb.local_addr().port.to_int(),
       other_port: Ref(0),
       hits: Ref(0),
       last_cookie: Ref(None),
+      gate: Ref(false),
+      chunk2_sent: Ref(false),
+      infinite_open: Ref(0),
     }
     a.other_port.val = b.port
     b.other_port.val = a.port
