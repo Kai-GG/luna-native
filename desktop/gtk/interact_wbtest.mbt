@@ -112,7 +112,7 @@ test "GTK interactive containers, labels and images report pointer events; plain
   assert_eq(ia_pointer(2, 1, 5, 5), 0)
   // The kinds that cannot be interactive are refused.
   assert_false(host.apply([SetInteractive(4, 1)]))
-  assert_false(host.apply([SetInteractive(2, 16)]))
+  assert_false(host.apply([SetInteractive(2, 32)]))
   assert_false(host.apply([SetInteractive(2, -1)]))
   assert_false(host.apply([SetInteractive(99, 1)]))
   ignore(ia_drain(host))
@@ -419,4 +419,54 @@ test "GTK OpenExternal validates twice and never launches under LUNA_DISABLE_EXT
   }
   // And through the protocol: the adapter refuses before the shim is asked.
   assert_false(host.apply([OpenExternal("javascript:alert(1)")]))
+}
+
+///|
+test "GTK interact_drag reports the offset from the press while the button is held" {
+  let host = open_host().unwrap()
+  defer {
+    host.close()
+    ia_settle()
+  }
+  assert_true(
+    host.apply([
+      Create(1, 0, 0, "column", ""),
+      Create(2, 1, 0, "column", ""),
+      Create(3, 1, 1, "column", ""),
+    ]),
+  )
+  assert_true(
+    @core.Host::place(host, [
+      @core.Frame::new(1, 0, 0, 300, 200),
+      @core.Frame::new(2, 10, 10, 200, 80),
+      @core.Frame::new(3, 10, 100, 200, 60),
+    ]),
+  )
+  ia_settle()
+  // 16 alone is accepted; a node without it reports no drag
+  assert_true(host.apply([SetInteractive(2, 16)]))
+  assert_true(host.apply([SetInteractive(3, 8)]))
+  assert_eq(ia_interactive(2, 0), 16)
+  ignore(ia_drain(host))
+  // a move with no button down is not a drag
+  assert_eq(ia_pointer(2, 7, 4, 0), 0)
+  assert_eq(ia_drain(host), [])
+  // press, move, move, release: the offsets are relative to the press
+  ia_pointer(2, 1, 5, 5) |> ignore
+  assert_eq(ia_pointer(2, 7, 30, 0), 1)
+  assert_eq(ia_pointer(2, 7, 30, 0), 1)
+  assert_eq(ia_pointer(2, 7, -12, 7), 1)
+  ia_pointer(2, 3, 5, 5) |> ignore
+  assert_eq(ia_drain(host), [
+    PointerDragged(2, 30, 0),
+    PointerDragged(2, -12, 7),
+  ])
+  // after the release moves report nothing
+  assert_eq(ia_pointer(2, 7, 40, 0), 0)
+  assert_eq(ia_drain(host), [])
+  // node 3 asked for press only: no drag events
+  ia_pointer(3, 1, 5, 5) |> ignore
+  assert_eq(ia_pointer(3, 7, 30, 0), 0)
+  ia_pointer(3, 3, 5, 5) |> ignore
+  assert_eq(ia_drain(host), [PointerDown(3), PointerUp(3)])
 }

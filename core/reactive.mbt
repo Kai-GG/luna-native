@@ -95,7 +95,10 @@ pub fn Runtime::select(
 }
 
 ///|
-/// Ask a `scroll` container to scroll to `x`, `y` (logical pixels).
+/// Ask a `scroll` container to scroll to `x`, `y` (logical pixels). Hosts do
+/// not echo a programmatic scroll, so the `on_scroll` handler of `id` (for
+/// example a `virtual_list` following its offset) is told the requested offset
+/// right away.
 pub fn Runtime::scroll_to(
   self : Runtime,
   id : Int32,
@@ -103,6 +106,10 @@ pub fn Runtime::scroll_to(
   y : Int32,
 ) -> Unit {
   self.queue_command(ScrollTo(id, x, y))
+  match self.reactive.handlers.get(id) {
+    Some({ scroll: Some(f), .. }) => f(if x < 0 { 0 } else { x }, if y < 0 { 0 } else { y })
+    _ => ()
+  }
 }
 
 ///|

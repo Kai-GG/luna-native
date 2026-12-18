@@ -24,7 +24,8 @@ pub(open) trait Shim {
   /// 25 set-slider-ticks (`a`: the highest position), 26 set-slider-position
   /// (`a`), 27 set-context-menu (payload: `encode_menu_items`, empty clears),
   /// 28 move (`a`: parent, `b`: the new index among its children),
-  /// 29 set-interactive (`a`: the `interact_*` bit set, `0` = none),
+  /// 29 set-interactive (`a`: the `interact_*` bit set, `0` = none; 16 asks
+  /// for `PointerDragged`),
   /// 30 set-placeholder (payload: the hint, empty clears),
   /// 31 set-password (`a`: 1 = hide the characters),
   /// 32 open-external (payload: a URL or a local path; the host re-checks it
@@ -469,6 +470,7 @@ fn[S : Shim] NativeHost::decode_event(
     24 => PointerUp(id)
     25 => Submitted(id)
     26 => FilesDropped(id, split_paths(self.event_text()))
+    27 => PointerDragged(id, a, b)
     _ => Closed
   }
 }

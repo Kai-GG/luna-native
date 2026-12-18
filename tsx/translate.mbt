@@ -187,6 +187,8 @@ fn dsl_call_target(name : String) -> String? {
     "focus" => Some("rt.focus")
     "quit" => Some("rt.quit")
     "setClipboard" => Some("rt.set_clipboard")
+    // `scrollTo(id_list, 0, y)` scrolls the `<Scroll>` / `<VirtualList>` with that id
+    "scrollTo" => Some("rt.scroll_to")
     // `openExternal(target)` hands a URL or a local path to the system
     // (returns whether the request was accepted)
     "openExternal" => Some("rt.open_external")

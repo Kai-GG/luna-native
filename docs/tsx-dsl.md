@@ -353,6 +353,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | 多文件导入 | `tsx/imports_wbtest.mbt`（native + JS，内存文件表 + `read_file` 回调）、`tests/tsx_fixtures/multi*.luna.tsx` + `multi_wbtest.mbt` | 具名/默认/`as`/传递/无扩展名导入、缺文件/缺导出/未导出/重名/循环（整条 `file:line:col` 链）、组件库、`@luna-tsx` 标记指向被导入文件；夹具在 `MemoryHost` 上证明导入的组件同样是增量更新 |
 | 行内条件 JSX | `tsx/imports_wbtest.mbt`、`tests/tsx_fixtures/multi_wbtest.mbt` | `? :`、`&&`、`? : null`、`? null :`、链式、片段、嵌套的降级与 `<Show>` 输出逐字相同；诊断；`MemoryHost` 上 `view_evals == 1`、`full_commits == 0` |
 | 真实应用 | `examples/repo_explorer`（native + JS，30 个测试）、`tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1` | 见下一节 |
+| Wave 2A（v8 交互语法、VirtualList、SplitPane、Tabs） | `tsx/interactive_wbtest.mbt`（native + JS）、`tests/tsx_fixtures/interact*`、`core/virtual_list_wbtest.mbt`、`core/split_tabs_wbtest.mbt`、`tests/gtk-wave2.sh` | 降级与诊断、`MemoryHost` 上 1 万行只挂载 ≤40 个节点、拖动/最小值夹取/受控比例、标签切换；真实 GTK 上 1,500 行的滚轮与 `scrollTo`、分隔条拖动、标签切换 |
 | 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |
 
 ## 9. 控件、右键菜单与快捷键（0.4 第 2 阶段）
@@ -401,3 +402,75 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
   无界面测试装上脚本化的假实现——所以 30 个测试（`MockHttpClient`、临时目录、回环 fixture 服务器、`MemoryHost` 里的完整 UI 流程）在 native 与 JS 上运行同一套应用代码。
 - **`--fixture` 与 `--trace`**：`repo_explorer* --fixture` 在回环端口上启动内置的 GitHub API fixture 服务器（含 404/403/慢响应/损坏响应路由）并把它当作 API 根，应用可离线、确定地运行；
   `--trace` 打印 `luna:` 协议行。三个平台的端到端脚本就用它们加一个临时 `LUNA_DATA_DIR`。
+
+## 11. 指针交互、VirtualList、SplitPane 与 Tabs（0.5.0 Wave 2A，协议 v8）
+
+```tsx
+<Row onClick={() => open(id())} onDoubleClick={() => rename(id())} onHover={h => setHot(h)}
+     hoverStyle={{ backgroundColor: "#eef" }} pressedStyle={{ backgroundColor: "#ccf" }}>
+  <Text>{name()}</Text>
+</Row>
+<Input placeholder="搜索" password={false} onSubmit={() => run()} />
+<Window title="…" onFileDrop={paths => addFiles(paths)}>…</Window>
+<Button onClick={() => openExternal("https://example.com")}>Docs</Button>
+```
+
+- **指针 props**（`Column`、`Row`、`Scroll`、`Block`、`Grid`、`Text`、`Label`、`Image`）：`onClick`、`onDoubleClick`、`onHover(hovered)`
+  （`onPointerEnter` / `onPointerLeave` 是它的两半，合成同一个处理器）。零参数箭头函数自动适配。写了任何一个，才会选择加入对应的宿主事件（见 host-protocol.md）。
+- **`hoverStyle` / `pressedStyle`**：与 `style` 的视觉子集相同（颜色、字体、边框、圆角、不透明度），**只能写视觉属性**（写布局属性是带位置的错误，因为它们会触发重新布局）。
+  静态对象字面量降为构造函数参数 `hover_style=Some(…)`；含信号的表达式降为 `rt.bind_hover_style` / `rt.bind_pressed_style`。指针外观用增量 `SetVisualStyle` 切换，不重新布局。
+- **`<Input>`**：`placeholder`（字符串或响应式表达式）、`password`（布尔，可响应式）、`onSubmit`（单行输入里按 Enter）。`<Textarea>` 不支持这三个（Enter 是换行）。
+- **`<Window onFileDrop={(paths) => …}>`**：每个窗口一个处理器，`paths` 是绝对路径数组（`paths.length()`、`paths[0]`）。
+- **`openExternal(target)`**：降为 `rt.open_external(target)`；不安全的目标（见 host-protocol.md 的安全策略）被拒绝且不执行任何动作。它在语句或表达式体箭头里的 `Bool` 返回值会被自动 `ignore`。
+- **`scrollTo(id, x, y)`**：降为 `rt.scroll_to`；程序化滚动宿主不回声，核心会直接把所请求的偏移告诉该容器的 `on_scroll` 处理器（`VirtualList` 靠它跟随）。
+
+### 11.1 `<VirtualList>`
+
+```tsx
+<VirtualList each={rows()} key={r => r.id} itemHeight={24} overscan={3} style={{ flexGrow: 1 }}>
+  {(row, index) => <Text style={{ height: 24 }}>{index()}: {row().name}</Text>}
+</VirtualList>
+```
+
+长列表只挂载视口里的行：建在 `Scroll` 之上，核心用 `Scrolled` 事件与 `on_frame`（节点布局后的尺寸）算出 `[start, end)`，用 `for_each` 的键控调和增量地创建/删除行，上下用内边距补齐，所以**可滚动范围恒为 `总数 × itemHeight`**。
+一万行的初次挂载只有视口高度那么多个原生节点（再加 `overscan` 行），滚到中间或末尾节点数不变，`view_evals == 1`、`full_commits == 0`。
+
+| prop | 含义 |
+| --- | --- |
+| `each` | 返回数组的表达式（响应式；整体替换/插入/删除按键保持窗口） |
+| `key` | 必填，`(item) => key`，行的身份（与 `<For key>` 相同） |
+| `itemHeight` | 必填，数字字面量，**每一行固定高度**（逻辑像素，建议整数）；行被强制为该高度且不收缩 |
+| `overscan` | 可选字面量，视口外多挂载的行数（默认 3） |
+| `viewport` | 可选字面量，布局完成前对视口高度的猜测（默认 600；首次布局后由真实高度取代，窗口缩放会重新计算） |
+| `style` / `cursor` / `id` | 作用于外层滚动容器；`id` 可用于 `scrollTo(id_list, 0, 24 * 1200)` |
+
+子节点必须恰好是 `{(row, index) => <一个元素/>}`，`row`、`index` 是访问器。`Runtime::scroll_to_row(id, index, item_height)` 是对应的核心 API。
+
+### 11.2 `<SplitPane>`
+
+```tsx
+<SplitPane direction="horizontal" initialRatio={0.3} minFirst={120} minSecond={200} dividerSize={6}>
+  <Column>…</Column>
+  <Column>…</Column>
+</SplitPane>
+<SplitPane ratio={ratio()} onResize={r => setRatio(r)}>…</SplitPane>   // 受控
+```
+
+恰好两个子节点。`direction` 为 `"horizontal"`（左右，默认）或 `"vertical"`（上下）；`initialRatio` 是第一格占可用空间（总尺寸减分隔条）的比例（默认 0.5）；`ratio` + `onResize` 是受控模式（有 `ratio` 就必须有 `onResize`）；
+`minFirst` / `minSecond` 是两格的最小逻辑像素；`dividerSize` 默认 6。拖动分隔条（协议的 `PointerDragged`，实时更新）按 flex 权重改变两格尺寸，不触发整树重建；**双击分隔条恢复 `initialRatio`**。分隔条带 `ew-resize` / `ns-resize` 光标和悬停/按下外观。
+
+### 11.3 `<Tabs>` / `<Tab>`
+
+```tsx
+<Tabs active={tab()} onChange={k => setTab(k)}>
+  <Tab id="files" label="Files"><Text>…</Text></Tab>
+  <Tab id="log" label="Log"><LogView /></Tab>
+</Tabs>
+```
+
+`<Tab id="key" label="…">`（两者都是字符串字面量）只能直接写在 `<Tabs>` 里。标签栏是可交互的 `Row`（悬停外观、指针光标），激活的标签有强调色的 2px 底边（逐边 `borderBottomWidth`）和粗体；面板像 `<Show>` 那样只挂载激活的那个，切换时重建面板、其它面板的信号保持。
+不写 `active` 时是非受控（第一个 `Tab` 初始激活）；写了 `active` 就必须有 `onChange`。
+
+**限制（如实）：** `VirtualList` 的行必须等高；分隔条是容器，不能获得键盘焦点，所以没有键盘调整（用双击复位或应用自己的按钮）；`<Tab>` 的 `label` 目前只能是静态字符串；
+`VirtualList` 的视口高度由布局回读，首次布局之前用 `viewport` 猜测值挂载，随后一次增量修正。
+

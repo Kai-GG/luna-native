@@ -263,10 +263,11 @@ test "virtual_list: scroll_to_row sends a ScrollTo for the row's offset" {
   app.runtime.scroll_to_row(2, 500, 36.0)
   assert_true(session.flush() is Ok(true))
   assert_true(host.scroll_of(2) == Some((0, 500 * 36)))
-  assert_true(session.pump() is Ok(true))
-  assert_true(mounted_rows(host).length() > 0)
-  let first = mounted_rows(host)[0]
-  assert_true(first >= 495 * 0 + 0)
+  // the host does not echo a programmatic scroll: the list follows it itself
+  let kids = host.children_of(3).unwrap()
+  assert_true(kids.length() > 0 && kids.length() <= 40)
+  assert_true(host.text_of(kids[0]).unwrap() == "497: row 497")
+  assert_true(host.text_of(kids[kids.length() - 1]).unwrap().contains("row 5"))
 }
 
 ///|

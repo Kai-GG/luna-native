@@ -142,8 +142,9 @@ pub fn Runtime::on_drag(
 
 ///|
 /// Run `f(x, y)` when the `scroll` container `id` reports its offset
-/// (`Event::Scrolled`, also after a `scroll_to` was applied). The host reports
-/// scroll containers without asking, so nothing is sent for this.
+/// (`Event::Scrolled`) and with the requested offset when the app calls
+/// `scroll_to` (hosts do not echo that). The host reports scroll containers
+/// without asking, so nothing is sent for this.
 pub fn Runtime::on_scroll(
   self : Runtime,
   id : Int32,

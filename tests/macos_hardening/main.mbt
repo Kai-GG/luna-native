@@ -480,6 +480,7 @@ fn drain_interaction(
           | PointerExited(_)
           | PointerDown(_)
           | PointerUp(_)
+          | PointerDragged(_, _, _)
           | Submitted(_)
           | FilesDropped(_, _) => out.push(e)
           _ => ()
@@ -590,7 +591,7 @@ fn check_interactions(host : @common.NativeHost[@macos.MacShim]) -> Unit {
     206,
   )
   check(
-    !host.apply([@core.Patch::SetInteractive(51, 16)]),
+    !host.apply([@core.Patch::SetInteractive(51, 32)]),
     "unknown bits are refused",
     207,
   )
@@ -680,6 +681,41 @@ fn check_interactions(host : @common.NativeHost[@macos.MacShim]) -> Unit {
     "hover in and out",
     218,
   )
+  // drag (protocol v8): the offset from the press while the button is held, in points with y down
+  check(
+    host.apply([@core.Patch::SetInteractive(51, 31)]) && dbg(51, 14) == 31,
+    "the card asks for drags too",
+    280,
+  )
+  mouse(win, 0, 200, 80, 0)
+  mouse(win, 4, 150, 80, 0)
+  expect_events(host, [PointerEntered(51)], "a drag event without a press is not reported", 281)
+  mouse(win, 1, 190, 80, 1)
+  mouse(win, 4, 200, 70, 0)
+  mouse(win, 4, 200, 70, 0)
+  mouse(win, 4, 150, 85, 0)
+  mouse(win, 2, 150, 85, 1)
+  expect_events(
+    host,
+    [
+      PointerDown(51),
+      PointerDragged(51, 10, -10),
+      PointerDragged(51, -40, 5),
+      PointerUp(51),
+      Clicked(51),
+    ],
+    "dragging the card reports offsets from the press",
+    282,
+  )
+  mouse(win, 4, 100, 60, 0)
+  expect_events(host, [], "a drag event after the release is not reported", 283)
+  check(
+    host.apply([@core.Patch::SetInteractive(51, 15)]) && dbg(51, 14) == 15,
+    "the card stops asking for drags",
+    284,
+  )
+  mouse(win, 3, 0, 0, 0)
+  ignore(drain_interaction(host))
 
   // the label: click + hover bits, no press
   mouse(win, 0, 20, 105, 0)
