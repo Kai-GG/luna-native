@@ -154,8 +154,10 @@ async test "stream: errors, cap, idle timeout, backpressure" {
 async test "stream: no leaks" {
   guard supported() else { return }
   @testkit.bounded("scenario_stream_no_leaks", 60000, () => {
-    @testkit.scenario_stream_no_leaks(NativeHttpClient::new(), () => {
-      live_requests() + live_handles()
-    })
+    @testkit.scenario_stream_no_leaks(
+      NativeHttpClient::new(),
+      () => live_requests() + live_handles(),
+      describe=() => "(requests=\{live_requests()} handles=\{live_handles()})",
+    )
   })
 }
