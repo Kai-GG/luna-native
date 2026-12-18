@@ -75,7 +75,7 @@ jobs:
         run: timeout 120s xvfb-run -a sh tests/gtk-app.sh
       - name: Pointer interaction, input placeholder / Enter and OpenExternal end-to-end (xdotool)
         run: timeout 120s xvfb-run -a sh tests/gtk-interact.sh
-      - name: Wave 2A end-to-end (xdotool: 1,500-row VirtualList by wheel and ScrollTo, SplitPane drag, Tabs, TSX v8 props)
+      - name: Wave 2A end-to-end (xdotool, 1,500-row VirtualList by wheel and ScrollTo, SplitPane drag, Tabs, TSX v8 props)
         run: timeout 150s xvfb-run -a sh tests/gtk-wave2.sh
       - name: TSX todo end-to-end (xdotool, incremental patches from a compiled TSX app)
         run: LUNA_REQUIRE_PIXELS=1 timeout 120s xvfb-run -a sh tests/gtk-tsx.sh
