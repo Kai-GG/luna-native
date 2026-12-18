@@ -4,8 +4,8 @@
 #  1. runs to completion: secondary window with context-menu EDITs closed over and
 #     over, native measurement of select / progress / slider, a >24 level tree
 #     created, moved and removed;
-#     then protocol v8: interactive cards / labels (posted pointer messages through the real
-#     message loop), <Input> placeholder / password / Enter, WM_DROPFILES and the OpenExternal
+#     then protocol v8: interactive cards / labels (pointer messages delivered through the
+#     message loop's pump_message), <Input> placeholder / password / Enter, WM_DROPFILES and the OpenExternal
 #     safety rules;
 #  2. --hold: an unstyled label inside a coloured card must paint the card colour
 #     (not the white window colour), and a styled input inside it must keep its own

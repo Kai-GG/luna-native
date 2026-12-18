@@ -2126,7 +2126,7 @@ int luna_windows_measure_height(void) { return measured_height; }
  * luna_windows_debug(id, what): 0 interactive bits, 1 hovered, 2 pressed, 3 the password character (0 = none),
  * 4 placeholder length in bytes (-1 none), 5 the input's window class is an EDIT with a placeholder subclass (1/0).
  * luna_windows_debug_mouse(win, kind, x, y): a pointer message at the logical point (x, y) of the window's client area,
- * posted to the child window under it as the system would (kind 1 left press, 2 left release, 4 left double-click
+ * delivered to the child window under it through the loop's pump_message, as the system would (kind 1 left press, 2 left release, 4 left double-click
  * press) or fed to the hover tracking directly (0 the pointer moves there, 3 it leaves the window). The first call
  * switches off the real TrackMouseEvent / cursor look-ups: a test runs with the real pointer somewhere else. */
 static HWND child_at(HWND top,POINT client,POINT *local) {
@@ -2166,7 +2166,12 @@ int luna_windows_debug_mouse(int win_id,int kind,int x,int y) {
   UINT msg= kind==1 ? WM_LBUTTONDOWN : kind==2 ? WM_LBUTTONUP : kind==4 ? WM_LBUTTONDBLCLK : 0;
   if(!msg) return -1;
   POINT local; HWND target=child_at(w->window,client,&local);
-  return PostMessageW(target,msg,(WPARAM)(kind==2 ? 0 : MK_LBUTTON),MAKELPARAM(local.x,local.y)) ? 0 : -1;
+  /* handled at once by the message loop's own routine (a poll returns early while events are queued, so a posted
+   * message could sit unhandled): the mouse hook, the control's window procedure and the capture all run */
+  MSG m; memset(&m,0,sizeof m);
+  m.hwnd=target; m.message=msg; m.wParam=(WPARAM)(kind==2 ? 0 : MK_LBUTTON); m.lParam=MAKELPARAM(local.x,local.y);
+  pump_message(&m);
+  return 0;
 }
 /* The node whose own window is at the logical point (a control or a scroll panel), 0 for a plain surface. */
 int luna_windows_debug_hit(int win_id,int x,int y) {

@@ -257,6 +257,6 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
   - Win32 的占位符是叠画的：有焦点时也显示，直到输入第一个字符；带自定义 `WM_CTLCOLOREDIT` 颜色的输入框仍用系统灰色。
   - AppKit 换成安全单元格会丢失正在进行的输入法组字（有焦点时为避免这一点仅在状态切换时做一次）；密码输入框的 `Composition` 本来就没有意义。
   - macOS 与 Windows 的新代码在 Linux 开发机上只能做语法检查（macOS：`cc -fsyntax-only -D__APPLE__`；Windows 没有可用的交叉编译器，仅人工审阅），**其运行行为只由 CI 的硬化测试覆盖**：AppKit 用真实的 `NSEvent` 经 `NSWindow sendEvent:` 走命中测试与 `mouseDown:`/`mouseUp:`，悬停由 `luna_macos_debug_mouse` 直接喂给几何追踪（`NSTrackingArea` 的回调本身只在真实指针下触发）；
-    Win32 把消息 `PostMessage` 给指针下的子窗口，经真实的 `pump_message` 处理，悬停同样直接喂给几何追踪。**没有人工在真机上目视验证**，也没有用真实鼠标在 macOS/Windows 上拖放文件的测试（`FilesDropped` 走与真实拖放相同的解析函数，Win32 是真实的 `WM_DROPFILES`，AppKit 是私有 `NSPasteboard`）。
+    Win32 把消息交给指针下的子窗口、经消息循环自己的 `pump_message` 处理（鼠标钩子、控件窗口过程、`SetCapture` 都会运行；不经过系统消息队列），悬停同样直接喂给几何追踪。**没有人工在真机上目视验证**，也没有用真实鼠标在 macOS/Windows 上拖放文件的测试（`FilesDropped` 走与真实拖放相同的解析函数，Win32 是真实的 `WM_DROPFILES`，AppKit 是私有 `NSPasteboard`）。
 - **验证**：核心单测（`core/interaction_wbtest.mbt`：处理器选择加入与清理、点击/双击、悬停与按下外观的增量 `SetVisualStyle`、不破坏 `bind_visual_style` 与 `ThemeChanged`、占位符/密码/Enter、`FilesDropped`、OpenExternal 校验）；GTK 白盒（`desktop/gtk/interact_wbtest.mbt`）；
   `tests/gtk-interact.sh`（Xvfb + xdotool 真实指针与键盘：悬停、按下、双击、点击 label 穿到卡片、卡片里的按钮不触发卡片、输入占位符与 Enter、OpenExternal）；`tests/macos-hardening.sh`、`tests/windows-hardening.ps1` 的 v8 检查。

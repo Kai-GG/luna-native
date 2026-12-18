@@ -381,7 +381,7 @@ fn expect_events(
 
 ///|
 /// Protocol v8: pointer interaction, placeholder / password / Enter, dropped files, OpenExternal.
-/// The pointer messages are posted to the window under the point and handled by the real message loop (`pump_message`);
+/// The pointer messages are delivered to the window under the point through the message loop's own `pump_message`;
 /// hover is fed to the geometry tracking directly, and a button is probed with the hit test only.
 fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   let win : Int32 = 2
