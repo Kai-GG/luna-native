@@ -95,6 +95,11 @@ priv struct ReactiveState {
   mut view_node : Owner?
   mut view_stale : Bool
   ui : @hashmap.HashMap[Int32, NodeOverride]
+  /// `on_click` & co, by element ID (see `interaction.mbt`).
+  handlers : @hashmap.HashMap[Int32, NodeHandlers]
+  mut drop_handler : ((Int32, Array[String]) -> Unit)?
+  /// Elements with a non-zero pointer state, so a vanished node can be reset.
+  pointer_ids : @hashset.HashSet[Int32]
   ui_dirty : Array[Int32]
   ui_dirty_set : @hashset.HashSet[Int32]
   mut next_id : Int32
@@ -118,6 +123,9 @@ fn ReactiveState::new() -> ReactiveState {
     view_node: None,
     view_stale: false,
     ui: @hashmap.HashMap([]),
+    handlers: @hashmap.HashMap([]),
+    drop_handler: None,
+    pointer_ids: @hashset.HashSet([]),
     ui_dirty: [],
     ui_dirty_set: @hashset.HashSet([]),
     next_id: first_dynamic_id,

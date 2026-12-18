@@ -1,14 +1,16 @@
 /* AppKit binding through the Objective-C runtime (no headers or SDK needed at
  * build time beyond libc).
  *
- * Exports the luna_macos_* shim ABI (protocol v7) described in docs/host-protocol.md.
+ * Exports the luna_macos_* shim ABI (protocol v8) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
  * 13 slider.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
  * 5 focus, 6 selection, 7 scrolled, 8 key, 9 composition, 10 close-requested,
  * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
- * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded. */
+ * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded,
+ * 19 clicked, 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
+ * 24 pointer-up, 25 submitted, 26 files-dropped. */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -27,7 +29,7 @@ typedef struct { unsigned long location,length; } Range;
 typedef struct Win {
   int id;
   Id window, content;
-  int width, height, resized;
+  int width, height, resized, tracking;
   struct Win *next;
 } Win;
 typedef struct Vis {
@@ -55,6 +57,8 @@ typedef struct Node {
   Id menu;   /* the context menu (an NSMenu, retained) */
   int ord;   /* position among the siblings (the order the core keeps) */
   struct Node *par; /* the parent node (NULL for a window root); outlives its children */
+  int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press) and the pointer state */
+  int password;      /* input: shows bullets (a secure cell is installed) */
   int slide_last;    /* slider: the last integer position known to the core (set by SetSliderPosition or reported), so a drag reports each position once */
   struct Node *next;
 } Node;
@@ -133,7 +137,7 @@ static Rect rect_of(Id obj,const char *name) {
   return r;
 }
 /* Events whose `id` is a node (the others carry a window, menu item or tag). */
-static int is_node_event(int kind) { return (kind>=2 && kind<=9) || kind==16 || kind==17 || kind==18; }
+static int is_node_event(int kind) { return (kind>=2 && kind<=9) || (kind>=16 && kind<=25); }
 static void enqueue(int kind,int id,int a,int b,const char *text) {
   Event *e=calloc(1,sizeof(*e)); if(!e) { closed=1; return; }
   if(text) { e->text=strdup(text); if(!e->text) { free(e); closed=1; return; } }
@@ -311,7 +315,7 @@ static signed char on_flipped(Id self,Sel sel) { (void)self;(void)sel; return 1;
 static Id on_hit_test(Id self,Sel sel,Point p) {
   (void)sel;
   for(Node *n=nodes;n;n=n->next) {
-    if(!n->dead && n->deco==self && n->menu) {
+    if(!n->dead && n->deco==self && (n->menu || (n->interact&(1|2|8)))) {
       Rect f=rect_of(self,"frame");
       if(p.x>=f.origin.x && p.x<f.origin.x+f.size.width && p.y>=f.origin.y && p.y<f.origin.y+f.size.height) return self;
     }
@@ -716,6 +720,7 @@ static Range clamp_range(int a,int b,Id text) {
   Range r; r.location=(unsigned long)(s<e ? s : e); r.length=(unsigned long)(s<e ? e-s : s-e);
   return r;
 }
+static void accept_file_drops(Id view);
 static Win *open_win(int id,const char *title,int w,int h) {
   if(find_win(id)) return NULL;
   int ww=w>0?w:360, hh=h>0?h:240;
@@ -729,6 +734,7 @@ static Win *open_win(int id,const char *title,int w,int h) {
   if(!flipped) { MV0(nw,"release"); return NULL; }
   MV1(nw,"setContentView:",flipped); MV0(flipped,"release");
   Id content=M0(nw,"contentView");
+  accept_file_drops(content);
   MV1(nw,"setTitle:",cstr(title));
   Win *entry=calloc(1,sizeof(*entry));
   if(!entry) { MV1(nw,"setDelegate:",NULL); MV0(nw,"release"); return NULL; }
@@ -736,6 +742,288 @@ static Win *open_win(int id,const char *title,int w,int h) {
   entry->width=ww; entry->height=hh; entry->next=wins; wins=entry;
   MV1(nw,"makeKeyAndOrderFront:",NULL);
   return entry;
+}
+
+/* ---- Pointer interaction, input extras, file drops, OpenExternal (protocol v8, set ops 29..32) ----
+ *
+ * A container's decoration view, a label and an image are siblings of the nodes inside them, so a click on a label inside
+ * a card reaches the label's view, not the card's. Every click is therefore routed by geometry: the innermost (deepest,
+ * then topmost) interactive node whose visible rectangle holds the pointer receives it, and there is no bubbling to
+ * interactive ancestors. A control that handles the mouse itself (button, input, slider ...) never reaches this code, so
+ * a button inside a card does not click the card. Hover is geometry too: every hover-tracking node whose rectangle holds
+ * the pointer is hovered, which keeps a card hovered while the pointer is over a button inside it. */
+#define IA_CLICK 1
+#define IA_DOUBLE 2
+#define IA_HOVER 4
+#define IA_PRESS 8
+#define MV1R(obj,name,arg) ((Id (*)(Id,Sel,Id))send_msg)(obj,selector(name),arg)
+static int node_cmp(const Node *a,const Node *b);
+static int node_depth(const Node *n);
+static Rect rect_to_window(Id view,Rect r) {
+  Rect o;
+#if defined(__x86_64__)
+  ((void (*)(Rect *,Id,Sel,Rect,Id))send_stret)(&o,view,selector("convertRect:toView:"),r,NULL);
+#else
+  o=((Rect (*)(Id,Sel,Rect,Id))send_msg)(view,selector("convertRect:toView:"),r,NULL);
+#endif
+  return o;
+}
+/* The node's rectangle in window coordinates (its bounds), clipped by the clip views of the scroll views around it;
+ * 0 when it is hidden, detached or scrolled out. */
+static int node_window_rect(Node *n,Rect *out) {
+  Id outer=OUTER_OF(n); if(!outer) return 0;
+  if(!M0(outer,"window")) return 0;
+  if((unsigned char)ML0(outer,"isHiddenOrHasHiddenAncestor")) return 0;
+  Rect r=rect_to_window(outer,rect_of(outer,"bounds"));
+  Id clip_cls=get_class("NSClipView");
+  for(Id sv=M0(outer,"superview");sv;sv=M0(sv,"superview")) {
+    if(!(unsigned char)((signed char (*)(Id,Sel,Id))send_msg)(sv,selector("isKindOfClass:"),clip_cls)) continue;
+    Rect c=rect_to_window(sv,rect_of(sv,"bounds"));
+    double x0=r.origin.x>c.origin.x ? r.origin.x : c.origin.x, y0=r.origin.y>c.origin.y ? r.origin.y : c.origin.y;
+    double x1=r.origin.x+r.size.width<c.origin.x+c.size.width ? r.origin.x+r.size.width : c.origin.x+c.size.width;
+    double y1=r.origin.y+r.size.height<c.origin.y+c.size.height ? r.origin.y+r.size.height : c.origin.y+c.size.height;
+    r.origin.x=x0; r.origin.y=y0; r.size.width=x1-x0; r.size.height=y1-y0;
+    if(r.size.width<=0 || r.size.height<=0) return 0;
+  }
+  *out=r;
+  return r.size.width>0 && r.size.height>0;
+}
+static int rect_has(Rect r,Point p) { return p.x>=r.origin.x && p.x<r.origin.x+r.size.width && p.y>=r.origin.y && p.y<r.origin.y+r.size.height; }
+/* The innermost interactive node of window `win_id` (with one of `mask`'s bits) under the window point. */
+static Node *pick_target(int win_id,Point p,int mask) {
+  Node *best=NULL; int best_depth=-1;
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || n->win_id!=win_id || !(n->interact&mask)) continue;
+    Rect r; if(!node_window_rect(n,&r) || !rect_has(r,p)) continue;
+    int d=node_depth(n);
+    if(d>best_depth || (d==best_depth && best && node_cmp(n,best)>0)) { best=n; best_depth=d; }
+  }
+  return best;
+}
+/* Hover is whatever the geometry says; `outside` means the pointer left the window. */
+static void hover_update(int win_id,Point p,int outside) {
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || n->win_id!=win_id || !(n->interact&IA_HOVER)) continue;
+    Rect r; int inside=!outside && node_window_rect(n,&r) && rect_has(r,p);
+    if(inside && !n->hover) { n->hover=1; enqueue(21,n->id,0,0,NULL); }
+    else if(!inside && n->hover) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
+  }
+}
+/* Returns 1 when a node took the press (the view must not pass it on). */
+static int pointer_down(Id event) {
+  Win *w=win_for_nswindow(M0(event,"window")); if(!w) return 0;
+  Point p=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
+  Node *n=pick_target(w->id,p,IA_CLICK|IA_DOUBLE|IA_PRESS);
+  if(!n) return 0;
+  for(Node *x=nodes;x;x=x->next) x->pressed=0; /* a lost mouse-up must not leave a stale press behind */
+  n->pressed=1;
+  n->dbl=ML0(event,"clickCount")>=2;
+  if(n->interact&IA_PRESS) enqueue(23,n->id,0,0,NULL);
+  return 1;
+}
+static int pointer_up(Id event) {
+  Win *w=win_for_nswindow(M0(event,"window")); if(!w) return 0;
+  Node *n=NULL; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->pressed && x->win_id==w->id) { n=x; break; }
+  if(!n) return 0;
+  Point p=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
+  n->pressed=0;
+  Rect r; int inside=node_window_rect(n,&r) && rect_has(r,p);
+  if(n->interact&IA_PRESS) enqueue(24,n->id,0,0,NULL);
+  if(inside) {
+    if(n->dbl && (n->interact&IA_DOUBLE)) enqueue(20,n->id,0,0,NULL);
+    else if(n->interact&IA_CLICK) enqueue(19,n->id,0,0,NULL);
+  }
+  n->dbl=0;
+  hover_update(w->id,p,0); /* the pointer may have been dragged off the node while the button was down */
+  return 1;
+}
+/* A view that is not interactive itself passes an unclaimed press on to the next responder, as NSView does. */
+static void on_mouse_down(Id self,Sel sel,Id event) {
+  (void)sel;
+  if(pointer_down(event)) return;
+  Id next=M0(self,"nextResponder"); if(next) MV1(next,"mouseDown:",event);
+}
+static void on_mouse_up(Id self,Sel sel,Id event) {
+  (void)sel;
+  if(pointer_up(event)) return;
+  Id next=M0(self,"nextResponder"); if(next) MV1(next,"mouseUp:",event);
+}
+static signed char on_accepts_first_mouse(Id self,Sel sel,Id event) { (void)self;(void)sel;(void)event; return 1; }
+static void on_mouse_moved(Id self,Sel sel,Id event) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(event,"window")); if(!w) return;
+  hover_update(w->id,((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow")),0);
+}
+static void on_mouse_exited(Id self,Sel sel,Id event) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(event,"window")); if(!w) return;
+  Point none={-1e9,-1e9};
+  hover_update(w->id,none,1);
+}
+/* One tracking area over the window's content view delivers the pointer moves to the target. */
+static void ensure_tracking(Win *w) {
+  if(w->tracking || !w->content) return;
+  Rect r=rect_of(w->content,"bounds");
+  /* NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect */
+  Id area=((Id (*)(Id,Sel,Rect,unsigned long,Id,Id))send_msg)(M0(get_class("NSTrackingArea"),"alloc"),selector("initWithRect:options:owner:userInfo:"),r,0x283UL,target,NULL);
+  if(!area) return;
+  MV1(w->content,"addTrackingArea:",area); MV0(area,"release");
+  w->tracking=1;
+}
+static int set_interactive(Node *n,int mask) {
+  if(mask<0 || mask>15 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
+  Win *w=find_win(n->win_id); if(!w) return -1;
+  if(mask==n->interact) return 0;
+  if(n->hover && !(mask&IA_HOVER)) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
+  if(n->pressed && !(mask&(IA_CLICK|IA_DOUBLE|IA_PRESS))) n->pressed=0;
+  n->interact=mask;
+  if(mask&IA_HOVER) ensure_tracking(w);
+  return 0;
+}
+
+/* ---- Return in an <Input> (Submitted) ---- */
+static signed char on_do_command(Id self,Sel sel,Id control,Id text_view,Sel command) {
+  (void)self;(void)sel;(void)text_view;
+  if(command!=selector("insertNewline:")) return 0;
+  Node *n=node_for_view(control);
+  if(!n || n->kind!=5) return 0;
+  if(suppress_change) return 1;
+  enqueue(25,n->id,0,0,NULL);
+  return 1; /* handled: the field keeps the focus and its text, as the GTK and Win32 inputs do */
+}
+
+/* ---- Files dropped on a window ---- */
+/* The local paths on a dragging pasteboard, joined by newlines (a name holding a line break is skipped); the count. */
+static int pasteboard_paths(Id pasteboard,char **joined) {
+  *joined=NULL;
+  Id items=M0(pasteboard,"pasteboardItems"); if(!items) return 0;
+  long cnt=ML0(items,"count");
+  size_t cap=1,used=0; char *buf=calloc(1,1); if(!buf) return 0;
+  int found=0;
+  for(long i=0;i<cnt;i++) {
+    Id item=((Id (*)(Id,Sel,unsigned long))send_msg)(items,selector("objectAtIndex:"),(unsigned long)i);
+    Id urlstr=item ? MV1R(item,"stringForType:",cstr("public.file-url")) : NULL;
+    Id url=urlstr ? MV1R(get_class("NSURL"),"URLWithString:",urlstr) : NULL;
+    if(!url || !(unsigned char)ML0(url,"isFileURL")) continue;
+    const char *path=utf8(M0(url,"path"));
+    if(!path || !*path || strpbrk(path,"\r\n")) continue;
+    size_t pl=strlen(path);
+    char *nb=realloc(buf,cap+pl+1); if(!nb) break;
+    buf=nb; cap+=pl+1;
+    if(found) buf[used++]='\n';
+    memcpy(buf+used,path,pl); used+=pl; buf[used]=0;
+    found++;
+  }
+  if(!found) { free(buf); return 0; }
+  *joined=buf; return found;
+}
+static unsigned long on_dragging_entered(Id self,Sel sel,Id sender) {
+  (void)sel;(void)self;
+  char *paths; int n=pasteboard_paths(M0(sender,"draggingPasteboard"),&paths);
+  free(paths);
+  return n>0 ? 1UL : 0UL; /* NSDragOperationCopy */
+}
+static int deliver_drop(int win_id,Id pasteboard) {
+  char *paths; int n=pasteboard_paths(pasteboard,&paths);
+  if(n<=0) return 0;
+  enqueue(26,win_id,0,0,paths); free(paths);
+  return n;
+}
+static signed char on_perform_drag(Id self,Sel sel,Id sender) {
+  (void)sel;
+  Win *w=win_for_nswindow(M0(self,"window")); if(!w) return 0;
+  return deliver_drop(w->id,M0(sender,"draggingPasteboard")) > 0;
+}
+static void accept_file_drops(Id view) {
+  Id types=MV1R(get_class("NSArray"),"arrayWithObject:",cstr("public.file-url"));
+  MV1(view,"registerForDraggedTypes:",types);
+}
+
+/* ---- OpenExternal (set op 32): the same safety rules as core.is_safe_external_target ---- */
+static int ext_has_ctl(const char *s) { for(;*s;s++) if((unsigned char)*s<32 || (unsigned char)*s==127) return 1; return 0; }
+static int ext_blocked_ext(const char *t) {
+  static const char *bad[]={"exe","bat","cmd","com","scr","msi","ps1","vbs","vbe","wsf","jar","lnk","pif","app","command","sh","desktop","reg","hta","cpl","dll",NULL};
+  size_t end=strcspn(t,"?#");
+  while(end>0 && (t[end-1]=='.' || t[end-1]==' ')) end--;
+  long dot=-1,sep=-1;
+  for(size_t i=0;i<end;i++) { if(t[i]=='.') dot=(long)i; else if(t[i]=='/' || t[i]=='\\') sep=(long)i; }
+  if(dot<0 || dot<sep) return 0;
+  char ext[16]; size_t k=0;
+  if(end-(size_t)dot-1>=sizeof ext) return 0;
+  for(size_t i=(size_t)dot+1;i<end && k<sizeof ext-1;i++) ext[k++]=(char)tolower((unsigned char)t[i]);
+  ext[k]=0;
+  for(int i=0;bad[i];i++) if(strcmp(ext,bad[i])==0) return 1;
+  return 0;
+}
+static int external_target_ok(const char *t) {
+  size_t n=strlen(t);
+  if(n==0 || n>8192 || ext_has_ctl(t) || t[0]==' ' || t[n-1]==' ') return 0;
+  size_t i=0; int scheme=0;
+  if(isalpha((unsigned char)t[0])) {
+    for(i=1;t[i] && (isalnum((unsigned char)t[i]) || t[i]=='+' || t[i]=='-' || t[i]=='.');i++) {}
+    if(t[i]==':' && !(i==1 && (t[2]==0 || t[2]=='/' || t[2]=='\\'))) scheme=1;
+  }
+  if(!scheme) return t[0]!='-' && !ext_blocked_ext(t);
+  if(i==4 && strncasecmp(t,"http",4)==0) return strncmp(t+4,"://",3)==0 && t[7] && t[7]!='/' && t[7]!='?' && t[7]!='#';
+  if(i==5 && strncasecmp(t,"https",5)==0) return strncmp(t+5,"://",3)==0 && t[8] && t[8]!='/' && t[8]!='?' && t[8]!='#';
+  if(i==6 && strncasecmp(t,"mailto",6)==0) return t[7]!=0;
+  if(i==4 && strncasecmp(t,"file",4)==0) return strncasecmp(t,"file://",7)==0 && t[7] && !ext_blocked_ext(t);
+  return 0;
+}
+static char last_external[8200];
+static int open_external(const char *target) {
+  if(!external_target_ok(target)) return -1;
+  snprintf(last_external,sizeof last_external,"%s",target);
+  const char *off=getenv("LUNA_DISABLE_EXTERNAL_OPEN");
+  if(off && *off && strcmp(off,"0")!=0) return 0; /* tests: validated and recorded, never launched */
+  Id s=cstr(target); if(!s) return 0;
+  int is_url=strncasecmp(target,"http://",7)==0 || strncasecmp(target,"https://",8)==0 || strncasecmp(target,"mailto:",7)==0 || strncasecmp(target,"file://",7)==0;
+  Id url=is_url ? MV1R(get_class("NSURL"),"URLWithString:",s) : MV1R(get_class("NSURL"),"fileURLWithPath:",s);
+  if(url) ((signed char (*)(Id,Sel,Id))send_msg)(M0(get_class("NSWorkspace"),"sharedWorkspace"),selector("openURL:"),url);
+  return 0; /* best effort: a missing handler must not close the application */
+}
+/* An input's placeholder text, and bullets instead of its text. */
+static int set_placeholder(Node *n,const unsigned char *text,int len) {
+  if(n->kind!=5 || !n->view) return -1;
+  Id s=str(text,len); if(!s) return -1;
+  MV1(n->view,"setPlaceholderString:",s);
+  return 0;
+}
+static int set_password(Node *n,int on) {
+  if(n->kind!=5 || !n->view) return -1;
+  on=on?1:0;
+  if(on==n->password) return 0;
+  Win *w=find_win(n->win_id);
+  int had_focus=w && w->window && M0(n->view,"currentEditor")!=NULL;
+  Id old=M0(n->view,"cell");
+  Id value=M0(n->view,"stringValue"); if(value) M0(value,"retain");
+  Id placeholder=M0(old,"placeholderString"); if(placeholder) M0(placeholder,"retain");
+  suppress_change++;
+  if(had_focus) MV1(w->window,"makeFirstResponder:",NULL);
+  Id cell=((Id (*)(Id,Sel,Id))send_msg)(M0(get_class(on?"NSSecureTextFieldCell":"NSTextFieldCell"),"alloc"),selector("initTextCell:"),value ? value : cstr(""));
+  if(cell) {
+    MV1(cell,"setFont:",M0(old,"font"));
+    ((void (*)(Id,Sel,long))send_msg)(cell,selector("setAlignment:"),ML0(old,"alignment"));
+    MVL(cell,"setEditable:",(unsigned char)ML0(old,"isEditable"));
+    MVL(cell,"setSelectable:",(unsigned char)ML0(old,"isSelectable"));
+    MVL(cell,"setScrollable:",(unsigned char)ML0(old,"isScrollable"));
+    MVL(cell,"setEnabled:",(unsigned char)ML0(old,"isEnabled"));
+    MVL(cell,"setBezeled:",(unsigned char)ML0(old,"isBezeled"));
+    MVL(cell,"setBordered:",(unsigned char)ML0(old,"isBordered"));
+    MVL(cell,"setDrawsBackground:",(unsigned char)ML0(old,"drawsBackground"));
+    MV1(cell,"setBackgroundColor:",M0(old,"backgroundColor"));
+    MV1(cell,"setTextColor:",M0(old,"textColor"));
+    if(placeholder) MV1(cell,"setPlaceholderString:",placeholder);
+    MV1(n->view,"setCell:",cell); MV0(cell,"release");
+    set_class(n->view,get_class(on?"NSSecureTextField":"NSTextField"));
+    n->password=on;
+  }
+  suppress_change--;
+  if(value) MV0(value,"release");
+  if(placeholder) MV0(placeholder,"release");
+  if(had_focus) MV1(w->window,"makeFirstResponder:",n->view);
+  if(n->has_vis && n->vis) { Vis v=*n->vis; apply_visual(n,&v); }
+  return cell ? 0 : -1;
 }
 
 #define LOAD(dst,lib,name) do { *(void **)(&(dst))=dlsym(lib,name); if(!(dst)) goto fail; } while(0)
@@ -769,23 +1057,42 @@ int luna_macos_open(void) {
        !add_method(cls,selector("windowDidResignKey:"),(void *)on_resign_key,"v@:@") ||
        !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@") ||
        !add_method(cls,selector("windowDidChangeBackingProperties:"),(void *)on_backing,"v@:@") ||
-       !add_method(cls,selector("observeValueForKeyPath:ofObject:change:context:"),(void *)on_observe,"v@:@@@*")) goto fail;
+       !add_method(cls,selector("observeValueForKeyPath:ofObject:change:context:"),(void *)on_observe,"v@:@@@*") ||
+       !add_method(cls,selector("mouseMoved:"),(void *)on_mouse_moved,"v@:@") ||
+       !add_method(cls,selector("mouseEntered:"),(void *)on_mouse_moved,"v@:@") ||
+       !add_method(cls,selector("mouseExited:"),(void *)on_mouse_exited,"v@:@") ||
+       !add_method(cls,selector("control:textView:doCommandBySelector:"),(void *)on_do_command,"c@:@@:")) goto fail;
     register_class(cls);
     Id flipped_cls=allocate_class(get_class("NSView"),"LunaFlippedView",0); if(!flipped_cls) goto fail;
     if(!add_method(flipped_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
        !add_method(flipped_cls,selector("resetCursorRects"),(void *)on_reset_cursors,"v@:") ||
-       !add_method(flipped_cls,selector("rightMouseDown:"),(void *)on_right_mouse_down,"v@:@")) goto fail;
+       !add_method(flipped_cls,selector("rightMouseDown:"),(void *)on_right_mouse_down,"v@:@") ||
+       !add_method(flipped_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
+       !add_method(flipped_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(flipped_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@") ||
+       !add_method(flipped_cls,selector("draggingEntered:"),(void *)on_dragging_entered,"Q@:@") ||
+       !add_method(flipped_cls,selector("draggingUpdated:"),(void *)on_dragging_entered,"Q@:@") ||
+       !add_method(flipped_cls,selector("performDragOperation:"),(void *)on_perform_drag,"c@:@")) goto fail;
     register_class(flipped_cls);
     Id deco_cls=allocate_class(get_class("NSView"),"LunaDecoView",0); if(!deco_cls) goto fail;
     if(!add_method(deco_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
-       !add_method(deco_cls,selector("hitTest:"),(void *)on_hit_test,"@@:{CGPoint=dd}")) goto fail;
+       !add_method(deco_cls,selector("hitTest:"),(void *)on_hit_test,"@@:{CGPoint=dd}") ||
+       !add_method(deco_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
+       !add_method(deco_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(deco_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(deco_cls);
     Id image_cls=allocate_class(get_class("NSView"),"LunaImageView",0); if(!image_cls) goto fail;
     if(!add_method(image_cls,selector("isFlipped"),(void *)on_flipped,"c@:") ||
-       !add_method(image_cls,selector("drawRect:"),(void *)on_draw_image,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")) goto fail;
+       !add_method(image_cls,selector("drawRect:"),(void *)on_draw_image,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}") ||
+       !add_method(image_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
+       !add_method(image_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(image_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(image_cls);
     Id label_cls=allocate_class(get_class("NSTextField"),"LunaLabel",0); if(!label_cls) goto fail;
-    if(!add_method(label_cls,selector("menuForEvent:"),(void *)on_label_menu,"@@:@")) goto fail;
+    if(!add_method(label_cls,selector("menuForEvent:"),(void *)on_label_menu,"@@:@") ||
+       !add_method(label_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
+       !add_method(label_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
+       !add_method(label_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(label_cls);
     class_registered=1;
   }
@@ -1108,7 +1415,8 @@ static void remove_nodes_for_window(int win_id) {
  * 17 set-window-size, 18 set-visual-style, 19 set-measure-font,
  * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
  * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
- * 27 set-context-menu, 28 move */
+ * 27 set-context-menu, 28 move, 29 set-interactive, 30 set-placeholder,
+ * 31 set-password, 32 open-external */
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -1270,6 +1578,18 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
     }
   }
   switch(op) {
+  case 29: { /* set-interactive: a = bits (1 click, 2 double-click, 4 hover, 8 press) */
+    Node *n=find(id); if(!n) return -1;
+    return set_interactive(n,a); }
+  case 30: { /* set-placeholder: payload = the text */
+    Node *n=find(id); if(!n) return -1;
+    return set_placeholder(n,text,len); }
+  case 31: { /* set-password: a = 1 shows bullets */
+    Node *n=find(id); if(!n) return -1;
+    return set_password(n,a); }
+  case 32: { /* open-external: payload = the target (id, a, b unused) */
+    char *t=copy_cstr(text,len); if(!t) return -1;
+    int rc=open_external(t); free(t); return rc; }
   case 18: { /* set-visual-style: a=border width*100, payload = encode_visual line */
     Node *n=find(id); if(!n) return -1;
     Vis v; memset(&v,0,sizeof v);
@@ -1662,7 +1982,9 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
  * 10 = the control drawsBackground; 11 = control index - decoration index among the host's subviews (1 = right behind);
  * 12/13 = alphaValue * 1000 of the decoration / of the control. Missing things give -999999. */
 int luna_macos_debug(int id,int what) {
-  Node *n=find(id); if(!n || !n->view) return -999999;
+  Node *n=find(id);
+  if(n && what>=14 && what<=16) return what==14 ? n->interact : what==15 ? n->hover : n->pressed; /* containers have no control view */
+  if(!n || !n->view) return -999999;
   Id outer=OUTER_OF(n);
   if(what>=0 && what<=7) {
     Rect r=rect_of(what<4 ? outer : n->view,"frame");
@@ -1684,8 +2006,101 @@ int luna_macos_debug(int id,int what) {
     return (di<0 || vi<0) ? -999999 : (int)(vi-di); }
   case 12: return n->deco ? (int)(((double (*)(Id,Sel))send_msg)(n->deco,selector("alphaValue"))*1000.0+0.5) : -999999;
   case 13: return (int)(((double (*)(Id,Sel))send_msg)(n->view,selector("alphaValue"))*1000.0+0.5);
+  /* protocol v8: 14 the interactive bits, 15 hovered, 16 pressed, 17 an input shows bullets (its cell is a secure cell),
+   * 18 placeholder length in bytes (-1 none), 19 the control's class is NSSecureTextField */
+  case 17: if(n->kind!=5) return -999999;
+    return (int)(unsigned char)((signed char (*)(Id,Sel,Id))send_msg)(M0(n->view,"cell"),selector("isKindOfClass:"),get_class("NSSecureTextFieldCell"));
+  case 18: { if(n->kind!=5) return -999999;
+    const char *t=utf8(M0(M0(n->view,"cell"),"placeholderString")); return t ? (int)strlen(t) : -1; }
+  case 19: if(n->kind!=5) return -999999;
+    return (int)(unsigned char)((signed char (*)(Id,Sel,Id))send_msg)(n->view,selector("isKindOfClass:"),get_class("NSSecureTextField"));
   }
   return -999999;
+}
+/* Pointer injection for tests (window points from the top left of the content view). kind: 0 the pointer moves there
+ * (what the tracking area reports), 1 a left press, 2 a left release, 3 the pointer leaves the window. A press and a
+ * release are real NSEvents sent through NSWindow, so the hit test and the view's mouseDown: / mouseUp: run. `clicks` is
+ * the event's clickCount. 0 on success. */
+int luna_macos_debug_mouse(int win_id,int kind,int x,int y,int clicks) {
+  Win *w=find_win(win_id); if(!w || !w->window || !w->content) return -1;
+  Point cp={(double)x,(double)y};
+  Point wp=((Point (*)(Id,Sel,Point,Id))send_msg)(w->content,selector("convertPoint:toView:"),cp,NULL);
+  if(kind==0) { hover_update(win_id,wp,0); return 0; }
+  if(kind==3) { Point none={-1e9,-1e9}; hover_update(win_id,none,1); return 0; }
+  if(kind!=1 && kind!=2) return -1;
+  long num=ML0(w->window,"windowNumber");
+  Id ev=((Id (*)(Id,Sel,unsigned long,Point,unsigned long,double,long,Id,long,long,float))send_msg)(get_class("NSEvent"),
+    selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+    kind==1 ? 1UL : 2UL,wp,0UL,0.0,num,NULL,0L,(long)(clicks>0 ? clicks : 1),kind==1 ? 1.0f : 0.0f);
+  if(!ev) return -1;
+  MV1(w->window,"sendEvent:",ev);
+  return 0;
+}
+/* The node's rectangle in window coordinates (points * 100): what 0..3 = x, y, w, h; -999999 when it has none. */
+int luna_macos_debug_rect(int id,int what) {
+  Node *n=find(id); Rect r;
+  if(!n || what<0 || what>3 || !node_window_rect(n,&r)) return -999999;
+  double a[4]={r.origin.x,r.origin.y,r.size.width,r.size.height}, d=a[what]*100.0;
+  return (int)(d+(d<0 ? -0.5 : 0.5));
+}
+/* The id of the node whose view receives a press at the content-view point (x, y) (what NSWindow's hit test finds), 0 when
+ * it is a plain background view, -1 on failure. The core never sends a real press to a button from a test: NSButton
+ * tracks the mouse in a modal loop until the real button goes up. */
+int luna_macos_debug_hit(int win_id,int x,int y) {
+  Win *w=find_win(win_id); if(!w || !w->content) return -1;
+  Point cp={(double)x,(double)y};
+  Id sup=M0(w->content,"superview");
+  Point sp=sup ? ((Point (*)(Id,Sel,Point,Id))send_msg)(w->content,selector("convertPoint:toView:"),cp,sup) : cp;
+  Id hit=((Id (*)(Id,Sel,Point))send_msg)(sup ? sup : w->content,selector("hitTest:"),sp);
+  while(hit) {
+    for(Node *n=nodes;n;n=n->next) if(!n->dead && (n->view==hit || n->deco==hit || n->inner==hit)) return n->id;
+    if(hit==w->content) return 0;
+    hit=M0(hit,"superview");
+  }
+  return 0;
+}
+/* Presses Return in an input through its field editor, as the keyboard does: the editor asks the field's delegate. */
+int luna_macos_debug_return(int id) {
+  Node *n=find(id); if(!n || n->kind!=5 || !n->view) return -1;
+  Win *w=find_win(n->win_id); if(!w || !w->window) return -1;
+  Id editor=M0(n->view,"currentEditor");
+  if(!editor) { MV1(w->window,"makeFirstResponder:",n->view); editor=M0(n->view,"currentEditor"); }
+  if(!editor) return -1;
+  MV1(editor,"doCommandBySelector:",(Id)selector("insertNewline:"));
+  return 0;
+}
+/* Drops the newline separated local paths on a window through a private pasteboard (what performDragOperation: reads).
+ * Returns how many files were reported, -1 on failure. */
+int luna_macos_debug_drop(int win_id,const unsigned char *text,int len) {
+  Win *w=find_win(win_id); if(!w) return -1;
+  char *buf=copy_cstr(text,len); if(!buf) return -1;
+  Id pb=M0(get_class("NSPasteboard"),"pasteboardWithUniqueName");
+  if(!pb) { free(buf); return -1; }
+  MV0(pb,"clearContents");
+  Id urls=M0(M0(get_class("NSMutableArray"),"alloc"),"init");
+  char *save=NULL;
+  for(char *line=strtok_r(buf,"\n",&save);line;line=strtok_r(NULL,"\n",&save)) {
+    Id u=MV1R(get_class("NSURL"),"fileURLWithPath:",cstr(line));
+    if(u) MV1(urls,"addObject:",u);
+  }
+  MV1R(pb,"writeObjects:",urls); MV0(urls,"release");
+  free(buf);
+  int n=deliver_drop(win_id,pb);
+  MV0(pb,"releaseGlobally");
+  return n;
+}
+/* 1 when the window's content view is registered for file drops. */
+int luna_macos_debug_drop_registered(int win_id) {
+  Win *w=find_win(win_id); if(!w || !w->content) return -1;
+  Id types=M0(w->content,"registeredDraggedTypes");
+  return types && (unsigned char)((signed char (*)(Id,Sel,Id))send_msg)(types,selector("containsObject:"),cstr("public.file-url")) ? 1 : 0;
+}
+int luna_macos_debug_external_ok(const unsigned char *text,int len) {
+  char *t=copy_cstr(text,len); if(!t) return 0;
+  int ok=external_target_ok(t); free(t); return ok;
+}
+int luna_macos_debug_last_external_is(const unsigned char *text,int len) {
+  return (int)strlen(last_external)==len && memcmp(last_external,text,(size_t)len)==0;
 }
 /* Renders window `win_id`'s content view (all its subviews, layers included) into a bitmap. what=0: counts the pixels of
  * [x0,x1) x [y0,y1) (points, from the top left) that differ from the colour 0xRRGGBB by more than 32 in any channel;
@@ -1777,4 +2192,12 @@ int luna_macos_height(void) { return 0; }
 int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) { (void)id;(void)x;(void)y;(void)w;(void)h;(void)cw;(void)ch;return -1; }
 int luna_macos_debug(int id,int what) { (void)id;(void)what;return -999999; }
 int luna_macos_debug_pixels(int win_id,int what,int x0,int y0,int x1,int y1,int rgb) { (void)win_id;(void)what;(void)x0;(void)y0;(void)x1;(void)y1;(void)rgb;return -1; }
+int luna_macos_debug_mouse(int win_id,int kind,int x,int y,int clicks) { (void)win_id;(void)kind;(void)x;(void)y;(void)clicks;return -1; }
+int luna_macos_debug_rect(int id,int what) { (void)id;(void)what;return -999999; }
+int luna_macos_debug_return(int id) { (void)id;return -1; }
+int luna_macos_debug_hit(int win_id,int x,int y) { (void)win_id;(void)x;(void)y;return -1; }
+int luna_macos_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
+int luna_macos_debug_drop_registered(int win_id) { (void)win_id;return -1; }
+int luna_macos_debug_external_ok(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
+int luna_macos_debug_last_external_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 #endif

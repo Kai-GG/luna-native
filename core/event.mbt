@@ -26,6 +26,11 @@
 /// - `ImageDecoded(id, width, height)`: the host decoded the image of an
 ///   `image` element after a `SetImage`; `0, 0` means it could not (empty,
 ///   truncated or unsupported data), in which case nothing is drawn.
+/// - `Clicked`, `DoubleClicked`, `PointerEntered`, `PointerExited`,
+///   `PointerDown`, `PointerUp` (v8): pointer interaction on a container,
+///   label or image that opted in with `SetInteractive`.
+/// - `Submitted(id)` (v8): Enter in a single-line `input`.
+/// - `FilesDropped(win_id, paths)` (v8): files dropped from the file manager.
 /// - `ShortcutActivated(id)`: synthesized by the runner (see `Shortcut`)
 ///   right after the `KeyPressed` event of a declared shortcut.
 #derive(Eq, Debug)
@@ -61,6 +66,24 @@ pub(all) enum Event {
   ValueChanged(Int32, Double)
   ImageDecoded(Int32, Int32, Int32)
   ShortcutActivated(Int32)
+  /// (v8) The primary button was pressed and released on an interactive node
+  /// (`interact_click`): a container, label or image, never a `button`.
+  Clicked(Int32)
+  /// (v8) A double click on a node with `interact_double_click`. It follows the
+  /// `Clicked` of the first click and replaces the second one.
+  DoubleClicked(Int32)
+  /// (v8) The pointer entered / left a node with `interact_hover`. Moving onto
+  /// a child of the node does not leave it.
+  PointerEntered(Int32)
+  PointerExited(Int32)
+  /// (v8) The primary button went down / up on a node with `interact_press`.
+  PointerDown(Int32)
+  PointerUp(Int32)
+  /// (v8) Enter was pressed in a single-line `input` (never reported by a
+  /// `textarea`, where Enter inserts a line break).
+  Submitted(Int32)
+  /// (v8) Local files (absolute paths) were dropped onto window `win_id`.
+  FilesDropped(Int32, Array[String])
 }
 
 ///|

@@ -83,6 +83,22 @@ pub(all) struct Ext {
   step : Double
   /// Any element: the items of its context menu (right click); empty = none.
   menu : Array[MenuItem]
+  /// Container, `label` or `image` (protocol v8): the `interact_*` bit set of
+  /// pointer events the node wants (`0` = none: the host tracks nothing).
+  interactive : Int32
+  /// The `interact_*` bits the `Runtime` handlers of the node (`on_click` &
+  /// co) ask for. Managed by the runtime: an element leaves it `0`.
+  listen : Int32
+  /// Container, `label` or `image`: the look while the pointer is over the
+  /// node; `Session` merges it over the base visual style while hovered.
+  hover_style : VisualStyle?
+  /// Container, `label` or `image`: the look while the primary button is held
+  /// down on the node (merged over the hover look).
+  pressed_style : VisualStyle?
+  /// `input` (protocol v8): the hint shown while the text is empty.
+  placeholder : String
+  /// `input` (protocol v8): show bullets instead of the characters.
+  password : Bool
 }
 
 ///|
@@ -97,6 +113,12 @@ pub let default_ext : Ext = {
   max: 1.0,
   step: 0.0,
   menu: [],
+  interactive: 0,
+  listen: 0,
+  hover_style: None,
+  pressed_style: None,
+  placeholder: "",
+  password: false,
 }
 
 ///|
@@ -106,6 +128,86 @@ fn ext_of_menu(menu : Array[MenuItem]) -> Ext {
     default_ext
   } else {
     { ..default_ext, menu, }
+  }
+}
+
+///|
+/// Pointer interaction bits (`Ext::interactive`, `SetInteractive`): which
+/// pointer events a host must track and report for a node. A node with no bit
+/// set costs the host nothing.
+///
+/// - `interact_click`: `Clicked(id)` (press and release inside the node).
+/// - `interact_double_click`: `DoubleClicked(id)`.
+/// - `interact_hover`: `PointerEntered(id)` / `PointerExited(id)`.
+/// - `interact_press`: `PointerDown(id)` / `PointerUp(id)`.
+pub let interact_click : Int32 = 1
+
+///|
+pub let interact_double_click : Int32 = 2
+
+///|
+pub let interact_hover : Int32 = 4
+
+///|
+pub let interact_press : Int32 = 8
+
+///|
+let interact_all : Int32 = 15
+
+///|
+/// The bit set a host is told for `ext`: the declared bits plus the ones a
+/// hover or pressed look needs (a pressed look needs enter/exit to end when the
+/// pointer leaves).
+fn effective_interactive(ext : Ext) -> Int32 {
+  let mut m = ext.interactive | ext.listen
+  if ext.hover_style is Some(_) {
+    m = m | interact_hover
+  }
+  if ext.pressed_style is Some(_) {
+    m = m | interact_hover | interact_press
+  }
+  m
+}
+
+///|
+/// Whether `kind` can take pointer interaction: containers, labels, images.
+fn is_interactive_kind(kind : String) -> Bool {
+  is_container(kind) || kind == kind_label || kind == kind_image
+}
+
+///|
+/// The `ext` of an input: placeholder and password mode.
+fn ext_of_input(
+  menu : Array[MenuItem],
+  placeholder : String,
+  password : Bool,
+) -> Ext {
+  if placeholder == "" && !password {
+    ext_of_menu(menu)
+  } else {
+    { ..default_ext, menu, placeholder, password, }
+  }
+}
+
+///|
+/// The `ext` of a container, label or image: a context menu and the pointer
+/// interaction (`interactive` bits, hover and pressed looks).
+fn ext_of_pointer(
+  menu : Array[MenuItem],
+  interactive : Int32,
+  hover_style : VisualStyle?,
+  pressed_style : VisualStyle?,
+) -> Ext {
+  if interactive == 0 && hover_style is None && pressed_style is None {
+    ext_of_menu(menu)
+  } else {
+    {
+      ..default_ext,
+      menu,
+      interactive,
+      hover_style: hover_style.map(fn(v) { v.normalize() }),
+      pressed_style: pressed_style.map(fn(v) { v.normalize() }),
+    }
   }
 }
 
@@ -421,6 +523,9 @@ pub fn image(
   style~ : Style = Style::new(),
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -431,7 +536,11 @@ pub fn image(
     checked: false,
     enabled: true,
     cursor,
-    ext: { ..default_ext, image: source, fit, menu, },
+    ext: {
+      ..ext_of_pointer(menu, interactive, hover_style, pressed_style),
+      image: source,
+      fit,
+    },
   }
 }
 
@@ -530,6 +639,55 @@ pub fn slider(
 }
 
 ///|
+/// The same element listening for the pointer events in `flags` (a bit set of
+/// `interact_click`, `interact_double_click`, `interact_hover`,
+/// `interact_press`). Only containers, labels and images can.
+pub fn Element::with_interactive(self : Element, flags : Int32) -> Element {
+  { ..self, ext: { ..self.ext, interactive: flags, }, }
+}
+
+///|
+/// The same element reporting `Clicked(id)` (and `DoubleClicked(id)` when
+/// `double` is true).
+pub fn Element::clickable(self : Element, double~ : Bool = false) -> Element {
+  let flags = self.ext.interactive |
+    interact_click |
+    (if double { interact_double_click } else { 0 })
+  self.with_interactive(flags)
+}
+
+///|
+/// The same element with a look for while the pointer is over it (merged over
+/// its normal look: only the fields `style` sets differ).
+pub fn Element::with_hover_style(
+  self : Element,
+  style : VisualStyle?,
+) -> Element {
+  { ..self, ext: { ..self.ext, hover_style: style.map(fn(v) { v.normalize() }), }, }
+}
+
+///|
+/// The same element with a look for while the primary button is held on it.
+pub fn Element::with_pressed_style(
+  self : Element,
+  style : VisualStyle?,
+) -> Element {
+  { ..self, ext: { ..self.ext, pressed_style: style.map(fn(v) { v.normalize() }), }, }
+}
+
+///|
+/// The same `input` with a placeholder hint.
+pub fn Element::with_placeholder(self : Element, placeholder : String) -> Element {
+  { ..self, ext: { ..self.ext, placeholder, }, }
+}
+
+///|
+/// The same `input` in password mode (characters shown as bullets).
+pub fn Element::with_password(self : Element, password : Bool) -> Element {
+  { ..self, ext: { ..self.ext, password, }, }
+}
+
+///|
 /// The same element with a context menu (right click / the menu key) made of
 /// `items`; choosing one reports `MenuSelected(item.id)`. Item IDs must be
 /// unique among the menus of a window.
@@ -576,6 +734,22 @@ fn validate_ext(node : Element) -> TreeError? {
     match validate_menu_items(id, ext.menu, seen) {
       Some(e) => return Some(e)
       None => ()
+    }
+  }
+  if ext.interactive < 0 || ext.interactive > interact_all {
+    return Some(InvalidWidget(id, "unknown interactive bits"))
+  }
+  if (effective_interactive(ext) != 0) && !is_interactive_kind(node.kind) {
+    return Some(
+      InvalidWidget(id, "only containers, labels and images are interactive"),
+    )
+  }
+  if ext.placeholder != "" || ext.password {
+    if node.kind != kind_input {
+      return Some(InvalidWidget(id, "placeholder and password are for input"))
+    }
+    if ext.placeholder.contains("\u{0}") || ext.placeholder.contains("\n") {
+      return Some(InvalidWidget(id, "placeholder contains NUL or a line break"))
     }
   }
   if node.kind == kind_image {
@@ -672,6 +846,18 @@ fn mount_ext(node : Element, out : Array[Patch]) -> Unit {
     out.push(SetRange(id, e.min, e.max, e.step))
     out.push(SetValue(id, e.value))
   }
+  if node.kind == kind_input {
+    if e.placeholder != "" {
+      out.push(SetPlaceholder(id, e.placeholder))
+    }
+    if e.password {
+      out.push(SetPassword(id, true))
+    }
+  }
+  let mask = effective_interactive(e)
+  if mask != 0 {
+    out.push(SetInteractive(id, mask))
+  }
   if e.menu.length() > 0 {
     out.push(SetContextMenu(id, e.menu))
   }
@@ -717,6 +903,19 @@ fn diff_ext(
     if range_changed || old.value != next.value {
       out.push(SetValue(id, next.value))
     }
+  }
+  if kind == kind_input {
+    if old.placeholder != next.placeholder {
+      out.push(SetPlaceholder(id, next.placeholder))
+    }
+    if old.password != next.password {
+      out.push(SetPassword(id, next.password))
+    }
+  }
+  let old_mask = effective_interactive(old)
+  let next_mask = effective_interactive(next)
+  if old_mask != next_mask {
+    out.push(SetInteractive(id, next_mask))
   }
   if old.menu != next.menu {
     out.push(SetContextMenu(id, next.menu))

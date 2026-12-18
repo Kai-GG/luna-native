@@ -28,6 +28,9 @@ struct MemoryNode {
   mut slider_max : Double
   mut slider_step : Double
   mut menu : Array[MenuItem]
+  mut interactive : Int32
+  mut placeholder : String
+  mut password : Bool
 }
 
 ///|
@@ -56,6 +59,10 @@ enum Step {
   ChangeTheme(Theme)
   PickOption(Int32, Int32)
   Slide(Int32, Double)
+  /// A pointer event of node `id`; code 1 click, 2 double click, 3 enter,
+  /// 4 exit, 5 down, 6 up. Delivered only if the node asked for it.
+  Pointer(Int32, Int32)
+  Submit(Int32)
 }
 
 ///|
@@ -95,6 +102,8 @@ pub struct MemoryHost {
   mut created : Int32
   /// Events queued by the current batch that keep their order.
   mut queued : Int32
+  /// Every target `OpenExternal` accepted, in order.
+  external_opens : Array[String]
 }
 
 ///|
@@ -131,6 +140,7 @@ pub fn MemoryHost::new(
     visual_patches: 0,
     created: 0,
     queued: 0,
+    external_opens: [],
   }
 }
 
@@ -278,6 +288,90 @@ pub fn MemoryHost::pick_option(
 /// a native slider): `ValueChanged` is delivered with the snapped value.
 pub fn MemoryHost::slide_to(self : MemoryHost, id : Int32, value : Double) -> Unit {
   self.script.push(Slide(id, value))
+}
+
+///|
+/// Simulate a full click on node `id`: `PointerDown`, `PointerUp` and
+/// `Clicked`, each delivered only if the node asked for it with
+/// `SetInteractive`.
+pub fn MemoryHost::click(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Pointer(id, 5))
+  self.script.push(Pointer(id, 6))
+  self.script.push(Pointer(id, 1))
+}
+
+///|
+/// Simulate a double click: the events of a click, then `DoubleClicked`.
+pub fn MemoryHost::double_click(self : MemoryHost, id : Int32) -> Unit {
+  self.click(id)
+  self.script.push(Pointer(id, 2))
+}
+
+///|
+/// Simulate the pointer entering node `id` (`PointerEntered`).
+pub fn MemoryHost::hover(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Pointer(id, 3))
+}
+
+///|
+/// Simulate the pointer leaving node `id` (`PointerExited`).
+pub fn MemoryHost::unhover(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Pointer(id, 4))
+}
+
+///|
+/// Simulate the primary button going down on node `id` (`PointerDown`).
+pub fn MemoryHost::press_down(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Pointer(id, 5))
+}
+
+///|
+/// Simulate the primary button coming up on node `id` (`PointerUp`).
+pub fn MemoryHost::press_up(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Pointer(id, 6))
+}
+
+///|
+/// Simulate Enter in the single-line input `id` (`Submitted`).
+pub fn MemoryHost::submit(self : MemoryHost, id : Int32) -> Unit {
+  self.script.push(Submit(id))
+}
+
+///|
+/// Simulate files dropped on window `win_id` (`FilesDropped`).
+pub fn MemoryHost::drop_files(
+  self : MemoryHost,
+  win_id : Int32,
+  paths : Array[String],
+) -> Unit {
+  self.script.push(Deliver(FilesDropped(win_id, paths)))
+}
+
+///|
+/// The `interact_*` bits node `id` asked for with `SetInteractive`.
+pub fn MemoryHost::interactive_of(self : MemoryHost, id : Int32) -> Int32? {
+  match self.nodes.get(id) {
+    Some(n) => Some(n.interactive)
+    None => None
+  }
+}
+
+///|
+/// The placeholder of input `id`.
+pub fn MemoryHost::placeholder_of(self : MemoryHost, id : Int32) -> String? {
+  match self.nodes.get(id) {
+    Some(n) => Some(n.placeholder)
+    None => None
+  }
+}
+
+///|
+/// Whether input `id` is in password mode.
+pub fn MemoryHost::password_of(self : MemoryHost, id : Int32) -> Bool? {
+  match self.nodes.get(id) {
+    Some(n) => Some(n.password)
+    None => None
+  }
 }
 
 ///|
@@ -650,6 +744,9 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         slider_max: 1.0,
         slider_step: 0.0,
         menu: [],
+        interactive: 0,
+        placeholder: "",
+        password: false,
       }
       true
     }
@@ -860,6 +957,39 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         }
         _ => false
       }
+    SetInteractive(id, flags) =>
+      match self.nodes.get(id) {
+        Some(n) if is_interactive_kind(n.kind) && flags >= 0 && flags <= interact_all => {
+          n.interactive = flags
+          true
+        }
+        _ => false
+      }
+    SetPlaceholder(id, text) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_input &&
+          !text.contains("\u{0}") &&
+          !text.contains("\n") => {
+          n.placeholder = text
+          true
+        }
+        _ => false
+      }
+    SetPassword(id, on) =>
+      match self.nodes.get(id) {
+        Some(n) if n.kind == kind_input => {
+          n.password = on
+          true
+        }
+        _ => false
+      }
+    OpenExternal(target) =>
+      if is_safe_external_target(target) {
+        self.external_opens.push(target)
+        true
+      } else {
+        false
+      }
     SetContextMenu(id, items) =>
       match self.nodes.get(id) {
         Some(n) => {
@@ -1034,7 +1164,31 @@ pub impl Host for MemoryHost with fn apply(self, patches) {
 }
 
 ///|
+/// Drop the leading scripted steps that would deliver nothing: a pointer event
+/// of a node that did not opt in (or is gone), `Enter` in something that is
+/// not an enabled single-line input.
+fn MemoryHost::skip_dead_steps(self : MemoryHost) -> Unit {
+  while self.script.length() > 0 {
+    let dead = match self.script[0] {
+      Pointer(id, code) => self.pointer_event(id, code) is None
+      Submit(id) =>
+        match self.nodes.get(id) {
+          Some(n) => !(n.kind == kind_input && n.enabled)
+          None => true
+        }
+      _ => false
+    }
+    if dead {
+      ignore(self.script.remove(0))
+    } else {
+      break
+    }
+  }
+}
+
+///|
 pub impl Host for MemoryHost with fn try_next_event(self) {
+  self.skip_dead_steps()
   if self.script.length() == 0 {
     None
   } else {
@@ -1043,11 +1197,48 @@ pub impl Host for MemoryHost with fn try_next_event(self) {
 }
 
 ///|
+/// The event of a scripted pointer step, or `None` when the node does not
+/// exist or did not opt in to it (a real host tracks nothing for it).
+fn MemoryHost::pointer_event(self : MemoryHost, id : Int32, code : Int32) -> Event? {
+  match self.nodes.get(id) {
+    Some(n) => {
+      let need = match code {
+        1 => interact_click
+        2 => interact_double_click
+        3 | 4 => interact_hover
+        _ => interact_press
+      }
+      if (n.interactive & need) == 0 {
+        return None
+      }
+      Some(
+        match code {
+          1 => Clicked(id)
+          2 => DoubleClicked(id)
+          3 => PointerEntered(id)
+          4 => PointerExited(id)
+          5 => PointerDown(id)
+          _ => PointerUp(id)
+        },
+      )
+    }
+    None => None
+  }
+}
+
+///|
 pub impl Host for MemoryHost with fn next_event(self) {
+  self.skip_dead_steps()
   if self.script.length() == 0 {
     return Closed
   }
   match self.script.remove(0) {
+    Pointer(id, code) =>
+      match self.pointer_event(id, code) {
+        Some(e) => e
+        None => Closed
+      }
+    Submit(id) => Submitted(id)
     Deliver(event) => event
     Resize(win_id, w, h) => {
       match self.windows.get(win_id) {

@@ -1,7 +1,13 @@
-# 宿主协议 v7（Host protocol v7）
+# 宿主协议 v8（Host protocol v8）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 7` (v7 changes the third
+> desktop backend. Version `core.protocol_version = 8` (v8 adds pointer
+> interaction on containers, labels and images (`SetInteractive` and the
+> `Clicked`/`DoubleClicked`/`PointerEntered`/`PointerExited`/`PointerDown`/
+> `PointerUp` events), the `<Input>` placeholder / password / `Submitted`,
+> `FilesDropped` and the `OpenExternal` command with a safety policy; shim ops
+> 29..32 and event kinds 19..26; see "指针交互、输入增强、文件拖放与 OpenExternal（v8）"
+> below; v7 changes the third
 > field of `SetVisualStyle` from a uniform border width to a `VisualBox`:
 > per-side border widths, leaf `<Text>` padding, clip and horizontal-scroll
 > intent, and the shim line format becomes `v2`; see "视觉样式" below; v6 adds the `image`,
@@ -24,7 +30,7 @@
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **6**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **8**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -89,6 +95,9 @@
 | `OpenFileDialog(tag, title)` | 显示原生打开文件对话框；宿主以 `DialogResult(tag, ok, path)` 回复。 |
 | `SaveFileDialog(tag, title, default_name)` | 显示原生保存文件对话框；宿主以 `DialogResult(tag, ok, path)` 回复。 |
 | `MessageDialog(tag, title, message, confirm)` | 显示原生消息框（`confirm=false` 仅 OK，`true` 为 OK/Cancel）；宿主以 `DialogResult(tag, ok, "")` 回复。 |
+| `SetInteractive(id, flags)` | （v8，`column`/`row`/`scroll`/`label`/`image`）选择该节点要报告哪些指针事件：`flags` 是 `interact_click=1`、`interact_double_click=2`、`interact_hover=4`、`interact_press=8` 的位集合，`0` = 什么也不报告（普通节点从不产生指针事件，宿主也不必为它跟踪指针）。其他 kind（按钮、输入等有自己的鼠标处理）、未知位、负数返回失败。关掉 `hover` 位时宿主若仍处于悬停会补发 `PointerExited`。见下节。 |
+| `SetPlaceholder(id, text)` / `SetPassword(id, on)` | （v8，`input`）占位提示（输入为空时以灰色显示）与密码模式（以圆点显示、不可复制出明文由系统控件负责）。对 `input` 之外返回失败；不产生事件，也不改变 `TextChanged` 的全文快照。 |
+| `OpenExternal(target)` | （v8，**命令**）用系统默认程序打开 `http(s)://`、`mailto:`、`file://` 链接或本地路径。`target` 必须通过 `core.is_safe_external_target`；不安全的目标返回失败（宿主不执行任何动作）。系统找不到处理程序不算失败（尽力而为，不会关闭应用）。见下节“安全策略”。 |
 | `Remove(id)` | 递归卸载子树，并丢弃该子树尚未交付的事件；ID 之后可复用。 |
 
 - 批次**不是事务**：失败后宿主状态未定义，运行器关闭宿主并返回 `BatchRejected`。
@@ -125,6 +134,12 @@
 | `ValueChanged(id, value)` | （v6）用户拖动/按键改变了 `slider`；`value` 已夹到范围并吸附到 `step`。同样被记入影子树，不会回写 `SetValue`。 |
 | `ImageDecoded(id, w, h)` | （v6）宿主解码了 `SetImage` 给的图片；`0, 0` 表示解码失败（此时不绘制）。 |
 | `ShortcutActivated(id)` | （v6）**由运行器合成**：紧跟在匹配窗口快捷键的 `KeyPressed` 之后交给应用；宿主不产生它。 |
+| `Clicked(id)` | （v8）主键在带 `interact_click` 的节点上按下并在其内释放。**只有容器、label、image**；`button` 仍报告 `Pressed`。 |
+| `DoubleClicked(id)` | （v8）带 `interact_double_click` 的节点上的双击：第一次按下照常得到 `Clicked`，第二次得到 `DoubleClicked`（**取代**第二个 `Clicked`）。 |
+| `PointerEntered(id)` / `PointerExited(id)` | （v8）指针进入 / 离开带 `interact_hover` 的节点。移到它里面的子控件上**不算离开**（按几何判断，不看原生的 enter/leave 细节）。 |
+| `PointerDown(id)` / `PointerUp(id)` | （v8）主键在带 `interact_press` 的节点上按下 / 释放（释放可以发生在节点之外，保证成对）。 |
+| `Submitted(id)` | （v8）在单行 `input` 中按 Enter。`textarea` 里 Enter 是换行，**从不**报告它。同一次按键仍会产生 `KeyPressed("Enter")`。 |
+| `FilesDropped(win_id, paths)` | （v8）从文件管理器把本地文件拖到窗口 `win_id` 上，`paths` 是绝对路径数组。 |
 
 **Tab 与焦点遍历**：`Tab` 在核心里处理——宿主吞掉 Tab 键并只报告 `KeyPressed("Tab", mods)`，运行器按树顺序
 （`next_focus`，跳过禁用、`label` 与容器；Shift+Tab 反向）选出下一个可聚焦控件并发出 `Focus` 补丁，
@@ -136,6 +151,52 @@
 受控输入：运行器在把 `TextChanged` 交给应用之前，先把影子树里该输入的文本记为
 `text`（宿主已显示），所以应用把同一文本写回信号不会向宿主回写 `SetText`
 （避免对原生输入控件的多余写入，例如重设同样文本可能重置光标或选区——该副作用未逐平台验证）；若应用改成了别的文本，则正常发送 `SetText`。
+
+## 指针交互、输入增强、文件拖放与 OpenExternal（v8）
+
+**选择加入。** 节点默认不产生任何指针事件。应用用 `Runtime::on_click / on_double_click / on_hover / on_press`
+（或元素构造函数的 `interactive=`、`hover_style=`、`pressed_style=`）声明；核心把所需的位合并成 `SetInteractive(id, flags)`
+发给宿主，处理器被清理（作用域结束）时位随之收回。无人监听的节点对宿主零成本。
+
+**事件的路由（三个后端一致）。**
+
+- **最内层的可交互节点接收点击，没有冒泡**：卡片里的按钮、输入框、滑块等自己处理鼠标的控件**不会**同时点击卡片；
+  卡片里的 label 或 image 若本身不可交互，点击它等于点击卡片。嵌套的可交互容器里只有最内层那个收到 `Clicked`。
+  （应用想要冒泡可在外层再注册处理器，或在内层处理器里自行转发。）
+- **悬停按几何判断**：节点矩形（被外层 `scroll` 裁剪后）里含有指针即悬停。因此指针移到卡片里的按钮上，卡片仍处于悬停。
+  指针离开窗口时所有悬停节点收到 `PointerExited`。
+- **按下 / 释放成对**：按下后宿主捕获鼠标，释放发生在节点外（甚至窗口外）时仍报告 `PointerUp`，且不报告 `Clicked`；
+  此时悬停重新按几何计算。
+- **双击**：第二次按下（原生的双击判定：GTK `GDK_2BUTTON_PRESS`、AppKit `clickCount >= 2`、Win32 `WM_LBUTTONDBLCLK`）
+  在释放时报告 `DoubleClicked`（若节点有 `interact_double_click`），否则按普通 `Clicked`。
+- 只有主键（左键）；右键仍只用于上下文菜单。
+
+**悬停 / 按下外观。** `hover_style` / `pressed_style` 是叠加在元素 `style.visual` 之上的 `VisualStyle` 覆盖（只写出给定的字段）。
+核心据宿主报告的 `PointerEntered`/`PointerDown` 等状态，用**增量的 `SetVisualStyle`** 切换外观：不触发重新布局（除非覆盖改了字体，此时才重新测量），
+不影响 `bind_visual_style` 与 `ThemeChanged`（它们改的是基础样式，指针外观始终叠在其上）。宿主**不需要**自己实现任何悬停绘制。
+
+**`<Input>` 增强。** `SetPlaceholder`、`SetPassword` 见上表；`Runtime::bind_placeholder` / `bind_password` 让信号驱动它们。
+`Submitted(id)` 只在单行输入里按 Enter 产生；`TextChanged` 的语义不变（程序性设置不产生事件）。
+
+**文件拖放。** `FilesDropped(win_id, paths)`：宿主把从系统文件管理器拖入的**本地文件**（`file:` URI 或原生路径）转成绝对路径。
+路径含换行（垫片事件文本按 `\n` 分隔，见下，所以无法无歧义地传递）的文件被跳过；非文件项被忽略（GTK 还拒绝带远程主机的 `file:` URI）；没有任何有效路径时不产生事件。
+应用用 `Runtime::on_file_drop(win_id, f)` 订阅，也可在 `on_event` 里匹配。
+
+**OpenExternal 的安全策略。** `core.is_safe_external_target(target)`（`Runtime::open_external` 先用它校验，不安全返回 `false` 且不排队任何命令；
+`NativeHost` 与每个后端的 C 垫片**再校验一次**，所以绕过 `Runtime` 直接发补丁也无法执行不安全目标）接受：
+
+- `http://` / `https://`，必须有主机（`http:///x`、`https://?a` 不行）；
+- `mailto:`（后面非空）；
+- `file://` URL，且不是程序或脚本；
+- 本地路径（含 Windows 盘符路径 `C:\…`），不以 `-` 开头（不能被当成命令行选项），且不是程序或脚本。
+
+一律拒绝：空串、超过 8192 字符、含控制字符（含 NUL 与换行）、首尾有空格、任何其他 scheme（`javascript:`、`data:`、`ms-*:`、`shell:`、`ftp:` ……），
+以及会被系统**执行**而不是展示的扩展名：`exe bat cmd com scr msi ps1 vbs vbe wsf jar lnk pif app command sh desktop reg hta cpl dll`
+（忽略大小写、尾部的点/空格、`?`查询与`#`片段）。这是**拒绝列表**，不是沙箱：它不能判断一个 `.pdf`、`.docx` 或网页里有什么，
+默认处理程序仍可能执行其中的内容；应用不应把不可信输入直接交给它。三个后端：GTK 用 `gtk_show_uri_on_window`（失败时 `xdg-open`），
+AppKit 用 `NSWorkspace openURL:`，Win32 用 `ShellExecuteW("open")`。**测试开关**：环境变量 `LUNA_DISABLE_EXTERNAL_OPEN=1` 时，宿主校验并记录目标，但不启动任何程序。
+
+**无响应的事件。** 节点被删除时，它尚未交付的 v8 事件与其它节点事件一样被丢弃。
 
 ## 视觉样式（v5）
 
@@ -254,8 +315,8 @@ AppKit `NSEvent` 键盘事件、Win32 `WM_KEYDOWN`，都在控件处理之前，
 | `open() -> 0 或 -1` | 打开宿主与主窗口（window 0）；缺少运行库/显示/不在对应系统上返回 -1。 |
 | `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。`parent <= 0` 为窗口 `-parent` 的根。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。失败 -1。 |
-| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。**v8 新增**：29 set-interactive（`a` = 位集合 1 click、2 double-click、4 hover、8 press，`0` 关闭；仅 column/row/scroll/label/image，其余、未知位、负数返回 -1）、30 set-placeholder（载荷为文本，仅 input）、31 set-password（`a` = 1 显示圆点，仅 input）、32 open-external（载荷为目标，`id`/`a`/`b` 不用；后端校验失败返回 -1，不执行任何动作）。失败 -1。 |
+| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果，16 选项，17 值，18 图片已解码；**v8**：19 Clicked、20 DoubleClicked、21 PointerEntered、22 PointerExited、23 PointerDown、24 PointerUp、25 Submitted（均以 `event_id` 为节点），26 FilesDropped（`event_id` 为窗口，`event_text` 是以 `\n` 分隔的绝对路径）。 |
 | `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
 | `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |
 | `set(op, id, a, b, bytes, len)`（v6 新增 op） | 20 set-image（`a=-1` 清空；`a,b>0` 为 RGBA8 宽高；否则载荷是编码文件）、21 set-image-fit（0 contain、1 cover、2 fill、3 original）、22 set-options（载荷为用 `\n` 连接的选项，`a` = 个数）、23 set-selected、24 set-progress（`a` = 值×10000，`b` = 不确定）、25 set-slider-ticks（`a` = 最大位置）、26 set-slider-position、27 set-context-menu（载荷同菜单栏条目行，无 `M` 行；空 = 清除）、28 move（`a` = 父节点，`b` = 新下标）。元素 kind 10 image、11 select、12 progress、13 slider；事件 kind 16 option-selected（`a` = 下标）、17 value-changed（`a` = 位置）、18 image-decoded（`a`,`b` = 宽高，`0,0` 失败）。 |
@@ -283,6 +344,11 @@ MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` �
   `luna: ...` 行（`launch` 在带 `--trace` 参数时启用）。端到端脚本用这些行断言核心与后端的交互。
 
 ## 自定义宿主迁移
+
+0.5.0（协议 v8，指针交互）：`Patch` 新增 `SetInteractive`、`SetPlaceholder`、`SetPassword`、`OpenExternal`；`Event` 新增 `Clicked`、`DoubleClicked`、`PointerEntered`、`PointerExited`、`PointerDown`、`PointerUp`、`Submitted`、`FilesDropped`
+（宿主与应用的 `match` 需要补全）；`Ext` 新增交互与输入字段（用构造函数或 `{ ..e, … }` 的代码不受影响，手写完整字面量需要补 `default_ext` 的新字段）；`core.protocol_version` 为 8，旧宿主得到 `ProtocolMismatch`。
+C 垫片 `set` 新增 op 29–32，事件新增 kind 19–26（不改变既有函数）；`desktop/common` 的 `NativeHost` 已映射并在 `OpenExternal` 上再做一次安全校验。
+`MemoryHost` 新增 `hover`/`press`/`click`/`double_click`/`submit`/`drop_files` 等模拟助手与 `interactive_of`、`placeholder_of`、`password_of`、`external_opens` 等查询；`TracingHost` 打印新补丁与事件。
 
 0.4（协议 v6，控件与 `Move`）：`Patch` 新增 `Move`、`SetImage`、`SetImageFit`、`SetOptions`、`SetSelected`、`SetProgress`、`SetRange`、`SetValue`、`SetContextMenu`
 （宿主的 `match` 需要补全）；`Event` 新增 `OptionSelected`、`ValueChanged`、`ImageDecoded`、`ShortcutActivated`；`Element` 新增 `ext` 字段

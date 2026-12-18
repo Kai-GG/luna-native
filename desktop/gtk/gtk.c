@@ -1,19 +1,23 @@
 /* GTK 3 runtime binding: no GTK headers or development package needed.
  *
- * Exports the luna_gtk_* shim ABI (protocol v7) described in docs/host-protocol.md.
+ * Exports the luna_gtk_* shim ABI (protocol v8) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
  * 13 slider.
  * Event kinds: 0 closed, 1 resized (id=win), 2 pressed, 3 text, 4 toggled,
  * 5 focus, 6 selection, 7 scrolled, 8 key, 9 composition, 10 close-requested,
  * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
- * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded. */
+ * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded,
+ * 19 clicked, 20 double-clicked, 21 pointer-entered, 22 pointer-exited,
+ * 23 pointer-down, 24 pointer-up, 25 submitted, 26 files-dropped (id=window,
+ * text = the paths joined by newlines). */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <strings.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <time.h>
@@ -21,6 +25,10 @@
 typedef void Widget;
 typedef struct { int x,y,width,height; } Allocation;
 typedef struct { int type; void *window; signed char send_event; unsigned int time; unsigned int state; unsigned int keyval; } KeyEvent;
+/* GdkEventButton / GdkEventCrossing, field for field */
+typedef struct { int type; void *window; signed char send_event; unsigned int time; double x, y; double *axes; unsigned int state; unsigned int button; void *device; double x_root, y_root; } ButtonEvent;
+typedef struct { int type; void *window; signed char send_event; void *subwindow; unsigned int time; double x, y, x_root, y_root; int mode; int detail; int focus; unsigned int state; } CrossEvent;
+typedef struct { const char *target; unsigned flags; unsigned info; } TargetEntry;
 typedef struct Win {
   int id;
   Widget *window;
@@ -50,6 +58,12 @@ typedef struct Node {
   unsigned pulse;   /* progress: GLib timer id while indeterminate */
   Widget *menu;     /* context menu (a GtkMenu kept for the node's life) */
   int menu_items;   /* its selectable items */
+  int interact;     /* pointer events asked for (1 click, 2 double click, 4 hover, 8 press); 0 tracks nothing */
+  int wired;        /* the node's event window has its button / crossing handlers */
+  int xconn;        /* the node's widgets report crossings to the hover ancestors above it */
+  int pressed, dbl, hover; /* the primary button is down on it / that press was the second of a double click / the pointer is on it */
+  Widget *ev;       /* label, image: an input-only event box laid over the node, created when it is made interactive */
+  int fx, fy, fwid, fhei; /* the last frame placed (logical px) */
   struct Node *next;
 } Node;
 typedef struct Event { int kind, id, a, b; char *text; struct Event *next; } Event;
@@ -61,6 +75,7 @@ static Event *head, *tail;
 static int closed, suppress_change, last_dark;
 static unsigned long theme_sig1, theme_sig2;
 static Event cur; /* the event last returned by luna_gtk_next */
+static void accept_file_drops(Win *win);
 
 static int (*init_check)(int *, char ***);
 static Widget *(*window_new)(int), *(*box_new)(int,int), *(*layout_new)(void *,void *);
@@ -74,6 +89,14 @@ static void (*layout_size)(Widget *,unsigned,unsigned);
 static void (*widget_hide)(Widget *), (*entry_width_chars)(Widget *,int), (*pref_height)(Widget *,int *,int *);
 static int (*widget_is_visible)(Widget *);
 static Widget *(*event_box_new)(void);
+static void (*event_box_visible_window)(Widget *,int), (*event_box_above_child)(Widget *,int), (*widget_add_events)(Widget *,int);
+static void (*entry_placeholder)(Widget *,const char *), (*entry_visibility)(Widget *,int);
+static int (*show_uri_on_window)(Widget *,const char *,unsigned,void **);
+static void (*drag_dest_set)(Widget *,int,const TargetEntry *,int,int);
+static void *(*drag_dest_target_list)(Widget *);
+static int (*target_list_find)(void *,void *,unsigned *);
+static const unsigned char *(*sel_get_data)(void *);
+static int (*sel_get_length)(void *);
 static void (*show_all)(Widget *), (*destroy)(Widget *), (*label_set)(Widget *,const char *), (*button_set)(Widget *,const char *);
 static void (*title_set)(Widget *,const char *), (*window_size)(Widget *,int,int), (*window_resize)(Widget *,int,int);
 static const char *(*title_get)(Widget *);
@@ -238,7 +261,7 @@ static int u16_to_cp(const char *s, int u16) {
   return cp;
 }
 /* Events whose `id` is a node (the others carry a window, menu item or tag). */
-static int is_node_event(int kind) { return (kind>=2 && kind<=9) || kind==16 || kind==17 || kind==18; }
+static int is_node_event(int kind) { return (kind>=2 && kind<=9) || kind==16 || kind==17 || kind==18 || (kind>=19 && kind<=25); }
 static void enqueue(int kind, int id, int a, int b, const char *text) {
   Event *e=calloc(1,sizeof(*e));
   if (!e) { closed=1; return; }
@@ -248,6 +271,7 @@ static void enqueue(int kind, int id, int a, int b, const char *text) {
 }
 #define ID(data) ((int)(intptr_t)(data))
 static void on_click(Widget *w, void *data) { (void)w; enqueue(2,ID(data),0,0,NULL); }
+static void on_activate(Widget *w, void *data) { (void)w; enqueue(25,ID(data),0,0,NULL); }
 static void on_toggled(Widget *w, void *data) { if (!suppress_change) enqueue(4,ID(data),toggle_get(w),0,NULL); }
 static void on_changed(Widget *w, void *data) { if (!suppress_change) enqueue(3,ID(data),0,0,entry_get(w)); }
 static void on_menu_activate(Widget *w, void *data) { (void)w; enqueue(13,ID(data),0,0,NULL); }
@@ -325,6 +349,7 @@ static void on_size(Widget *w, Allocation *a, void *data) {
 }
 static void apply_cursor_node(Node *n) {
   Widget *w = n->kind==9 ? n->inner : n->widget;
+  if (n->ev) w=n->ev; /* a clickable label or image: its event window is what the pointer is over */
   if (!w) {
     if (n->parent<=0) { Win *win=find_win(n->win_id); w=win ? win->surface : NULL; }
     else w=n->deco; /* a nested column/row: its own event window under its children */
@@ -654,6 +679,7 @@ static Win *open_win(int id, const char *title, int w, int h) {
   signal_connect(win,"notify::scale-factor",(void (*)(void))on_scale,data,NULL,0);
   signal_connect(win,"notify::is-active",(void (*)(void))on_active,data,NULL,0);
   signal_connect(win,"key-press-event",(void (*)(void))on_key,data,NULL,0);
+  accept_file_drops(entry);
   if (gesture_new && gesture_button && controller_phase && gesture_state) {
     void *g=gesture_new(win);
     if (g) {
@@ -731,6 +757,18 @@ int luna_gtk_open(void) {
     LOAD(gobj,g_weak_pointer_fn,"g_object_add_weak_pointer");
     LOAD(lib,widget_hide,"gtk_widget_hide"); LOAD(lib,entry_width_chars,"gtk_entry_set_width_chars"); LOAD(lib,pref_height,"gtk_widget_get_preferred_height");
     LOAD(lib,event_box_new,"gtk_event_box_new");
+    /* protocol v8: each is optional, so an older GTK 3 only loses its feature */
+    *(void **)(&event_box_visible_window)=dlsym(lib,"gtk_event_box_set_visible_window");
+    *(void **)(&event_box_above_child)=dlsym(lib,"gtk_event_box_set_above_child");
+    *(void **)(&widget_add_events)=dlsym(lib,"gtk_widget_add_events");
+    *(void **)(&entry_placeholder)=dlsym(lib,"gtk_entry_set_placeholder_text");
+    *(void **)(&entry_visibility)=dlsym(lib,"gtk_entry_set_visibility");
+    *(void **)(&show_uri_on_window)=dlsym(lib,"gtk_show_uri_on_window");
+    *(void **)(&drag_dest_set)=dlsym(lib,"gtk_drag_dest_set");
+    *(void **)(&drag_dest_target_list)=dlsym(lib,"gtk_drag_dest_get_target_list");
+    *(void **)(&target_list_find)=dlsym(lib,"gtk_target_list_find");
+    *(void **)(&sel_get_data)=dlsym(lib,"gtk_selection_data_get_data");
+    *(void **)(&sel_get_length)=dlsym(lib,"gtk_selection_data_get_length");
     *(void **)(&widget_is_visible)=dlsym(lib,"gtk_widget_is_visible");
     LOAD(glib,glist_length,"g_list_length"); LOAD(glib,glist_nth,"g_list_nth_data"); LOAD(glib,glist_free,"g_list_free");
     LOAD(glib,timeout_add_fn,"g_timeout_add"); LOAD(glib,source_remove_fn,"g_source_remove");
@@ -1020,6 +1058,301 @@ static void on_focus(Widget *w, int id) {
   signal_connect(w,"focus-in-event",(void (*)(void))on_focus_in,(void *)(intptr_t)id,NULL,0);
   signal_connect(w,"focus-out-event",(void (*)(void))on_focus_out,(void *)(intptr_t)id,NULL,0);
 }
+
+/* ---- Pointer interaction (protocol v8, set op 29) ----
+ *
+ * Containers are not GTK containers here: every node is a sibling in one
+ * absolute layout, and a column/row is an event box ("deco") that sits under
+ * the nodes that belong to it. A click on a label or image inside a card is
+ * therefore a click on the deco's window (a label has no window of its own),
+ * while a button or entry on top has its own window and keeps its clicks.
+ * A label or image that is interactive gets an input-only event box laid over
+ * it instead. The innermost interactive node under the pointer receives the
+ * click; there is no bubbling to interactive ancestors.
+ *
+ * Hover is decided by geometry, not by the crossing events' details: moving
+ * from a card onto a button inside it leaves the card's window (the button's
+ * window is a sibling), but the pointer is still inside the card, so the card
+ * stays hovered. Every windowed descendant of a hover-tracking node reports
+ * its crossings to it for that reason. */
+#define IA_CLICK 1
+#define IA_DOUBLE 2
+#define IA_HOVER 4
+#define IA_PRESS 8
+#define GDK_BUTTON_MASKS (256|512|4096|8192) /* press, release, enter, leave */
+
+static int is_desc_of(Node *n, int root) {
+  for (n=find(n->parent); n; n=find(n->parent)) if (n->id==root) return 1;
+  return 0;
+}
+/* The widget whose window receives a node's own pointer events. */
+static Widget *event_widget(Node *n) {
+  if (n->kind==1 || n->kind==4) return n->deco;
+  if (n->kind==6) return n->inner;
+  return n->ev;
+}
+/* The node's rectangle in root coordinates; 0 when it is hidden or scrolled out of view. */
+static int node_root_rect(Node *n, double *x0, double *y0, double *x1, double *y1) {
+  Win *win=find_win(n->win_id); if (!win || !win->window) return 0;
+  Widget *w = n->widget ? n->widget : n->deco; if (!w) w=n->ev; if (!w) return 0;
+  if (widget_is_visible && !widget_is_visible(w)) return 0;
+  void *gw=widget_get_window(win->window); if (!gw) return 0;
+  int ox=0, oy=0; gdk_window_origin(gw,&ox,&oy);
+  int tx=0, ty=0;
+  if (!translate_coords(w,win->window,0,0,&tx,&ty)) return 0;
+  Allocation a; get_allocation(w,&a);
+  int ax0=tx, ay0=ty, ax1=tx+a.width, ay1=ty+a.height;
+  for (Node *sc=find(n->parent); sc; sc=find(sc->parent)) {
+    if (sc->kind!=6 || !sc->widget) continue;
+    int sx=0, sy=0;
+    if (!translate_coords(sc->widget,win->window,0,0,&sx,&sy)) return 0;
+    Allocation sa; get_allocation(sc->widget,&sa);
+    if (sx>ax0) ax0=sx;
+    if (sy>ay0) ay0=sy;
+    if (sx+sa.width<ax1) ax1=sx+sa.width;
+    if (sy+sa.height<ay1) ay1=sy+sa.height;
+  }
+  *x0=ox+ax0; *y0=oy+ay0; *x1=ox+ax1; *y1=oy+ay1;
+  return ax1>ax0 && ay1>ay0;
+}
+static void update_hover(Node *n, double rx, double ry) {
+  if (!(n->interact & IA_HOVER)) return;
+  double x0,y0,x1,y1;
+  int inside = node_root_rect(n,&x0,&y0,&x1,&y1) && rx>=x0 && rx<x1 && ry>=y0 && ry<y1;
+  if (inside && !n->hover) { n->hover=1; enqueue(21,n->id,0,0,NULL); }
+  else if (!inside && n->hover) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
+}
+static void update_hover_chain(Node *n, double rx, double ry) {
+  for (; n; n=find(n->parent)) update_hover(n,rx,ry);
+}
+static int on_cross(Widget *w, CrossEvent *e, void *data) {
+  (void)w;
+  Node *n=find(ID(data)); if (!n) return 0;
+  update_hover_chain(n,e->x_root,e->y_root);
+  return 0;
+}
+static int on_ia_press(Widget *w, ButtonEvent *e, void *data) {
+  (void)w;
+  Node *n=find(ID(data));
+  if (!n || e->button!=1 || !(n->interact & (IA_CLICK|IA_DOUBLE|IA_PRESS))) return 0;
+  n->pressed=1;
+  n->dbl = e->type==5; /* GDK_2BUTTON_PRESS: the second press of a double click */
+  if (n->interact & IA_PRESS) enqueue(23,n->id,0,0,NULL);
+  return 1;
+}
+static int on_ia_release(Widget *w, ButtonEvent *e, void *data) {
+  Node *n=find(ID(data));
+  if (!n || e->button!=1 || !n->pressed) return 0;
+  n->pressed=0;
+  (void)w;
+  double x0,y0,x1,y1;
+  int inside = node_root_rect(n,&x0,&y0,&x1,&y1) && e->x_root>=x0 && e->x_root<x1 && e->y_root>=y0 && e->y_root<y1;
+  if (n->interact & IA_PRESS) enqueue(24,n->id,0,0,NULL);
+  if (inside) {
+    if (n->dbl && (n->interact & IA_DOUBLE)) enqueue(20,n->id,0,0,NULL);
+    else if (n->interact & IA_CLICK) enqueue(19,n->id,0,0,NULL);
+  }
+  n->dbl=0;
+  /* the pointer may have been dragged off the node while the button was down */
+  update_hover_chain(n,e->x_root,e->y_root);
+  return 1;
+}
+static void connect_cross_widget(Widget *w, int id) {
+  if (!w) return;
+  if (widget_add_events) widget_add_events(w,4096|8192);
+  signal_connect(w,"enter-notify-event",(void (*)(void))on_cross,(void *)(intptr_t)id,NULL,0);
+  signal_connect(w,"leave-notify-event",(void (*)(void))on_cross,(void *)(intptr_t)id,NULL,0);
+}
+/* Make `d` (a node below a hover-tracking one) report its crossings. */
+static void connect_cross(Node *d) {
+  if (d->xconn) return;
+  d->xconn=1;
+  connect_cross_widget(d->widget,d->id);
+  connect_cross_widget(d->deco,d->id);
+  if (d->inner && (d->kind==9 || d->kind==6)) connect_cross_widget(d->inner,d->id);
+  connect_cross_widget(d->ev,d->id);
+}
+static void connect_descendants(Node *root) {
+  for (Node *d=nodes; d; d=d->next) if (d->kind>0 && d!=root && is_desc_of(d,root->id)) connect_cross(d);
+}
+static int has_hover_ancestor(Node *n) {
+  for (Node *a=find(n->parent); a; a=find(a->parent)) if (a->interact & IA_HOVER) return 1;
+  return 0;
+}
+static int wire_interactive(Node *n) {
+  if (n->wired) return 0;
+  if (!widget_add_events || !event_box_visible_window) return -1;
+  if (n->kind==2 || n->kind==10) {
+    n->ev=event_box_new(); if (!n->ev) return -1;
+    event_box_visible_window(n->ev,0);
+    if (event_box_above_child) event_box_above_child(n->ev,1);
+    fixed_put(n->host,n->ev,n->fx,n->fy);
+    if (n->fwid>0 || n->fhei>0) { size_request(n->ev,n->fwid,n->fhei); widget_show(n->ev); }
+    signal_connect(n->ev,"realize",(void (*)(void))on_realize_cursor,(void *)(intptr_t)n->id,NULL,0);
+  }
+  Widget *w=event_widget(n); if (!w) return -1;
+  void *data=(void *)(intptr_t)n->id;
+  widget_add_events(w,GDK_BUTTON_MASKS);
+  signal_connect(w,"button-press-event",(void (*)(void))on_ia_press,data,NULL,0);
+  signal_connect(w,"button-release-event",(void (*)(void))on_ia_release,data,NULL,0);
+  signal_connect(w,"enter-notify-event",(void (*)(void))on_cross,data,NULL,0);
+  signal_connect(w,"leave-notify-event",(void (*)(void))on_cross,data,NULL,0);
+  n->wired=1;
+  return 0;
+}
+static int set_interactive(Node *n, int mask) {
+  if (mask<0 || mask>15 || !(n->kind==1 || n->kind==4 || n->kind==6 || n->kind==2 || n->kind==10)) return -1;
+  if (mask==n->interact) return 0;
+  if (mask!=0 && wire_interactive(n)!=0) return -1;
+  if (n->hover && !(mask & IA_HOVER)) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
+  if (n->pressed && !(mask & (IA_CLICK|IA_DOUBLE|IA_PRESS))) n->pressed=0;
+  n->interact=mask;
+  if (mask & IA_HOVER) { connect_cross(n); connect_descendants(n); }
+  return 0;
+}
+
+/* ---- Files dropped on a window (text/uri-list) ---- */
+static int hexv(int c) { return c>='0'&&c<='9' ? c-'0' : c>='a'&&c<='f' ? c-'a'+10 : c>='A'&&c<='F' ? c-'A'+10 : -1; }
+/* A local path from a `file:` URI (RFC 8089): the host must be empty or
+ * `localhost`, %XX is decoded; NULL for anything else (a remote host, a bad
+ * escape, a NUL or a line break in the name). Caller frees. */
+static char *file_uri_to_path(const char *uri) {
+  if (strncmp(uri,"file://",7)!=0) return NULL;
+  const char *p=uri+7;
+  if (strncmp(p,"localhost/",10)==0) p+=9;
+  else if (*p!='/') return NULL;
+  size_t n=strlen(p);
+  char *out=malloc(n+1); if (!out) return NULL;
+  size_t k=0;
+  for (; *p && *p!='?' && *p!='#'; p++) {
+    int c=(unsigned char)*p;
+    if (c=='%') {
+      int h=hexv((unsigned char)p[1]), l=h>=0 ? hexv((unsigned char)p[2]) : -1;
+      if (h<0 || l<0) { free(out); return NULL; }
+      c=h*16+l; p+=2;
+    }
+    if (c==0 || c=='\n' || c=='\r') { free(out); return NULL; }
+    out[k++]=(char)c;
+  }
+  out[k]=0;
+  return out;
+}
+/* Parse a text/uri-list body and report the local files in it as one event. */
+static int handle_uri_list(int win_id, const char *data, int len) {
+  if (!data || len<=0) return 0;
+  char *copy=malloc((size_t)len+1); if (!copy) return 0;
+  memcpy(copy,data,(size_t)len); copy[len]=0;
+  size_t cap=(size_t)len+1, used=0; char *joined=calloc(cap,1);
+  if (!joined) { free(copy); return 0; }
+  int count=0;
+  char *save=NULL;
+  for (char *line=strtok_r(copy,"\r\n",&save); line; line=strtok_r(NULL,"\r\n",&save)) {
+    if (line[0]=='#') continue;
+    char *path=file_uri_to_path(line);
+    if (!path) continue;
+    size_t pl=strlen(path);
+    if (used+pl+2>cap) { free(path); break; }
+    if (count) joined[used++]='\n';
+    memcpy(joined+used,path,pl); used+=pl; joined[used]=0;
+    free(path); count++;
+  }
+  if (count) enqueue(26,win_id,0,0,joined);
+  free(joined); free(copy);
+  return count;
+}
+static void on_drag_data(Widget *w, void *ctx, int x, int y, void *sel, unsigned info, unsigned time, void *data) {
+  (void)w; (void)ctx; (void)x; (void)y; (void)info; (void)time;
+  if (!sel_get_data || !sel_get_length) return;
+  handle_uri_list(ID(data),(const char *)sel_get_data(sel),sel_get_length(sel));
+}
+static void accept_file_drops(Win *win) {
+  if (!drag_dest_set || !win->window) return;
+  static const TargetEntry targets[1]={{"text/uri-list",0,0}};
+  drag_dest_set(win->window,7 /* GTK_DEST_DEFAULT_ALL */,targets,1,2 /* GDK_ACTION_COPY */);
+  signal_connect(win->window,"drag-data-received",(void (*)(void))on_drag_data,(void *)(intptr_t)win->id,NULL,0);
+}
+
+/* ---- Open a URL or path with the system's default handler (set op 32) ---- */
+static int ext_has_ctl(const char *s) { for (; *s; s++) if ((unsigned char)*s<32 || (unsigned char)*s==127) return 1; return 0; }
+static int ext_blocked_ext(const char *t) {
+  static const char *bad[]={"exe","bat","cmd","com","scr","msi","ps1","vbs","vbe","wsf","jar","lnk","pif","app","command","sh","desktop","reg","hta","cpl","dll",NULL};
+  size_t end=strcspn(t,"?#");
+  while (end>0 && (t[end-1]=='.' || t[end-1]==' ')) end--;
+  long dot=-1, sep=-1;
+  for (size_t i=0; i<end; i++) { if (t[i]=='.') dot=(long)i; else if (t[i]=='/' || t[i]=='\\') sep=(long)i; }
+  if (dot<0 || dot<sep) return 0;
+  char ext[16]; size_t k=0;
+  for (size_t i=(size_t)dot+1; i<end && k<sizeof ext-1; i++) ext[k++]=(char)tolower((unsigned char)t[i]);
+  if (end-(size_t)dot-1>=sizeof ext) return 0;
+  ext[k]=0;
+  for (int i=0; bad[i]; i++) if (strcmp(ext,bad[i])==0) return 1;
+  return 0;
+}
+/* The host-side twin of core.is_safe_external_target. */
+static int external_target_ok(const char *t) {
+  size_t n=strlen(t);
+  if (n==0 || n>8192 || ext_has_ctl(t) || t[0]==' ' || t[n-1]==' ') return 0;
+  size_t i=0; int scheme=0;
+  if (isalpha((unsigned char)t[0])) {
+    for (i=1; t[i] && (isalnum((unsigned char)t[i]) || t[i]=='+' || t[i]=='-' || t[i]=='.'); i++) {}
+    if (t[i]==':' && !(i==1 && (t[2]==0 || t[2]=='/' || t[2]=='\\'))) scheme=1;
+  }
+  if (!scheme) return t[0]!='-' && !ext_blocked_ext(t);
+  if (i==4 && strncasecmp(t,"http",4)==0) return strncmp(t+4,"://",3)==0 && t[7] && t[7]!='/' && t[7]!='?' && t[7]!='#';
+  if (i==5 && strncasecmp(t,"https",5)==0) return strncmp(t+5,"://",3)==0 && t[8] && t[8]!='/' && t[8]!='?' && t[8]!='#';
+  if (i==6 && strncasecmp(t,"mailto",6)==0) return t[7]!=0;
+  if (i==4 && strncasecmp(t,"file",4)==0) return strncasecmp(t,"file://",7)==0 && t[7] && !ext_blocked_ext(t);
+  return 0;
+}
+static char last_external[8200];
+/* A local path as a file: URI (percent-encoding everything but unreserved characters and `/`). */
+static char *path_to_uri(const char *path) {
+  char cwd[4096]; cwd[0]=0;
+  int rel = path[0]!='/';
+  if (rel && !getcwd(cwd,sizeof cwd)) return NULL;
+  size_t cap=(strlen(cwd)+strlen(path))*3+16;
+  char *out=malloc(cap); if (!out) return NULL;
+  size_t k=0; memcpy(out,"file://",7); k=7;
+  const char *parts[3]={rel ? cwd : "", rel ? "/" : "", path};
+  for (int pi=0; pi<3; pi++) for (const char *p=parts[pi]; *p; p++) {
+    unsigned char c=(unsigned char)*p;
+    if (isalnum(c) || c=='/' || c=='-' || c=='_' || c=='.' || c=='~') out[k++]=(char)c;
+    else k+=(size_t)snprintf(out+k,cap-k,"%%%02X",c);
+  }
+  out[k]=0; return out;
+}
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <signal.h>
+static void spawn_xdg_open(const char *target) {
+  pid_t pid=fork();
+  if (pid<0) return;
+  if (pid==0) {
+    pid_t g=fork();
+    if (g!=0) _exit(0); /* the grandchild is reparented: no zombie to reap */
+    execlp("xdg-open","xdg-open",target,(char *)NULL);
+    _exit(127);
+  }
+  int st; waitpid(pid,&st,0);
+}
+static int open_external(const char *target) {
+  if (!external_target_ok(target)) return -1;
+  snprintf(last_external,sizeof last_external,"%s",target);
+  const char *off=getenv("LUNA_DISABLE_EXTERNAL_OPEN");
+  if (off && *off && strcmp(off,"0")!=0) return 0; /* tests: validated and recorded, never launched */
+  char *uri=NULL;
+  const char *use=target;
+  int is_url = strncasecmp(target,"http://",7)==0 || strncasecmp(target,"https://",8)==0 || strncasecmp(target,"mailto:",7)==0 || strncasecmp(target,"file://",7)==0;
+  if (!is_url) { uri=path_to_uri(target); if (!uri) return 0; use=uri; }
+  Win *w=find_win(0);
+  void *err=NULL;
+  int ok = show_uri_on_window ? show_uri_on_window(w ? w->window : NULL,use,0,&err) : 0;
+  if (err) g_error_free_fn(err);
+  if (!ok) spawn_xdg_open(use);
+  free(uri);
+  return 0; /* best effort: a missing handler must not close the application */
+}
+
 static Widget *host_layout(Node *p, int win_id) {
   while (p) { if (p->kind==6) return p->inner; p=find(p->parent); }
   Win *win=find_win(win_id);
@@ -1058,6 +1391,7 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
       signal_connect(w,"notify::cursor-position",(void (*)(void))on_entry_selection,data,NULL,0);
       signal_connect(w,"notify::selection-bound",(void (*)(void))on_entry_selection,data,NULL,0);
       signal_connect(w,"preedit-changed",(void (*)(void))on_preedit,data,NULL,0);
+      signal_connect(w,"activate",(void (*)(void))on_activate,data,NULL,0);
       on_focus(w,id);
     }
     break;
@@ -1122,6 +1456,7 @@ int luna_gtk_create(int id,int parent,int index,int kind,const unsigned char *te
     signal_connect(cw,"realize",(void (*)(void))on_realize_cursor,data,NULL,0);
     fixed_put(n->host,w,0,0); show_all(w);
   }
+  if (has_hover_ancestor(n)) connect_cross(n);
   Win *win=find_win(win_id);
   if (win && win->window && !win->shown) { win->shown=1; show_all(win->window); } /* once: later nodes show themselves */
   return 0;
@@ -1193,8 +1528,27 @@ static void remove_nodes_for_window(int win_id) {
  * 17 set-window-size, 18 set-visual-style, 19 set-measure-font,
  * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
  * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
- * 27 set-context-menu, 28 move */
+ * 27 set-context-menu, 28 move, 29 set-interactive, 30 set-placeholder,
+ * 31 set-password, 32 open-external */
 int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
+  if (op>=29 && op<=31) {
+    Node *n=find(id); if (!n) return -1;
+    switch (op) {
+    case 29: return set_interactive(n,a);
+    case 30: { /* placeholder (the hint of an empty single-line input) */
+      if (n->kind!=5) return -1;
+      char *t=copy_text(text,len); if (!t) return -1;
+      if (entry_placeholder) entry_placeholder(n->widget,t);
+      free(t); return 0; }
+    case 31: /* password: show bullets instead of the characters */
+      if (n->kind!=5 || (a!=0 && a!=1)) return -1;
+      if (entry_visibility) entry_visibility(n->widget,a==0);
+      return 0;
+    }
+  }
+  if (op==32) { /* open-external */
+    char *t=copy_text(text,len); if (!t) return -1;
+    int rc=open_external(t); free(t); return rc; }
   if (op>=1 && op<=6) {
     Node *n=find(id); if (!n) return -1;
     switch (op) {
@@ -1411,10 +1765,10 @@ int luna_gtk_remove(int id) {
   }
   for (Node *n=nodes; n; n=n->next) {
     Widget *outer = n->widget ? n->widget : n->deco;
-    if (n->kind>=0 || !outer) continue;
+    if (n->kind>=0 || (!outer && !n->ev)) continue;
     int covered=0;
     for (Node *a=find(n->parent); a; a=find(a->parent)) if (a->kind<0 && a->widget) { covered=1; break; }
-    if (!covered) destroy(outer);
+    if (!covered) { if (outer) destroy(outer); if (n->ev) destroy(n->ev); }
   }
   Node **p=&nodes;
   while (*p) {
@@ -1637,6 +1991,11 @@ int luna_gtk_frame(int id,int x,int y,int width,int height,int content_width,int
   /* A 0x0 frame is `display: none`; a size request of 0 means "no request" to
    * GTK, so the widget would otherwise sit at its natural size. */
   int hidden = width==0 && height==0;
+  n->fx=x; n->fy=y; n->fwid=width; n->fhei=height;
+  if (n->ev) {
+    fixed_move(n->host,n->ev,x,y); size_request(n->ev,width,height);
+    if (hidden) widget_hide(n->ev); else widget_show(n->ev);
+  }
   if(n->widget) {
     fixed_move(n->host,n->widget,x,y); size_request(n->widget,width,height);
     if (hidden) widget_hide(n->widget); else widget_show(n->widget);
@@ -1893,4 +2252,89 @@ long luna_gtk_test_screen_ink(int win_id,int x,int y,int w,int h,long bg) {
   }
   g_object_unref_fn(pb);
   return count;
+}
+
+/* ---- Test support for protocol v8 ---- */
+/* what: 0 interactive bits, 1 hovered, 2 pressed, 3 has an overlay event box,
+ * 4 the node's event widget has the button + crossing event mask */
+int luna_gtk_test_interactive(int id,int what) {
+  Node *n=find(id); if (!n) return -1;
+  switch (what) {
+  case 0: return n->interact;
+  case 1: return n->hover;
+  case 2: return n->pressed;
+  case 3: return n->ev ? 1 : 0;
+  case 4: {
+    Widget *w=event_widget(n); void *gw=w ? widget_get_window(w) : NULL; if (!gw) return -1;
+    int (*ge)(void *)=(int (*)(void *))dlsym(gdk,"gdk_window_get_events");
+    return ge ? ((ge(gw) & GDK_BUTTON_MASKS)==GDK_BUTTON_MASKS) : -1; }
+  }
+  return -1;
+}
+/* Run a node's pointer handler as GTK would with this event; (x, y) are in
+ * the node's own coordinates. kind: 1 press, 2 double-click press, 3 release,
+ * 4 enter, 5 leave, 6 right-button press. */
+int luna_gtk_test_pointer(int id,int kind,int x,int y) {
+  Node *n=find(id); if (!n) return -1;
+  Widget *w=event_widget(n); if (!w) return -1;
+  double x0=0,y0=0,x1=0,y1=0; node_root_rect(n,&x0,&y0,&x1,&y1);
+  void *data=(void *)(intptr_t)id;
+  ButtonEvent be; memset(&be,0,sizeof be);
+  be.button=1; be.x=x; be.y=y; be.x_root=x0+x; be.y_root=y0+y;
+  CrossEvent ce; memset(&ce,0,sizeof ce);
+  ce.x=x; ce.y=y; ce.x_root=x0+x; ce.y_root=y0+y;
+  switch (kind) {
+  case 1: be.type=4; return on_ia_press(w,&be,data) ? 1 : 0;
+  case 2: be.type=5; return on_ia_press(w,&be,data) ? 1 : 0;
+  case 3: be.type=7; return on_ia_release(w,&be,data) ? 1 : 0;
+  case 4: case 5: ce.type=kind==4 ? 10 : 11; return on_cross(w,&ce,data);
+  case 6: be.type=4; be.button=3; return on_ia_press(w,&be,data) ? 1 : 0;
+  }
+  return -1;
+}
+int luna_gtk_test_entry(int id,int what) {
+  Node *n=find(id); if (!n || n->kind!=5) return -1;
+  if (what==0) { /* visibility */
+    int (*gv)(void *)=(int (*)(void *))dlsym(lib,"gtk_entry_get_visibility");
+    return gv ? gv(n->widget) : -1; }
+  if (what==1) { /* placeholder length in bytes, -1 when none */
+    const char *(*gp)(void *)=(const char *(*)(void *))dlsym(lib,"gtk_entry_get_placeholder_text");
+    const char *t=gp ? gp(n->widget) : NULL; return t ? (int)strlen(t) : -1; }
+  if (what==2) { /* the entry's own text, as a password entry still holds it */
+    return (int)strlen(entry_get(n->widget)); }
+  return -1;
+}
+int luna_gtk_test_placeholder_is(int id,const unsigned char *text,int len) {
+  Node *n=find(id); if (!n || n->kind!=5) return -1;
+  const char *(*gp)(void *)=(const char *(*)(void *))dlsym(lib,"gtk_entry_get_placeholder_text");
+  const char *t=gp ? gp(n->widget) : NULL; if (!t) return 0;
+  return (int)strlen(t)==len && memcmp(t,text,(size_t)len)==0;
+}
+/* Fire the entry's real "activate" signal, as Enter in it does. */
+int luna_gtk_test_activate(int id) {
+  Node *n=find(id); if (!n || n->kind!=5) return -1;
+  void (*emit)(void *,const char *,...)=(void (*)(void *,const char *,...))dlsym(gobj,"g_signal_emit_by_name");
+  if (!emit) return -1;
+  emit(n->widget,"activate"); return 0;
+}
+/* Feed a text/uri-list body through the drop path; returns how many files it reported. */
+int luna_gtk_test_drop(int win_id,const unsigned char *text,int len) { return handle_uri_list(win_id,(const char *)text,len); }
+/* 1 when the window is registered as a destination for text/uri-list. */
+int luna_gtk_test_drop_registered(int win_id) {
+  Win *w=find_win(win_id); if (!w || !w->window || !drag_dest_target_list || !target_list_find) return -1;
+  void *tl=drag_dest_target_list(w->window); if (!tl) return 0;
+  unsigned info=0;
+  return target_list_find(tl,gdk_atom_intern_fn("text/uri-list",0),&info) ? 1 : 0;
+}
+int luna_gtk_test_external_ok(const unsigned char *text,int len) {
+  char *t=copy_text(text,len); if (!t) return 0;
+  int ok=external_target_ok(t); free(t); return ok;
+}
+/* Open a target the way OpenExternal does (set LUNA_DISABLE_EXTERNAL_OPEN to only record it). */
+int luna_gtk_test_open_external(const unsigned char *text,int len) {
+  char *t=copy_text(text,len); if (!t) return -1;
+  int rc=open_external(t); free(t); return rc;
+}
+int luna_gtk_test_last_external_is(const unsigned char *text,int len) {
+  return (int)strlen(last_external)==len && memcmp(last_external,text,(size_t)len)==0;
 }

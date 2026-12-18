@@ -232,3 +232,31 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
   - macOS 与 Windows 的新代码在 Linux 开发机上只做了编译检查（`gcc -fsyntax-only`；Windows 用 zig/mingw-w64 的 `-Wall -Wextra`，零警告），真机外观由 CI 的端到端脚本与读回覆盖，**未人工目视验证**。
 - **验证**：核心单测（逐边边框、叶子内边距、clip、`scroll_x`、协议 7、跟踪行）；GTK 白盒测试（计算后的 CSS 边框/内边距、屏幕上的文字墨迹不落在内边距环里、圆形图片透明角与保留的中心像素、图片适配在边框内、横向策略/滚动范围/`ScrollTo` 不回声）；
   `tests/gtk-repo-explorer.sh` 读回徽章像素（文字在胶囊之内，顶/底内边距环无墨迹）；`examples/repo_explorer` 的长标题布局回归测试（序号、状态徽章、评论数从不被挤到单词宽度以下，徽章帧 = 文字 + 8 并带 `padding=4`）。
+
+## 0.5.0：指针交互、输入增强、文件拖放与 OpenExternal（协议 v8）
+
+协议语义（选择加入、最内层接收、无冒泡、几何悬停、安全策略）见 [`host-protocol.md`](host-protocol.md#指针交互输入增强文件拖放与-openexternal（v8）)。
+三个后端各自把它落到原生机制上：
+
+| | GTK 3 | AppKit | Win32 |
+| --- | --- | --- | --- |
+| 容器的点击 | 容器的装饰事件盒（`deco`，在子节点下方）接收按下/释放；label、image 另外叠一个只输入的透明事件盒（`ev`）。`button`/`entry` 有自己的 GDK 窗口，保留自己的点击 | `LunaDecoView` 在节点可交互时让 `hitTest:` 返回自己（空白的卡片区域），其余像素落在 label/image/按钮自己的视图上；`LunaLabel`、`LunaImageView`、`LunaDecoView`、`LunaFlippedView` 的 `mouseDown:`/`mouseUp:` 都走同一个按几何选择最内层节点的函数；`acceptsFirstMouse:` 为真（后台窗口的第一次点击也生效） | 列/行没有窗口，label 是 `STATIC`：消息泵 `pump_message` 在派发每条鼠标消息前按几何选择节点。只有“表面”（窗口、滚动面板、label、image）上的点击参与，按钮、输入框等控件上的点击不参与；按下后 `SetCapture`，释放在窗口外也能收到 |
+| 悬停 | 所有带窗口的后代把 enter/leave 转给悬停节点，再按根坐标几何裁决 | 窗口内容视图上的一个 `NSTrackingArea`（`MouseMoved \| EnteredAndExited \| ActiveAlways \| InVisibleRect`），目标对象的 `mouseMoved:`/`mouseExited:` 按几何裁决 | `WM_MOUSEMOVE` 按几何裁决；`TrackMouseEvent(TME_LEAVE)` 的 `WM_MOUSELEAVE` 先用 `WindowFromPoint` 确认指针不是只移到了同一窗口的子控件上 |
+| 双击 | `GDK_2BUTTON_PRESS` | `NSEvent.clickCount >= 2` | 三个窗口类带 `CS_DBLCLKS`，`WM_LBUTTONDBLCLK` |
+| `placeholder` | `gtk_entry_set_placeholder_text` | `NSTextFieldCell.placeholderString` | 在 `EDIT` 子类里于空文本时用系统灰色文字叠画（不依赖 `EM_SETCUEBANNER` 需要的可视样式清单；`WM_PAINT`/`WM_PRINTCLIENT`） |
+| `password` | `gtk_entry_set_visibility(false)` | 换成 `NSSecureTextFieldCell`（保持文本、字体、对齐、边框、占位符；有焦点时重新取得焦点） | `EM_SETPASSWORDCHAR`（●） |
+| `Submitted` | `activate` 信号 | 文本框代理 `control:textView:doCommandBySelector:` 收到 `insertNewline:`（返回已处理，焦点和文本保留） | 消息泵在 `WM_KEYDOWN VK_RETURN`（非自动重复）时，焦点在单行 `EDIT` 上 |
+| `FilesDropped` | 窗口 `drag_dest_set("text/uri-list")`，`drag-data-received` | 窗口内容视图 `registerForDraggedTypes:` `public.file-url`，`performDragOperation:` | 顶层窗口 `DragAcceptFiles`，`WM_DROPFILES` + `DragQueryFileW` |
+| `OpenExternal` | `gtk_show_uri_on_window`，失败时 `xdg-open` | `NSWorkspace openURL:` | `ShellExecuteW("open")` |
+
+- 每个后端在 C 里独立再校验一次 OpenExternal 的目标（与 `core.is_safe_external_target` 同一规则）；`LUNA_DISABLE_EXTERNAL_OPEN=1` 时只校验并记录。
+- **诚实限制**：
+  - 没有冒泡：嵌套的可交互容器只有最内层的收到点击；节点之间**重叠**（绝对定位）时，同深度里更靠上（树序更后）的先收到。
+  - 悬停是几何判断，不看谁在上面：被另一个控件（或弹出菜单）遮住的可交互节点只要矩形含有指针就仍被认为悬停。内容在没有鼠标移动的情况下滚动或重新布局，悬停要等下一次鼠标移动才更新（AppKit、Win32；GTK 在下一次 enter/leave 时）。
+  - `FilesDropped` 的路径以换行分隔，**文件名里带换行的文件被丢弃**；拖放只接受本地文件，不处理拖出。
+  - Win32 的占位符是叠画的：有焦点时也显示，直到输入第一个字符；带自定义 `WM_CTLCOLOREDIT` 颜色的输入框仍用系统灰色。
+  - AppKit 换成安全单元格会丢失正在进行的输入法组字（有焦点时为避免这一点仅在状态切换时做一次）；密码输入框的 `Composition` 本来就没有意义。
+  - macOS 与 Windows 的新代码在 Linux 开发机上只能做语法检查（macOS：`cc -fsyntax-only -D__APPLE__`；Windows 没有可用的交叉编译器，仅人工审阅），**其运行行为只由 CI 的硬化测试覆盖**：AppKit 用真实的 `NSEvent` 经 `NSWindow sendEvent:` 走命中测试与 `mouseDown:`/`mouseUp:`，悬停由 `luna_macos_debug_mouse` 直接喂给几何追踪（`NSTrackingArea` 的回调本身只在真实指针下触发）；
+    Win32 把消息交给指针下的子窗口、经消息循环自己的 `pump_message` 处理（鼠标钩子、控件窗口过程、`SetCapture` 都会运行；不经过系统消息队列），悬停同样直接喂给几何追踪。**没有人工在真机上目视验证**，也没有用真实鼠标在 macOS/Windows 上拖放文件的测试（`FilesDropped` 走与真实拖放相同的解析函数，Win32 是真实的 `WM_DROPFILES`，AppKit 是私有 `NSPasteboard`）。
+- **验证**：核心单测（`core/interaction_wbtest.mbt`：处理器选择加入与清理、点击/双击、悬停与按下外观的增量 `SetVisualStyle`、不破坏 `bind_visual_style` 与 `ThemeChanged`、占位符/密码/Enter、`FilesDropped`、OpenExternal 校验）；GTK 白盒（`desktop/gtk/interact_wbtest.mbt`）；
+  `tests/gtk-interact.sh`（Xvfb + xdotool 真实指针与键盘：悬停、按下、双击、点击 label 穿到卡片、卡片里的按钮不触发卡片、输入占位符与 Enter、OpenExternal）；`tests/macos-hardening.sh`、`tests/windows-hardening.ps1` 的 v8 检查。

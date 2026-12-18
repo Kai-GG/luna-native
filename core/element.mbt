@@ -61,6 +61,9 @@ pub fn column(
   style~ : Style = Style::new(),
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -71,7 +74,7 @@ pub fn column(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
   }
 }
 
@@ -83,6 +86,9 @@ pub fn row(
   style~ : Style = Style::new(),
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -93,7 +99,7 @@ pub fn row(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
   }
 }
 
@@ -106,6 +112,9 @@ pub fn scroll(
   style~ : Style = Style::new(),
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -116,7 +125,7 @@ pub fn scroll(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
   }
 }
 
@@ -129,6 +138,9 @@ pub fn grid(
   style~ : Style = Style::new(),
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   let effective_style = if style.display == Flex {
     { ..style, display: Grid, }
@@ -144,7 +156,7 @@ pub fn grid(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
   }
 }
 
@@ -157,6 +169,9 @@ pub fn block(
   style~ : Style = Style::new(),
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   let effective_style = if style.display == Flex {
     { ..style, display: Block, }
@@ -172,7 +187,7 @@ pub fn block(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
   }
 }
 
@@ -185,6 +200,9 @@ pub fn label(
   enabled~ : Bool = true,
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  interactive~ : Int32 = 0,
+  hover_style~ : VisualStyle? = None,
+  pressed_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -195,7 +213,7 @@ pub fn label(
     checked: false,
     enabled,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
   }
 }
 
@@ -231,6 +249,8 @@ pub fn input(
   enabled~ : Bool = true,
   cursor~ : String = "",
   menu~ : Array[MenuItem] = [],
+  placeholder~ : String = "",
+  password~ : Bool = false,
 ) -> Element {
   {
     id,
@@ -241,7 +261,7 @@ pub fn input(
     checked: false,
     enabled,
     cursor,
-    ext: ext_of_menu(menu),
+    ext: ext_of_input(menu, placeholder, password),
   }
 }
 

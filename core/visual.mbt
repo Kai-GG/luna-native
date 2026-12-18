@@ -284,6 +284,80 @@ pub fn VisualStyle::normalize(self : VisualStyle) -> VisualStyle {
 }
 
 ///|
+/// `self` with the fields `over` sets laid on top: an unset (`None`) field, a
+/// zero `border_radius` or a full `opacity` of `over` leaves `self` as it is.
+/// This is how a hover or pressed look is merged over the normal one.
+pub fn VisualStyle::overlay(self : VisualStyle, over : VisualStyle) -> VisualStyle {
+  {
+    color: match over.color {
+      Some(_) as c => c
+      None => self.color
+    },
+    background_color: match over.background_color {
+      Some(_) as c => c
+      None => self.background_color
+    },
+    font_size: match over.font_size {
+      Some(_) as c => c
+      None => self.font_size
+    },
+    font_weight: match over.font_weight {
+      Some(_) as c => c
+      None => self.font_weight
+    },
+    font_family: match over.font_family {
+      Some(_) as c => c
+      None => self.font_family
+    },
+    text_align: match over.text_align {
+      Some(_) as c => c
+      None => self.text_align
+    },
+    border_color: match over.border_color {
+      Some(_) as c => c
+      None => self.border_color
+    },
+    border_radius: if over.border_radius != 0.0 {
+      over.border_radius
+    } else {
+      self.border_radius
+    },
+    opacity: if over.opacity != 1.0 { over.opacity } else { self.opacity },
+  }.normalize()
+}
+
+///|
+/// Pointer state bits kept by the session for a node (`NodeOverride::pointer`).
+let pointer_hover : Int32 = 1
+
+///|
+let pointer_down : Int32 = 2
+
+///|
+/// `base` with the hover look (and, while the button is down, the pressed look)
+/// of `ext` merged over its visual part.
+fn with_pointer_look(base : Style, ext : Ext, pointer : Int32) -> Style {
+  let mut v = base.visual
+  if (pointer & pointer_hover) != 0 {
+    match ext.hover_style {
+      Some(h) => v = v.overlay(h)
+      None => ()
+    }
+  }
+  if (pointer & pointer_down) != 0 {
+    match ext.pressed_style {
+      Some(p) => v = v.overlay(p)
+      None => ()
+    }
+  }
+  if v == base.visual {
+    base
+  } else {
+    { ..base, visual: v, }
+  }
+}
+
+///|
 /// Whether every field is neutral (nothing for a host to apply).
 pub fn VisualStyle::is_plain(self : VisualStyle) -> Bool {
   self.normalize() == default_visual

@@ -8,7 +8,7 @@ import {
 }
 
 // Values
-pub fn block(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn block(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub fn button(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -16,7 +16,7 @@ pub fn changes_structure(Array[Patch]) -> Bool
 
 pub fn checkbox(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
-pub fn column(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn column(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub let cursor_crosshair : String
 
@@ -78,7 +78,7 @@ pub fn gap_xy(Double, Double) -> @taffy.Size[@taffy.LengthPercentage]
 
 pub fn gap_zero() -> @taffy.Size[@taffy.LengthPercentage]
 
-pub fn grid(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn grid(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub fn grid_line(Int32) -> @taffy.Line[@taffy.GridPlacement]
 
@@ -86,7 +86,7 @@ pub fn grid_range(Int32, Int32) -> @taffy.Line[@taffy.GridPlacement]
 
 pub fn grid_span(Int32) -> @taffy.Line[@taffy.GridPlacement]
 
-pub fn image(Int32, ImageSource, fit? : ImageFit, style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn image(Int32, ImageSource, fit? : ImageFit, style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub fn image_dimensions(Bytes) -> (Int32, Int32)?
 
@@ -98,11 +98,21 @@ pub fn initial(Element) -> Array[Patch]
 
 pub fn initial_window(Int32, Element) -> Array[Patch]
 
-pub fn input(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn input(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem], placeholder? : String, password? : Bool) -> Element
 
 pub fn inset_auto() -> @taffy.Rect[@taffy.LengthPercentageAuto]
 
+pub let interact_click : Int32
+
+pub let interact_double_click : Int32
+
+pub let interact_hover : Int32
+
+pub let interact_press : Int32
+
 pub fn is_known_cursor(String) -> Bool
+
+pub fn is_safe_external_target(String) -> Bool
 
 pub let kind_button : String
 
@@ -130,7 +140,7 @@ pub let kind_textarea : String
 
 pub let kind_toggle : String
 
-pub fn label(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn label(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub fn layout(Element, Int32, Int32) -> Array[Frame]
 
@@ -188,11 +198,11 @@ pub fn[H : Host] relayout(H, Element) -> Bool
 
 pub fn rgba_is_valid(Int32, Int32, Bytes) -> Bool
 
-pub fn row(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn row(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
 
-pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
+pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
 
 pub fn select(Int32, Array[String], selected? : Int32, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -300,7 +310,13 @@ pub(all) struct Element {
   cursor : String
   ext : Ext
 }
+pub fn Element::clickable(Self, double? : Bool) -> Self
+pub fn Element::with_hover_style(Self, VisualStyle?) -> Self
+pub fn Element::with_interactive(Self, Int32) -> Self
 pub fn Element::with_menu(Self, Array[MenuItem]) -> Self
+pub fn Element::with_password(Self, Bool) -> Self
+pub fn Element::with_placeholder(Self, String) -> Self
+pub fn Element::with_pressed_style(Self, VisualStyle?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Event {
@@ -326,6 +342,14 @@ pub(all) enum Event {
   ValueChanged(Int32, Double)
   ImageDecoded(Int32, Int32, Int32)
   ShortcutActivated(Int32)
+  Clicked(Int32)
+  DoubleClicked(Int32)
+  PointerEntered(Int32)
+  PointerExited(Int32)
+  PointerDown(Int32)
+  PointerUp(Int32)
+  Submitted(Int32)
+  FilesDropped(Int32, Array[String])
 }
 
 #derive(Eq, @debug.Debug)
@@ -340,6 +364,12 @@ pub(all) struct Ext {
   max : Double
   step : Double
   menu : Array[MenuItem]
+  interactive : Int32
+  listen : Int32
+  hover_style : VisualStyle?
+  pressed_style : VisualStyle?
+  placeholder : String
+  password : Bool
 }
 
 #derive(Eq, @debug.Debug)
@@ -433,31 +463,41 @@ pub struct MemoryHost {
   mut visual_patches : Int32
   mut created : Int32
   mut queued : Int32
+  external_opens : Array[String]
 }
 pub fn MemoryHost::border_width_of(Self, Int32) -> Double?
 pub fn MemoryHost::box_of(Self, Int32) -> VisualBox?
 pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
 pub fn MemoryHost::children_of(Self, Int32) -> Array[Int32]?
 pub fn MemoryHost::choose_context_item(Self, Int32, Int32) -> Unit
+pub fn MemoryHost::click(Self, Int32) -> Unit
 pub fn MemoryHost::clipboard_text(Self) -> String
 pub fn MemoryHost::compose(Self, Int32, String) -> Unit
 pub fn MemoryHost::context_menu_of(Self, Int32) -> Array[MenuItem]?
 pub fn MemoryHost::cursor_of(Self, Int32) -> String?
+pub fn MemoryHost::double_click(Self, Int32) -> Unit
+pub fn MemoryHost::drop_files(Self, Int32, Array[String]) -> Unit
 pub fn MemoryHost::dump(Self) -> String
 pub fn MemoryHost::dump_window(Self, Int32) -> String
 pub fn MemoryHost::enabled_of(Self, Int32) -> Bool?
 pub fn MemoryHost::fit_of(Self, Int32) -> ImageFit?
 pub fn MemoryHost::focused_id(Self) -> Int32
 pub fn MemoryHost::frame_of(Self, Int32) -> Frame?
+pub fn MemoryHost::hover(Self, Int32) -> Unit
 pub fn MemoryHost::icon_of(Self, Int32) -> Icon?
 pub fn MemoryHost::image_of(Self, Int32) -> ImageSource?
+pub fn MemoryHost::interactive_of(Self, Int32) -> Int32?
 pub fn MemoryHost::is_closed(Self) -> Bool
 pub fn MemoryHost::menus_of(Self, Int32) -> Array[Menu]?
 pub fn MemoryHost::new(width? : Int32, height? : Int32) -> Self
 pub fn MemoryHost::node_count(Self) -> Int32
 pub fn MemoryHost::options_of(Self, Int32) -> Array[String]?
+pub fn MemoryHost::password_of(Self, Int32) -> Bool?
 pub fn MemoryHost::pick_option(Self, Int32, Int32) -> Unit
+pub fn MemoryHost::placeholder_of(Self, Int32) -> String?
+pub fn MemoryHost::press_down(Self, Int32) -> Unit
 pub fn MemoryHost::press_key(Self, String, Int32) -> Unit
+pub fn MemoryHost::press_up(Self, Int32) -> Unit
 pub fn MemoryHost::progress_of(Self, Int32) -> (Double, Bool)?
 pub fn MemoryHost::push_dialog_reply(Self, Bool, String) -> Unit
 pub fn MemoryHost::push_event(Self, Event) -> Unit
@@ -477,10 +517,12 @@ pub fn MemoryHost::set_protocol_version(Self, Int32) -> Unit
 pub fn MemoryHost::set_theme(Self, Theme) -> Unit
 pub fn MemoryHost::slide_to(Self, Int32, Double) -> Unit
 pub fn MemoryHost::slider_of(Self, Int32) -> (Double, Double, Double, Double)?
+pub fn MemoryHost::submit(Self, Int32) -> Unit
 pub fn MemoryHost::text_of(Self, Int32) -> String?
 pub fn MemoryHost::title_of(Self, Int32) -> String?
 pub fn MemoryHost::toggle(Self, Int32) -> Unit
 pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
+pub fn MemoryHost::unhover(Self, Int32) -> Unit
 pub fn MemoryHost::user_focus(Self, Int32) -> Unit
 pub fn MemoryHost::user_scroll(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::user_select(Self, Int32, Int32, Int32) -> Unit
@@ -545,6 +587,10 @@ pub(all) enum Patch {
   SetRange(Int32, Double, Double, Double)
   SetValue(Int32, Double)
   SetContextMenu(Int32, Array[MenuItem])
+  SetInteractive(Int32, Int32)
+  SetPlaceholder(Int32, String)
+  SetPassword(Int32, Bool)
+  OpenExternal(String)
 }
 
 pub struct Resource[T] {
@@ -580,10 +626,14 @@ pub fn Runtime::bind_children(Self, Int32, () -> Array[Element]) -> Unit
 pub fn Runtime::bind_context_menu(Self, Int32, () -> Array[MenuItem]) -> Unit
 pub fn Runtime::bind_cursor(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_enabled(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_hover_style(Self, Int32, () -> VisualStyle?) -> Unit
 pub fn Runtime::bind_image(Self, Int32, () -> ImageSource) -> Unit
 pub fn Runtime::bind_image_fit(Self, Int32, () -> ImageFit) -> Unit
 pub fn Runtime::bind_indeterminate(Self, Int32, () -> Bool) -> Unit
 pub fn Runtime::bind_options(Self, Int32, () -> Array[String]) -> Unit
+pub fn Runtime::bind_password(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_placeholder(Self, Int32, () -> String) -> Unit
+pub fn Runtime::bind_pressed_style(Self, Int32, () -> VisualStyle?) -> Unit
 pub fn Runtime::bind_range(Self, Int32, () -> (Double, Double, Double)) -> Unit
 pub fn Runtime::bind_selected(Self, Int32, () -> Int32) -> Unit
 pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
@@ -615,7 +665,14 @@ pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> 
 pub fn Runtime::new() -> Self
 pub fn Runtime::new_id(Self) -> Int32
 pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
+pub fn Runtime::on_click(Self, Int32, () -> Unit) -> Unit
+pub fn Runtime::on_double_click(Self, Int32, () -> Unit) -> Unit
+pub fn Runtime::on_file_drop(Self, (Int32, Array[String]) -> Unit) -> Unit
+pub fn Runtime::on_hover(Self, Int32, (Bool) -> Unit) -> Unit
+pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
+pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
+pub fn Runtime::open_external(Self, String) -> Bool
 pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
 pub fn Runtime::owner(Self) -> Owner?
 pub fn Runtime::palette(Self) -> ThemePalette
@@ -797,6 +854,7 @@ pub(all) struct VisualBox {
   border : BoxInsets
   padding : BoxInsets
   clip : Bool
+  scroll_x : Bool
 }
 pub fn VisualBox::bordered(Double) -> Self
 pub fn VisualBox::none() -> Self
@@ -816,6 +874,7 @@ pub(all) struct VisualStyle {
 pub fn VisualStyle::is_plain(Self) -> Bool
 pub fn VisualStyle::new() -> Self
 pub fn VisualStyle::normalize(Self) -> Self
+pub fn VisualStyle::overlay(Self, Self) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Window {

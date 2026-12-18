@@ -27,6 +27,13 @@
 /// `SetProgress` (`progress`), `SetRange`/`SetValue` (`slider`) and
 /// `SetContextMenu` (any node). `Create` may now insert at any `index` up to
 /// the parent's child count on every host.
+///
+/// Protocol v8 adds `SetInteractive(id, flags)` (the `interact_*` pointer
+/// events a container, label or image wants reported; `0` = none, so a host
+/// tracks nothing for plain nodes), `SetPlaceholder(id, text)` and
+/// `SetPassword(id, on)` (`input`), and the command `OpenExternal(target)`
+/// (open an `http(s)`/`mailto`/`file` URL or a local path with the system's
+/// default handler).
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -59,6 +66,10 @@ pub(all) enum Patch {
   SetRange(Int32, Double, Double, Double)
   SetValue(Int32, Double)
   SetContextMenu(Int32, Array[MenuItem])
+  SetInteractive(Int32, Int32)
+  SetPlaceholder(Int32, String)
+  SetPassword(Int32, Bool)
+  OpenExternal(String)
 }
 
 ///|
