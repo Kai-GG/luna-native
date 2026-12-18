@@ -62,6 +62,8 @@ enum Step {
   /// A pointer event of node `id`; code 1 click, 2 double click, 3 enter,
   /// 4 exit, 5 down, 6 up. Delivered only if the node asked for it.
   Pointer(Int32, Int32)
+  /// `PointerDragged(id, dx, dy)`, delivered only to a node with `interact_drag`.
+  Drag(Int32, Int32, Int32)
   Submit(Int32)
 }
 
@@ -329,6 +331,15 @@ pub fn MemoryHost::press_down(self : MemoryHost, id : Int32) -> Unit {
 /// Simulate the primary button coming up on node `id` (`PointerUp`).
 pub fn MemoryHost::press_up(self : MemoryHost, id : Int32) -> Unit {
   self.script.push(Pointer(id, 6))
+}
+
+///|
+/// Simulate the primary button held down on node `id` and moved by `dx`, `dy`
+/// logical pixels since the press (`PointerDragged`), delivered only if the
+/// node asked for `interact_drag`. Combine with `press_down` / `press_up` for
+/// a whole drag gesture.
+pub fn MemoryHost::drag(self : MemoryHost, id : Int32, dx : Int32, dy : Int32) -> Unit {
+  self.script.push(Drag(id, dx, dy))
 }
 
 ///|
@@ -1171,6 +1182,11 @@ fn MemoryHost::skip_dead_steps(self : MemoryHost) -> Unit {
   while self.script.length() > 0 {
     let dead = match self.script[0] {
       Pointer(id, code) => self.pointer_event(id, code) is None
+      Drag(id, _, _) =>
+        match self.nodes.get(id) {
+          Some(n) => (n.interactive & interact_drag) == 0
+          None => true
+        }
       Submit(id) =>
         match self.nodes.get(id) {
           Some(n) => !(n.kind == kind_input && n.enabled)
@@ -1238,6 +1254,7 @@ pub impl Host for MemoryHost with fn next_event(self) {
         Some(e) => e
         None => Closed
       }
+    Drag(id, dx, dy) => PointerDragged(id, dx, dy)
     Submit(id) => Submitted(id)
     Deliver(event) => event
     Resize(win_id, w, h) => {

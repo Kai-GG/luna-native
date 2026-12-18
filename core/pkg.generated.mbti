@@ -106,6 +106,8 @@ pub let interact_click : Int32
 
 pub let interact_double_click : Int32
 
+pub let interact_drag : Int32
+
 pub let interact_hover : Int32
 
 pub let interact_press : Int32
@@ -218,6 +220,12 @@ pub fn slider_value_at(Int32, Double, Double, Double) -> Double
 
 pub fn snap_slider_value(Double, Double, Double, Double) -> Double
 
+pub fn split_clamp(Double, Double, Double, Double) -> Double
+
+pub fn split_pane_element(Int32, Int32, Int32, Int32, Array[Element], Array[Element], horizontal? : Bool, divider_size? : Double, initial_ratio? : Double, min_first? : Double, min_second? : Double, style? : Style, cursor? : String) -> Element
+
+pub fn tab_bar_element(Int32, Array[TabItem], style? : Style) -> Element
+
 pub fn textarea(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
 pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
@@ -241,6 +249,10 @@ pub fn update_window(Int32, Element, Element) -> Array[Patch]
 pub fn validate(Element) -> Result[Unit, TreeError]
 
 pub fn validate_windows(Array[Window]) -> Result[Unit, TreeError]
+
+pub fn virtual_list_element(Int32, Int32, style? : Style, cursor? : String) -> Element
+
+pub fn virtual_window(Int32, Double, Int32, Int32, Int32) -> (Int32, Int32)
 
 pub fn window_parent(Int32) -> Int32
 
@@ -348,6 +360,7 @@ pub(all) enum Event {
   PointerExited(Int32)
   PointerDown(Int32)
   PointerUp(Int32)
+  PointerDragged(Int32, Int32, Int32)
   Submitted(Int32)
   FilesDropped(Int32, Array[String])
 }
@@ -476,6 +489,7 @@ pub fn MemoryHost::compose(Self, Int32, String) -> Unit
 pub fn MemoryHost::context_menu_of(Self, Int32) -> Array[MenuItem]?
 pub fn MemoryHost::cursor_of(Self, Int32) -> String?
 pub fn MemoryHost::double_click(Self, Int32) -> Unit
+pub fn MemoryHost::drag(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::drop_files(Self, Int32, Array[String]) -> Unit
 pub fn MemoryHost::dump(Self) -> String
 pub fn MemoryHost::dump_window(Self, Int32) -> String
@@ -636,9 +650,12 @@ pub fn Runtime::bind_placeholder(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_pressed_style(Self, Int32, () -> VisualStyle?) -> Unit
 pub fn Runtime::bind_range(Self, Int32, () -> (Double, Double, Double)) -> Unit
 pub fn Runtime::bind_selected(Self, Int32, () -> Int32) -> Unit
+pub fn Runtime::bind_split_pane(Self, Int32, Int32, Int32, Int32, horizontal? : Bool, initial_ratio? : Double, ratio? : () -> Double, on_resize? : (Double) -> Unit, min_first? : Double, min_second? : Double) -> Unit
 pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
+pub fn Runtime::bind_tabs(Self, Array[TabItem], () -> String, (String) -> Unit, Int32, (String) -> Array[Element]) -> Unit
 pub fn Runtime::bind_text(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_value(Self, Int32, () -> Double) -> Unit
+pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(Self, Int32, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Element, item_height~ : Double, overscan? : Int32, viewport? : Int32) -> Unit
 pub fn Runtime::bind_visual_style(Self, Int32, () -> VisualStyle) -> Unit
 pub fn Runtime::bind_window_title(Self, Int32, () -> String) -> Unit
 pub fn Runtime::cancel_close(Self) -> Unit
@@ -667,9 +684,12 @@ pub fn Runtime::new_id(Self) -> Int32
 pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::on_click(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_double_click(Self, Int32, () -> Unit) -> Unit
+pub fn Runtime::on_drag(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_file_drop(Self, (Int32, Array[String]) -> Unit) -> Unit
+pub fn Runtime::on_frame(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_hover(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
+pub fn Runtime::on_scroll(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
 pub fn Runtime::open_external(Self, String) -> Bool
@@ -682,6 +702,7 @@ pub fn Runtime::read_clipboard(Self, Int32) -> Unit
 pub fn Runtime::request_commit(Self) -> Unit
 pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
+pub fn Runtime::scroll_to_row(Self, Int32, Int32, Double) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
 pub fn Runtime::show(Self, Int32, () -> Bool, () -> Element, else_? : () -> Element) -> Unit
@@ -795,6 +816,13 @@ pub fn Style::visual_border_width(Self) -> Double
 pub fn Style::visual_state(Self, String) -> (VisualStyle, VisualBox)
 pub fn Style::wide(Int32) -> Self
 pub fn Style::with_visual(Self, VisualStyle) -> Self
+
+pub(all) struct TabItem {
+  key : String
+  label : String
+  tab_id : Int32
+  label_id : Int32
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TextAlignment {

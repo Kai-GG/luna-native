@@ -79,6 +79,13 @@ pub(all) enum Event {
   /// (v8) The primary button went down / up on a node with `interact_press`.
   PointerDown(Int32)
   PointerUp(Int32)
+  /// (v8.1) The pointer moved while the primary button is held down on a node
+  /// with `interact_drag` (after a press that started on it): `dx`, `dy` is the
+  /// offset from the press position in logical pixels, in window space (so
+  /// it stays correct while the node itself moves under the pointer). Reported
+  /// on every move until the button comes up; the node also gets `PointerDown`
+  /// and `PointerUp` around it.
+  PointerDragged(Int32, Int32, Int32)
   /// (v8) Enter was pressed in a single-line `input` (never reported by a
   /// `textarea`, where Enter inserts a line break).
   Submitted(Int32)
