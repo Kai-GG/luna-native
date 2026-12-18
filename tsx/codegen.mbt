@@ -12,7 +12,7 @@ let known_tags : Array[String] = [
   "Window", "Menu", "MenuItem", "MenuSeparator", "Column", "Row", "Scroll", "Block",
   "Grid", "Text", "Label", "Button", "Input", "Textarea", "Checkbox", "Toggle", "Switch",
   "Image", "Select", "Progress", "Slider", "ContextMenu", "Shortcut", "Spacer", "Show",
-  "For", "Fragment",
+  "For", "Fragment", "VirtualList", "SplitPane", "Tabs", "Tab",
 ]
 
 ///|
@@ -870,8 +870,15 @@ fn Gen::gen_element(
     }
     "Show" => [self.gen_show(el, sink)]
     "For" => [self.gen_for(el, sink)]
+    "VirtualList" => [self.gen_virtual_list(el, sink)]
+    "SplitPane" => [self.gen_split_pane(el, sink)]
+    "Tabs" => [self.gen_tabs(el, sink)]
+    "Tab" => {
+      self.err(el.tag_off, "<Tab> belongs directly inside <Tabs>")
+      []
+    }
     "Column" | "Row" | "Scroll" | "Block" | "Grid" => {
-      self.check_attrs(el, ["id", "style", "cursor"])
+      self.check_attrs(el, ["id", "style", "cursor", ..pointer_attrs])
       let id = self.alloc_id(el, sink)
       let args : Array[String] = []
       let ctor = match table_lookup(container_tags, tag) {
@@ -880,6 +887,7 @@ fn Gen::gen_element(
       }
       self.style_arg(el, id, args, sink, kind=ctor)
       self.cursor_arg(el, id, args, sink)
+      self.pointer_props(el, id, args, sink)
       let (body, menus) = split_context_menus(el.children)
       self.context_menu_arg(menus, args, sink)
       let kids = self.gen_nodes(body, sink)
@@ -896,11 +904,12 @@ fn Gen::gen_element(
       [container_expr("column", id, [], args)]
     }
     "Text" | "Label" => {
-      self.check_attrs(el, ["id", "style", "cursor"])
+      self.check_attrs(el, ["id", "style", "cursor", ..pointer_attrs])
       let id = self.alloc_id(el, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
+      self.pointer_props(el, id, args, sink)
       let (body, menus) = split_context_menus(el.children)
       self.context_menu_arg(menus, args, sink)
       let text = self.text_content({ ..el, children: body, }, id, sink)
@@ -927,9 +936,14 @@ fn Gen::gen_element(
       [leaf_expr("button", id, text, args)]
     }
     "Input" | "Textarea" => {
+      let extra_props = if tag == "Input" {
+        ["placeholder", "password", "onSubmit"]
+      } else {
+        []
+      }
       self.check_attrs(el, [
         "id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange",
-        "onFocusChange",
+        "onFocusChange", ..extra_props,
       ])
       let (body, menus) = split_context_menus(el.children)
       if body.any(fn(n) { !is_blank_text(n) }) {
@@ -947,6 +961,9 @@ fn Gen::gen_element(
       )
       self.handler(el, ["onInput", "onChange"], "text", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
+      if tag == "Input" {
+        self.input_extras(el, id, args, sink)
+      }
       self.context_menu_arg(menus, args, sink)
       let mut text = "\"\""
       match find_attr(el, "value") {
@@ -1011,7 +1028,7 @@ fn Gen::gen_element(
     }
     "Image" => {
       self.check_attrs(el, [
-        "id", "style", "cursor", "src", "fit", "onLoad", "onError",
+        "id", "style", "cursor", "src", "fit", "onLoad", "onError", ..pointer_attrs,
       ])
       let (body, menus) = split_context_menus(el.children)
       self.no_children(el, body)
@@ -1019,6 +1036,7 @@ fn Gen::gen_element(
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
+      self.pointer_props(el, id, args, sink)
       self.context_menu_arg(menus, args, sink)
       let mut src = "@core.Empty"
       match find_attr(el, "src") {

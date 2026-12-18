@@ -692,6 +692,7 @@ pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_scroll(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
+pub fn Runtime::on_window_file_drop(Self, Int32, (Array[String]) -> Unit) -> Unit
 pub fn Runtime::open_external(Self, String) -> Bool
 pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
 pub fn Runtime::owner(Self) -> Owner?

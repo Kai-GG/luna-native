@@ -6,6 +6,10 @@ import {
 }
 
 // Values
+pub fn badge_title(String) -> String
+
+pub fn dot_glyph(Bool) -> String
+
 pub fn fmt(Int32) -> String
 
 pub let id_add : Int32
@@ -25,6 +29,38 @@ pub let id_grid : Int32
 pub let id_grow : Int32
 
 pub let id_inspector : Int32
+
+pub let id_ix_card : Int32
+
+pub let id_ix_card_label : Int32
+
+pub let id_ix_free : Int32
+
+pub let id_ix_left : Int32
+
+pub let id_ix_link : Int32
+
+pub let id_ix_plain : Int32
+
+pub let id_ix_pointer_pair : Int32
+
+pub let id_ix_q : Int32
+
+pub let id_ix_reveal : Int32
+
+pub let id_ix_right : Int32
+
+pub let id_ix_root : Int32
+
+pub let id_ix_split : Int32
+
+pub let id_ix_state : Int32
+
+pub let id_ix_tabs : Int32
+
+pub let id_ix_vlist : Int32
+
+pub let id_ix_vsplit : Int32
 
 pub let id_lay_abs : Int32
 
@@ -118,6 +154,24 @@ pub let id_list : Int32
 
 pub let id_lookup : Int32
 
+pub let id_multi_and : Int32
+
+pub let id_multi_bump : Int32
+
+pub let id_multi_chain : Int32
+
+pub let id_multi_fragment : Int32
+
+pub let id_multi_inverse : Int32
+
+pub let id_multi_nested : Int32
+
+pub let id_multi_null : Int32
+
+pub let id_multi_root : Int32
+
+pub let id_multi_ternary : Int32
+
 pub let id_notes : Int32
 
 pub let id_panel : Int32
@@ -142,6 +196,8 @@ pub fn lay_card() -> @core.Style
 
 pub fn lay_grid_base() -> @core.Style
 
+pub fn make_rows(Int32) -> Array[Row]
+
 // Errors
 
 // Types and methods
@@ -151,11 +207,29 @@ pub struct Gallery {
 pub fn Gallery::new() -> Self
 pub impl @core.App for Gallery
 
+pub struct Interact {
+  // private fields
+}
+pub fn Interact::new() -> Self
+pub impl @core.App for Interact
+
 pub struct Layout {
   // private fields
 }
 pub fn Layout::new() -> Self
 pub impl @core.App for Layout
+
+pub struct Multi {
+  // private fields
+}
+pub fn Multi::new() -> Self
+pub impl @core.App for Multi
+
+#derive(Eq)
+pub struct Row {
+  id : Int32
+  name : String
+}
 
 // Type aliases
 

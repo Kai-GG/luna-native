@@ -187,6 +187,9 @@ fn dsl_call_target(name : String) -> String? {
     "focus" => Some("rt.focus")
     "quit" => Some("rt.quit")
     "setClipboard" => Some("rt.set_clipboard")
+    // `openExternal(target)` hands a URL or a local path to the system
+    // (returns whether the request was accepted)
+    "openExternal" => Some("rt.open_external")
     "createEffect" => Some("rt.create_effect")
     "createRenderEffect" => Some("rt.create_render_effect")
     "createMemo" => Some("rt.create_memo")
@@ -471,10 +474,23 @@ fn Gen::tr_arrow(
     if body.length() == 1 && body[0].is_group("{") {
       block_text(self.tr_block(body[0].items()))
     } else {
-      "{ " + self.tr_item(body.to_owned(), raw~) + " }"
+      let item = self.tr_item(body.to_owned(), raw~)
+      // `() => openExternal(url)`: the handler returns Unit, the call a Bool
+      if is_bool_statement_call(body) {
+        "{ ignore(\{item}) }"
+      } else {
+        "{ " + item + " }"
+      }
     }
   })
   (if is_async { "async fn(" } else { "fn(" }) + plist + ") " + text
+}
+
+///|
+/// A lone `openExternal(...)` call: it returns whether the system accepted the
+/// request, which a statement or a handler body ignores.
+fn is_bool_statement_call(seg : ArrayView[TT]) -> Bool {
+  seg.length() == 2 && seg[0].is_leaf_ident("openExternal") && seg[1].is_group("(")
 }
 
 ///|
@@ -1044,6 +1060,11 @@ fn Gen::tr_stmt(self : Gen, seg : Array[TT], scope : Scope) -> String {
       }
     "createEffect" | "createRenderEffect" | "createMemo" =>
       "ignore(\{self.tr_item(seg[:])})"
-    _ => self.tr_item(seg[:])
+    _ =>
+      if is_bool_statement_call(seg[:]) {
+        "ignore(\{self.tr_item(seg[:])})"
+      } else {
+        self.tr_item(seg[:])
+      }
   }
 }

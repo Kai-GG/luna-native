@@ -219,14 +219,33 @@ pub fn Runtime::on_file_drop(
 }
 
 ///|
+/// Run `f(paths)` when files are dropped on window `win_id` only (see
+/// `on_file_drop`, which sees the drops of every window). One handler per
+/// window; a later call replaces it, and it is removed with the current
+/// owner. What `<Window onFileDrop>` of the TSX DSL compiles to.
+pub fn Runtime::on_window_file_drop(
+  self : Runtime,
+  win_id : Int32,
+  f : (Array[String]) -> Unit,
+) -> Unit {
+  self.reactive.window_drops[win_id] = f
+  self.on_cleanup(fn() { self.reactive.window_drops.remove(win_id) })
+}
+
+///|
 /// Call the handlers registered for `event`.
 fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
   match event {
-    FilesDropped(win_id, paths) =>
+    FilesDropped(win_id, paths) => {
       match self.reactive.drop_handler {
         Some(f) => f(win_id, paths)
         None => ()
       }
+      match self.reactive.window_drops.get(win_id) {
+        Some(f) => f(paths)
+        None => ()
+      }
+    }
     Clicked(id) =>
       match self.reactive.handlers.get(id) {
         Some({ click: Some(f), .. }) => f()
