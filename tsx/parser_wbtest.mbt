@@ -46,6 +46,7 @@ fn parse_markup(markup : String) -> String {
         Func(f) => out.push("fn " + f.name)
         Raw(r) => out.push("raw " + r.trim().to_owned())
         Const(_, _) => out.push("const")
+        Import(d) => out.push("import " + d.spec)
       }
     }
     out.join("\n")

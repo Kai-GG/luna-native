@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v6
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v7
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
                                       │
                                       ▼
@@ -33,7 +33,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
   `--release`). See "Fine-grained reactivity" below.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v6](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v7](docs/host-protocol.md) ·
   [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -56,8 +56,8 @@ Every release also carries a `SHA256SUMS.txt` to verify the downloads. Every arc
 Install [MoonBit](https://www.moonbitlang.com/download/) (development was validated with 0.1.20261126).
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # core and example tests (no display, 177/177, incl. real async I/O, cancellation and visual styles)
-moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (168/168; async tasks compile on native only)
+moon test core examples/counter examples/async_io --target native   # core and example tests (no display; incl. real async I/O, cancellation, visual styles and layout)
+moon test core examples/counter examples/async_io --target js       # the same tests on the JS target (async tasks compile on native only)
 moon test taffy --target native                # pure MoonBit Taffy layout tests (6,604/6,604 non-float Gentest fixtures)
 moon test taffy --target js                    # the same Taffy fixtures on the JS target
 moon run cmd/counter --target native           # Linux: needs libgtk-3.so.0, a C compiler and an X11/Wayland display
@@ -65,7 +65,8 @@ moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed; LUNA_TARGET=cmd/tsx_todo_macos etc. packages another demo)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX compiler + TSX example + compiled fixtures (90/90; same 90/90 on JS)
+moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native   # TSX compiler (113) + TSX examples + compiled fixtures (190 in all; 184 on JS, where Repo Explorer's async part compiles on native only)
+sh tests/tsx-watch.sh                          # luna-tsx --watch end to end (run moon build cmd/luna-tsx --target native first)
 moon run cmd/tsx_todo --target native          # todo app compiled from TSX (Linux; cmd/tsx_todo_macos, cmd/tsx_todo_windows)
 ```
 
@@ -151,6 +152,45 @@ hosts; `luna-tsx --watch` polls the files (mtime and size, portable), recompiles
 the previous output until the file compiles again; `// @luna-tsx file:line:col` markers in the generated file map MoonBit errors back
 to the TSX source and `--check` stays byte-deterministic.
 
+Multi-file components and inline conditional JSX (on `main`, to ship with 0.5.0; not in v0.4.2):
+
+```tsx
+// app.luna.tsx
+import Card, { StatCard } from "./components.luna.tsx";      // named and default; without an extension .luna.tsx, then .tsx is tried
+import { StatusBadge as Badge } from "./badges";             // `as` aliases; an imported file may import further files
+
+export default function App() {
+  const [n, setN] = createSignal(0);
+  return (
+    <Window title="Multi-file">
+      <Column style={{ padding: 12, gap: 8 }}>
+        <Card title="Totals">
+          <StatCard label="count" value={`${n()}`} />
+          {n() > 2 ? <Badge label="hot" /> : <Text>quiet</Text>}
+          {n() > 5 && <Text>very hot</Text>}
+        </Card>
+        <Button onClick={() => setN(n() + 1)}>Bump</Button>
+      </Column>
+    </Window>
+  );
+}
+```
+
+- `import { X } from "./other.luna.tsx"` resolves **relative paths only** (`./`, `../`); package imports such as `"luna"` are still ignored.
+  A component that is `export function X` in the imported file is inlined into the entry file at compile time, and the whole program
+  compiles to **one** `.gen.mbt` (its header lists `// Import:` lines and the `// @luna-tsx` markers point at the real position in the
+  imported file). Exported plain functions and constants join the same MoonBit package, so two definitions of one name are an error.
+  A missing file, a missing export, a component that is not `export`ed, a repeated import name and an **import cycle** (the diagnostic
+  lists the whole `file:line:col` import chain) are compile errors.
+- A file that only exports components and renders no `<Window>` is a **component library**: `luna-tsx` checks it (syntax and imports) but
+  writes no file; an entry file still needs a root component that renders a `<Window>`.
+- `luna-tsx --watch` watches the entry file and every `.luna.tsx` it imports, directly or transitively; editing any of them recompiles
+  the entry. The compiler itself stays pure (it only calls a `read_file` resolver hook, so it is unit-tested on native and JS).
+- `{cond ? <A /> : <B />}` lowers to the same `Runtime::show` path as `<Show when={cond} fallback={<B />}><A /></Show>`, and
+  `{cond && <A />}` is a `<Show>` without a fallback. `{cond ? <A /> : null}`, `{cond ? null : <B />}`, chained ternaries and fragment
+  branches work in JSX children; other JSX-in-expression forms (`list.map(x => <X />)`, a branch that is not JSX) are still
+  `file:line:col` errors. A conditional produces a container element, like `<Show>` does.
+
 #### A real application: GitHub Repo Explorer & Offline Notes Workbench
 
 [`examples/repo_explorer`](examples/repo_explorer/app.luna.tsx) (`cmd/repo_explorer`, `cmd/repo_explorer_macos`,
@@ -219,12 +259,14 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 "**Verified**" means we observed it and it can be reproduced from the CI logs or the real-machine records below; "**build only**"
 means it was only confirmed to compile/link; "**not verified**" means exactly that.
 
-The table below summarizes the current **0.3 / Host Protocol v4 (with pure MoonBit Taffy layout engine integrated)** sample app across GitHub Actions CI (Ubuntu, macOS 26 arm64, Windows Server 2025), alongside the **2026-12-12 real-machine pass** (on **pre-Taffy** 0.3: macOS 15.7.1 arm64 on a Built-in Liquid Retina XDR 2x display and Windows 11 build 22631 x64, MoonBit `0.1.20261207`). Taffy integration and the CSS Grid sample layout are verified locally on Linux and on CI across Linux, macOS arm64, and Windows; real-machine tests have not been re-run post-Taffy.
+The table below summarizes the current **0.4.2 / Host Protocol v7 (pure MoonBit Taffy layout engine)** on GitHub Actions CI (Ubuntu, macOS 26 arm64, Windows Server 2025).
+Entries marked "real" come from the **2026-12-12 real-machine pass**, which ran the **pre-Taffy 0.3 / protocol v4** build (macOS 15.7.1 arm64 on a Built-in Liquid Retina XDR 2x display and Windows 11 build 22631 x64, MoonBit `0.1.20261207`)
+and has **not** been repeated since; everything added in 0.4 (widgets, visual styles, networking, backend hardening) has CI records only (see the "Added since 0.4" row).
 
 | | Linux (GTK 3) | macOS (AppKit, arm64) | Windows (Win32, x64) |
 | --- | --- | --- | --- |
-| Core & example tests (native / JS) | **Verified**: CI + local, native and JS 67/67 pass | **Verified**: CI (macOS 26 arm64) native 67/67 pass (pre-Taffy real 15.7.1: 59/59) | **Verified**: CI (Windows Server 2025) native 67/67 pass (pre-Taffy real Win11: 59/59) |
-| Taffy layout engine (Block/Flexbox/Grid) | **Verified**: CI + local, native and JS 40/40 suites (6,604/6,604 non-float upstream Gentest fixtures) pass | **Verified**: CI (macOS 26 arm64) native 40/40 suites (6,604/6,604 fixtures) pass; E2E asserts 3-column CSS Grid action bar frames | **Verified**: CI (Windows Server 2025) native 40/40 suites (6,604/6,604 fixtures) pass; E2E asserts 3-column CSS Grid action bar frames |
+| Core & example tests (native / JS) | **Verified**: CI + local, native and JS all pass | **Verified**: CI (macOS 26 arm64) native all pass (real 15.7.1 at 0.3: 59/59) | **Verified**: CI (Windows Server 2025) native all pass (real Win11 at 0.3: 59/59) |
+| Taffy layout engine (Block/Flexbox/Grid) | **Verified**: CI + local, native and JS all pass (6,604/6,604 non-float upstream Gentest fixtures) | **Verified**: CI (macOS 26 arm64) native all pass (6,604/6,604 fixtures); E2E asserts 3-column CSS Grid action bar frames | **Verified**: CI (Windows Server 2025) native all pass (6,604/6,604 fixtures); E2E asserts 3-column CSS Grid action bar frames |
 | Backend build | **Verified** (CI + local) | **Verified** (CI + real 15.7.1 arm64) | **Verified** (CI + real MSVC 2019) |
 | Window, label, button, click updates | **Verified** (Xvfb + xdotool real X11 mouse events, CI + local) | **Verified** (CI + real 15.7.1: System Events + CGEvent mouse click) | **Verified** (CI + real Win11 22631: `BM_CLICK`) |
 | Single-line input (ASCII) | **Verified** (xdotool keyboard) | **Verified** (CI + real 15.7.1: System Events typing) | **Verified** (CI + real Win11: `WM_SETTEXT`, not the keyboard) |
@@ -239,22 +281,23 @@ The table below summarizes the current **0.3 / Host Protocol v4 (with pure MoonB
 | Real keyboard/mouse | Keyboard and mouse are XTEST (OS-level injection) | Buttons use accessibility `AXPress`, plus one CGEvent mouse click; the keyboard is CGEvent; all synthetic, **no** physical keyboard/mouse | Window messages mainly; `SendInput` (OS-level mouse click and Unicode keystrokes) passes in **Windows CI**; on the real machine the remote interactive session was disconnected (cannot foreground windows), so `SendInput` was **not verified** on the real machine |
 | IME composition | **Partly verified** (CI + local: GTK's built-in compose table; `dead_acute` + `a` reports `Composition("´")` → `Composition("")` → commits `á`); real input methods such as ibus/fcitx **not verified** | **Implemented, not verified**: composition is reported through `hasMarkedText`/`markedRange` but automation does not trigger it (tests switch to ABC layout) | **Not supported**: the `EDIT` control handles IME composition itself and the host does not report `Composition` (the committed `TextChanged` still arrives); **not verified** |
 | High DPI / scale factor | **Verified** (CI + local, `GDK_SCALE=2` under Xvfb: scale 200 is reported and clicks land on the logical frames); real HiDPI monitors, fractional scaling and Wayland scaling **not verified** | **Verified on real 2x Retina**: on real macOS 15.7.1 Liquid Retina XDR, both primary and secondary windows reported `scale 200` and passed the full end-to-end suite; dynamic scale change when dragging between monitors (`windowDidChangeBackingProperties:`) is **not verified** | **Partly verified**: per-monitor DPI v2; CI and real Win11 (at 100% display) exercise conversion, font and measurement through `LUNA_FORCE_SCALE=150`; **never run on a real high-DPI monitor**, and `WM_DPICHANGED` (dragging between monitors) is **not verified** |
+| Added since 0.4: widgets, native HTTP, Repo Explorer, backend hardening | **Verified** (CI only): widgets gallery end to end (incl. `GDK_SCALE=2`), Repo Explorer end to end (loopback fixture, PNG avatar, save and reload), libcurl native HTTP (loopback + real HTTPS + cancellation), `luna-tsx --check` and `--watch` | **Verified** (CI only, no real-machine record): `tests/macos_hardening` (reads the frames back and renders a bitmap to check label padding and the input bezel), widgets and Repo Explorer UI tests, `NSURLSession` native HTTP, widgets/Repo Explorer binaries link system libraries only with `minos 13.0`, `.app` bundle checks | **Verified** (CI only, no real-machine record): `tests/windows_hardening`, widgets and Repo Explorer end to end, WinHTTP native HTTP (loopback + real HTTPS + cancellation) |
 | Other environments | Wayland and a real window manager **not verified** | macOS x86-64: **not supported** — MoonBit ships no toolchain for it; other macOS versions **not verified** | Other Windows versions **not verified** |
 | Packaging, signing, installers, accessibility API | **Partial**: the Release workflow publishes a prebuilt `tar.gz` (no installer, no signing) | **Partial**: `scripts/package-macos.sh` builds a release arm64 `Luna Native.app` (with `Info.plist`, `AppIcon.icns`, and ad-hoc signing), verified in CI for bundle layout, `arm64` arch, and `codesign --verify`, and the Release workflow publishes it with the Windows/Linux archives to GitHub Releases; Developer ID signing, notarization, DMG installer, and accessibility API: **None** | **Partial**: the Release workflow publishes a prebuilt `zip` (no installer, no signing) |
 
 Notes:
 
-- **0.3 / Protocol v4 real-machine verification (2026-12-12, pre-Taffy)**:
+- **0.3 / Protocol v4 real-machine verification (2026-12-12, pre-Taffy; not repeated since)**:
   - **macOS 15.7.1 arm64 (Build 24G231, Built-in Liquid Retina XDR 2x display, MoonBit `0.1.20261207`)**: 59/59 core and example tests passed; pre-Taffy Apple Silicon native `--release` benchmarks measured 6.39 µs (13 nodes), 285.70 µs (503 nodes), and 596.74 µs (1,003 nodes); `tests/macos-app.sh` (both primary and secondary windows reporting real 2x `scale 200`, covering widgets, menu bar, clipboard, multi-window, title rename, `NSAlert`, and close veto) and `tests/macos-text.sh` passed. The real macOS 15 run uncovered that macOS 15 reports push-button `AXFrame` inset by ~12×10 pt of visual bezel (vs ≤2 pt on macOS 26 CI), so `tests/macos-app.sh` was updated to assert uniform bezel inset and exact relative layout.
   - **Windows 11 build 22631 x64 (MSVC 2019 BuildTools, MoonBit `0.1.20261207`)**: 59/59 core and example tests passed; `tests/windows-app.ps1` (both native 100% and forced 150% scale passes, covering icon, menu bar, clipboard, multi-window, title rename, `MessageBoxW`, and close veto) and `tests/windows-text.ps1` passed; `tests/windows-physical.ps1` (`SendInput`) could not foreground the window in a disconnected remote session and remains CI-verified only. The real MSVC 2019 build also surfaced 8 `C4133` pointer-type warnings in `windows.c` (`LoadCursorW`), which were fixed (`LPCTSTR` + `LoadCursor`) and re-verified clean on the real machine.
-  - **Post-Taffy verification scope**: `taffy/` (6,604/6,604 non-float Gentest fixtures), `core/` (67/67 core & example tests), and the 3-column CSS Grid sample app E2E suites are verified locally on Linux and on GitHub Actions CI across Linux (Ubuntu), macOS 26 arm64, and Windows Server 2025; the real macOS 15.7.1 and Win11 machines have not yet been re-run post-Taffy.
+  - **Verification scope when Taffy was integrated (0.3)**: `taffy/` (6,604/6,604 non-float Gentest fixtures), `core/` and the example tests, and the 3-column CSS Grid sample app E2E suites were verified locally on Linux and on GitHub Actions CI across Linux (Ubuntu), macOS 26 arm64 and Windows Server 2025; the real macOS 15.7.1 and Win11 machines were not re-run after Taffy. Every later version is verified by CI only.
 - **Earlier finding on a real Windows machine**: a synchronous `WM_SIZE`/`WM_COMMAND` may not wake the `GetMessage` loop, so the backend posts a `WM_APP` message instead (`b17cc8d`); the current code includes that fix.
-- Each backend uses process-global host state: one host instance per process, which may own multiple native windows (protocol v4).
+- Each backend uses process-global host state: one host instance per process, which may own multiple native windows (since protocol v4).
 
 ## Current contract and limits
 
-- Element kinds: `column`, `row`, `scroll`, `label`, `button`, `input`, `checkbox`, `toggle`, `textarea` (plus `grid`
-  and `block` container helpers that emit logical `kind_column` for protocol v4 compatibility). Layout is powered by the
+- Element kinds: `column`, `row`, `scroll`, `label`, `button`, `input`, `checkbox`, `toggle`, `textarea`, `image`, `select`,
+  `progress`, `slider` (plus `grid` and `block` container helpers that emit logical `kind_column`). Layout is powered by the
   pure MoonBit `taffy/` engine supporting CSS Block, multi-line Flexbox (`flex-wrap`), CSS Grid (track templates, `fr`,
   percentages, `minmax`, `repeat`, spans, auto-flow), absolute/fixed/relative positioning, `margin`/`border`/`padding`/`gap`,
   `aspect-ratio`, and `display: None` (6,604/6,604 non-float upstream Gentest fixtures passing); labels wrap using the
@@ -262,7 +305,7 @@ Notes:
 - Desktop integration & events (protocol v4): multiple windows (`App::windows()`), window title and RGBA icon, native
   menu bars, 8 standard cursors, clipboard write/read, open/save/message dialogs, light/dark theme detection, and
   interceptable close (`CloseRequested` + `Runtime::cancel_close()`); full patch and event lists are in
-  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is 5 since 0.4, see the next item).
+  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is currently 7: v5 visual styles, v6 widgets/context menus/shortcuts/`Move`, v7 box metrics; see the next items).
 - Widgets, context menus, shortcuts and in-place reordering (protocol v6, 0.4 stage 2): `image` (in-memory PNG, JPEG or raw RGBA with
   `Contain`/`Cover`/`Fill`/`Original`; the core reads the file header for the intrinsic size and the hosts decode with the **operating
   system's own decoders** - GdkPixbuf, ImageIO via `NSImage`, GDI+ - so corrupt data safely draws nothing), `select`, `progress`
@@ -272,12 +315,16 @@ Notes:
   `<Slider>`, `<ContextMenu>` and `<Shortcut>` with `file:line:col` diagnostics: see [`examples/widgets`](examples/widgets/app.luna.tsx),
   [`docs/tsx-dsl.md`](docs/tsx-dsl.md), [`docs/host-protocol.md`](docs/host-protocol.md) and the verification scope and platform limits in
   [`docs/platform-hosts.md`](docs/platform-hosts.md).
-- Visual styling (protocol v5, 0.4): `color`, `background_color`, `font_size`/`font_weight`/`font_family`, `text_align`, `border_color`,
+- Visual styling (protocol v5, 0.4; with box metrics since v7): `color`, `background_color`, `font_size`/`font_weight`/`font_family`, `text_align`, `border_color`,
   `border_radius`, `opacity`, painted by the native controls themselves. A purely visual change is one `SetVisualStyle` patch and never
   relayouts; a font change re-measures with that font and relayouts the dirty path only. `ThemePalette` (`surface`/`card`/`text`/
   `muted`/`border`/`accent`/`danger`/`input`) and the reactive `rt.palette()` make a light/dark switch a style-patch-only update. In TSX:
-  `style={{ color: "#2563eb", backgroundColor: palette().card, borderRadius: 8 }}`, static or reactive. No style inheritance, no
-  gradients or shadows; per-platform differences (Win32 opacity is an approximation, a macOS push button with a background becomes
+  `style={{ color: "#2563eb", backgroundColor: palette().card, borderRadius: 8 }}`, static or reactive.
+  Protocol v7 (0.4.1) adds `VisualBox`: **per-side border widths** (`borderBottomWidth: 1` paints only the bottom edge), **leaf `<Text>` padding**
+  (a badge with `padding` + `backgroundColor` + `borderRadius` insets its text inside the pill), the `overflow: hidden|clip` clip intent (hosts
+  do **not** clip descendants, see [`docs/platform-hosts.md`](docs/platform-hosts.md)) and horizontal scrolling with
+  `<Scroll style={{ overflowX: "scroll" }}>`, implemented on all three backends; rounded `<Image>` pixels are clipped to the radius on GTK.
+  No style inheritance, no gradients, shadows or per-corner radii; per-platform differences (Win32 opacity is an approximation, a macOS push button with a background becomes
   borderless) are in [`docs/platform-hosts.md`](docs/platform-hosts.md) (in Chinese).
 - View-update strategy: based on post-Taffy benchmarks (`298 µs` at 503 nodes, `323 µs` for a 504-node CSS Grid,
   `634 µs` at 1,003 nodes; see
@@ -285,9 +332,13 @@ Notes:
   `view` evaluation plus id-keyed diffing and persistent per-window `TaffyTree` caching.
 - All host calls happen serially on the platform UI thread, and so do application handlers and async tasks (cooperative
   scheduling): async I/O never freezes the UI, CPU-bound work still does, and tasks pause while a native modal dialog is open.
-- TSX compiler: JSX is allowed only in a component's `return`, in `<For>` render functions and in `fallback={...}` (not inside
-  expressions); `<Show>`/`<For>` bodies are a single element; window titles are static; TSX styles cover the basic visual
-  properties (colours, font, border colour, radius, opacity, alignment; no gradients, shadows or inheritance); there are no source maps. See [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制).
+- TSX compiler: JSX is allowed in a component's `return`, in `<For>` render functions, in `fallback={...}` and in the
+  `{cond ? <A /> : <B />}` / `{cond && <A />}` conditionals among JSX children, but not inside other expressions (such as
+  `list.map(x => <X />)`); `<Show>`/`<For>` branches and rows may be a single element or a fragment `<>...</>`; `<Window title={...}>` may be
+  reactive; components can be split over several `.luna.tsx` files that import each other (relative paths only, import cycles are errors, the
+  whole program generates one `.gen.mbt`); TSX styles cover the layout properties of section 5 and the visual properties of section 5.1 of
+  [`docs/tsx-dsl.md`](docs/tsx-dsl.md) (colours, font, border colour and per-side widths, radius, opacity, alignment; no gradients, shadows or
+  inheritance); there are no source maps. See [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制).
 - No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 

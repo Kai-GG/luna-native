@@ -55,7 +55,7 @@ jobs:
           moon build cmd/luna-tsx --target native
           timeout 60s sh tests/tsx-watch.sh
       - name: Generated MoonBit is up to date (luna-tsx --check)
-        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx
+        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx
       - name: All tests (native, GTK white-box under Xvfb)
         run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
       - name: Build every backend and test tool

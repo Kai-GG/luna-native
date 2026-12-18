@@ -2,17 +2,23 @@
 package "luna-native/luna/tsx"
 
 // Values
+pub fn all_deps(Map[String, Array[String]], Array[String]) -> Array[String]
+
 pub fn base_name(String) -> String
 
-pub fn build_file(String, String, String?, CliOptions, Bool) -> BuildResult
+pub fn build_file(String, String, String?, CliOptions, Bool, read_file? : (String) -> String?) -> BuildResult
 
 pub fn changed_sources(Map[String, String], Array[(String, String)]) -> Array[String]
 
-pub fn compile(String, String, core_alias? : String) -> Result[Compiled, Array[Diagnostic]]
+pub fn compile(String, String, core_alias? : String, read_file? : (String) -> String?) -> Result[Compiled, Array[Diagnostic]]
+
+pub fn compile_with_deps(String, String, core_alias? : String, read_file? : (String) -> String?) -> (Result[Compiled, Array[Diagnostic]], Array[String])
 
 pub fn generated_name(String) -> String
 
 pub fn help_text() -> String
+
+pub fn inputs_to_rebuild(Array[String], Map[String, Array[String]], Array[String]) -> Array[String]
 
 pub fn is_tsx_source(String) -> Bool
 
@@ -30,6 +36,8 @@ pub(all) struct BuildResult {
   messages : Array[String]
   stdout_text : String?
   write : (String, String)?
+  deps : Array[String]
+  library : Bool
 }
 
 pub(all) struct CliOptions {
@@ -48,6 +56,8 @@ pub(all) struct CliOptions {
 pub(all) struct Compiled {
   code : String
   ids : Array[String]
+  deps : Array[String]
+  library : Bool
 }
 
 #derive(Eq)

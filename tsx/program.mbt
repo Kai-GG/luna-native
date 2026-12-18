@@ -402,43 +402,83 @@ fn Gen::collect_windows(
 ///|
 /// What `compile` produces.
 pub(all) struct Compiled {
-  /// The generated MoonBit source.
+  /// The generated MoonBit source; empty for a component library.
   code : String
   /// Names of the element IDs exported as `id_<name>` constants.
   ids : Array[String]
+  /// The other `.luna.tsx` files the source imports, directly or through
+  /// another import, in the order they were reached (what `--watch` also
+  /// watches). Paths are written like the importing file's own path.
+  deps : Array[String]
+  /// The file only exports components (no `export default` / `App` / `<Window>`):
+  /// it is checked but has no generated file of its own.
+  library : Bool
+}
+
+///|
+/// Whether a JSX root is (or is a fragment holding) a `<Window>`.
+fn returns_window(el : ElementNode) -> Bool {
+  if el.tag == "Window" {
+    true
+  } else if el.tag == "" || el.tag == "Fragment" {
+    el.children.any(fn(n) {
+      match n {
+        Element(e) => returns_window(e)
+        _ => false
+      }
+    })
+  } else {
+    false
+  }
 }
 
 ///|
 /// Compile Luna TSX source. `file` is used in diagnostics and the header.
 /// Returns the generated MoonBit or the list of diagnostics.
+///
+/// `read_file` resolves `import { X } from "./other.luna.tsx"`: it gets the
+/// path (relative to the importing file's directory) and returns the text, or
+/// `None` when the file does not exist. The compiler itself does no I/O.
 pub fn compile(
   file : String,
   text : String,
   core_alias~ : String = "core",
+  read_file~ : (String) -> String? = fn(_) { None },
 ) -> Result[Compiled, Array[Diagnostic]] {
-  let src = Src::new(file, text)
-  let items = parse_source(src) catch { Fail(d) => return Err([d]) }
-  let components : Map[String, Component] = Map([])
-  let order : Array[Component] = []
-  let g = Gen::new(src, components)
-  for it in items {
-    match it {
-      Component(c) =>
-        if components.contains(c.name) {
-          g.err(c.off, "component \{c.name} is defined twice")
-        } else if known_tags.contains(c.name) {
-          g.err(
-            c.off,
-            "component name \{c.name} clashes with the built-in <\{c.name}> tag",
-          )
-        } else {
-          components[c.name] = c
-          order.push(c)
-        }
-      _ => ()
-    }
+  compile_with_deps(file, text, core_alias~, read_file~).0
+}
+
+///|
+/// Like `compile`, and the imported files whether or not it succeeded (a
+/// failing build still has to be re-run when one of them changes).
+pub fn compile_with_deps(
+  file : String,
+  text : String,
+  core_alias~ : String = "core",
+  read_file~ : (String) -> String? = fn(_) { None },
+) -> (Result[Compiled, Array[Diagnostic]], Array[String]) {
+  let ld = Loader::new(read_file)
+  let entry = match ld.load(file, text) {
+    Some(m) => m
+    None => return (Err(ld.diags), ld.deps)
   }
-  // the root component
+  if ld.diags.length() > 0 {
+    return (Err(ld.diags), ld.deps)
+  }
+  let r = compile_modules(ld, entry, file, core_alias)
+  (r, ld.deps)
+}
+
+///|
+fn compile_modules(
+  ld : Loader,
+  entry : Module,
+  file : String,
+  core_alias : String,
+) -> Result[Compiled, Array[Diagnostic]] {
+  let g = Gen::new(entry.src, entry.ns)
+  let order = entry.comps
+  // the root component of the entry file
   let mut root : Component? = None
   for c in order {
     if c.is_default && root is None {
@@ -446,13 +486,57 @@ pub fn compile(
     }
   }
   if root is None {
-    match components.get("App") {
-      Some(c) => root = Some(c)
-      None => ()
+    match entry.ns.get("App") {
+      Some(c) if order.any(fn(o) { o.name == "App" }) => root = Some(c)
+      _ => ()
     }
   }
-  if root is None && order.length() == 1 {
-    root = Some(order[0])
+  if root is None {
+    let windowed = order.filter(fn(c) { returns_window(c.root) })
+    if windowed.length() == 1 {
+      root = Some(windowed[0])
+    } else if order.length() == 1 && !order[0].exported {
+      root = Some(order[0])
+    }
+  }
+  // A file whose components are all exported and none of which renders a
+  // <Window> is a library (an `export default` other than `App` does not make
+  // it an entry; `App` without a <Window> is still the mistake it always was).
+  let library = order.length() > 0 &&
+    !order.any(fn(c) { c.name == "App" }) &&
+    order.all(fn(c) { c.exported }) &&
+    !order.any(fn(c) { returns_window(c.root) })
+  // top-level helpers and raw MoonBit of every file, dependencies first
+  let top : Array[String] = []
+  let defined : Map[String, String] = Map([])
+  for m in ld.order {
+    g.src = m.src
+    g.components = m.ns
+    for it in m.items {
+      match it {
+        Raw(r) => top.push("///|\n" + r.trim(chars=" \t\n").to_owned())
+        Func(f) => {
+          g.define_once(defined, "function", f.name, f.off)
+          top.push(g.gen_function(f))
+        }
+        Const(toks, exported) => {
+          let (name, off) = const_name(toks)
+          if name != "" {
+            g.define_once(defined, "constant", name, off)
+          }
+          top.push(g.gen_const(toks, exported))
+        }
+        Component(_) | Import(_) => ()
+      }
+    }
+  }
+  g.src = entry.src
+  g.components = entry.ns
+  if library {
+    if g.diags.length() > 0 {
+      return Err(g.diags)
+    }
+    return Ok({ code: "", ids: [], deps: ld.deps, library: true, })
   }
   let root_comp = match root {
     Some(r) => r
@@ -466,20 +550,10 @@ pub fn compile(
   if root_comp.params.length() > 0 {
     g.err(root_comp.off, "the root component \{root_comp.name} takes no props")
   }
-  // top-level helpers and raw MoonBit
-  let top : Array[String] = []
-  for it in items {
-    match it {
-      Raw(r) => top.push("///|\n" + r.trim(chars=" \t\n").to_owned())
-      Func(f) => top.push(g.gen_function(f))
-      Const(toks, exported) => top.push(g.gen_const(toks, exported))
-      Component(_) => ()
-    }
-  }
   // the app
   let setup : Array[String] = []
   let wins : Array[WindowOut] = []
-  g.stack.push(root_comp.name)
+  g.stack.push(comp_key(root_comp))
   for st in root_comp.body {
     g.decl_stmt(st, setup)
   }
@@ -490,11 +564,28 @@ pub fn compile(
   if g.diags.length() > 0 {
     return Err(g.diags)
   }
-  let mut code = g.emit(file, root_comp.name, top, wins, setup)
+  let mut code = g.emit(file, root_comp.name, ld.deps, top, wins, setup)
   if core_alias != "core" {
     code = code.replace_all(old="@core.", new="@\{core_alias}.")
   }
-  Ok({ code, ids: g.named.map(fn(p) { p.0 }), })
+  Ok({ code, ids: g.named.map(fn(p) { p.0 }), deps: ld.deps, library: false, })
+}
+
+///|
+/// Report a second top-level function or constant of the same name (all files
+/// of a program share one generated MoonBit package).
+fn Gen::define_once(
+  self : Gen,
+  defined : Map[String, String],
+  kind : String,
+  name : String,
+  off : Int32,
+) -> Unit {
+  let (line, col) = self.src.line_col(off)
+  match defined.get(name) {
+    Some(prev) => self.err(off, "\{kind} \{name} is already defined at \{prev}")
+    None => defined[name] = "\{self.src.file}:\{line}:\{col}"
+  }
 }
 
 ///|
@@ -557,6 +648,7 @@ fn Gen::emit(
   self : Gen,
   file : String,
   app_name : String,
+  deps : Array[String],
   top : Array[String],
   wins : Array[WindowOut],
   setup : Array[String],
@@ -564,6 +656,9 @@ fn Gen::emit(
   let out : Array[String] = []
   out.push("// Generated by luna-tsx \u{2014} DO NOT EDIT")
   out.push("// Source: \{file}")
+  for d in deps {
+    out.push("// Import: \{d}")
+  }
   out.push("")
   for t in top {
     out.push(t)

@@ -24,7 +24,7 @@
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v6
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v7
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
                                       │
                                       ▼
@@ -37,7 +37,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   里用 `bind_text`、`bind_style` 等把信号绑到已挂载的节点，更新只修补那一个节点并局部重排，不重建、不 diff 整棵树
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
-- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v6](docs/host-protocol.md) ·
+- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v7](docs/host-protocol.md) ·
   [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 试用预编译 Demo（GitHub Releases）
@@ -58,8 +58,8 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 安装 [MoonBit](https://www.moonbitlang.com/download/)（开发验证用的版本是 0.1.20261126）。
 
 ```sh
-moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面，177/177；含真实的异步 I/O、取消与视觉样式用例）
-moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（168/168；异步任务部分只在 native 编译）
+moon test core examples/counter examples/async_io --target native   # 核心与示例测试（无界面；含真实的异步 I/O、取消、视觉样式与布局用例）
+moon test core examples/counter examples/async_io --target js       # 同一批测试在 JS 目标上（异步任务部分只在 native 编译）
 moon test taffy --target native                # 纯 MoonBit Taffy 布局测试（6,604/6,604 非 float Gentest 夹具）
 moon test taffy --target js                    # 同一批 Taffy 夹具在 JS 目标上
 moon run cmd/counter --target native           # Linux：需要 libgtk-3.so.0、C 编译器和 X11/Wayland 显示
@@ -67,7 +67,8 @@ moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名；LUNA_TARGET=cmd/tsx_todo_macos 等变量可打包其他 Demo）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
-moon test tsx examples/tsx_todo tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例 + 编译夹具（90/90；JS 目标同样 90/90）
+moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native   # TSX 编译器（113 个）+ TSX 示例 + 编译夹具（合计 190 个；JS 目标 184 个，Repo Explorer 的异步部分只在 native 编译）
+sh tests/tsx-watch.sh                          # luna-tsx --watch 端到端（先 moon build cmd/luna-tsx --target native）
 moon run cmd/tsx_todo --target native          # 由 TSX 编译出的待办应用（Linux；cmd/tsx_todo_macos、cmd/tsx_todo_windows）
 ```
 
@@ -128,6 +129,39 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 开发体验（0.4 第 4 阶段）：可复用组件的 props 在使用点检查（缺少/未知/重复 prop 都是 `file:line:col` 错误）；`<For>` 渲染函数是 `(item, index) =>`（`index()` 在重排时保持响应式）；
 `<Show>` 分支、`<For>` 行与组件可以返回片段 `<>...</>`；`<Window title={...}>` 响应式标题（三个宿主都应用）；`luna-tsx --watch` 轮询文件（mtime + 大小，可移植），改动即重编译，
 出错时打印 `file:line:col` 并保留上一次输出；生成文件里的 `// @luna-tsx file:line:col` 标记把 MoonBit 错误映射回 TSX，`--check` 仍逐字节确定。
+
+多文件组件与内联条件 JSX（主干，将随 0.5.0 发布；v0.4.2 没有）：
+
+```tsx
+// app.luna.tsx
+import Card, { StatCard } from "./components.luna.tsx";      // 具名、默认；省略扩展名时依次找 .luna.tsx、.tsx
+import { StatusBadge as Badge } from "./badges";             // `as` 别名；被导入文件还可以继续导入别的文件
+
+export default function App() {
+  const [n, setN] = createSignal(0);
+  return (
+    <Window title="Multi-file">
+      <Column style={{ padding: 12, gap: 8 }}>
+        <Card title="Totals">
+          <StatCard label="count" value={`${n()}`} />
+          {n() > 2 ? <Badge label="hot" /> : <Text>quiet</Text>}
+          {n() > 5 && <Text>very hot</Text>}
+        </Card>
+        <Button onClick={() => setN(n() + 1)}>Bump</Button>
+      </Column>
+    </Window>
+  );
+}
+```
+
+- `import { X } from "./other.luna.tsx"` 只解析**相对路径**（`./`、`../`）；`"luna"` 之类的包导入仍被忽略。被导入文件里 `export function X` 的组件在编译期内联进入口文件，
+  整个程序编译成**一份** `.gen.mbt`（文件头列出 `// Import:`，`// @luna-tsx` 标记指向被导入文件的真实位置）；导出的普通函数/常量也并入同一个 MoonBit 包，同名定义会报错。
+  找不到的文件、没有的导出、未 `export` 的组件、重复导入名，以及**循环导入**（诊断列出整条 `file:line:col` 导入链）都是编译错误。
+- 只导出组件、不渲染 `<Window>` 的文件是**组件库**：`luna-tsx` 检查它（语法与导入）但不生成文件；入口文件仍需要渲染 `<Window>` 的根组件。
+- `luna-tsx --watch` 同时监视入口文件和它（传递）导入的全部 `.luna.tsx`，改任何一个都会重编译入口。编译器本身保持纯净（只靠一个 `read_file` 解析回调取文件内容，在 native 与 JS 上都能单测）。
+- `{cond ? <A /> : <B />}` 与 `<Show when={cond} fallback={<B />}><A /></Show>` 生成同一条 `Runtime::show` 路径，`{cond && <A />}` 等价于没有 `fallback` 的 `<Show>`。
+  `{cond ? <A /> : <B />}`、`{cond ? <A /> : null}`、`{cond ? null : <B />}`、`{cond && <A />}` 以及链式三元、片段分支都写在 JSX 子节点里；其它形式的 JSX 表达式
+  （`list.map(x => <X />)`、分支不是 JSX）仍是 `file:line:col` 错误。条件和 `<Show>` 一样会生成一个容器元素。
 
 #### 真实应用：GitHub Repo Explorer 与离线笔记工作台
 
@@ -197,12 +231,14 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 “**已验证**”是我们实际观察到、并能在 CI 日志或真机记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
 “**未验证**”就是没有验证。
 
-下表汇总了当前 **0.3 / 宿主协议 v4（已集成纯 MoonBit Taffy 布局引擎）** 示例应用在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果，以及 **2026-12-12 真机验证**（**Taffy 集成前**的 0.3 版本：macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`）的实际记录。Taffy 集成与示例 CSS Grid 布局已在 Linux 本地与三平台 CI 验证，真机尚未在 Taffy 集成后复跑。
+下表汇总了当前 **0.4.2 / 宿主协议 v7（纯 MoonBit Taffy 布局引擎）** 在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果。
+表中标注“真机”的内容来自 **2026-12-12 的真机验证**，那是 **Taffy 集成前的 0.3 / 协议 v4 版本**（macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`），
+此后**没有**在真机上复跑；0.4 起新增的控件、视觉样式、网络与后端硬化只有 CI 记录（见下表“0.4 起新增”一行）。
 
 | | Linux（GTK 3） | macOS（AppKit，arm64） | Windows（Win32，x64） |
 | --- | --- | --- | --- |
-| 核心与示例测试（native / JS） | **已验证**：CI + 本地，native 与 JS 67/67 全部通过 | **已验证**：CI（macOS 26 arm64）native 67/67 通过（Taffy 前真机 15.7.1 为 59/59） | **已验证**：CI（Windows Server 2025）native 67/67 通过（Taffy 前真机 Win11 为 59/59） |
-| Taffy 布局测试（Block/Flexbox/Grid） | **已验证**：CI + 本地，native 与 JS 40/40 套件（6,604/6,604 非 float 上游 Gentest 夹具）全部通过 | **已验证**：CI（macOS 26 arm64）native 40/40 套件（6,604/6,604 夹具）全部通过；端到端断言 3 列 CSS Grid 按钮帧 | **已验证**：CI（Windows Server 2025）native 40/40 套件（6,604/6,604 夹具）全部通过；端到端断言 3 列 CSS Grid 按钮帧 |
+| 核心与示例测试（native / JS） | **已验证**：CI + 本地，native 与 JS 全部通过 | **已验证**：CI（macOS 26 arm64）native 全部通过（0.3 时真机 15.7.1 为 59/59） | **已验证**：CI（Windows Server 2025）native 全部通过（0.3 时真机 Win11 为 59/59） |
+| Taffy 布局测试（Block/Flexbox/Grid） | **已验证**：CI + 本地，native 与 JS 全部通过（6,604/6,604 非 float 上游 Gentest 夹具） | **已验证**：CI（macOS 26 arm64）native 全部通过（6,604/6,604 夹具）；端到端断言 3 列 CSS Grid 按钮帧 | **已验证**：CI（Windows Server 2025）native 全部通过（6,604/6,604 夹具）；端到端断言 3 列 CSS Grid 按钮帧 |
 | 后端构建 | **已验证**（CI + 本地） | **已验证**（CI + 真机 15.7.1 arm64） | **已验证**（CI + 真机 MSVC 2019） |
 | 窗口、标签、按钮、点击更新 | **已验证**（Xvfb + xdotool 真实 X11 鼠标事件，CI + 本地） | **已验证**（CI + 真机 15.7.1：System Events + CGEvent 鼠标点击） | **已验证**（CI + 真机 Win11 22631：`BM_CLICK`） |
 | 单行输入（ASCII） | **已验证**（xdotool 键盘） | **已验证**（CI + 真机 15.7.1：System Events 键入） | **已验证**（CI + 真机 Win11：`WM_SETTEXT`，不是键盘） |
@@ -217,31 +253,36 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 | 真实键盘/鼠标 | 键盘与鼠标均为 XTEST（OS 级注入） | 按钮用辅助功能 `AXPress`，另有一次 CGEvent 鼠标点击；键盘是 CGEvent；都是合成输入，**没有**物理键盘/鼠标 | 窗口消息为主；`SendInput`（OS 级注入的鼠标点击与 Unicode 键击）测试在 **Windows CI** 通过；真机测试时因远程会话处于断开状态（无法置前窗口），`SendInput` 在真机上**未验证** |
 | 输入法（IME）组合 | **部分验证**（CI + 本地：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，自动化未触发（测试切换到 ABC 布局） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
 | 高 DPI / 缩放因子 | **已验证**（CI + 本地，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **已验证（真机 2x Retina）**：真机 macOS 15.7.1 Liquid Retina XDR 屏上主窗口与次级窗口均报告 `scale 200` 且全套端到端通过；跨显示器动态切缩放（`windowDidChangeBackingProperties:`）**未验证** | **部分验证**：per-monitor DPI v2；CI 与真机 Win11（100% 屏）上通过 `LUNA_FORCE_SCALE=150` 覆盖走通换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
+| 0.4 起新增：控件、原生 HTTP、Repo Explorer、后端硬化 | **已验证**（仅 CI）：Widgets 画廊端到端（含 `GDK_SCALE=2`）、Repo Explorer 端到端（回环 fixture、PNG 头像、保存重载）、libcurl 原生 HTTP（回环 + 真实 HTTPS + 取消）、`luna-tsx --check` 与 `--watch` | **已验证**（仅 CI，无真机记录）：`tests/macos_hardening`（读回帧并渲染位图，检查标签内边距与输入框边框）、Widgets 与 Repo Explorer UI 测试、`NSURLSession` 原生 HTTP、Widgets/Repo Explorer 二进制只链接系统库且 `minos 13.0`、`.app` 打包校验 | **已验证**（仅 CI，无真机记录）：`tests/windows_hardening`、Widgets 与 Repo Explorer 端到端、WinHTTP 原生 HTTP（回环 + 真实 HTTPS + 取消） |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
 | 打包、签名、安装器、无障碍 API | **部分**：Release 工作流发布预编译 `tar.gz`（不含安装器与签名） | **部分**：`scripts/package-macos.sh` 构建 arm64 发布版 `Luna Native.app`（含 `Info.plist`、`AppIcon.icns` 与 ad-hoc 签名），CI 校验包结构、架构与 `codesign --verify`，Release 工作流把它与 Windows/Linux 压缩包一起发布到 GitHub Releases；Developer ID 签名、公证、DMG 安装器与无障碍 API **没有** | **部分**：Release 工作流发布预编译 `zip`（不含安装器与签名） |
 
 补充说明：
 
-- **0.3 / 协议 v4 真机验证记录（2026-12-12，Taffy 集成前）**：
+- **0.3 / 协议 v4 真机验证记录（2026-12-12，Taffy 集成前；此后未在真机复跑）**：
   - **macOS 15.7.1 arm64（Build 24G231，Built-in Liquid Retina XDR 2x 显示屏，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；Apple Silicon 基准测试（Taffy 前）13 节点 6.39 µs、503 节点 285.70 µs、1,003 节点 596.74 µs；`tests/macos-app.sh`（主窗口与次级窗口均报告真实 2x `scale 200`，完整走通控件、菜单栏、剪贴板、多窗口、改标题、`NSAlert`、关闭拦截）与 `tests/macos-text.sh` 全部通过。真机上发现 macOS 15 的 `NSButton` `AXFrame` 带有约 12×10 点外观内边距（与 macOS 26 CI runner 的 ≤2 点不同），已修正测试断言以校验统一内边距与精确相对坐标。
   - **Windows 11 build 22631 x64（MSVC 2019 BuildTools，MoonBit `0.1.20261207`）**：59/59 核心与示例测试通过；`tests/windows-app.ps1`（原生 100% 与强制 150% 两遍，含图标、菜单、剪贴板、多窗口、改标题、`MessageBoxW`、关闭拦截）与 `tests/windows-text.ps1` 全部通过；`tests/windows-physical.ps1`（`SendInput`）因远程交互会话处于断开状态无法把窗口置前而跳过（该测试在 Windows CI 上门禁通过）。真机编译还暴露了 `windows.c` 中 `LoadCursorW` 的 8 处 `C4133` 指针类型警告，已改为 `LPCTSTR` + `LoadCursor` 并在真机复测通过。
-  - **Taffy 集成后验证范围**：`taffy/`（6,604/6,604 非 float Gentest 夹具）、`core/`（67/67 核心与示例测试）以及含 3 列 CSS Grid 操作栏的示例应用端到端脚本已在 Linux 本地和三平台 GitHub Actions CI（Ubuntu / macOS 26 arm64 / Windows Server 2025）通过；macOS 15.7.1 / Win11 真机尚未在 Taffy 集成后复跑。
+  - **Taffy 集成时（0.3）的验证范围**：`taffy/`（6,604/6,604 非 float Gentest 夹具）、`core/` 与示例测试以及含 3 列 CSS Grid 操作栏的示例应用端到端脚本当时已在 Linux 本地和三平台 GitHub Actions CI 通过；macOS 15.7.1 / Win11 真机没有在 Taffy 集成后复跑。之后的每个版本只由 CI 验证。
 - **Windows 真机早期发现**：同步 `WM_SIZE`/`WM_COMMAND` 可能不唤醒 `GetMessage` 循环，已改为投递 `WM_APP` 消息（`b17cc8d`），当前代码包含该修复。
-- 三个后端各自使用进程级全局宿主状态：每进程一个宿主实例，但单个宿主支持打开多个原生窗口（协议 v4）。
+- 三个后端各自使用进程级全局宿主状态：每进程一个宿主实例，但单个宿主支持打开多个原生窗口（自协议 v4 起）。
 
 ## 当前契约与限制
 
-- 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`（以及复用逻辑容器 `kind_column` 的 `grid`、`block` 构造器）；
+- 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`、`image`、`select`、`progress`、`slider`（以及复用逻辑容器 `kind_column` 的 `grid`、`block` 构造器）；
   布局由纯 MoonBit `taffy/` 引擎驱动，支持 CSS Block、Flexbox（含多行换行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、绝对/固定/相对定位、`margin`/`border`/`padding`/`gap`、`aspect-ratio` 与 `display: None`（6,604/6,604 非 float 上游 Gentest 夹具通过）；标签按平台文本引擎度量换行。
-- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，版本号 `core.protocol_version` 在 0.4 起为 5（见下一条）。
+- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，当前版本号 `core.protocol_version` 为 7（v5 视觉样式、v6 控件/右键菜单/快捷键/`Move`、v7 盒子度量，见下面几条）。
 - 控件、右键菜单、快捷键与就地重排（协议 v6，0.4 第 2 阶段）：`image`（内存中的 PNG/JPEG/原始 RGBA，`Contain`/`Cover`/`Fill`/`Original`，固有尺寸由核心读文件头得到，**用系统自带解码器**：GdkPixbuf、ImageIO(`NSImage`)、GDI+，损坏数据安全地什么也不画）、`select`、`progress`（含不确定）、`slider`（`min`/`max`/`step`）；
   任意元素的右键菜单（`GtkMenu`/`NSMenu`/`TrackPopupMenu`，条目事件 `MenuSelected`）；窗口级键盘快捷键（`Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` + 键，`ShortcutActivated`）；keyed `<For>` 重排发出 `Move`，原生控件（焦点、输入文字）原地保留。
   TSX：`<Image>`、`<Select>`、`<Progress>`、`<Slider>`、`<ContextMenu>`、`<Shortcut>`（带 `file:line:col` 诊断），见 [`examples/widgets`](examples/widgets/app.luna.tsx)、[`docs/tsx-dsl.md`](docs/tsx-dsl.md) 与 [`docs/host-protocol.md`](docs/host-protocol.md#控件菜单与快捷键v6)；验证范围与平台限制见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。
-- 视觉样式（协议 v5，0.4）：`color`、`background_color`、`font_size`/`font_weight`/`font_family`、`text_align`、`border_color`、`border_radius`、`opacity`，由原生控件自己绘制：纯视觉变化只产生一个 `SetVisualStyle` 补丁，不触发布局；字号/字重/字体族会用该字体重新测量并局部重排；`ThemePalette`（`surface`/`card`/`text`/`muted`/`border`/`accent`/`danger`/`input`）与响应式的 `rt.palette()` 让浅色/深色切换只产生样式补丁。TSX 里写 `style={{ color: "#2563eb", backgroundColor: palette().card, borderRadius: 8 }}`（静态或响应式）。没有样式继承，也没有渐变/阴影；平台差异（如 Windows 的不透明度是近似、macOS 带背景的普通按钮变为无边框）见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。
+- 视觉样式（协议 v5，0.4；v7 起带盒子度量）：`color`、`background_color`、`font_size`/`font_weight`/`font_family`、`text_align`、`border_color`、`border_radius`、`opacity`，由原生控件自己绘制：纯视觉变化只产生一个 `SetVisualStyle` 补丁，不触发布局；字号/字重/字体族会用该字体重新测量并局部重排；`ThemePalette`（`surface`/`card`/`text`/`muted`/`border`/`accent`/`danger`/`input`）与响应式的 `rt.palette()` 让浅色/深色切换只产生样式补丁。TSX 里写 `style={{ color: "#2563eb", backgroundColor: palette().card, borderRadius: 8 }}`（静态或响应式）。
+  协议 v7（0.4.1）的 `VisualBox` 补充了**逐边边框宽度**（`borderBottomWidth: 1` 只画下边）、**叶子 `<Text>` 的内边距**（带 `padding` + `backgroundColor` + `borderRadius` 的徽章，文字缩进到胶囊内）、`overflow: hidden|clip` 的裁剪意图（宿主**不裁剪后代**，见 [`docs/platform-hosts.md`](docs/platform-hosts.md)）与 `<Scroll style={{ overflowX: "scroll" }}>` 横向滚动，三个后端都已实现；GTK 上圆角 `<Image>` 按圆角裁剪像素。
+  没有样式继承，也没有渐变、阴影和逐角圆角；平台差异（如 Windows 的不透明度是近似、macOS 带背景的普通按钮变为无边框）见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。
 - 视图更新策略：经基准测试（集成 Taffy 后 503 节点全提交 298 µs、504 节点 CSS Grid 323 µs、1,003 节点 634 µs，见 [`docs/architecture.md`](docs/architecture.md#51-视图更新开销测量与决定含-taffy-集成前后对比)），当前保持纯函数 `view` + 影子树 diff + 持久 `TaffyTree` 缓存。
 - 所有宿主调用都在平台 UI 线程上串行发生；应用处理器与异步任务也在该线程（协作式调度）：异步 I/O 不会卡界面，CPU 密集的处理仍会。
   原生模态对话框期间异步任务暂停。异步运行器与外部事件循环见 [`docs/architecture.md`](docs/architecture.md#52-异步-io-与事件循环moonbitlangcoreasync-的-externaleventloop)。
-- TSX 编译器：JSX 只能出现在组件 `return`/`<For>` 渲染函数/`fallback` 里（不能在表达式里）；`<Show>`/`<For>` 体是单个元素；窗口标题静态；TSX 样式支持第 5.1 节的基础视觉属性（颜色、字体、边框色、圆角、不透明度、对齐），不支持渐变/阴影/样式继承；没有 source map。详见 [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制)。
+- TSX 编译器：JSX 只能出现在组件 `return`、`<For>` 渲染函数、`fallback` 和 JSX 子节点里的 `{cond ? <A /> : <B />}` / `{cond && <A />}` 中，不能出现在其它表达式里（如 `list.map(x => <X />)`）；
+  `<Show>`/`<For>` 的分支与行可以是单个元素或片段 `<>...</>`；`<Window title={...}>` 可以是响应式的；组件可以拆到多个 `.luna.tsx` 文件并相互导入（只支持相对路径、循环导入报错、整个程序生成一份 `.gen.mbt`）；
+  TSX 样式支持 [`docs/tsx-dsl.md`](docs/tsx-dsl.md) 第 5 节的布局属性与第 5.1 节的视觉属性（颜色、字体、边框色与逐边宽度、圆角、不透明度、对齐），不支持渐变/阴影/样式继承；没有 source map。详见 [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制)。
 - 没有无障碍 API、系统托盘/通知、正式分发签名或安装器；完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 

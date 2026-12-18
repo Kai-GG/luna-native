@@ -38,13 +38,19 @@ pub fn help_text() -> String {
     "recursively) for *.luna.tsx and *.tsx files. By default each output is",
     "written next to its input as <name>.gen.mbt.",
     "",
+    "A file may import components of other files: import { Badge } from",
+    "\"./components.luna.tsx\". The imported files are compiled into the importing",
+    "file's output; a file that only exports components is checked and has no",
+    "output of its own.",
+    "",
     "Options:",
     "  -o, --out <path>     Output file (one input) or directory (several inputs)",
     "      --check          Write nothing; exit 1 if any generated file is missing or",
     "                       differs from a fresh compilation (use in CI)",
     "      --stdout         Print the generated MoonBit instead of writing a file",
-    "      --watch          Compile, then keep polling the inputs (mtime and size) and",
-    "                       recompile a file whenever it changes; errors are printed as",
+    "      --watch          Compile, then keep polling the inputs and the .luna.tsx files",
+    "                       they import (mtime and size) and recompile a file whenever it",
+    "                       or one of its imports changes; errors are printed as",
     "                       file:line:col and the previous output is kept. Stop with Ctrl+C",
     "      --watch-interval <ms>  Poll period of --watch (default 300)",
     "      --package <name> Alias of the luna core package in the MoonBit package that",
@@ -239,60 +245,141 @@ pub(all) struct BuildResult {
   /// The file to write and what to put in it; `None` when nothing has to be
   /// written (errors, `--check`, `--stdout`, or the file is already up to date).
   write : (String, String)?
+  /// The `.luna.tsx` files this input imports (also when it has errors): what
+  /// `--watch` watches besides the input itself.
+  deps : Array[String]
+  /// The input only exports components: it was checked and has no output.
+  library : Bool
 }
 
 ///|
 /// Compile one source `text` for the options. `existing` is the current
 /// content of the target file (`None` when missing); it decides `--check`
-/// and lets a rebuild skip an unchanged write.
+/// and lets a rebuild skip an unchanged write. `read_file` reads the files the
+/// source imports.
 pub fn build_file(
   file : String,
   text : String,
   existing : String?,
   opts : CliOptions,
   out_is_dir : Bool,
+  read_file~ : (String) -> String? = fn(_) { None },
 ) -> BuildResult {
-  match compile(file, text, core_alias=opts.core_alias) {
+  let (result, deps) = compile_with_deps(
+    file,
+    text,
+    core_alias=opts.core_alias,
+    read_file~,
+  )
+  match result {
     Err(diags) =>
-      { status: 1, messages: diags.map(fn(d) { d.to_string() }), stdout_text: None, write: None }
+      {
+        status: 1,
+        messages: diags.map(fn(d) { d.to_string() }),
+        stdout_text: None,
+        write: None,
+        deps,
+        library: false,
+      }
     Ok(c) =>
-      if opts.stdout {
-        { status: 0, messages: [], stdout_text: Some(c.code), write: None }
+      if c.library {
+        // a component library has no generated file; it was checked
+        {
+          status: 0,
+          messages: [
+            "luna-tsx: \{file} only exports components (no <Window> root): checked, no output",
+          ],
+          stdout_text: None,
+          write: None,
+          deps,
+          library: true,
+        }
+      } else if opts.stdout {
+        {
+          status: 0,
+          messages: [],
+          stdout_text: Some(c.code),
+          write: None,
+          deps,
+          library: false,
+        }
       } else {
         let target = output_path(file, opts.out, out_is_dir)
+        let none = {
+          status: 0,
+          messages: [],
+          stdout_text: None,
+          write: None,
+          deps,
+          library: false,
+        }
         if opts.check {
           match existing {
-            Some(old) if old == c.code =>
-              { status: 0, messages: [], stdout_text: None, write: None }
+            Some(old) if old == c.code => none
             Some(_) =>
               {
+                ..none,
                 status: 1,
                 messages: [
                   "luna-tsx: \{target} is out of date; regenerate it with: luna-tsx \{file}",
                 ],
-                stdout_text: None,
-                write: None,
               }
             None =>
               {
+                ..none,
                 status: 1,
                 messages: [
                   "luna-tsx: \{target} is missing; generate it with: luna-tsx \{file}",
                 ],
-                stdout_text: None,
-                write: None,
               }
           }
         } else {
           match existing {
-            Some(old) if old == c.code && opts.watch =>
-              { status: 0, messages: [], stdout_text: None, write: None }
-            _ =>
-              { status: 0, messages: [], stdout_text: None, write: Some((target, c.code)) }
+            Some(old) if old == c.code && opts.watch => none
+            _ => { ..none, write: Some((target, c.code)), }
           }
         }
       }
   }
+}
+
+///|
+/// `deps` of every input, flattened and without repeats: the files `--watch`
+/// polls besides the inputs.
+pub fn all_deps(
+  by_input : Map[String, Array[String]],
+  inputs : Array[String],
+) -> Array[String] {
+  let out : Array[String] = []
+  for i in inputs {
+    match by_input.get(i) {
+      Some(ds) =>
+        for d in ds {
+          if !out.contains(d) && !inputs.contains(d) {
+            out.push(d)
+          }
+        }
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+/// The inputs to recompile after a poll: the ones that changed themselves and
+/// those with a changed import, in input order.
+pub fn inputs_to_rebuild(
+  inputs : Array[String],
+  by_input : Map[String, Array[String]],
+  changed : Array[String],
+) -> Array[String] {
+  inputs.filter(fn(i) {
+    changed.contains(i) ||
+    (match by_input.get(i) {
+      Some(ds) => ds.any(fn(d) { changed.contains(d) })
+      None => false
+    })
+  })
 }
 
 ///|
