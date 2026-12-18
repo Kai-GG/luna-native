@@ -388,26 +388,26 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   check(
     host.apply([
       @core.Patch::OpenWindow(win, "Interact", 400, 300),
-      @core.Patch::Create(50, -win, 0, "column", ""),
-      @core.Patch::Create(51, 50, 0, "column", ""),
-      @core.Patch::Create(52, 51, 0, "label", "inside the card"),
-      @core.Patch::Create(53, 51, 1, "button", "Inner"),
-      @core.Patch::Create(54, 50, 1, "label", "link"),
-      @core.Patch::Create(55, 50, 2, "input", ""),
-      @core.Patch::Create(56, 50, 3, "input", ""),
+      @core.Patch::Create(500, -win, 0, "column", ""),
+      @core.Patch::Create(501, 500, 0, "column", ""),
+      @core.Patch::Create(502, 501, 0, "label", "inside the card"),
+      @core.Patch::Create(503, 501, 1, "button", "Inner"),
+      @core.Patch::Create(504, 500, 1, "label", "link"),
+      @core.Patch::Create(505, 500, 2, "input", ""),
+      @core.Patch::Create(506, 500, 3, "input", ""),
     ]),
     "interaction tree",
     201,
   )
   check(
     @core.Host::place(host, [
-      @core.Frame::new(50, 0, 0, 400, 300),
-      @core.Frame::new(51, 10, 10, 200, 80),
-      @core.Frame::new(52, 14, 14, 100, 20),
-      @core.Frame::new(53, 110, 40, 80, 30),
-      @core.Frame::new(54, 10, 100, 120, 24),
-      @core.Frame::new(55, 10, 140, 150, 28),
-      @core.Frame::new(56, 10, 180, 150, 28),
+      @core.Frame::new(500, 0, 0, 400, 300),
+      @core.Frame::new(501, 10, 10, 200, 80),
+      @core.Frame::new(502, 14, 14, 100, 20),
+      @core.Frame::new(503, 110, 40, 80, 30),
+      @core.Frame::new(504, 10, 100, 120, 24),
+      @core.Frame::new(505, 10, 140, 150, 28),
+      @core.Frame::new(506, 10, 180, 150, 28),
     ]),
     "place the interaction tree",
     202,
@@ -431,17 +431,17 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   mouse(host, win, 2, 20, 20)
   expect_events(host, [], "a plain card reports nothing", 205)
   check(
-    !host.apply([@core.Patch::SetInteractive(53, 1)]),
+    !host.apply([@core.Patch::SetInteractive(503, 1)]),
     "a button is not interactive",
     206,
   )
   check(
-    !host.apply([@core.Patch::SetInteractive(51, 16)]),
+    !host.apply([@core.Patch::SetInteractive(501, 16)]),
     "unknown bits are refused",
     207,
   )
   check(
-    !host.apply([@core.Patch::SetInteractive(51, -1)]),
+    !host.apply([@core.Patch::SetInteractive(501, -1)]),
     "negative bits are refused",
     208,
   )
@@ -452,25 +452,25 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   )
   check(
     host.apply([
-      @core.Patch::SetInteractive(51, 15),
-      @core.Patch::SetInteractive(54, 5),
+      @core.Patch::SetInteractive(501, 15),
+      @core.Patch::SetInteractive(504, 5),
     ]),
     "SetInteractive on a card and a label",
     210,
   )
   check(
-    luna_windows_debug(51, 0) == 15 && luna_windows_debug(54, 0) == 5,
+    luna_windows_debug(501, 0) == 15 && luna_windows_debug(504, 0) == 5,
     "the interactive bits are kept",
     211,
   )
   // The windows under the pointer: the label and the button keep their own windows, a card has none.
   check(
-    luna_windows_debug_hit(win, 20, 20) == 52,
+    luna_windows_debug_hit(win, 20, 20) == 502,
     "the label inside the card is hit first",
     212,
   )
   check(
-    luna_windows_debug_hit(win, 120, 50) == 53,
+    luna_windows_debug_hit(win, 120, 50) == 503,
     "the button inside the card has its own window",
     213,
   )
@@ -486,7 +486,7 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   mouse(host, win, 2, 20, 20)
   expect_events(
     host,
-    [PointerEntered(51), PointerDown(51), PointerUp(51), Clicked(51)],
+    [PointerEntered(501), PointerDown(501), PointerUp(501), Clicked(501)],
     "a click on a label inside the card",
     215,
   )
@@ -498,12 +498,12 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   expect_events(
     host,
     [
-      PointerDown(51),
-      PointerUp(51),
-      Clicked(51),
-      PointerDown(51),
-      PointerUp(51),
-      DoubleClicked(51),
+      PointerDown(501),
+      PointerUp(501),
+      Clicked(501),
+      PointerDown(501),
+      PointerUp(501),
+      DoubleClicked(501),
     ],
     "a double click on the card",
     216,
@@ -513,7 +513,7 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   mouse(host, win, 2, 300, 250)
   expect_events(
     host,
-    [PointerDown(51), PointerUp(51), PointerExited(51)],
+    [PointerDown(501), PointerUp(501), PointerExited(501)],
     "released away from the card",
     217,
   )
@@ -522,7 +522,7 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   mouse(host, win, 3, 0, 0)
   expect_events(
     host,
-    [PointerEntered(51), PointerExited(51)],
+    [PointerEntered(501), PointerExited(501)],
     "hover in and out",
     218,
   )
@@ -533,12 +533,12 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   mouse(host, win, 2, 20, 105)
   expect_events(
     host,
-    [PointerEntered(54), Clicked(54)],
+    [PointerEntered(504), Clicked(504)],
     "a click on an interactive label",
     219,
   )
   check(
-    host.apply([@core.Patch::SetInteractive(54, 4)]),
+    host.apply([@core.Patch::SetInteractive(504, 4)]),
     "the label keeps hover only",
     220,
   )
@@ -546,13 +546,18 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   mouse(host, win, 2, 20, 105)
   expect_events(host, [], "hover-only labels do not click", 221)
   check(
-    host.apply([@core.Patch::SetInteractive(54, 0)]),
+    host.apply([@core.Patch::SetInteractive(504, 0)]),
     "the label stops tracking",
     222,
   )
-  expect_events(host, [PointerExited(54)], "turning it off ends the hover", 223)
+  expect_events(
+    host,
+    [PointerExited(504)],
+    "turning it off ends the hover",
+    223,
+  )
   check(
-    host.apply([@core.Patch::SetInteractive(51, 0)]),
+    host.apply([@core.Patch::SetInteractive(501, 0)]),
     "the card stops tracking",
     224,
   )
@@ -564,56 +569,60 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   // <Input>: placeholder, password, Enter
   check(
     host.apply([
-      @core.Patch::SetPlaceholder(55, "Search..."),
-      @core.Patch::SetPlaceholder(56, "Password"),
+      @core.Patch::SetPlaceholder(505, "Search..."),
+      @core.Patch::SetPlaceholder(506, "Password"),
     ]),
     "placeholders",
     230,
   )
   check(
-    luna_windows_debug(55, 4) == 9 && luna_windows_debug(56, 4) == 8,
+    luna_windows_debug(505, 4) == 9 && luna_windows_debug(506, 4) == 8,
     "the placeholder reaches the field",
     231,
   )
   check(
-    !host.apply([@core.Patch::SetPlaceholder(54, "no")]),
+    !host.apply([@core.Patch::SetPlaceholder(504, "no")]),
     "only an input has a placeholder",
     232,
   )
-  check(luna_windows_debug(55, 3) == 0, "an input shows its text", 233)
-  check(host.apply([@core.Patch::SetPassword(56, true)]), "SetPassword on", 234)
+  check(luna_windows_debug(505, 3) == 0, "an input shows its text", 233)
   check(
-    luna_windows_debug(56, 3) != 0,
+    host.apply([@core.Patch::SetPassword(506, true)]),
+    "SetPassword on",
+    234,
+  )
+  check(
+    luna_windows_debug(506, 3) != 0,
     "a password input has a password character",
     235,
   )
   check(
-    host.apply([@core.Patch::SetText(56, "secret")]),
+    host.apply([@core.Patch::SetText(506, "secret")]),
     "text into the password input",
     236,
   )
   check(
-    !host.apply([@core.Patch::SetPassword(54, true)]),
+    !host.apply([@core.Patch::SetPassword(504, true)]),
     "only an input is a password",
     237,
   )
   settle(host)
   ignore(drain_interaction(host))
-  check(luna_windows_debug_return(55) == 0, "Enter in the input", 238)
-  expect_events(host, [Submitted(55)], "Enter reports Submitted", 239)
-  check(luna_windows_debug_return(56) == 0, "Enter in the password input", 240)
+  check(luna_windows_debug_return(505) == 0, "Enter in the input", 238)
+  expect_events(host, [Submitted(505)], "Enter reports Submitted", 239)
+  check(luna_windows_debug_return(506) == 0, "Enter in the password input", 240)
   expect_events(
     host,
-    [Submitted(56)],
+    [Submitted(506)],
     "Enter in a password input reports Submitted",
     241,
   )
   check(
-    host.apply([@core.Patch::SetPassword(56, false)]),
+    host.apply([@core.Patch::SetPassword(506, false)]),
     "SetPassword off",
     242,
   )
-  check(luna_windows_debug(56, 3) == 0, "the field shows its text again", 243)
+  check(luna_windows_debug(506, 3) == 0, "the field shows its text again", 243)
   println("luna-hardening: input placeholder, password and Submitted ok")
 
   // dropped files (a real WM_DROPFILES)
