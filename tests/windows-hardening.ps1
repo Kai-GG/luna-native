@@ -6,7 +6,8 @@
 #     created, moved and removed;
 #  2. --hold: an unstyled label inside a coloured card must paint the card colour
 #     (not the white window colour), and a styled input inside it must keep its own
-#     surface (not the card colour).
+#     surface (not the card colour); a padded green <Text> pill has its text box inset
+#     by the padding and the padding ring painted in the pill colour.
 param([Parameter(Mandatory=$true)][string]$Executable)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
@@ -120,6 +121,17 @@ try {
   $label = $kids | Where-Object { ([LunaHard]::ClassName($_) -eq 'Static') -and ([LunaHard]::Text($_) -eq 'On card   ') } | Select-Object -First 1
   $edit = $kids | Where-Object { ([LunaHard]::ClassName($_) -eq 'Edit') -and ([LunaHard]::EditText($_) -eq 'hi') } | Select-Object -First 1
   if (-not $label -or -not $edit) { throw 'The label or the input of the card was not found' }
+  # a padded <Text> (padding 12, green): the label's window is inset by the padding and the host paints the ring around it
+  $pill = $kids | Where-Object { ([LunaHard]::ClassName($_) -eq 'Static') -and ([LunaHard]::Text($_) -eq 'PILL') } | Select-Object -First 1
+  if (-not $pill) { throw 'The padded pill label was not found' }
+  $pl = [LunaHard]::WindowLeft($pill,$window); $pt = [LunaHard]::WindowTop($pill,$window)
+  Write-Output ("pill text box at {0},{1} size {2}x{3}" -f $pl, $pt, [LunaHard]::ClientWidth($pill), [LunaHard]::ClientHeight($pill))
+  if ($pl -lt 12 -or $pt -lt 12) { throw "The padded text sits at $pl,$pt: it is not inset by the 12px padding" }
+  $ringLeft = [LunaHard]::ChildPixel($window, $pill, -6, 2)
+  $ringTop = [LunaHard]::ChildPixel($window, $pill, 2, -6)
+  $inside = [LunaHard]::ChildPixel($window, $pill, 1, 1)
+  Write-Output "pill padding ring (left/top): $ringLeft / $ringTop, text box surface: $inside"
+  if ($ringLeft -ne '00ff00' -or $ringTop -ne '00ff00' -or $inside -ne '00ff00') { throw 'The padding ring or the text box of the pill is not the pill background' }
   $card = '203040'
   # the right edge of the label holds trailing spaces: only its surface is painted there
   Write-Output ("label at {0},{1} size {2}x{3}; input at {4},{5}" -f [LunaHard]::WindowLeft($label,$window), [LunaHard]::WindowTop($label,$window), [LunaHard]::ClientWidth($label), [LunaHard]::ClientHeight($label), [LunaHard]::WindowLeft($edit,$window), [LunaHard]::WindowTop($edit,$window))

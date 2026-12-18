@@ -14,8 +14,8 @@
 /// - styles on `<Scroll>` (border, radius, background) and on a plain button
 ///   (opacity), a container with a cursor.
 ///
-/// With `--hold` it keeps the window (a dark card holding an unstyled label and
-/// a styled input) open until it is closed, so the script can read pixels.
+/// With `--hold` it keeps the window (a padded green pill, and a dark card
+/// holding an unstyled label and a styled input) open until it is closed, so the script can read pixels.
 
 ///|
 extern "C" fn exit_process(code : Int32) -> Unit = "exit"
@@ -41,6 +41,22 @@ fn card_style() -> @core.Style {
     visual: {
       ..@core.VisualStyle::new(),
       background_color: Some(@core.Color::rgb(32, 48, 64)),
+    },
+  }
+}
+
+///|
+/// A padded `<Text>` pill: 12 on every side, bright green, black text. The
+/// text box is inset by the padding and the host paints the ring around it.
+fn pill_style() -> @core.Style {
+  {
+    ..@core.Style::new(),
+    padding: @core.edges_all(12.0),
+    flex_shrink: 0.0,
+    visual: {
+      ..@core.VisualStyle::new(),
+      color: Some(@core.Color::rgb(0, 0, 0)),
+      background_color: Some(@core.Color::rgb(0, 255, 0)),
     },
   }
 }
@@ -91,6 +107,7 @@ fn main {
   let shim = host.shim
   let menu = [@core.menu_item(1, "Copy"), @core.menu_separator()]
   let kids : Array[@core.Element] = [
+    @core.label(80, "PILL", style=pill_style()),
     @core.column(
       10,
       [

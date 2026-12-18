@@ -43,7 +43,9 @@ typedef struct Node {
   Id view;   /* placed with setFrame: (the scroll view for scroll and textarea) */
   Id inner;  /* scroll: the flipped document view; textarea: the NSTextView */
   Id host;   /* the view this node was added to */
-  Id deco;   /* column/row: an empty layer-backed view that paints the container's background and border */
+  Id deco;   /* column/row: an empty layer-backed view that paints the container's background and border; label/input: the same view
+              * behind the control, at the node's whole frame, while the control itself sits inset (see place_node) */
+  int has_frame, fx, fy, fw, fh; /* the node's whole frame as last placed by luna_macos_frame (the control's frame is inset from it) */
   Id deffont; /* the control's font as created (retained), restored when a style sets no font */
   int has_vis; struct Vis *vis; /* the last visual style applied (kept to re-apply after SetText) */
   Id sides[4]; /* top, right, bottom, left border edges (retained CALayers) while the four border widths differ */
@@ -57,6 +59,8 @@ typedef struct Node {
   struct Node *next;
 } Node;
 typedef struct Event { int kind,id,a,b; char *text; struct Event *next; } Event;
+/* The view that stands for the whole node: its decoration view when it has one, else the control itself. */
+#define OUTER_OF(n) ((n)->deco ? (n)->deco : (n)->view)
 static void *appkit,*objc;
 static Id app,target,pool;
 static Win *wins;
@@ -321,29 +325,12 @@ static Id on_label_menu(Id self,Sel sel,Id event) {
 }
 /* The space a node's border (only when a border colour is set) and, for a label, its padding take on each side, in
  * points. Taffy already reserved all of it inside the node's frame; the content (a label's text, an image) lives in
- * what is left. */
+ * what is left: an image draws inside it, a label's NSTextField is framed inside it (see place_node). */
 static void vis_insets(const Vis *v,int with_padding,double *t,double *r,double *b,double *l) {
   *t=*r=*b=*l=0;
   if(!v) return;
   if(v->has_bc) { *t+=v->bt/100.0; *r+=v->br/100.0; *b+=v->bb/100.0; *l+=v->bl/100.0; }
   if(with_padding) { *t+=v->pt/100.0; *r+=v->pr/100.0; *b+=v->pb/100.0; *l+=v->pl/100.0; }
-}
-/* A label's cell draws its text in the frame minus the padding and the border: the layer paints the background, the
- * radius and the border over the whole node, the text stays inside. The view itself keeps the node's full frame, so
- * hit-testing, the context menu, accessibility and sizing are unchanged. */
-static void on_label_draw_interior(Id self,Sel sel,Rect frame,Id view) {
-  Node *n=view ? node_for_view(view) : NULL;
-  Rect r=frame;
-  if(n && n->kind==2 && n->vis) {
-    double t,rr,b,l; vis_insets(n->vis,1,&t,&rr,&b,&l);
-    int flipped=((signed char (*)(Id,Sel))send_msg)(view,selector("isFlipped"))!=0;
-    r.origin.x+=l; r.size.width-=l+rr;
-    r.origin.y+= flipped ? t : b; r.size.height-=t+b;
-    if(r.size.width<0) r.size.width=0;
-    if(r.size.height<0) r.size.height=0;
-  }
-  void (*imp)(Id,Sel,Rect,Id)=(void (*)(Id,Sel,Rect,Id))get_impl(get_class("NSTextFieldCell"),sel);
-  if(imp) imp(self,sel,r,view);
 }
 /* A right click that no control handled reaches the content (or scroll document) view: show the context menu of the
  * innermost node under the pointer. */
@@ -354,13 +341,13 @@ static void on_right_mouse_down(Id self,Sel sel,Id event) {
   Node *best=NULL; double best_area=0;
   for(Node *n=nodes;n;n=n->next) {
     if(n->dead || !n->menu || n->host!=self) continue;
-    Id outer=n->view ? n->view : n->deco; if(!outer) continue;
+    Id outer=OUTER_OF(n); if(!outer) continue;
     Rect f=rect_of(outer,"frame");
     if(p.x<f.origin.x || p.x>=f.origin.x+f.size.width || p.y<f.origin.y || p.y>=f.origin.y+f.size.height) continue;
     double area=f.size.width*f.size.height;
     if(!best || area<best_area) { best=n; best_area=area; }
   }
-  if(best) ((void (*)(Id,Sel,Id,Id,Id))send_msg)(get_class("NSMenu"),selector("popUpContextMenu:withEvent:forView:"),best->menu,event,best->view ? best->view : best->deco);
+  if(best) ((void (*)(Id,Sel,Id,Id,Id))send_msg)(get_class("NSMenu"),selector("popUpContextMenu:withEvent:forView:"),best->menu,event,OUTER_OF(best));
 }
 /* An image view: draws the node's NSImage inside its bounds by the node's fit. */
 static void on_draw_image(Id self,Sel sel,Rect dirty) {
@@ -397,7 +384,7 @@ static void on_reset_cursors(Id self,Sel sel) {
   /* Containers (their decoration view) first, so the controls on top of them win where the rectangles overlap. */
   for(int pass=0;pass<2;pass++) {
     for(Node *n=nodes;n;n=n->next) {
-      Id outer = pass==0 ? (n->view ? NULL : n->deco) : n->view;
+      Id outer = pass==0 ? (n->view ? NULL : n->deco) : OUTER_OF(n);
       if(!n->dead && n->cursor>0 && n->host==self && outer) {
         Rect r=rect_of(outer,"frame");
         ((void (*)(Id,Sel,Rect,Id))send_msg)(self,selector("addCursorRect:cursor:"),r,cursor_for(n->cursor));
@@ -518,7 +505,7 @@ static void style_button_title(Node *n) {
  * edge, so a side with no border paints nothing over the content. The sublayers follow the view's bounds (this runs
  * after every style change and every frame change). With equal widths the layer border is used and no sublayer exists. */
 static void update_side_borders(Node *n) {
-  Id outer = n->view ? n->view : n->deco;
+  Id outer = OUTER_OF(n);
   const Vis *v=n->vis;
   int uniform = !outer || !v || !v->has_bc || (v->bt==v->br && v->br==v->bb && v->bb==v->bl);
   if(uniform) {
@@ -553,20 +540,89 @@ static void update_side_borders(Node *n) {
   }
   MV0(tx,"commit");
 }
+
+static void sync_order(Node *n,int force);
+static void invalidate_cursors(Node *n) {
+  if(n->cursor<=0) return;
+  Win *win=find_win(n->win_id);
+  if(win && win->window && n->host) MV1(win->window,"invalidateCursorRectsForView:",n->host);
+}
+/* A label or an input whose box is decorated (background, border, radius, padding) is two views: `deco`, an empty
+ * layer-backed view that paints the background, the corner radius and the borders over the node's whole frame, and the
+ * NSTextField itself, transparent and framed inside the border and the padding. The control keeps no layer decoration of
+ * its own and its text is drawn at the origin of its (inset) frame, so this does not depend on how AppKit draws a
+ * layer-backed text field (which bypasses NSCell drawInteriorWithFrame:inView:). */
+#define INPUT_PAD 4.0 /* horizontal room between a custom input border and its text, points */
+static int wants_deco(const Node *n,const Vis *v) {
+  int border = v->has_bc && (v->bt|v->br|v->bb|v->bl)>0;
+  if(n->kind==2) return v->has_bg || border || v->radius100>0 || (v->pt|v->pr|v->pb|v->pl)>0;
+  if(n->kind==5) return border;
+  return 0;
+}
+/* The control's frame inside the node's whole frame (fx,fy,fw,fh): inside the border and, for a label, the padding. An
+ * input's text is also centred vertically (a borderless NSTextField does not do it by itself in a layer-backed tree). */
+static Rect control_frame(Node *n) {
+  Rect c={{n->fx,n->fy},{n->fw,n->fh}};
+  if(!n->deco) return c;
+  double t,r,b,l; vis_insets(n->vis,n->kind==2,&t,&r,&b,&l);
+  if(n->kind==5) { l+=INPUT_PAD; r+=INPUT_PAD; }
+  c.origin.x+=l; c.origin.y+=t;
+  c.size.width-=l+r; c.size.height-=t+b;
+  if(c.size.width<0) c.size.width=0;
+  if(c.size.height<0) c.size.height=0;
+  if(n->kind==5 && n->view) {
+    Id cell=M0(n->view,"cell");
+    double th=cell ? ((Size (*)(Id,Sel))send_msg)(cell,selector("cellSize")).height : 0;
+    if(th>0 && th<c.size.height) { c.origin.y+=(c.size.height-th)/2; c.size.height=th; }
+  }
+  return c;
+}
+/* Puts the node's views where its last frame says: the decoration over the whole frame, the control inside it. */
+static void place_node(Node *n) {
+  if(!n->has_frame || !n->view) return;
+  Rect o={{n->fx,n->fy},{n->fw,n->fh}};
+  if(n->deco) ((void (*)(Id,Sel,Rect))send_msg)(n->deco,selector("setFrame:"),o);
+  Rect c=control_frame(n);
+  ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),c);
+}
+/* Creates or drops the decoration view of a label / input as its style asks. Safe to call before or after the node has a frame. */
+static void sync_deco(Node *n,const Vis *v) {
+  int want=wants_deco(n,v);
+  if(want && !n->deco && n->host) {
+    Rect tiny={{0,0},{1,1}};
+    n->deco=((Id (*)(Id,Sel,Rect))send_msg)(M0(get_class("LunaDecoView"),"alloc"),selector("initWithFrame:"),tiny);
+    if(!n->deco) return;
+    MVL(n->deco,"setWantsLayer:",1);
+    if(n->menu) MV1(n->deco,"setMenu:",n->menu);
+    MV1(n->host,"addSubview:",n->deco); MV0(n->deco,"release");
+    sync_order(n,1); /* right behind the control */
+    invalidate_cursors(n);
+  } else if(!want && n->deco) {
+    for(int i=0;i<4;i++) if(n->sides[i]) { MV0(n->sides[i],"removeFromSuperlayer"); MV0(n->sides[i],"release"); n->sides[i]=NULL; }
+    MV1(n->deco,"setMenu:",NULL);
+    MV0(n->deco,"removeFromSuperview");
+    n->deco=NULL;
+    invalidate_cursors(n);
+  }
+}
 static void apply_visual(Node *n,const Vis *v) {
-  Id outer = n->view ? n->view : n->deco;
-  if(!outer) return;
+  if(!n->view && !n->deco) return;
   if(!n->vis) n->vis=calloc(1,sizeof(Vis));
   if(n->vis) { *n->vis=*v; n->has_vis=1; }
+  if(n->view && (n->kind==2 || n->kind==5)) sync_deco(n,v);
+  Id outer = OUTER_OF(n);
   int border = v->has_bc && (v->bt|v->br|v->bb|v->bl)>0;
   int uniform_border = v->bt==v->br && v->br==v->bb && v->bb==v->bl;
-  int deco = v->has_bg || border || v->radius100>0;
+  int input_native = n->kind==5 && !n->deco; /* an input without a custom border keeps its native bezel, which paints the background */
+  int decor = (v->has_bg && !input_native) || border || v->radius100>0;
   /* layer decoration */
-  if(deco || n->kind==1 || n->kind==4) MVL(outer,"setWantsLayer:",1);
+  if(decor || n->kind==1 || n->kind==4) MVL(outer,"setWantsLayer:",1);
   Id layer=((signed char (*)(Id,Sel))send_msg)(outer,selector("wantsLayer")) ? M0(outer,"layer") : NULL;
   int own_bg = (n->kind==9 || n->kind==5 || n->kind==2);
   if(layer) {
-    ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBackgroundColor:"),v->has_bg && n->kind!=9 ? cg_color(v->bg) : NULL);
+    /* a custom-bordered input has no native background: its decoration paints one under the transparent control */
+    void *layer_bg = input_native || n->kind==9 ? NULL : v->has_bg ? cg_color(v->bg) : (n->kind==5 ? ((void *(*)(Id,Sel))send_msg)(M0(get_class("NSColor"),"textBackgroundColor"),selector("CGColor")) : NULL);
+    ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBackgroundColor:"),layer_bg);
     /* equal sides use the layer's own border; different sides are edge sublayers (update_side_borders) */
     ((void (*)(Id,Sel,double))send_msg)(layer,selector("setBorderWidth:"),(border && uniform_border) ? (double)v->bt/100.0 : 0.0);
     ((void (*)(Id,Sel,void *))send_msg)(layer,selector("setBorderColor:"),v->has_bc ? cg_color(v->bc) : NULL);
@@ -578,6 +634,9 @@ static void apply_visual(Node *n,const Vis *v) {
   update_side_borders(n);
   (void)own_bg;
   ((void (*)(Id,Sel,double))send_msg)(outer,selector("setAlphaValue:"),(double)v->opacity1000/1000.0);
+  /* a decorated label / input is two sibling views: each fades by the same alpha (the decoration is empty, the control
+   * is transparent, so nothing is faded twice except the soft edge of the text over its own background) */
+  if(n->view && n->view!=outer) ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setAlphaValue:"),(double)v->opacity1000/1000.0);
   /* text */
   Id font=NULL;
   switch(n->kind) {
@@ -587,10 +646,18 @@ static void apply_visual(Node *n,const Vis *v) {
     MV1(n->view,"setTextColor:",v->has_color ? ns_color(v->color) : M0(get_class("NSColor"),n->kind==2 ? "labelColor" : "controlTextColor"));
     ((void (*)(Id,Sel,long))send_msg)(n->view,selector("setAlignment:"),ns_align(v->align<0 ? 0 : v->align));
     if(n->kind==5) {
-      MVL(n->view,"setDrawsBackground:",v->has_bg ? 0 : 1); /* the layer is the background; the cell must not cover it */
-      /* a custom border or background replaces the native bezel (else both are drawn) */
-      if(v->has_bg || border) { MVL(n->view,"setBezeled:",0); MVL(n->view,"setBordered:",0); }
-      else MVL(n->view,"setBezeled:",1);
+      if(n->deco) {
+        /* a custom border replaces the native bezel (else both are drawn): the decoration paints the background and the
+         * border, the control is transparent and framed inside them */
+        MVL(n->view,"setDrawsBackground:",0);
+        MVL(n->view,"setBezeled:",0); MVL(n->view,"setBordered:",0);
+      } else {
+        /* the native bezel stays (its border, its inner margin and its vertical centring); a background colour is the
+         * field's own, drawn inside the bezel */
+        MVL(n->view,"setBezeled:",1);
+        MVL(n->view,"setDrawsBackground:",1);
+        MV1(n->view,"setBackgroundColor:",v->has_bg ? ns_color(v->bg) : M0(get_class("NSColor"),"textBackgroundColor"));
+      }
     }
     break; }
   case 9: {
@@ -622,7 +689,8 @@ static void apply_visual(Node *n,const Vis *v) {
     MVL(n->view,"setHasHorizontalScroller:",v->scroll_x ? 1 : 0);
     break;
   }
-  if(n->kind==2 || n->kind==10) MVL(n->view,"setNeedsDisplay:",1); /* the text / picture is inset by the padding and the border */
+  if(n->view && (n->kind==2 || n->kind==5)) place_node(n); /* after the font: an input's text is centred by its line height */
+  if(n->kind==10) MVL(n->view,"setNeedsDisplay:",1); /* the picture is inset by the border */
   if(getenv("LUNA_VISUAL_READBACK")) {
     double sz = n->kind==9 ? point_size(M0(n->inner,"font")) : (n->kind==2 || n->kind==5) ? point_size(M0(n->view,"font")) : 0.0;
     double alpha=((double (*)(Id,Sel))send_msg)(outer,selector("alphaValue"));
@@ -719,9 +787,6 @@ int luna_macos_open(void) {
     Id label_cls=allocate_class(get_class("NSTextField"),"LunaLabel",0); if(!label_cls) goto fail;
     if(!add_method(label_cls,selector("menuForEvent:"),(void *)on_label_menu,"@@:@")) goto fail;
     register_class(label_cls);
-    Id cell_cls=allocate_class(get_class("NSTextFieldCell"),"LunaLabelCell",0); if(!cell_cls) goto fail;
-    if(!add_method(cell_cls,selector("drawInteriorWithFrame:inView:"),(void *)on_label_draw_interior,"v@:{CGRect={CGPoint=dd}{CGSize=dd}}@")) goto fail;
-    register_class(cell_cls);
     class_registered=1;
   }
   target=M0(M0(get_class("LunaNativeTarget"),"alloc"),"init");
@@ -770,7 +835,6 @@ static int descendant(Node *n,int id);
 typedef struct { Id view; Node *node; int rank; } VN;
 static VN *sort_vn; static int sort_vn_n;
 static int has_outer(Node *n) { return n->view || n->deco; }
-static Id outer_view(Node *n) { return n->view ? n->view : n->deco; }
 static int node_depth(const Node *n) { int d=0; for(;n;n=n->par) d++; return d; }
 /* Pre-order of two nodes of one tree: compares the `ord` path from the root, an ancestor before its descendants.
  * Walks the parent links, so a tree of any depth sorts correctly (no fixed-size path). */
@@ -783,7 +847,14 @@ static int node_cmp(const Node *a,const Node *b) {
   while(a->par!=b->par) { a=a->par; b=b->par; }
   return a->ord==b->ord ? 0 : (a->ord<b->ord ? -1 : 1);
 }
-static int vn_by_path(const void *a,const void *b) { return node_cmp(((const VN *)a)->node,((const VN *)b)->node); }
+static int vn_by_path(const void *a,const void *b) {
+  const VN *x=a,*y=b;
+  int c=node_cmp(x->node,y->node);
+  if(c || x->node!=y->node) return c;
+  /* the two views of one node: the decoration (painted first) before the control */
+  int xd=x->view==x->node->deco, yd=y->view==y->node->deco;
+  return xd==yd ? 0 : (xd ? -1 : 1);
+}
 static int vn_by_view(const void *a,const void *b) { Id x=((const VN *)a)->view,y=((const VN *)b)->view; return x<y ? -1 : (x>y); }
 static long view_order(Id a,Id b,void *ctx) {
   (void)ctx;
@@ -804,11 +875,13 @@ static void sync_order(Node *n,int force) {
     if(node_cmp(x,n)>0) later++;
   }
   if(!later && !force) return;
-  VN *all=calloc((size_t)total+1,sizeof(VN)); if(!all) return;
+  VN *all=calloc((size_t)total*2+1,sizeof(VN)); if(!all) return;
   int k=0;
+  /* a node with a decoration view and a control (a padded label) takes two slots: the decoration right behind the control */
   for(Node *x=nodes;x;x=x->next) {
     if(x->dead || x->host!=n->host || !has_outer(x)) continue;
-    all[k].view=outer_view(x); all[k].node=x; k++;
+    if(x->deco) { all[k].view=x->deco; all[k].node=x; k++; }
+    if(x->view) { all[k].view=x->view; all[k].node=x; k++; }
   }
   qsort(all,(size_t)k,sizeof(VN),vn_by_path);
   for(int i=0;i<k;i++) all[i].rank=i;
@@ -843,7 +916,6 @@ int luna_macos_create(int id,int parent,int index,int kind,const unsigned char *
     view=((Id (*)(Id,Sel,Id))send_msg)(get_class("NSTextField"),selector("wrappingLabelWithString:"),s);
     if(view) ((void (*)(Id,Sel,int))send_msg)(view,selector("setSelectable:"),0);
     if(view) set_class(view,get_class("LunaLabel"));
-    if(view) { Id cell=M0(view,"cell"); if(cell) set_class(cell,get_class("LunaLabelCell")); } /* insets the text by the padding and the border */
   }
   if(kind==3 || kind==8) {
     view=((Id (*)(Id,Sel,Id,Id,Sel))send_msg)(get_class("NSButton"),selector("buttonWithTitle:target:action:"),s,target,selector(kind==8 ? "lunaToggle:" : "lunaClick:"));
@@ -1176,12 +1248,12 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       ((void (*)(Id,Sel,double))send_msg)(n->view,selector("setDoubleValue:"),(double)a);
       n->slide_last=(int)(((double (*)(Id,Sel))send_msg)(n->view,selector("doubleValue"))+0.5); return 0;
     case 27: { /* a view shows its `menu` on right click by itself; a container's decoration view does too */
-      Id target_view=n->view ? n->view : n->deco;
-      if(!target_view) return -1;
-      if(n->menu) { MV1(target_view,"setMenu:",NULL); MV0(n->menu,"release"); n->menu=NULL; }
+      if(!n->view && !n->deco) return -1;
+      if(n->menu) { if(n->view) MV1(n->view,"setMenu:",NULL); if(n->deco) MV1(n->deco,"setMenu:",NULL); MV0(n->menu,"release"); n->menu=NULL; }
       if(len==0) return 0;
       Id m=build_context_menu(text,len); if(!m) return -1;
-      MV1(target_view,"setMenu:",m);
+      if(n->view) MV1(n->view,"setMenu:",m);
+      if(n->deco) MV1(n->deco,"setMenu:",m); /* the padding and the border belong to the label too */
       n->menu=m; /* keep our reference: released with the node */
       return 0; }
     case 28: { /* move: reorder the siblings and the subviews, keeping every view (and its focus) */
@@ -1330,9 +1402,9 @@ int luna_macos_remove(int id) {
     n->composing=0;
   }
   for(Node *n=nodes;n;n=n->next) {
-    Id outer=n->view ? n->view : n->deco;
-    if(!n->dead || !outer || has_removed_ancestor(n)) continue;
-    MV0(outer,"removeFromSuperview");
+    if(!n->dead || !(n->view || n->deco) || has_removed_ancestor(n)) continue;
+    if(n->deco) MV0(n->deco,"removeFromSuperview");
+    if(n->view) MV0(n->view,"removeFromSuperview");
   }
   Node **p=&nodes; while(*p) { Node *n=*p; if(n->dead) { *p=n->next; free_node(n); } else p=&n->next; }
   return 0;
@@ -1554,8 +1626,10 @@ int luna_macos_width(void) { return luna_macos_metric(0,0); }
 int luna_macos_height(void) { return luna_macos_metric(0,1); }
 int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
   Node *n=find(id); if(!n || w<0 || h<0) return -1;
+  n->has_frame=1; n->fx=x; n->fy=y; n->fw=w; n->fh=h;
   if(n->view) {
-    Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r);
+    if(n->deco) place_node(n); /* the decoration over the whole frame, the control inside it */
+    else { Rect r={{x,y},{w,h}}; ((void (*)(Id,Sel,Rect))send_msg)(n->view,selector("setFrame:"),r); }
     if(n->kind==6) { Rect d={{0,0},{cw,ch}}; ((void (*)(Id,Sel,Rect))send_msg)(n->inner,selector("setFrame:"),d); }
     if(n->sides[0] || n->sides[1] || n->sides[2] || n->sides[3]) update_side_borders(n);
     if(n->kind==9 && n->inner) {
@@ -1581,6 +1655,74 @@ int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) {
     }
   }
   return 0;
+}
+/* ---- Test hooks (tests/macos_hardening; not part of the shim ABI) ----
+ * luna_macos_debug(id, what): what 0..3 = x,y,w,h of the node's whole frame (the decoration view when it has one),
+ * 4..7 = x,y,w,h of its control, all in points * 100; 8 = has a decoration view; 9 = the control isBezeled;
+ * 10 = the control drawsBackground; 11 = control index - decoration index among the host's subviews (1 = right behind);
+ * 12/13 = alphaValue * 1000 of the decoration / of the control. Missing things give -999999. */
+int luna_macos_debug(int id,int what) {
+  Node *n=find(id); if(!n || !n->view) return -999999;
+  Id outer=OUTER_OF(n);
+  if(what>=0 && what<=7) {
+    Rect r=rect_of(what<4 ? outer : n->view,"frame");
+    double a[4]={r.origin.x,r.origin.y,r.size.width,r.size.height}, d=a[what&3]*100.0;
+    return (int)(d+(d<0 ? -0.5 : 0.5));
+  }
+  switch(what) {
+  case 8: return n->deco ? 1 : 0;
+  case 9: return (int)((signed char (*)(Id,Sel))send_msg)(n->view,selector("isBezeled"));
+  case 10: return (int)((signed char (*)(Id,Sel))send_msg)(n->view,selector("drawsBackground"));
+  case 11: {
+    if(!n->deco || !n->host) return -999999;
+    Id subs=M0(n->host,"subviews"); long cnt=ML0(subs,"count"), di=-1, vi=-1;
+    for(long i=0;i<cnt;i++) {
+      Id sv=((Id (*)(Id,Sel,unsigned long))send_msg)(subs,selector("objectAtIndex:"),(unsigned long)i);
+      if(sv==n->deco) di=i;
+      if(sv==n->view) vi=i;
+    }
+    return (di<0 || vi<0) ? -999999 : (int)(vi-di); }
+  case 12: return n->deco ? (int)(((double (*)(Id,Sel))send_msg)(n->deco,selector("alphaValue"))*1000.0+0.5) : -999999;
+  case 13: return (int)(((double (*)(Id,Sel))send_msg)(n->view,selector("alphaValue"))*1000.0+0.5);
+  }
+  return -999999;
+}
+/* Renders window `win_id`'s content view (all its subviews, layers included) into a bitmap. what=0: counts the pixels of
+ * [x0,x1) x [y0,y1) (points, from the top left) that differ from the colour 0xRRGGBB by more than 32 in any channel;
+ * what=1: the colour 0xRRGGBB of the pixel at (x0,y0). -1 on failure. */
+int luna_macos_debug_pixels(int win_id,int what,int x0,int y0,int x1,int y1,int rgb) {
+  Win *w=find_win(win_id); if(!w || !w->content) return -1;
+  Id content=w->content;
+  Rect b=rect_of(content,"bounds");
+  if(b.size.width<=0 || b.size.height<=0) return -1;
+  MV0(content,"layoutSubtreeIfNeeded");
+  MV0(content,"displayIfNeeded");
+  Id rep=((Id (*)(Id,Sel,Rect))send_msg)(content,selector("bitmapImageRepForCachingDisplayInRect:"),b);
+  if(!rep) return -1;
+  ((void (*)(Id,Sel,Rect,Id))send_msg)(content,selector("cacheDisplayInRect:toBitmapImageRep:"),b,rep);
+  long pw=ML0(rep,"pixelsWide"), ph=ML0(rep,"pixelsHigh");
+  if(pw<=0 || ph<=0) return -1;
+  double sx=(double)pw/b.size.width, sy=(double)ph/b.size.height;
+  Id srgb=M0(get_class("NSColorSpace"),"sRGBColorSpace");
+  int count=0;
+  if(what==1) { x1=x0+1; y1=y0+1; }
+  for(int y=y0;y<y1;y++) for(int x=x0;x<x1;x++) {
+    long px=(long)(((double)x+0.5)*sx), py=(long)(((double)y+0.5)*sy);
+    if(px<0 || py<0 || px>=pw || py>=ph) continue;
+    Id c=((Id (*)(Id,Sel,long,long))send_msg)(rep,selector("colorAtX:y:"),px,py);
+    if(c) c=((Id (*)(Id,Sel,Id))send_msg)(c,selector("colorUsingColorSpace:"),srgb);
+    if(!c) return -1;
+    double r=0,g=0,bl=0,a=0;
+    ((void (*)(Id,Sel,double *,double *,double *,double *))send_msg)(c,selector("getRed:green:blue:alpha:"),&r,&g,&bl,&a);
+    int ri=(int)(r*255.0+0.5), gi=(int)(g*255.0+0.5), bi=(int)(bl*255.0+0.5);
+    if(what==1) return (ri<<16)|(gi<<8)|bi;
+    int dr=ri-((rgb>>16)&255), dg=gi-((rgb>>8)&255), db=bi-(rgb&255);
+    if(dr<0) dr=-dr;
+    if(dg<0) dg=-dg;
+    if(db<0) db=-db;
+    if(dr>32 || dg>32 || db>32) count++;
+  }
+  return count;
 }
 void luna_macos_close(void) {
   while(nodes) { Node *n=nodes; nodes=n->next; if(n->kind==5 && n->view) MV1(n->view,"setDelegate:",NULL); if(n->kind==9 && n->inner) MV1(n->inner,"setDelegate:",NULL); free_node(n); }
@@ -1633,4 +1775,6 @@ int luna_macos_measure_height(void) { return 0; }
 int luna_macos_width(void) { return 0; }
 int luna_macos_height(void) { return 0; }
 int luna_macos_frame(int id,int x,int y,int w,int h,int cw,int ch) { (void)id;(void)x;(void)y;(void)w;(void)h;(void)cw;(void)ch;return -1; }
+int luna_macos_debug(int id,int what) { (void)id;(void)what;return -999999; }
+int luna_macos_debug_pixels(int win_id,int what,int x0,int y0,int x1,int y1,int rgb) { (void)win_id;(void)what;(void)x0;(void)y0;(void)x1;(void)y1;(void)rgb;return -1; }
 #endif

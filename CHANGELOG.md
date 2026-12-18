@@ -3,6 +3,19 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
+## [Unreleased]
+
+- **AppKit label padding (fix for #27).** A padded, filled or bordered `<Text>` (a `StatusBadge` pill) drew its text at the top-left corner of
+  the pill on real macOS: `LunaLabelCell` overrode `drawInteriorWithFrame:inView:`, which a layer-backed `NSTextField` never calls. Such a label
+  is now a `LunaDecoView` over the whole frame (background, radius, per-side borders, context menu, cursor) with the transparent `NSTextField`
+  framed inside the border and the padding, right in front of the decoration in the subview order. `LunaLabelCell` is gone.
+- **AppKit input bezel.** An `<Input>` with only a `backgroundColor` keeps its native bezel (border, margin, vertical centring) and draws the
+  colour itself (`drawsBackground` + `backgroundColor`, no layer behind the bezel). With a custom border the bezel is dropped and the
+  text is centred inside the border with a 4pt margin.
+- **Tests.** `tests/macos_hardening` reads the frames back (text field inset by the padding from the decoration) and renders the window into a
+  bitmap: no text pixels in the padding bands of a 12pt green pill, ink inside it; an input with a background stays bezeled. `tests/windows_hardening
+  --hold` checks the Win32 pill the same way (text box inset, padding ring painted).
+
 ## [0.4.1] - 2026-12-18 — host protocol v7
 
 Luna Native 0.4.1 is the framework-hardening release after 0.4.0 (PRs #22–#27): every layer was audited against the real Repo Explorer and fixed, then the

@@ -216,7 +216,7 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
 
 | | GTK 3 | AppKit | Win32 |
 | --- | --- | --- | --- |
-| 叶子文本内边距 | CSS `padding: t r b l`：背景/边框/圆角铺满外框，文本缩进；`luna_gtk_measure` 的探针是无样式 `GtkLabel`，不含 CSS 内边距，所以与 Taffy 不重复计算 | `LunaLabelCell`（`NSTextFieldCell` 子类）重写 `drawInteriorWithFrame:inView:`，在 `外框 − 内边距 − 边框` 内绘制；视图仍占满外框，命中测试、右键菜单、辅助功能不变 | 标签的 `STATIC` 窗口缩进到 `边框 + 内边距`，背景、圆角与边框由宿主窗口（`draw_deco`）按完整外框绘制（有内边距的标签不再用 `SetWindowRgn` 裁剪） |
+| 叶子文本内边距 | CSS `padding: t r b l`：背景/边框/圆角铺满外框，文本缩进；`luna_gtk_measure` 的探针是无样式 `GtkLabel`，不含 CSS 内边距，所以与 Taffy 不重复计算 | 有背景/边框/圆角/内边距的标签是两个同级视图：`LunaDecoView` 占满外框，绘制背景、圆角与边框（含逐边边框），并作为外框的右键菜单与光标目标；透明、无自身图层装饰的 `NSTextField` 放在 `外框 − 内边距 − 边框` 的内缩帧里，紧挨在装饰视图之后。这不再依赖 `NSCell drawInteriorWithFrame:inView:`（图层化的 `NSTextField` 会绕过它，PR #27 的 `LunaLabelCell` 因此在真机上让文字贴在左上角） | 标签的 `STATIC` 窗口缩进到 `边框 + 内边距`，背景、圆角与边框由宿主窗口（`draw_deco`）按完整外框绘制（有内边距的标签不再用 `SetWindowRgn` 裁剪） |
 | 逐边边框 | CSS `border-width: t r b l` | 四边相等：`layer.borderWidth`；不等：每个非零边一个 `CALayer` 子层（关闭隐式动画，随帧更新）。标签文本与图片缩进边框宽度 | 四边相等：`PS_INSIDEFRAME` 画笔沿圆角；不等：按边 `FillRect` 条带（**圆角只作用于背景，直边不随圆角**）。控件按每边缩进 |
 | 圆形/圆角 `<Image>` | 把像素按外框裁成圆角矩形（透明角，抗锯齿；先放到外框大小的透明画布上，所以 `contain` 的留白也在圆角之内）；图片适配在边框之内 | `masksToBounds`（PR #23），图片画在边框之内 | `SetWindowRgn`（PR #26 之前已有） |
 | `overflowX: scroll` | `GtkScrolledWindow` 横向策略 `AUTOMATIC`（否则 `NEVER`），内容宽于视口才出现；`ScrollTo` 不回声 | `setHasHorizontalScroller:`（自动隐藏）；`scrollToPoint:` 与 `Scrolled` 本就带 x | 面板在需要时加 `WS_HSCROLL`，`WM_HSCROLL` 里 `lParam == 0` 是面板自己的滚动条（`lParam != 0` 仍交给 `msctls_trackbar32` 滑块）；Shift+滚轮与 `WM_MOUSEHWHEEL` 横向滚动 |
