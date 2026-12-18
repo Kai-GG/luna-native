@@ -1767,7 +1767,8 @@ void luna_windows_wakeup(void) {
 #define IA_DOUBLE 2
 #define IA_HOVER 4
 #define IA_PRESS 8
-static int test_inject;   /* tests post the messages: no real TrackMouseEvent / cursor look-ups */
+static int test_inject;   /* tests inject the messages: no real TrackMouseEvent / cursor look-ups, real pointer messages ignored */
+static int injecting;     /* set while a test's own message is being handled */
 static HWND our_capture;  /* the window this backend captured the mouse on while a press is held */
 /* The node's rectangle in screen coordinates, clipped by its host and the scroll panels around it; 0 when empty. */
 static int node_screen_rect(Node *n,RECT *out) {
@@ -1817,6 +1818,7 @@ static int is_surface(HWND h) {
 static int mouse_msg(const MSG *m) {
   UINT t=m->message;
   if(t!=WM_MOUSEMOVE && t!=WM_LBUTTONDOWN && t!=WM_LBUTTONDBLCLK && t!=WM_LBUTTONUP && t!=WM_MOUSELEAVE) return 0;
+  if(test_inject && !injecting) return 0; /* a test runs with the real pointer somewhere else: the system's own moves (after a capture change, say) are noise */
   HWND root=m->hwnd ? GetAncestor(m->hwnd,GA_ROOT) : NULL;
   Win *w=root ? win_for_hwnd(root) : NULL;
   if(!w) return 0;
@@ -2170,7 +2172,7 @@ int luna_windows_debug_mouse(int win_id,int kind,int x,int y) {
    * message could sit unhandled): the mouse hook, the control's window procedure and the capture all run */
   MSG m; memset(&m,0,sizeof m);
   m.hwnd=target; m.message=msg; m.wParam=(WPARAM)(kind==2 ? 0 : MK_LBUTTON); m.lParam=MAKELPARAM(local.x,local.y);
-  pump_message(&m);
+  injecting=1; pump_message(&m); injecting=0;
   return 0;
 }
 /* The node whose own window is at the logical point (a control or a scroll panel), 0 for a plain surface. */
