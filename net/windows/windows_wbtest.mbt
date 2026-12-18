@@ -117,43 +117,45 @@ async test "real https to a public site (system trust store)" {
 ///|
 async test "stream: incremental delivery" {
   guard supported() else { return }
-  @testkit.scenario_stream_incremental(NativeHttpClient::new())
+  @testkit.bounded("scenario_stream_incremental", 60000, () => @testkit.scenario_stream_incremental(NativeHttpClient::new()))
 }
 
 ///|
 async test "stream: sse" {
   guard supported() else { return }
-  @testkit.scenario_sse(NativeHttpClient::new())
+  @testkit.bounded("scenario_sse", 60000, () => @testkit.scenario_sse(NativeHttpClient::new()))
 }
 
 ///|
 async test "stream: download progress" {
   guard supported() else { return }
-  @testkit.scenario_download_progress(NativeHttpClient::new())
+  @testkit.bounded("scenario_download_progress", 60000, () => @testkit.scenario_download_progress(NativeHttpClient::new()))
 }
 
 ///|
 async test "stream: redirect then stream" {
   guard supported() else { return }
-  @testkit.scenario_stream_redirect(NativeHttpClient::new())
+  @testkit.bounded("scenario_stream_redirect", 60000, () => @testkit.scenario_stream_redirect(NativeHttpClient::new()))
 }
 
 ///|
 async test "stream: cancel" {
   guard supported() else { return }
-  @testkit.scenario_stream_cancel(NativeHttpClient::new())
+  @testkit.bounded("scenario_stream_cancel", 60000, () => @testkit.scenario_stream_cancel(NativeHttpClient::new()))
 }
 
 ///|
 async test "stream: errors, cap, idle timeout, backpressure" {
   guard supported() else { return }
-  @testkit.scenario_stream_errors(NativeHttpClient::new())
+  @testkit.bounded("scenario_stream_errors", 60000, () => @testkit.scenario_stream_errors(NativeHttpClient::new()))
 }
 
 ///|
 async test "stream: no leaks" {
   guard supported() else { return }
-  @testkit.scenario_stream_no_leaks(NativeHttpClient::new(), () => {
-    live_requests() + live_handles()
+  @testkit.bounded("scenario_stream_no_leaks", 60000, () => {
+    @testkit.scenario_stream_no_leaks(NativeHttpClient::new(), () => {
+      live_requests() + live_handles()
+    })
   })
 }

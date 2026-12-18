@@ -960,3 +960,12 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
     ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
   })
 }
+
+///|
+/// Run `f` but fail with `name` in the message if it takes longer than `ms`,
+/// so a hang in one scenario is reported instead of stalling the whole run.
+pub async fn bounded(name : String, ms : Int, f : async () -> Unit) -> Unit {
+  @async.with_timeout(ms, f) catch {
+    e => fail("scenario \{name} did not finish in \{ms} ms: \{e}")
+  }
+}

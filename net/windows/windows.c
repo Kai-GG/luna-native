@@ -326,9 +326,18 @@ static void perform(Req *r) {
   uint8_t chunk[16384];
   ULONGLONG deadline = (r->timeout_ms > 0 && !r->stream) ? GetTickCount64() + (ULONGLONG)r->timeout_ms : 0;
   for (;;) {
-    DWORD got = 0;
+    DWORD got = 0, want = sizeof chunk;
     if (cancelled(r)) { fail(r, ST_CANCELLED, "cancelled"); goto done; }
-    if (!WinHttpReadData(q, chunk, sizeof chunk, &got)) { fail_from_error(r, "WinHttpReadData"); goto done; }
+    if (r->stream) {
+      /* Wait until some data is there instead of letting a synchronous
+       * WinHttpReadData try to fill the whole buffer: a streamed piece must
+       * reach the caller as soon as it arrives. 0 available = end of body. */
+      DWORD avail = 0;
+      if (!WinHttpQueryDataAvailable(q, &avail)) { fail_from_error(r, "WinHttpQueryDataAvailable"); goto done; }
+      if (avail == 0) break;
+      if (avail < want) want = avail;
+    }
+    if (!WinHttpReadData(q, chunk, want, &got)) { fail_from_error(r, "WinHttpReadData"); goto done; }
     if (got == 0) break;
     if (r->stream) {
       if (r->max_bytes >= 0 && r->total + (int64_t)got > r->max_bytes) { fail(r, ST_TOO_LARGE, "response too large"); goto done; }
