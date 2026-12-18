@@ -9,7 +9,16 @@ Luna Native 是一个实验性的 MoonBit 桌面 UI 框架：一个与平台无�
 - **Luna TSX Todo** —— 由 `luna-tsx` 在编译期把 TSX 编译成 MoonBit 的待办应用，套用主题配色；
 - **Luna Native** —— 计数器、文本输入、3 列 CSS Grid 操作栏、原生菜单、多窗口、剪贴板与对话框的示例应用。
 
-## 本版亮点（v0.4.1，宿主协议 v7）
+## 本版亮点（v0.4.2，宿主协议 v7）
+
+0.4.2 是 0.4.1 之上的 **macOS 修复版本**（PR #29），宿主协议不变（仍为 v7）。
+
+- **macOS 带装饰的 `<Text>`**（`padding` 加 `backgroundColor` / `borderRadius` / `border`，例如 Repo Explorer 的 `StatusBadge` 药丸）：不再使用绕过图层的 `LunaLabelCell`（层支持的 `NSTextField` 从不调用它的 `drawInteriorWithFrame:inView:`，导致文字贴在药丸左上角），改为 `LunaDecoView` 背板（背景、圆角、分边边框、右键菜单、光标）加缩进的透明 `NSTextField`，徽章文字现在居中，并与同一行的其他文字干净对齐。
+- **macOS `<Input>`**：只设置 `backgroundColor` 时保留原生边框（bezel）与垂直居中，由控件自己绘制背景色；使用自定义边框时去掉原生 bezel，文字在边框内以 4pt 边距居中。
+- **真实像素级验证**：macOS CI 现在把窗口渲染成位图，检查药丸内边距带中没有文字像素、药丸内部有文字（并确认带背景的输入框仍保留 bezel）；Windows CI 同样验证了 Win32 药丸的内边距（文本框缩进、内边距环已绘制）。
+- 沿用 0.4.1 的全部特性。仍**仅支持 macOS 13.0 及以上的 Apple Silicon（arm64）**，不支持 x86-64（Intel）；macOS 15 及以上请用下方 `xattr -dr com.apple.quarantine` 命令移除三个 `.app` 的隔离属性。
+
+## 0.4.1 回顾（宿主协议 v7）
 
 0.4.1 是 0.4.0 之后的**框架加固版本**（PR #22–#27）：对照真实的 Repo Explorer 审查并修复了每一层。
 
@@ -60,7 +69,16 @@ This release ships three prebuilt (`--release`) apps:
 - **Luna TSX Todo** — a todo app compiled at build time from TSX to MoonBit by `luna-tsx`, styled with the theme palette;
 - **Luna Native** — the sample app: counter, text input, a 3-column CSS Grid action bar, native menu, multiple windows, clipboard and dialogs.
 
-### Highlights (v0.4.1, host protocol v7)
+### Highlights (v0.4.2, host protocol v7)
+
+0.4.2 is a **macOS fix release** on top of 0.4.1 (PR #29); the host protocol is unchanged (still v7).
+
+- **macOS decorated `<Text>`** (`padding` plus `backgroundColor` / `borderRadius` / `border`, e.g. Repo Explorer's `StatusBadge` pills): the layer-bypassed `LunaLabelCell` (its `drawInteriorWithFrame:inView:` is never called on a layer-backed `NSTextField`, which pinned the text to the pill's top-left corner) is replaced by a `LunaDecoView` backdrop (background, radius, per-side borders, context menu, cursor) with an inset transparent `NSTextField`. Badge text is now centred and aligns cleanly with the sibling text in the same row.
+- **macOS `<Input>`**: with only a `backgroundColor` it keeps the native bezel and vertical centring and draws the colour itself; with a custom border the bezel is dropped and the text is centred inside the border with a 4pt margin.
+- **Real pixel-level verification**: macOS CI now renders the window into a bitmap and checks that the padding bands of a pill hold no text pixels while the pill interior has ink (and that an input with a background stays bezeled); Windows CI verifies the Win32 pill inset the same way (text box inset, padding ring painted).
+- Everything from 0.4.1 carries over. Still **macOS 13.0+ on Apple Silicon (arm64) only**; x86-64 (Intel) is not supported. On macOS 15 and later, use the `xattr -dr com.apple.quarantine` commands below for all three `.app` bundles.
+
+### 0.4.1 recap (host protocol v7)
 
 0.4.1 is the **framework-hardening release** after 0.4.0 (PRs #22–#27): every layer was audited against the real Repo Explorer and fixed.
 
