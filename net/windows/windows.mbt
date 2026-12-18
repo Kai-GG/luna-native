@@ -75,6 +75,10 @@ pub fn live_handles() -> Int32 {
 extern "C" fn shim_stage_count(stage : Int32) -> Int32 = "luna_net_windows_stage_count"
 
 ///|
+#borrow(dst)
+extern "C" fn shim_describe(i : Int32, dst : FixedArray[Byte], cap : Int32) -> Int32 = "luna_net_windows_describe"
+
+///|
 extern "C" fn shim_supported() -> Int32 = "luna_net_windows_supported"
 
 ///|
@@ -269,6 +273,15 @@ pub fn debug_stages() -> String {
     let n = shim_stage_count(i)
     if n != 0 {
       sb.write_string("stage\{i}=\{n} ")
+    }
+  }
+  for i in 0..<64 {
+    let buf : FixedArray[Byte] = FixedArray::make(640, 0)
+    let n = shim_describe(i, buf, 640)
+    if n > 0 {
+      for k in 0..<n {
+        sb.write_char(buf[k].to_int().unsafe_to_char())
+      }
     }
   }
   sb.to_string()

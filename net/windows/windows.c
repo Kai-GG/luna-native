@@ -42,6 +42,8 @@ enum { ST_OK = 0, ST_NETWORK = 1, ST_TLS = 2, ST_TIMEOUT = 3, ST_CANCELLED = 4, 
 
 static volatile LONG live_reqs;    /* requests started and not yet fully released */
 static volatile LONG live_handles; /* HINTERNET handles opened and not yet closed */
+static SRWLOCK registry_lock = SRWLOCK_INIT;
+static struct Req *registry[64]; /* test hook: live requests, to describe a stuck one */
 static volatile LONG stage_counts[16]; /* test hook: workers currently in each stage of perform() */
 
 #define STREAM_QUEUE_HIGH ((size_t)256 * 1024) /* backpressure: the worker waits above this */
@@ -76,6 +78,9 @@ typedef struct Req {
 
 static void req_unref(Req *r) {
   if (InterlockedDecrement(&r->refs) != 0) return;
+  AcquireSRWLockExclusive(&registry_lock);
+  for (int i = 0; i < 64; i++) if (registry[i] == r) registry[i] = NULL;
+  ReleaseSRWLockExclusive(&registry_lock);
   if (r->wfd) CloseHandle(r->wfd);
   DeleteCriticalSection(&r->lock);
   while (r->q_head) { Chunk *c = r->q_head; r->q_head = c->next; free(c); }
@@ -424,6 +429,9 @@ void *luna_net_windows_start(const uint8_t *method, int mlen, const uint8_t *url
   if (!r) return NULL;
   InterlockedIncrement(&live_reqs);
   HANDLE rd = NULL, wr = NULL;
+  AcquireSRWLockExclusive(&registry_lock);
+  for (int i = 0; i < 64; i++) if (!registry[i]) { registry[i] = r; break; }
+  ReleaseSRWLockExclusive(&registry_lock);
   if (!CreatePipe(&rd, &wr, NULL, 0)) { free(r); InterlockedDecrement(&live_reqs); return NULL; }
   r->rfd = rd; r->wfd = wr;
   r->refs = 2; /* the caller's and the worker's */
@@ -530,6 +538,23 @@ void luna_net_windows_release(void *h) { req_unref((Req *)h); }
 /* Test hooks: requests not fully released, and WinHTTP handles still open. */
 int luna_net_windows_live(void) { return (int)live_reqs; }
 int luna_net_windows_live_handles(void) { return (int)live_handles; }
+/* Test hook: describe the i-th live request ("" if none) into buf. */
+int luna_net_windows_describe(int i, uint8_t *buf, int cap) {
+  int n = 0;
+  AcquireSRWLockShared(&registry_lock);
+  Req *r = (i >= 0 && i < 64) ? registry[i] : NULL;
+  if (r && cap > 0) {
+    char tmp[600];
+    n = snprintf(tmp, sizeof tmp, "[%s %s stage=%d refs=%ld cancel=%ld stream=%d done=%d status=%d err=%s]",
+                 r->method ? r->method : "?", r->url ? r->url : "?", r->stage, (long)r->refs,
+                 (long)r->cancel_flag, r->stream, r->done, r->status, r->err);
+    if (n < 0) n = 0;
+    if (n > cap) n = cap;
+    memcpy(buf, tmp, (size_t)n);
+  }
+  ReleaseSRWLockShared(&registry_lock);
+  return n;
+}
 int luna_net_windows_stage_count(int stage) { return (stage >= 0 && stage < 16) ? (int)stage_counts[stage] : 0; }
 int luna_net_windows_supported(void) { return 1; }
 
@@ -554,5 +579,6 @@ void luna_net_windows_release(void *h) { (void)h; }
 int luna_net_windows_live(void) { return 0; }
 int luna_net_windows_live_handles(void) { return 0; }
 int luna_net_windows_stage_count(int stage) { (void)stage; return 0; }
+int luna_net_windows_describe(int i, uint8_t *buf, int cap) { (void)i; (void)buf; (void)cap; return 0; }
 int luna_net_windows_supported(void) { return 0; }
 #endif
