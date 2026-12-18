@@ -126,7 +126,7 @@ try {
   if (-not $pill) { throw 'The padded pill label was not found' }
   $pl = [LunaHard]::WindowLeft($pill,$window); $pt = [LunaHard]::WindowTop($pill,$window)
   Write-Output ("pill text box at {0},{1} size {2}x{3}" -f $pl, $pt, [LunaHard]::ClientWidth($pill), [LunaHard]::ClientHeight($pill))
-  if ($pl -lt 12 -or $pt -lt 12) { throw "The padded text sits at ${pl},${pt} (it is by the 12px padding)" }
+  if ($pl -lt 12 -or $pt -lt 12) { throw "The padded text sits at ${pl},${pt} (it is not inset by the 12px padding)" }
   $ringLeft = [LunaHard]::ChildPixel($window, $pill, -6, 2)
   $ringTop = [LunaHard]::ChildPixel($window, $pill, 2, -6)
   $inside = [LunaHard]::ChildPixel($window, $pill, 1, 1)
