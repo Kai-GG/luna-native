@@ -3,7 +3,12 @@
 # the calls that used to raise an uncaught Objective-C exception): SetEnabled on an
 # image and a progress bar, SetSelected / SetSelection out of range, native
 # measurement of select / progress / slider, and a component tree deeper than 24
-# levels. The tool exits non-zero (or dies on an NSException) on failure.
+# levels; then the box of a padded <Text> pill (12pt padding, green background):
+# the NSTextField is inset by the padding from the decoration view, the window
+# rendered into a bitmap has only the background in the top/left/bottom padding
+# bands and text ink inside the padding, an <Input> with only a background keeps
+# its native bezel, one with a border drops it and centres its text, and the
+# decoration view comes and goes with the style. The tool exits non-zero (or dies on an NSException) on failure.
 set -eu
 exe=${1:?Pass absolute path to macos_hardening.exe}
 out=$(mktemp "${TMPDIR:-/tmp}/luna-hardening.XXXXXX")
@@ -18,6 +23,9 @@ for line in \
   'luna-hardening: out-of-range set-selection ok' \
   'luna-hardening: native measurement of select/progress/slider ok' \
   'luna-hardening: deep tree create/remove ok' \
+  'luna-hardening: padded text pill is inset and painted ok' \
+  'luna-hardening: input bezel and border ok' \
+  'luna-hardening: decoration lifecycle ok' \
   'luna-hardening: passed'; do
   grep -qF "$line" "$out" || { echo "FAILED: missing '$line'" >&2; exit 1; }
 done
