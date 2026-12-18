@@ -3,9 +3,9 @@
 Versions are pre-1.0: minor versions may break the MoonBit API and the host
 protocol. The host protocol has its own number (`core.protocol_version`).
 
-## [Unreleased] — host protocol v7
+## [0.4.1] - 2026-12-18 — host protocol v7
 
-The framework-hardening wave after 0.4.0 (PRs #22–#27): every layer was audited against the real Repo Explorer and fixed, then the
+Luna Native 0.4.1 is the framework-hardening release after 0.4.0 (PRs #22–#27): every layer was audited against the real Repo Explorer and fixed, then the
 cross-layer protocol gaps found on the way were closed together (#27). Per-PR summaries:
 
 - **TSX style lowering (#22).** CSS `"50%"` lowers to a 0.5 fraction in lengths, gaps, flex, grid tracks, `minmax` and `fit-content` (it was
@@ -22,8 +22,9 @@ cross-layer protocol gaps found on the way were closed together (#27). Per-PR su
   progress and slider shrink like input; images no longer count padding and border twice and never outgrow the offered width; incremental
   Taffy tree fixes (re-parenting, rebuilt children, bordered scroll containers); refused edits of bound controls are sent back; a queued
   `SetTitle` for a closed window is dropped; `ScrollTo` is applied after the same turn's relayout; Tab skips `display: none`.
-- **Win32 backend (#26).** Close lifecycle, surfaces, native measurement, per-window DPI, z-order that follows the tree, cursors;
-  `tests/windows_hardening` runs in Windows CI.
+- **Win32 backend (#26).** Close lifecycle (secondary windows are torn down in the right order), surfaces (children of a coloured container
+  keep their background), native measurement of select/progress/slider, per-window DPI across monitors, z-order that follows the tree,
+  cursors; `tests/windows_hardening` runs in Windows CI.
 - **Cross-layer protocol v7 (#27).**
   - `core.protocol_version` is **7**. `Patch::SetVisualStyle(id, VisualStyle, VisualBox)` replaces the uniform `border_width`. `VisualBox` carries
     per-side border widths (`borderBottomWidth: 1` paints only the bottom edge instead of all four), the **leaf `<Text>` padding**, a `clip`

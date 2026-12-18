@@ -6,8 +6,8 @@ name: Release
 # a GitHub Release. Every archive and every macOS .app ships LICENSE, NOTICE
 # and taffy/LICENSE-MIT (Apache-2.0 section 4(d), MIT notice of the Taffy port).
 #
-#   git tag -a v0.4.0 -m "Luna Native v0.4.0" && git push origin v0.4.0
-#   gh workflow run release.yml -f tag=v0.4.0     # re-run an existing tag
+#   git tag -a v0.4.1 -m "Luna Native v0.4.1" && git push origin v0.4.1
+#   gh workflow run release.yml -f tag=v0.4.1     # re-run an existing tag
 #
 # A pull request that touches this workflow or scripts/ runs every build, test
 # and packaging step as a dry run; only the publish job is skipped.
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build and (re)publish, e.g. v0.4.0 (default: the tag the workflow is run on)'
+        description: 'Existing tag to build and (re)publish, e.g. v0.4.1 (default: the tag the workflow is run on)'
         required: false
         type: string
   pull_request:
