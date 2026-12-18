@@ -316,6 +316,17 @@ static void perform(Req *r) {
     }
     free(raw);
   }
+  /* A stream cannot tell a short body from a clean end by itself (WinHTTP
+   * reports 0 bytes available in both cases), so remember the declared length
+   * of an un-encoded, non-HEAD response and check it at the end. */
+  int64_t expected = -1;
+  if (r->stream && strcmp(r->method, "HEAD") != 0 && code != 204 && code != 304) {
+    DWORD clen = 0, csz = sizeof clen, enc_len = 0;
+    WinHttpQueryHeaders(q, WINHTTP_QUERY_CONTENT_ENCODING, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &enc_len, WINHTTP_NO_HEADER_INDEX);
+    int encoded = enc_len > 0; /* the call fails with INSUFFICIENT_BUFFER (len > 0) when the header exists */
+    if (!encoded && WinHttpQueryHeaders(q, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &clen, &csz, WINHTTP_NO_HEADER_INDEX))
+      expected = (int64_t)clen;
+  }
   if (r->stream) {
     EnterCriticalSection(&r->lock);
     r->head_ready = 1;
@@ -334,7 +345,10 @@ static void perform(Req *r) {
        * reach the caller as soon as it arrives. 0 available = end of body. */
       DWORD avail = 0;
       if (!WinHttpQueryDataAvailable(q, &avail)) { fail_from_error(r, "WinHttpQueryDataAvailable"); goto done; }
-      if (avail == 0) break;
+      if (avail == 0) {
+        if (expected >= 0 && r->total < expected) { fail(r, ST_NETWORK, "connection closed before the full response body arrived"); goto done; }
+        break;
+      }
       if (avail < want) want = avail;
     }
     if (!WinHttpReadData(q, chunk, want, &got)) { fail_from_error(r, "WinHttpReadData"); goto done; }

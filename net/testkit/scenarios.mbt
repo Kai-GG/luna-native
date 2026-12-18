@@ -930,6 +930,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
       )
       assert_eq(s.total(), 20000)
     }
+    ensure(wait_until(() => live() == 0, 10000), () => "live after completed streams: \{live()}")
     for _ in 0..<8 {
       let token = @net.CancelToken::new()
       let s = stream_run(
@@ -940,6 +941,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
       )
       ensure(s.error == Some(@net.HttpError::Cancelled), () => "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes")
     }
+    ensure(wait_until(() => live() == 0, 10000), () => "live after cancelled streams: \{live()}")
     for _ in 0..<5 {
       let s = stream_run(
         client,
@@ -947,6 +949,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
       )
       ensure(s.error == Some(@net.HttpError::Timeout), () => "s: expected Timeout, got \{show_err(s.error)} after \{s.total()} bytes")
     }
+    ensure(wait_until(() => live() == 0, 10000), () => "live after timed-out streams: \{live()}")
     let port = closed_port()
     for _ in 0..<5 {
       let s = stream_run(
@@ -955,7 +958,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
       )
       assert_true(s.error is Some(_))
     }
-    assert_true(wait_until(() => live() == 0, 10000))
+    ensure(wait_until(() => live() == 0, 10000), () => "live after refused streams: \{live()}")
     ensure(live() == 0, () => "live requests/handles: \{live()}")
     ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
   })
