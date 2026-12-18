@@ -43,7 +43,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 ## 试用预编译 Demo（GitHub Releases）
 
 不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行三个应用：
-**Luna Repo Explorer**（v0.4.1 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
+**Luna Repo Explorer**（v0.4.2 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
 
 | 平台 | 压缩包 | 说明 |
 | --- | --- | --- |

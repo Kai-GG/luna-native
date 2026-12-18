@@ -5,6 +5,10 @@ protocol. The host protocol has its own number (`core.protocol_version`).
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-18 — host protocol v7
+
+Luna Native 0.4.2 is a macOS fix release on top of 0.4.1 (PR #29); the host protocol is unchanged (v7).
+
 - **AppKit label padding (fix for #27).** A padded, filled or bordered `<Text>` (a `StatusBadge` pill) drew its text at the top-left corner of
   the pill on real macOS: `LunaLabelCell` overrode `drawInteriorWithFrame:inView:`, which a layer-backed `NSTextField` never calls. Such a label
   is now a `LunaDecoView` over the whole frame (background, radius, per-side borders, context menu, cursor) with the transparent `NSTextField`
