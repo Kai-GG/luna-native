@@ -99,7 +99,7 @@ async fn run(args : Array[String]) -> Int32 {
       None => return 2
     }
     match build_one(file, text, opts, out_is_dir) {
-      Some(st) => if st != 0 { status = st }
+      Some(r) => if r.status != 0 { status = r.status }
       None => return 2
     }
   }
@@ -107,21 +107,60 @@ async fn run(args : Array[String]) -> Int32 {
 }
 
 ///|
+/// Compile one source, reading the files it imports on demand. The compiler
+/// is pure (its resolver is synchronous), so a file it asks for that has not
+/// been read yet is read here and the compilation repeated; every path is read
+/// at most once per call.
+async fn compile_source(
+  file : String,
+  text : String,
+  existing : String?,
+  opts : @tsx.CliOptions,
+  out_is_dir : Bool,
+) -> @tsx.BuildResult {
+  let cache : Map[String, String?] = Map([])
+  while true {
+    let misses : Array[String] = []
+    let r = @tsx.build_file(file, text, existing, opts, out_is_dir, read_file=fn(
+      p,
+    ) {
+      match cache.get(p) {
+        Some(v) => v
+        None => {
+          if !misses.contains(p) {
+            misses.push(p)
+          }
+          None
+        }
+      }
+    })
+    if misses.length() == 0 {
+      return r
+    }
+    for p in misses {
+      cache[p] = Some(@fs.read_text(p)) catch { _ => None }
+    }
+  }
+  abort("unreachable")
+}
+
+///|
 /// Compile one source and act on the result. `None` is an I/O failure (exit
-/// code 2); `Some(1)` means compile errors or stale output.
+/// code 2); `Some(r)` carries the status (`1` means compile errors or stale
+/// output) and the imported files.
 async fn build_one(
   file : String,
   text : String,
   opts : @tsx.CliOptions,
   out_is_dir : Bool,
-) -> Int32? {
+) -> @tsx.BuildResult? {
   let target = @tsx.output_path(file, opts.out, out_is_dir)
   let existing = if opts.check || opts.watch {
     Some(@fs.read_text(target)) catch { _ => None }
   } else {
     None
   }
-  let r = @tsx.build_file(file, text, existing, opts, out_is_dir)
+  let r = compile_source(file, text, existing, opts, out_is_dir)
   for m in r.messages {
     eprint(m)
   }
@@ -139,7 +178,7 @@ async fn build_one(
       }
     None => ()
   }
-  Some(r.status)
+  Some(r)
 }
 
 ///|
@@ -152,45 +191,60 @@ async fn signature(path : String) -> String? {
 }
 
 ///|
-/// `--watch`: compile every input once, then poll mtime and size and
-/// recompile the files that changed. A failed compile prints its diagnostics
-/// (`file:line:col`) and keeps the previous output; the next save tries again.
+/// `--watch`: compile every input once, then poll mtime and size of the
+/// inputs and of the `.luna.tsx` files they import, and recompile the inputs
+/// that changed or whose imports changed. A failed compile prints its
+/// diagnostics (`file:line:col`) and keeps the previous output; the next save
+/// tries again.
 async fn watch(
   files : Array[String],
   opts : @tsx.CliOptions,
   out_is_dir : Bool,
 ) -> Int32 {
   let seen : Map[String, String] = Map([])
+  let imports : Map[String, Array[String]] = Map([])
   let mut polls = 0
   let mut first = true
   let failing : Map[String, Bool] = Map([])
   while true {
+    let watched = files + @tsx.all_deps(imports, files)
     let now : Array[(String, String)] = []
-    for f in files {
+    for f in watched {
       match signature(f) {
         Some(sig) => now.push((f, sig))
         None => ()
       }
     }
-    for f in @tsx.changed_sources(seen, now) {
-      let mut sig = ""
-      for p in now {
-        if p.0 == f {
-          sig = p.1
-        }
-      }
-      seen[f] = sig
+    let changed = @tsx.changed_sources(seen, now)
+    for p in now {
+      seen[p.0] = p.1
+    }
+    for f in @tsx.inputs_to_rebuild(files, imports, changed) {
       match read_input(f) {
         Some(text) => {
           let r = build_one(f, text, opts, out_is_dir)
           match r {
-            Some(0) => {
-              failing[f] = false
-              print("luna-tsx: compiled \{f}\n")
-            }
-            Some(_) => {
-              failing[f] = true
-              print("luna-tsx: \{f} has errors; keeping the previous output\n")
+            Some(res) => {
+              // a file that does not even parse has no known imports: keep
+              // watching the ones it had
+              if res.status == 0 || res.deps.length() > 0 {
+                imports[f] = res.deps
+              }
+              if res.status == 0 {
+                failing[f] = false
+                if res.library {
+                  print(
+                    "luna-tsx: checked \{f} (component library, no output)\n",
+                  )
+                } else {
+                  print("luna-tsx: compiled \{f}\n")
+                }
+              } else {
+                failing[f] = true
+                print(
+                  "luna-tsx: \{f} has errors; keeping the previous output\n",
+                )
+              }
             }
             None => ()
           }
@@ -198,8 +252,19 @@ async fn watch(
         None => ()
       }
     }
+    // imports found by this round are known now: their current state is the
+    // baseline, they must not count as a change on the next poll
+    for d in @tsx.all_deps(imports, files) {
+      if !seen.contains(d) {
+        match signature(d) {
+          Some(sig) => seen[d] = sig
+          None => ()
+        }
+      }
+    }
     if first {
-      print("luna-tsx: watching \{files.length()} file(s); press Ctrl+C to stop\n")
+      let n = files.length() + @tsx.all_deps(imports, files).length()
+      print("luna-tsx: watching \{n} file(s); press Ctrl+C to stop\n")
       first = false
     }
     polls += 1

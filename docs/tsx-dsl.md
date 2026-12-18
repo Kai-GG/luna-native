@@ -66,11 +66,12 @@ export default function TodoApp() {
 | 顶层项 | 说明 |
 | --- | --- |
 | ```` mbt`...` ```` | 逐字复制到输出的 MoonBit 代码块（结构体、纯函数、`derive`）。模板字面量按原样读取，不做 `${}` 插值。 |
-| `function Name(props) { ...; return (<jsx/>) }` | 组件。`export default` 的是根组件；没有 `default` 时取名为 `App` 的，再没有则取唯一的组件。 |
+| `import { A, B as C } from "./x.luna.tsx"` / `import D from "./x"` | 从另一个 `.luna.tsx` 导入组件（相对路径；见 3.3）。`import ... from "luna"` 等包导入被接受并忽略。 |
+| `function Name(props) { ...; return (<jsx/>) }` | 组件。`export default` 的是根组件；没有 `default` 时取名为 `App` 的，再没有则取唯一的、返回 `<Window>` 的组件。`export function Name` 使它可以被别的文件导入。 |
 | `function name(args) { ... }` | 普通函数，翻译成 MoonBit 函数。 |
 | `const NAME = expr` | 顶层常量。 |
 
-根组件必须返回 `<Window>`，或 `<>...</>` 里的若干 `<Window>`（多窗口）。
+根组件必须返回 `<Window>`，或 `<>...</>` 里的若干 `<Window>`（多窗口）。只导出组件、没有任何组件渲染 `<Window>` 的文件是**组件库**（见 3.3）。
 
 ### 3.1 组件、props 与 children
 
@@ -107,6 +108,54 @@ function StatCard(props: { label: string; value: number; tone?: string }) {
 
 在 JSX 里写 `{n()}`（带括号调用）才订阅；`setX` 必须被调用，单独写 `setX` 报错 `setter 'setN' must be called`。
 TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→`Int`，用 `double` 得到 `Double`，`boolean`→`Bool`，`T[]`→`Array[T]`，`T | null`→`T?`，`(a: A) => B`→`(A) -> B`）。
+
+### 3.3 多文件：从其他 `.luna.tsx` 导入组件
+
+大一点的应用可以把组件拆到别的文件里，用 ES 风格的相对导入引用（`luna-tsx` 本身仍是纯 MoonBit，没有模块运行时：被导入的组件和本文件的组件一样在**编译期内联**）：
+
+```tsx
+// components.luna.tsx —— 组件库：只导出组件，没有 <Window>
+import { Dot } from "./icons.luna.tsx";               // 库也可以导入别的文件（传递导入）
+
+export function StatusBadge({ label, ok }: { label: string; ok: boolean }) {
+  return <Row style={{ gap: 4 }}><Dot on={ok} /><Text>{label}</Text></Row>;
+}
+
+export default function Card({ title, children }: { title: string; children: any }) {
+  return <Column><Text>{title}</Text>{children}</Column>;
+}
+```
+
+```tsx
+// app.luna.tsx —— 入口
+import Card, { StatusBadge as Badge } from "./components.luna.tsx";   // 默认导入 + 具名导入 + `as` 别名
+import { StatCard } from "./stat_card";                               // 省略扩展名：依次找 stat_card.luna.tsx、stat_card.tsx
+
+export default function App() {
+  return (
+    <Window title="Multi-file">
+      <Card title="Totals"><Badge label="live" ok={true} /></Card>
+    </Window>
+  );
+}
+```
+
+- **解析**：只处理以 `./` 或 `../` 开头的说明符，路径相对于**导入它的那个文件**所在目录；以 `.luna.tsx` / `.tsx` 结尾就按字面找，否则依次试 `<name>.luna.tsx`、`<name>.tsx`。
+  导入 `.ts`/`.js`/`.json`/`.mbt` 是错误（`luna-tsx` 只导入组件文件）。`import * as ns` 不支持。
+- **导出**：被导入的组件必须写成 `export function Name`（或 `export default function Name`，用默认导入或 `{ default as Name }` 引用）。导入了没有 `export` 的组件、不存在的名字、没有默认导出的默认导入，
+  以及与内建标签（`Column`…）或本文件已有名字重名的导入名，都是指向导入语句的 `file:line:col` 错误。
+  `export function helper(...)` / `export const X` 这样的普通函数与常量也可以出现在 `import { helper }` 里；它们和所有文件的 ``mbt`...` `` 块一起进入**同一个**生成的 MoonBit 包，所以两个文件定义同名函数/常量是编译错误，导入时不能改名。
+- **输出**：整个程序（入口 + 全部传递导入）编译成入口文件旁的**一份** `<入口>.gen.mbt`；文件头除 `// Source:` 外列出每个被导入的文件（`// Import: path`），`// @luna-tsx file:line:col` 标记指向组件**真实所在**的文件与位置，
+  所以 `moon check` 报错时仍能回到正确的 `.luna.tsx`。输出是确定的，`luna-tsx --check` 照常逐字节比较。生成的 ID、局部名称带实例后缀，来自不同文件的同名组件互不冲突（递归检查按“文件 + 名字”）。
+- **循环导入**报错，位置是闭合环的那条 `import`，信息里列出整条链：
+  `sub/b.luna.tsx:1:19: error: import cycle: sub/a.luna.tsx:1:19 imports sub/b.luna.tsx, sub/b.luna.tsx:1:19 imports sub/a.luna.tsx`。找不到的文件：`app.luna.tsx:2:25: error: cannot find module "./nope" (looked for nope.luna.tsx, nope.tsx)`。
+  被导入文件里的语法或生成错误以**那个文件**的 `file:line:col` 报告（每个文件只报一次）。
+- **组件库与入口**：入口文件需要渲染 `<Window>` 的根组件（`export default`、`App`，或唯一返回 `<Window>` 的组件）。只导出组件、没有任何组件渲染 `<Window>`、也没有叫 `App` 的组件的文件是**组件库**：
+  `luna-tsx` 检查它的语法与导入，打印 `luna-tsx: <file> only exports components (no <Window> root): checked, no output`，**不生成文件**（`--check` 也不要求生成文件）。
+  组件库里的组件体只有在被某个入口使用时才会被生成与完整检查。忘了写 `<Window>` 的 `export default function App()` 仍然是错误，不会被当成组件库。
+- **`--watch`**：监视入口文件以及它**传递导入**的全部 `.luna.tsx`（每次编译后更新这份清单）。改动任何一个都会重编译入口；被导入文件有错误时，错误以那个文件的 `file:line:col` 打印并保留上一次的输出，修好后自动恢复。
+- **可移植**：`tsx` 包不做 I/O。`compile(file, text, read_file=fn(path) { ... })` 通过一个同步回调取被导入文件的内容（返回 `None` 表示不存在）；`cmd/luna-tsx` 用异步文件 API 实现它（按需读取并重试），
+  单元测试在 native 与 JS 上用内存里的文件表实现它。
 
 ## 4. 元素与属性
 
@@ -149,6 +198,21 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 - `<For>` → 按 `key` 的 `rt.for_each(...)`：每行一个 `Owner`，行内元素使用 `rt.new_id()` 分配的动态 ID（从 `first_dynamic_id` = 1,073,741,824 起，不与静态 ID 冲突）。`key` 必需。
   渲染函数是 `(item, index) => ...`：`item` 与 `index` 都是**访问器**，写 `item()` / `index()` 读取。`index()` 是行当前在列表里的下标，重排（`Patch::Move`）时它是响应式的，
   只重写用到它的文本（例如排名 `1.`、`2.`），不重建行。行体同样可以是片段。
+- **行内条件 `cond ? <A /> : <B />` 与 `cond && <A />`**（JSX 子节点 `{...}` 里）：编译成与 `<Show>` **完全相同**的 `Runtime::show`，所以同样是细粒度更新（`view_evals == 1`、`full_commits == 0`）：
+
+  ```tsx
+  {open() ? <Text>Yes</Text> : <Text>No</Text>}          // = <Show when={open()} fallback={<Text>No</Text>}><Text>Yes</Text></Show>
+  {open() ? <Text>Yes</Text> : null}                     // = <Show when={open()}><Text>Yes</Text></Show>
+  {open() && <Text>Yes</Text>}                           // 同上
+  {open() ? null : <Text>No</Text>}                      // = <Show when={!(open())}><Text>No</Text></Show>
+  {n() == 0 ? <Text>zero</Text> : n() == 1 ? <Text>one</Text> : <Text>many</Text>}   // 链式三元：else 分支里嵌套一个 <Show>
+  {open() ? <><Text>a</Text><Text>b</Text></> : <Text>c</Text>}                     // 片段分支（show_many）
+  ```
+
+  分支可以是一个元素、片段 `<>...</>`、用括号包起来的元素、`null`（也接受 `undefined` / `false`）或嵌套的条件；元素里的 `{...}` 当然还能再写条件。与 `<Show>` 一样，条件生成一个容器元素（可以放进 `<Column>` 里按需要布局），分支里不能写 `id="..."`。
+  只有“`?` / `&&` 后面紧跟 JSX”才被当作 JSX 条件；`<Text>{ok() ? "on" : "off"}</Text>` 这样的文本三元仍是普通表达式。
+  诊断：else 分支不是 JSX（`cond ? <A /> : "b"`）、缺少 else 分支（`cond ? <A />`）、`||` / `??` / 三元条件直接写在 `&&` 前（`a || b && <A />`，请加括号）、在 `<Text>` 里放条件元素，都是 `file:line:col` 错误。
+  已知限制：`then` 分支里嵌套**不加括号**的三元（`a ? b ? <X /> : <Y /> : <Z />`）不被识别为 JSX 条件，请给内层加括号或放进元素里；`cond && <A />` 的右边只能是 JSX（不能再接 `&&` 链）。
 - 组件的返回值也可以是片段；`<Show>`/`<For>` 里的组件同样内联。
 - 在 `<Show>`/`<For>` 里不能写 `id="..."`（动态区域的 ID 由 `rt.new_id()` 管理，不会命名）。
 - 命令式内建：`focus(id_name)`（把焦点交给带 `id="name"` 的元素）、`quit()`、`setClipboard(text)` 在处理器里可直接调用，对应 `rt.focus/quit/set_clipboard`。
@@ -161,7 +225,7 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 | --- | --- |
 | 盒模型/显示 | `display`（`flex` `grid` `block` `none` `flow-root`）、`boxSizing`、`position`（`relative` `absolute`）、`overflow` `overflowX` `overflowY` |
 | 尺寸 | `width` `height` `minWidth` `minHeight` `maxWidth` `maxHeight`（数字=px、`"12px"`、`"50%"`、`"auto"`）、`aspectRatio`（`1.5` 或 `"16 / 9"`） |
-| 间距 | `padding` `margin` `gap`（`8` 或 `"4px 8px"`，1–4 个值）、`paddingTop/Right/Bottom/Left`、`paddingX/Y`、`marginTop…`、`rowGap` `columnGap`、`borderWidth`、`top` `right` `bottom` `left`（inset） |
+| 间距 | `padding` `margin` `gap`（`8` 或 `"4px 8px"`，1–4 个值）、`paddingTop/Right/Bottom/Left`、`paddingX/Y`、`marginTop…`、`rowGap` `columnGap`、`borderWidth`、`borderTopWidth` `borderRightWidth` `borderBottomWidth` `borderLeftWidth`（逐边，只画那一条边）、`top` `right` `bottom` `left`（inset） |
 | Flexbox | `flexDirection` `flexWrap` `flexGrow` `flexShrink` `flexBasis` `flex`（`1`、`"none"`、`"2 0 100px"`）、`justifyContent` `alignItems` `alignSelf` `alignContent` |
 | CSS Grid | `gridTemplateColumns` `gridTemplateRows`（`1fr` `px` `%` `auto` `min-content` `max-content` `minmax(a, b)` `repeat(n \| auto-fill \| auto-fit, ...)`）、`gridAutoColumns/Rows`、`gridAutoFlow`、`gridColumn` `gridRow`（`2`、`"1 / 3"`、`"span 2"`）、`gridColumnStart…` |
 | 其它布局 | `direction` |
@@ -185,7 +249,7 @@ TypeScript 类型被翻译成 MoonBit 类型（`string`→`String`，`number`→
 | `borderRadius` | 逻辑像素，`≥ 0` |
 | `opacity` | `0..1` |
 
-- `borderColor` 只决定边框颜色，**宽度**用布局的 `borderWidth`（所以布局与绘制不会重复计算）：`{ borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8 }`。
+- `borderColor` 只决定边框颜色，**宽度**用布局的 `borderWidth`，或逐边的 `borderTopWidth` / `borderRightWidth` / `borderBottomWidth` / `borderLeftWidth`（所以布局与绘制不会重复计算；协议 v7 的 `VisualBox` 带逐边宽度，`borderBottomWidth: 1` 只画下边）：`{ borderWidth: 1, borderColor: "#d1d5db", borderRadius: 8 }`。
 - 内置助手（作为表达式里的函数）：`palette()`（`ThemePalette`：`surface` `card` `text` `muted` `border` `accent` `on_accent` `danger` `on_danger` `input`）、
   `theme()`、`isDark()`、`rgb(r, g, b)`、`rgba(r, g, b, a)`。`palette()`/`theme()`/`isDark()` 读取系统主题，所以用到它们的样式是绑定：系统在浅色与深色之间切换时
   就地重新样式化，不会重新求值视图。
@@ -216,8 +280,8 @@ moon build cmd/luna-tsx --target native
 luna-tsx [options] <input.luna.tsx | directory>...
   -o, --out <path>   输出文件（单个输入）或目录（多个输入）；默认与输入同目录的 <name>.gen.mbt
       --check        不写文件；生成物缺失或与磁盘不同则退出码 1（CI 用它防止 .gen.mbt 过期）
-      --watch        先编译一遍，然后轮询输入文件（mtime + 大小，可移植，不依赖系统文件监视器），变化就重编译；
-                     出错时打印 file:line:col 诊断并**保留上一次的输出**，修好后自动恢复；Ctrl+C 结束
+      --watch        先编译一遍，然后轮询输入文件**以及它们（传递）导入的 .luna.tsx**（mtime + 大小，可移植，不依赖系统文件监视器），
+                     任何一个变化就重编译对应的入口；出错时打印 file:line:col 诊断（被导入文件的错误指向那个文件）并**保留上一次的输出**，修好后自动恢复；Ctrl+C 结束
       --watch-interval <ms>  --watch 的轮询周期（默认 300）
       --watch-polls <n>      --watch 轮询 n 次后结束（测试/CI 用，0 = 一直运行）；结束时若文件仍有错误则退出码 1
       --stdout       把生成的 MoonBit 打到标准输出（恰好一个输入）
@@ -242,7 +306,7 @@ app.luna.tsx:5:3: error: setter 'setN' must be called: setN(value) or setN(prev 
 生成的 `.gen.mbt` 里带 `// @luna-tsx <文件>:<行>:<列>` 位置标记（每个函数、每个元素与组件使用点前各一行），MoonBit 类型错误指向 `.gen.mbt` 时，
 往上找最近的标记就是对应的 TSX 源位置；标记是源位置的纯函数，所以 `--check` 仍然逐字节确定。`--watch` 不能和 `--check`/`--stdout` 同用。
 
-给目录时处理其中（不递归）全部 `*.luna.tsx` / `*.tsx`。`--check` 用与生成时相同的相对路径写文件头，所以 CI 与本地要用同样的路径参数：
+给目录时处理其中（不递归）全部 `*.luna.tsx` / `*.tsx`；目录里的组件库文件只被检查（见 3.3），不生成文件。`--check` 用与生成时相同的相对路径写文件头，所以 CI 与本地要用同样的路径参数：
 
 ```
 moon run cmd/luna-tsx --target native -- examples/tsx_todo/app.luna.tsx           # 生成
@@ -265,11 +329,13 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 
 ## 8. 如实记录的限制
 
-- JSX 只能出现在组件的 `return` 里、`<For>` 的渲染函数里和 `fallback={...}` 里；**不能出现在表达式里**（`cond && <X/>`、`list.map(x => <X/>)`），报错并指向 `<Show>` / `<For>`。
+- JSX 只能出现在组件的 `return` 里、`<For>` 的渲染函数里、`fallback={...}` 里，以及 JSX 子节点里的行内条件 `{cond ? <A /> : <B />}` / `{cond && <A />}`（见 4.2）；**不能出现在其它表达式里**（`list.map(x => <X/>)`、`const el = <X/>`），报错并指向 `<Show>` / `<For>`。
+- 多文件（3.3）：只支持相对路径的 `.luna.tsx` / `.tsx` 导入；没有命名空间导入、没有 `export { A }` / `export * from` 再导出（要再导出就在中间文件里写一个包装组件）；循环导入是错误；所有文件共享一个生成的 MoonBit 包，所以顶层函数/常量/`mbt` 块里的名字不能重名。
+  组件库里没被用到的组件不会被完整检查；每个文件的顶层 `mbt` 块与函数无论是否被用到都会进入输出。导入的路径按调用 `luna-tsx` 时写的路径展开，所以 CI 与本地要用同样的路径参数（与 `--check` 的要求一致）。
 - `<For>` 的 `item` 与 `index` 都是访问器（`item()`、`index()`）。
 - `<Show>` / `<For>` 内部不能写 `id=`。
 - 窗口 `title` 可以是响应式表达式；每个窗口一个标题绑定。`Window` 的 `width`/`height` 对主窗口与次级窗口都生效（主窗口从 0.3.0 起由启动批次里的 `SetWindowSize` 调整，只在两者都为正时发出；没写则保持宿主默认 360×240）。
-- 视觉样式只有第 5.1 节列出的基础属性：没有渐变、阴影、逐边边框、逐角圆角、文本装饰与样式继承；`fontWeight` 只映射到 400/500/600/700；颜色只支持十六进制、`rgb()`/`rgba()`、`transparent`/`black`/`white` 与 `Color` 表达式（没有其它 CSS 命名颜色）。`palette()`/`theme()`/`isDark()` 在表达式里作为函数调用。
+- 视觉样式只有第 5.1 节列出的基础属性与逐边边框宽度（`borderTopWidth` 等，见 5.1）：没有渐变、阴影、逐角圆角、文本装饰与样式继承；`fontWeight` 只映射到 400/500/600/700；颜色只支持十六进制、`rgb()`/`rgba()`、`transparent`/`black`/`white` 与 `Color` 表达式（没有其它 CSS 命名颜色）。`palette()`/`theme()`/`isDark()` 在表达式里作为函数调用。
 - `number` 映射为 `Int`；要 `Double` 请写 `double`。`--package` 只重写 `@core.` 文本。
 - 表达式语言是 TS 的一个小子集，由逐 token 的翻译器改写成 MoonBit；未知标识符不在 TSX 层诊断，而是留给 MoonBit 类型检查器（`moon check`）报告。
 - 没有 source map：MoonBit 的类型错误仍指向 `.gen.mbt`，用其中的 `// @luna-tsx file:line:col` 标记定位到 `.luna.tsx`。
@@ -283,7 +349,9 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | 编译后能通过 `moon check`/`moon test` | `examples/tsx_todo`、`tests/tsx_fixtures`（native + JS） | 生成的 MoonBit 被真实编译，`MemoryHost` 无界面运行 |
 | 增量性证明 | `examples/tsx_todo/app_wbtest.mbt` | `view_evals == 1`、`full_commits == 0`；浅色/深色切换只产生 `set-visual` 补丁，`layouts`/`measure_calls` 不变 |
 | 生成物不过期 | CI `luna-tsx --check` | 提交的 `.gen.mbt` 与编译器输出逐字节相同 |
-| `--watch` | `tests/tsx-watch.sh`（CI Linux）、`tsx/cli_wbtest.mbt` | 改动→重编译、语法错误→`file:line:col` 且保留旧输出、修复→恢复，`--check` 与监视输出一致 |
+| `--watch` | `tests/tsx-watch.sh`（CI Linux）、`tsx/cli_wbtest.mbt`、`tsx/imports_wbtest.mbt` | 改动→重编译、语法错误→`file:line:col` 且保留旧输出、修复→恢复，`--check` 与监视输出一致；多文件部分：改被导入（含传递导入）的文件会重编译入口，被导入文件的语法错误指向那个文件并保留旧输出 |
+| 多文件导入 | `tsx/imports_wbtest.mbt`（native + JS，内存文件表 + `read_file` 回调）、`tests/tsx_fixtures/multi*.luna.tsx` + `multi_wbtest.mbt` | 具名/默认/`as`/传递/无扩展名导入、缺文件/缺导出/未导出/重名/循环（整条 `file:line:col` 链）、组件库、`@luna-tsx` 标记指向被导入文件；夹具在 `MemoryHost` 上证明导入的组件同样是增量更新 |
+| 行内条件 JSX | `tsx/imports_wbtest.mbt`、`tests/tsx_fixtures/multi_wbtest.mbt` | `? :`、`&&`、`? : null`、`? null :`、链式、片段、嵌套的降级与 `<Show>` 输出逐字相同；诊断；`MemoryHost` 上 `view_evals == 1`、`full_commits == 0` |
 | 真实应用 | `examples/repo_explorer`（native + JS，30 个测试）、`tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1` | 见下一节 |
 | 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |
 

@@ -418,9 +418,361 @@ fn Parser::parse_container(self : Parser) -> Node? raise SyntaxFail {
       }
       lx.pos = save
     }
+    if stack.is_empty() && (t.is_punct("?") || t.is_punct("&&")) {
+      let jsx_ahead = if t.text == "?" {
+        self.ternary_branch_ahead()
+      } else {
+        self.jsx_start_ahead()
+      }
+      if jsx_ahead {
+        let el = self.parse_cond_rest(out, t)
+        self.expect('}', "'}' to end the conditional")
+        return Some(Element(el))
+      }
+    }
     out.push(t)
   }
   Some(Expr(out, open_off))
+}
+
+///|
+/// Whether JSX starts here: `<`, or `(` and then `<`. The position is kept.
+fn Parser::jsx_start_ahead(self : Parser) -> Bool raise SyntaxFail {
+  let lx = self.lx
+  let save = lx.pos
+  lx.skip_ws()
+  let mut r = lx.peek() == '<'
+  if lx.peek() == '(' {
+    lx.pos = lx.pos + 1
+    lx.skip_ws()
+    r = lx.peek() == '<'
+  }
+  lx.pos = save
+  r
+}
+
+///|
+/// After a `?` of a `{...}` child: whether the then branch is JSX
+/// (`<A />`, `(<A />)`) or `null` followed by a JSX else branch. Ordinary
+/// ternaries of text, like `{a ? "x" : "y"}`, stay expressions. The position is
+/// kept.
+fn Parser::ternary_branch_ahead(self : Parser) -> Bool raise SyntaxFail {
+  let lx = self.lx
+  if self.jsx_start_ahead() {
+    return true
+  }
+  let save = lx.pos
+  lx.skip_ws()
+  let w = lx.peek_word()
+  let mut r = false
+  if w == "null" || w == "undefined" || w == "false" {
+    lx.pos = lx.pos + w.length()
+    lx.skip_ws()
+    if lx.peek() == ':' {
+      lx.pos = lx.pos + 1
+      r = self.jsx_start_ahead()
+    }
+  }
+  lx.pos = save
+  r
+}
+
+///|
+/// Whether one of `ops` occurs outside any bracket in `toks`.
+fn has_toplevel_op(toks : Array[Tok], ops : Array[String]) -> Bool {
+  let mut depth = 0
+  for t in toks {
+    if t.kind == Punct {
+      if t.text == "(" || t.text == "[" || t.text == "{" {
+        depth = depth + 1
+      } else if t.text == ")" || t.text == "]" || t.text == "}" {
+        depth = depth - 1
+      } else if depth == 0 && ops.contains(t.text) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+/// `<Show when={cond} fallback={...}>then</Show>`: what a conditional
+/// `cond ? <A /> : <B />` / `cond && <A />` in a `{...}` child lowers to, so it
+/// takes exactly the `<Show>` code path (`Runtime::show`).
+fn cond_show(
+  cond : Array[Tok],
+  then_el : ElementNode,
+  else_el : ElementNode?,
+) -> ElementNode {
+  let off = cond[0].off
+  let attrs : Array[Attr] = [{ name: "when", off, value: Expr(cond), }]
+  match else_el {
+    Some(e) => attrs.push({ name: "fallback", off, value: Jsx(e), })
+    None => ()
+  }
+  { tag: "Show", tag_off: off, attrs, children: [Element(then_el)], }
+}
+
+///|
+/// One branch of a conditional: JSX, `null` (`None`), a parenthesized
+/// branch, or a nested conditional (`b ? <X /> : <Y />`).
+fn Parser::parse_branch(
+  self : Parser,
+  what : String,
+  allow_chain : Bool,
+) -> ElementNode? raise SyntaxFail {
+  let lx = self.lx
+  lx.skip_ws()
+  let off = lx.pos
+  if lx.peek() == '<' {
+    return Some(self.parse_element())
+  }
+  if lx.peek() == '(' {
+    lx.pos = lx.pos + 1
+    let inner = self.parse_branch(what, allow_chain)
+    lx.skip_ws()
+    self.expect(')', "')' to close the parenthesized \{what}")
+    return inner
+  }
+  let w = lx.peek_word()
+  if w == "null" || w == "undefined" || w == "false" {
+    lx.pos = lx.pos + w.length()
+    return None
+  }
+  if allow_chain {
+    return Some(self.parse_nested_cond(what))
+  }
+  self.fail(
+    off,
+    "the \{what} must be JSX (an element or a <>fragment</>), e.g. cond && <Text>Yes</Text>",
+  )
+}
+
+///|
+/// A conditional inside a branch: the condition tokens up to a `?` / `&&`
+/// that is followed by JSX.
+fn Parser::parse_nested_cond(
+  self : Parser,
+  what : String,
+) -> ElementNode raise SyntaxFail {
+  let lx = self.lx
+  lx.prev_operand = false
+  let start = lx.pos
+  let out : Array[Tok] = []
+  let stack : Array[Char] = []
+  while true {
+    lx.skip_ws()
+    if lx.at_end() {
+      self.fail(start, "unclosed conditional")
+    }
+    let c = lx.peek()
+    if stack.is_empty() && (c == '}' || c == ')' || c == ':') {
+      self.fail(
+        start,
+        "the \{what} of a conditional must be JSX (an element or a <>fragment</>), null, or another conditional such as cond ? <A /> : <B />",
+      )
+    }
+    let t = lx.next_tok()
+    if t.kind == Punct && t.text.length() == 1 {
+      let ch = t.text[0].unsafe_to_char()
+      if ch == '(' || ch == '[' || ch == '{' {
+        stack.push(closer_of(ch))
+      } else if ch == ')' || ch == ']' || ch == '}' {
+        match stack.pop() {
+          Some(expected) =>
+            if expected != ch {
+              self.fail(t.off, "mismatched '\{ch}', expected '\{expected}'")
+            }
+          None => self.fail(t.off, "unexpected '\{ch}'")
+        }
+      }
+    }
+    if stack.is_empty() && (t.is_punct("?") || t.is_punct("&&")) {
+      let jsx_ahead = if t.text == "?" {
+        self.ternary_branch_ahead()
+      } else {
+        self.jsx_start_ahead()
+      }
+      if jsx_ahead {
+        return self.parse_cond_rest(out, t)
+      }
+    }
+    out.push(t)
+  }
+  abort("unreachable")
+}
+
+///|
+/// The branches of a conditional after its condition `cond` and the operator
+/// `op` (`?` or `&&`) that was just read.
+fn Parser::parse_cond_rest(
+  self : Parser,
+  cond : Array[Tok],
+  op : Tok,
+) -> ElementNode raise SyntaxFail {
+  let lx = self.lx
+  if cond.length() == 0 {
+    self.fail(op.off, "'\{op.text}' needs a condition on its left")
+  }
+  if op.text == "&&" {
+    if has_toplevel_op(cond, ["||", "??", "?"]) {
+      self.fail(
+        op.off,
+        "wrap the condition in parentheses: (a || b) && <Text>...</Text>",
+      )
+    }
+    match self.parse_branch("right side of '&&'", false) {
+      Some(el) => return cond_show(cond, el, None)
+      None =>
+        self.fail(
+          op.off,
+          "'&&' needs JSX on its right: cond && <Text>...</Text>",
+        )
+    }
+  }
+  let then_el = self.parse_branch("then branch", true)
+  lx.skip_ws()
+  if lx.peek() != ':' {
+    self.fail(
+      lx.pos,
+      "a conditional needs an else branch: cond ? <A /> : <B />, or cond ? <A /> : null",
+    )
+  }
+  lx.pos = lx.pos + 1
+  let else_el = self.parse_branch("else branch", true)
+  match (then_el, else_el) {
+    (Some(t), e) => cond_show(cond, t, e)
+    (None, Some(e)) => {
+      // `cond ? null : <B />` shows B while the condition is false
+      let inv : Array[Tok] = [
+        Tok::new(Punct, "!", cond[0].off),
+        Tok::new(Punct, "(", cond[0].off),
+      ]
+      for t in cond {
+        inv.push(t)
+      }
+      inv.push(Tok::new(Punct, ")", cond[0].off))
+      cond_show(inv, e, None)
+    }
+    (None, None) =>
+      self.fail(op.off, "both branches of the conditional are empty")
+  }
+}
+
+///|
+/// Whether a module specifier names another source file (as opposed to a
+/// package like `"luna"`, which is accepted and ignored).
+fn is_relative_spec(spec : String) -> Bool {
+  spec.has_prefix("./") || spec.has_prefix("../")
+}
+
+///|
+/// `import { A, B as C } from "./x.luna.tsx"` / `import D from "./x"`: the
+/// tokens of one import statement. Imports of packages (`"luna"`), type-only
+/// imports and bare `import "x"` are ignored (`None`).
+fn Parser::parse_import(
+  self : Parser,
+  toks : Array[Tok],
+) -> ImportDecl? raise SyntaxFail {
+  let n = toks.length()
+  // `import "x"` (side effects only) names nothing to bind
+  if n <= 2 || toks[n - 1].kind != Str {
+    return None
+  }
+  let spec_tok = toks[n - 1]
+  if !is_relative_spec(spec_tok.text) {
+    return None
+  }
+  if toks[1].is_ident("type") && !(n > 2 && toks[2].is_ident("from")) {
+    return None
+  }
+  if n < 4 || !toks[n - 2].is_ident("from") {
+    self.fail(
+      toks[0].off,
+      "an import of another file needs a clause: import { Name } from \"\{spec_tok.text}\"",
+    )
+  }
+  let names : Array[ImportName] = []
+  let end = n - 2
+  let mut i = 1
+  while i < end {
+    let t = toks[i]
+    if t.kind == Ident {
+      names.push({
+        imported: "default",
+        local_name: t.text,
+        off: t.off,
+        is_default: true,
+      })
+      i = i + 1
+    } else if t.is_punct("*") {
+      self.fail(
+        t.off,
+        "namespace imports (import * as ns) are not supported; import the components by name: import { Name } from \"\{spec_tok.text}\"",
+      )
+    } else if t.is_punct("{") {
+      i = i + 1
+      while i < end && !toks[i].is_punct("}") {
+        let a = toks[i]
+        if a.kind != Ident {
+          self.fail(a.off, "expected a name in the import list")
+        }
+        if i + 2 < end && toks[i + 1].is_ident("as") {
+          let b = toks[i + 2]
+          if b.kind != Ident {
+            self.fail(b.off, "expected a local name after 'as'")
+          }
+          if a.text == "default" {
+            names.push({
+              imported: "default",
+              local_name: b.text,
+              off: a.off,
+              is_default: true,
+            })
+          } else {
+            names.push({
+              imported: a.text,
+              local_name: b.text,
+              off: a.off,
+              is_default: false,
+            })
+          }
+          i = i + 3
+        } else {
+          if a.text == "default" {
+            self.fail(
+              a.off,
+              "import the default export with a name: import { default as Name }",
+            )
+          }
+          names.push({
+            imported: a.text,
+            local_name: a.text,
+            off: a.off,
+            is_default: false,
+          })
+          i = i + 1
+        }
+        if i < end && toks[i].is_punct(",") {
+          i = i + 1
+        } else if i < end && !toks[i].is_punct("}") {
+          self.fail(toks[i].off, "expected ',' or '}' in the import list")
+        }
+      }
+      if i >= end {
+        self.fail(t.off, "unclosed '{' in the import")
+      }
+      i = i + 1
+    } else if t.is_punct(",") {
+      i = i + 1
+    } else {
+      self.fail(t.off, "unexpected '\{t.text}' in the import")
+    }
+  }
+  if names.length() == 0 {
+    return None
+  }
+  Some({ spec: spec_tok.text, spec_off: spec_tok.off, names, })
 }
 
 ///|
@@ -440,7 +792,10 @@ fn Parser::parse_program(self : Parser) -> Array[TopItem] raise SyntaxFail {
     let start = lx.pos
     let word = lx.peek_word()
     if word == "import" {
-      ignore(lx.lex_stmt())
+      match self.parse_import(lx.lex_stmt()) {
+        Some(d) => items.push(Import(d))
+        None => ()
+      }
       continue
     }
     let mut exported = false
@@ -531,7 +886,7 @@ fn Parser::parse_function(
   self.expect('{', "'{' to start the function body")
   if is_upper(name[0].unsafe_to_char()) {
     let comp = self.parse_component_body(
-      name, name_off, is_default, params, body_off,
+      name, name_off, is_default, exported, params, body_off,
     )
     TopItem::Component(comp)
   } else {
@@ -546,6 +901,7 @@ fn Parser::parse_component_body(
   name : String,
   name_off : Int32,
   is_default : Bool,
+  exported : Bool,
   params : Array[Tok],
   body_off : Int32,
 ) -> Component raise SyntaxFail {
@@ -594,7 +950,17 @@ fn Parser::parse_component_body(
         )
       }
       lx.pos = lx.pos + 1
-      return { name, off: name_off, is_default, params, body: stmts, root, }
+      return {
+        name,
+        off: name_off,
+        is_default,
+        exported: exported || is_default,
+        src: self.src(),
+        ns: Map([]),
+        params,
+        body: stmts,
+        root,
+      }
     }
     let toks = lx.lex_stmt()
     if toks.length() > 0 {

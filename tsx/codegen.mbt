@@ -377,8 +377,10 @@ fn Gen::text_parts(
       Expr(toks, _) =>
         match self.children_ref(toks) {
           Some(ch) =>
-            self.with_scope(ch.scope, fn() {
-              self.text_parts(ch.nodes, parts, tag)
+            self.in_file(ch.src, ch.ns, fn() {
+              self.with_scope(ch.scope, fn() {
+                self.text_parts(ch.nodes, parts, tag)
+              })
             })
           None =>
             parts.push(
@@ -601,14 +603,16 @@ fn Gen::gen_nodes(
       Expr(toks, off) =>
         match self.children_ref(toks) {
           Some(ch) =>
-            self.with_scope(ch.scope, fn() {
-              for e in self.gen_nodes(ch.nodes, sink) {
-                out.push(e)
-              }
+            self.in_file(ch.src, ch.ns, fn() {
+              self.with_scope(ch.scope, fn() {
+                for e in self.gen_nodes(ch.nodes, sink) {
+                  out.push(e)
+                }
+              })
             })
           None =>
             self.err(
-              off, "expressions are only allowed inside text elements, or as {props.children}; use <Show> / <For> for conditional and repeated UI",
+              off, "expressions are only allowed inside text elements, or as {props.children}; use <Show> / <For> or {cond ? <A /> : <B />} / {cond && <A />} for conditional and repeated UI",
             )
         }
       Render(_, _, off) =>
@@ -1230,6 +1234,13 @@ fn is_simple_atom(s : String) -> Bool {
 }
 
 ///|
+/// Identifies a component across files (two files may both define a
+/// component of the same name).
+fn comp_key(c : Component) -> String {
+  c.src.file + "#" + c.name
+}
+
+///|
 /// Inline a user component: props become substitutions, its body statements
 /// and element tree are generated in place with unique local names.
 fn Gen::gen_component(
@@ -1238,7 +1249,8 @@ fn Gen::gen_component(
   el : ElementNode,
   sink : Array[String],
 ) -> Array[String] {
-  if self.stack.contains(comp.name) {
+  let key = comp_key(comp)
+  if self.stack.contains(key) {
     self.err(
       el.tag_off,
       "component <\{comp.name}> uses itself; recursive components are not supported (use <For> for repeated structure)",
@@ -1277,117 +1289,141 @@ fn Gen::gen_component(
   }
   let kids = el.children.filter(fn(n) { !is_blank_text(n) })
   let children : ChildrenVal? = if kids.length() > 0 {
-    Some({ nodes: el.children, scope: self.scope, })
+    Some({
+      nodes: el.children,
+      scope: self.scope,
+      src: self.src,
+      ns: self.components,
+    })
   } else {
     None
   }
-  let inner = Scope::new(None)
-  // parameters
-  let ptree = build_tree(comp.params)
-  let destructured : Array[String] = []
-  if ptree.length() > 0 {
-    match ptree[0] {
-      Group(o, items, _) if o.text == "{" => {
-        for seg in split_top(items[:], ",") {
-          if seg.length() == 0 {
-            continue
-          }
-          match seg[0] {
-            Leaf(n) if n.kind == Ident => {
-              destructured.push(n.text)
-              if n.text == "children" {
-                match children {
-                  Some(ch) =>
-                    inner.bind_name("children", Children(ch), "children")
-                  None =>
-                    inner.bind_name(
-                      "children",
-                      Children({ nodes: [], scope: self.scope, }),
-                      "children",
-                    )
-                }
-              } else if props.contains(n.text) {
-                inner.bind_name(n.text, Prop(props[n.text]), n.text)
-              } else if seg.length() >= 3 && seg[1].is_leaf_punct("=") {
-                // default value, translated outside any scope
-                let saved = self.scope
-                self.scope = Scope::new(None)
-                let d = self.collect(fn() { self.tr_item(seg[2:]) })
-                self.scope = saved
-                let text = if is_simple_atom(d.text) {
-                  d.text
+  let caller = self.src
+  self.in_file(comp.src, comp.ns, fn() {
+    let inner = Scope::new(None)
+    // parameters
+    let ptree = build_tree(comp.params)
+    let destructured : Array[String] = []
+    if ptree.length() > 0 {
+      match ptree[0] {
+        Group(o, items, _) if o.text == "{" => {
+          for seg in split_top(items[:], ",") {
+            if seg.length() == 0 {
+              continue
+            }
+            match seg[0] {
+              Leaf(n) if n.kind == Ident => {
+                destructured.push(n.text)
+                if n.text == "children" {
+                  match children {
+                    Some(ch) =>
+                      inner.bind_name("children", Children(ch), "children")
+                    None =>
+                      inner.bind_name(
+                        "children",
+                        Children({
+                          nodes: [],
+                          scope: self.scope,
+                          src: self.src,
+                          ns: self.components,
+                        }),
+                        "children",
+                      )
+                  }
+                } else if props.contains(n.text) {
+                  inner.bind_name(n.text, Prop(props[n.text]), n.text)
+                } else if seg.length() >= 3 && seg[1].is_leaf_punct("=") {
+                  // default value, translated outside any scope
+                  let saved = self.scope
+                  self.scope = Scope::new(None)
+                  let d = self.collect(fn() { self.tr_item(seg[2:]) })
+                  self.scope = saved
+                  let text = if is_simple_atom(d.text) {
+                    d.text
+                  } else {
+                    "(" + d.text + ")"
+                  }
+                  inner.bind_name(
+                    n.text,
+                    Prop({ text, reactive: false, has_local: false, }),
+                    n.text,
+                  )
                 } else {
-                  "(" + d.text + ")"
+                  self.err_in(
+                    caller,
+                    el.tag_off,
+                    "missing required prop '\{n.text}' for <\{comp.name}>",
+                  )
+                  inner.bind_name(
+                    n.text,
+                    Prop({ text: "()", reactive: false, has_local: false, }),
+                    n.text,
+                  )
                 }
-                inner.bind_name(
-                  n.text,
-                  Prop({ text, reactive: false, has_local: false, }),
-                  n.text,
-                )
-              } else {
-                self.err(
-                  el.tag_off,
-                  "missing required prop '\{n.text}' for <\{comp.name}>",
-                )
-                inner.bind_name(
-                  n.text,
-                  Prop({ text: "()", reactive: false, has_local: false, }),
-                  n.text,
-                )
+              }
+              other =>
+                self.err(other.first().off, "unsupported component parameter")
+            }
+          }
+          for a in el.attrs {
+            if !destructured.contains(a.name) {
+              self.err_in(
+                caller,
+                a.off,
+                "<\{comp.name}> has no prop '\{a.name}'",
+              )
+            }
+          }
+        }
+        Leaf(n) if n.kind == Ident => {
+          inner.bind_name(n.text, Props(props, children), n.text)
+          // `props: { a: A; b?: B }` declares the props: check the use site
+          match declared_props(ptree) {
+            Some(decl) => {
+              for a in el.attrs {
+                if !decl.any(fn(d) { d.0 == a.name }) {
+                  self.err_in(
+                    caller,
+                    a.off,
+                    "<\{comp.name}> has no prop '\{a.name}'; declared props: \{decl.map(fn(d) { d.0 }).join(", ")}",
+                  )
+                }
+              }
+              for d in decl {
+                if d.1 && d.0 != "children" && !props.contains(d.0) {
+                  self.err_in(
+                    caller,
+                    el.tag_off,
+                    "missing required prop '\{d.0}' for <\{comp.name}>",
+                  )
+                  // one diagnostic is enough: reading it inside is not an error
+                  props[d.0] = {
+                    text: "()",
+                    reactive: false,
+                    has_local: false,
+                  }
+                }
               }
             }
-            other =>
-              self.err(other.first().off, "unsupported component parameter")
+            None => ()
           }
         }
-        for a in el.attrs {
-          if !destructured.contains(a.name) {
-            self.err(a.off, "<\{comp.name}> has no prop '\{a.name}'")
-          }
-        }
+        other => self.err(other.first().off, "unsupported component parameter")
       }
-      Leaf(n) if n.kind == Ident => {
-        inner.bind_name(n.text, Props(props, children), n.text)
-        // `props: { a: A; b?: B }` declares the props: check the use site
-        match declared_props(ptree) {
-          Some(decl) => {
-            for a in el.attrs {
-              if !decl.any(fn(d) { d.0 == a.name }) {
-                self.err(
-                  a.off,
-                  "<\{comp.name}> has no prop '\{a.name}'; declared props: \{decl.map(fn(d) { d.0 }).join(", ")}",
-                )
-              }
-            }
-            for d in decl {
-              if d.1 && d.0 != "children" && !props.contains(d.0) {
-                self.err(
-                  el.tag_off,
-                  "missing required prop '\{d.0}' for <\{comp.name}>",
-                )
-                // one diagnostic is enough: reading it inside is not an error
-                props[d.0] = { text: "()", reactive: false, has_local: false, }
-              }
-            }
-          }
-          None => ()
-        }
+    }
+    self.stack.push(key)
+    let saved_suffix = self.suffix
+    self.suffix = suffix
+    let result = self.with_scope(inner, fn() {
+      for st in comp.body {
+        self.decl_stmt(st, sink)
       }
-      other => self.err(other.first().off, "unsupported component parameter")
-    }
-  }
-  self.stack.push(comp.name)
-  let saved_suffix = self.suffix
-  self.suffix = suffix
-  let result = self.with_scope(inner, fn() {
-    for st in comp.body {
-      self.decl_stmt(st, sink)
-    }
-    self.gen_element(comp.root, sink)
+      self.gen_element(comp.root, sink)
+    })
+    self.suffix = saved_suffix
+    ignore(self.stack.pop())
+    result
   })
-  self.suffix = saved_suffix
-  ignore(self.stack.pop())
-  result
 }
 
 ///|

@@ -13,6 +13,10 @@ priv struct PropVal {
 priv struct ChildrenVal {
   nodes : Array[Node]
   scope : Scope
+  /// The file the children were written in (their offsets, and the component
+  /// names they use, belong to it).
+  src : Src
+  ns : Map[String, Component]
 }
 
 ///|
@@ -88,9 +92,12 @@ priv struct ExprOut {
 ///|
 /// Generation state shared by the translator and the element generator.
 priv struct Gen {
-  src : Src
+  /// The file being generated: diagnostics and `@luna-tsx` markers locate in
+  /// it. Switches while a component of another file is inlined.
+  mut src : Src
   diags : Array[Diagnostic]
-  components : Map[String, Component]
+  /// The component names visible in `src` (own and imported).
+  mut components : Map[String, Component]
   mut scope : Scope
   mut reactive : Bool
   mut has_local : Bool
@@ -138,12 +145,37 @@ fn Gen::err(self : Gen, off : Int32, message : String) -> Unit {
 }
 
 ///|
+/// A diagnostic located in another file than the one being generated (the
+/// caller of an inlined component).
+fn Gen::err_in(self : Gen, src : Src, off : Int32, message : String) -> Unit {
+  self.diags.push(src.diag(off, message))
+}
+
+///|
 /// A source-location marker for the generated code: `// @luna-tsx file:line:col`
 /// points the reader of a `.gen.mbt` (and a MoonBit type error near it) back
 /// to the `.luna.tsx` construct the code was generated from.
 fn Gen::mark(self : Gen, off : Int32) -> String {
   let (line, col) = self.src.line_col(off)
   "// @luna-tsx \{self.src.file}:\{line}:\{col}"
+}
+
+///|
+/// Run `f` as code of the file `src` whose component names are `ns`.
+fn[T] Gen::in_file(
+  self : Gen,
+  src : Src,
+  ns : Map[String, Component],
+  f : () -> T,
+) -> T {
+  let saved_src = self.src
+  let saved_ns = self.components
+  self.src = src
+  self.components = ns
+  let r = f()
+  self.src = saved_src
+  self.components = saved_ns
+  r
 }
 
 ///|
