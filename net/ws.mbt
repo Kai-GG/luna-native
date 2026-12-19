@@ -93,6 +93,38 @@ pub(all) enum WsEvent {
 }
 
 ///|
+/// Payloads print as lengths (and the first characters of text) so a log line
+/// stays readable.
+pub impl Show for WsEvent with fn output(self, logger) {
+  logger.write_string(
+    match self {
+      Open(p) => "Open(\{p})"
+      TextMessage(s) =>
+        if s.length() <= 60 {
+          "TextMessage(\{s})"
+        } else {
+          "TextMessage(\{s.length()} chars)"
+        }
+      BinaryMessage(b) => "BinaryMessage(\{b.length()} bytes)"
+      Pong(b) => "Pong(\{b.length()} bytes)"
+      Closed(c, r, clean) => "Closed(\{c}, \{r}, clean=\{clean})"
+      Error(e) => "Error(\{e})"
+    },
+  )
+}
+
+///|
+pub impl Show for WsMessage with fn output(self, logger) {
+  logger.write_string(
+    match self {
+      Text(s) => "Text(\{s.length()} chars)"
+      Binary(b) => "Binary(\{b.length()} bytes)"
+      Ping(b) => "Ping(\{b.length()} bytes)"
+    },
+  )
+}
+
+///|
 /// Default for `WsOptions::connect_timeout_ms`.
 pub let default_ws_connect_timeout_ms : Int32 = 15000
 
@@ -388,13 +420,9 @@ pub async fn WebSocket::run(
   self : WebSocket,
   on_event : async (WsEvent) -> Unit raise WsError,
 ) -> Unit raise WsError {
+  errdefer self.abort()
   while self.next_event() is Some(ev) {
-    on_event(ev) catch {
-      e => {
-        self.abort()
-        raise e
-      }
-    }
+    on_event(ev)
   }
 }
 

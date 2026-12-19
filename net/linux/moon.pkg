@@ -5,7 +5,7 @@ import {
 }
 
 options(
-  "native-stub": [ "linux.c" ],
+  "native-stub": [ "linux.c", "linux_ws.c" ],
   supported_targets: "native",
   link: { "native": { "cc-link-flags": "-ldl -lpthread" } },
 )
