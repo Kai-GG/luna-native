@@ -170,7 +170,7 @@ pub impl @core.App for Wave2aV060 with fn setup(self) {
   self.press[7] = fn() { msgs.set(make_msgs(10040)) }
   self.press[8] = fn() { open.set(true) }
   // @luna-tsx tests/gtk_wave2a/app.luna.tsx:66:10
-  ignore(rt.bind_virtual_list_var(9, 10, fn() { msgs.get() }, fn(m) { m.id }, fn(m, i) {
+  ignore(rt.bind_virtual_list_var(9, 10, fn() { msgs.get() }, fn(m) { m.id }, fn(m, _) {
     let _id3 = rt.new_id()
     rt.bind_text(_id3, fn() { "\{m().text}" })
     @core.label(_id3, "")

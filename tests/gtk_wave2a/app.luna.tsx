@@ -64,7 +64,7 @@ export default function Wave2aV060() {
           <Button id="modal_btn" onClick={() => setOpen(true)}>Modal</Button>
         </Row>
         <VirtualList id="log" each={msgs()} key={(m) => m.id} estimateHeight={(i) => 20 + (i % 3) * 14} stickToBottom={follow()} style={{ height: 130 }}>
-          {(m, i) => <Text>{m().text}</Text>}
+          {(m) => <Text>{m().text}</Text>}
         </VirtualList>
         <Markdown id="md" content={"# Heading\n\nSee [the site](https://example.com) now.\n\n```mbt\nfn main { }\n```"} onLinkClick={(u) => setLink(u)} onCopyCode={(c) => setCopied(c)} style={{ height: 120 }} />
         <Table id="table" rows={people()} rowKey={(p) => p.id} selected={sel()} onSelect={(k) => setSel(Some(k))} sortBy={sortBy()} sortDir={sortDir()} onSort={(c, d) => { setSortBy(c); setSortDir(d) }} compare={(a, b, col) => col == "age" ? a.age - b.age : (a.name < b.name ? -1 : (a.name == b.name ? 0 : 1))} rowHeight={24} style={{ height: 120 }}>

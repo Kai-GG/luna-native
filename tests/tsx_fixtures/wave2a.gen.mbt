@@ -251,7 +251,7 @@ pub impl @core.App for Wave2a with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:98:12
   rt.bind_markdown(17, fn() { md.get() }, on_link_click=fn(url) { link.set(url) }, on_copy_code=fn(code) { copied.set(code) })
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:99:12
-  ignore(rt.bind_virtual_list_var(18, 19, fn() { msgs.get() }, fn(m) { m.id }, fn(m, i) {
+  ignore(rt.bind_virtual_list_var(18, 19, fn() { msgs.get() }, fn(m) { m.id }, fn(m, _) {
     let _id4 = rt.new_id()
     rt.bind_text(_id4, fn() { "\{m().text}" })
     @core.label(_id4, "")
