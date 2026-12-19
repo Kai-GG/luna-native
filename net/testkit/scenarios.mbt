@@ -964,6 +964,44 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
 }
 
 ///|
+/// The async test driver runs up to ten tests of a package concurrently on one
+/// scheduler, while the native live-object counters are process-wide. Tests
+/// therefore declare themselves: `shared` tests run together, an `exclusive`
+/// test (the leak checks) runs alone, so its counters can be asserted to be
+/// **zero** instead of relative to whatever other tests had in flight.
+let iso_running : Ref[Int] = Ref(0)
+
+///|
+let iso_exclusive : Ref[Bool] = Ref(false)
+
+///|
+pub async fn shared(f : async () -> Unit) -> Unit {
+  while iso_exclusive.val {
+    @async.sleep(5)
+  }
+  iso_running.val += 1
+  defer {
+    iso_running.val -= 1
+  }
+  f()
+}
+
+///|
+pub async fn exclusive(f : async () -> Unit) -> Unit {
+  while iso_exclusive.val {
+    @async.sleep(5)
+  }
+  iso_exclusive.val = true
+  defer {
+    iso_exclusive.val = false
+  }
+  while iso_running.val > 0 {
+    @async.sleep(5)
+  }
+  f()
+}
+
+///|
 /// After a test: the platform's live native object count (`live`) must fall to
 /// **zero** (workers abandoned by a cancel get a few seconds to wind down), so a
 /// leak is reported against the test that caused it.
