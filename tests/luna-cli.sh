@@ -147,7 +147,10 @@ run 'luna dev --once runs the app to its exit' "$luna" dev --once --run-with "$t
 # ---- luna bundle
 run 'luna bundle --dry-run' "$luna" bundle --dry-run
 has "$tmp/last.out" 'moon build cmd/main' 'the dry run names the build'
-has "$tmp/last.out" 'licenses/luna-native/NOTICE' 'the dry run lists the license files'
+case "$(uname -s)" in
+  Darwin) has "$tmp/last.out" 'package-macos.sh' 'the dry run packs the .app with scripts/package-macos.sh' ;;
+  *) has "$tmp/last.out" 'licenses/luna-native/NOTICE' 'the dry run lists the license files' ;;
+esac
 run 'luna bundle --dry-run --platform windows' "$luna" bundle --dry-run --platform windows
 has "$tmp/last.out" 'demo-0.1.0-windows-x64.zip' 'the windows archive name'
 has "$tmp/last.out" 'demo.exe' 'the windows binary name'
