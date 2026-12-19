@@ -18,11 +18,12 @@ shipped OpenSSL. `net/` uses each OS's own stack instead.
 net/            portable: HttpMethod, HttpRequest, HttpResponse, HttpError, RedirectPolicy, CancelToken,
                 Url (parse / resolve), the HttpClient trait, `send` (the redirect engine), MockHttpClient,
                 streaming: StreamingHttpClient, `fetch_stream`, HttpProgress, SseParser, `fetch_sse`
+                WebSocket: WebSocket, WsOptions, WsEvent, WsError, the RFC 6455 codec, MockWebSocketClient, `reconnecting`
                 -> native AND js targets, imports no other Luna package
-net/native      native only: the `Shim` C-ABI trait and NativeClient[S] (pipe + core/async glue, buffered and streaming)
-net/linux       libcurl shim (linux.c)        net/macos   NSURLSession shim (macos.c)
-net/windows     WinHTTP shim (windows.c)
-net/testkit     loopback HTTP server, TLS test server and the integration scenarios every backend must pass
+net/native      native only: the `Shim` / `WsShim` C-ABI traits and NativeClient[S] / NativeWsClient[S] (pipe + core/async glue)
+net/linux       libcurl shims (linux.c, linux_ws.c)            net/macos   NSURLSession shims (macos.c, macos_ws.c)
+net/windows     WinHTTP shims (windows.c, windows_ws.c)
+net/testkit     loopback HTTP and WebSocket servers, TLS test server and the integration scenarios every backend must pass
 tests/net_fetch_<os>   a tiny CLI (`net_fetch <url>`, `net_fetch --selftest`) per platform
 ```
 
@@ -191,6 +192,107 @@ runs until the server closes, the token fires or the callback raises. It does **
 sequence of chunks, or `route_stream(url, fn(req) { MockStream::new(status?, headers?, steps=[Chunk(..), Fail(err), ..]) })`
 for per-request scripts and mid-stream failures. Mid-stream cancellation is a token cancelled from the callback (the mock
 checks it before every step). A scripted stream also answers a buffered `send` with the concatenated body.
+
+## WebSocket (v0.6.0)
+
+> 摘要（中文）：`net/` 现在还提供**全双工 WebSocket**（`ws://` 与 `wss://`）。可移植部分（`WebSocket`、`WsOptions`、
+> RFC 6455 编解码、`MockWebSocketClient`、`reconnecting` 重连助手）是纯 MoonBit，在 `native` 与 `js` 目标上都能无界面测试；
+> 三个平台各有原生后端：macOS 用 `NSURLSessionWebSocketTask`（仅链接 libSystem），Windows 用 WinHTTP 的 WebSocket API，
+> Linux 用 libcurl 的 connect-only 模式并自己实现 RFC 6455。事件通过有界队列和一个合并的管道唤醒字节交给 `core/async`，
+> 因此收发都不会阻塞界面事件循环；取消任务或 `CancelToken` 会立即中止连接。
+
+```moonbit
+let client = @net_linux.NativeWebSocketClient::new()   // or @net_macos / @net_windows
+let opts = @net.WsOptions::new(
+  headers=[("Authorization", "Bearer ...")],
+  protocols=["chat.v1"],
+  connect_timeout_ms=10000,   // default 15000
+  max_message_bytes=1024 * 1024,   // default 16 MiB; larger => Error(MessageTooLarge) + Closed(1006, ..., false)
+  heartbeat_ms=20000,         // 0 (default): off
+  cancel=token,               // a CancelToken: cancelling it aborts connect or the open connection
+)
+@net.with_websocket(client, "wss://example.com/feed", ws => {
+  // Open comes first and names the negotiated subprotocol
+  while ws.next_event() is Some(ev) {
+    match ev {
+      Open(protocol) => ws.send_text("hello")
+      TextMessage(s) => println(s)
+      BinaryMessage(b) => handle(b)
+      Pong(_) => ()
+      Error(e) => println("failed: \{e}")           // always followed by Closed
+      Closed(code, reason, clean) => println("closed \{code} \{reason} clean=\{clean}")
+    }
+  }
+}, options=opts)
+```
+
+`websocket_connect` returns once the handshake succeeded (or raises `WsError`); `ws.run(on_event)` is the callback form.
+`WebSocket` has `send_text`, `send_binary`, `send_ping(payload~)` (≤ 125 bytes), `close(code~=1000, reason~="")`, `abort()`
+(drop the connection at once, no handshake), `dispose()` (abort and release everything), `ready_state()` (`Connecting`,
+`Open`, `Closing`, `Closed`, like the browser's), `protocol()` and `is_open()`. `close`, `abort` and `dispose` are
+idempotent and may be called in any state; sending when not open raises `WsError::NotOpen`, and a full outgoing queue
+raises `WsError::QueueFull` (the queue holds 8 MiB; wait for the peer, then retry). The event stream is strictly ordered:
+`Open`, then messages and pongs, then (only on failure) one `Error`, and always exactly one `Closed` last, after which
+`next_event` returns `None`. A server that vanishes is `Error(Network)` + `Closed(1006, "", false)`; a message over the
+limit is `Error(MessageTooLarge)` (the backend tells the peer 1009 and drops the connection).
+
+**Errors** (`WsError`): `InvalidUrl`, `UnsupportedScheme`, `Network`, `Tls` (untrusted, expired or wrong-host certificate:
+`wss` never falls back to an unchecked connection and there is no switch for it), `Timeout` (connect timeout, or a heartbeat
+that got no answer), `Cancelled`, `HandshakeFailed(status, text)` (a `401`, a `503`, or `200` from a plain HTTP server),
+`Protocol` (a frame or a selected subprotocol that violates RFC 6455), `MessageTooLarge`, `QueueFull`, `NotOpen`, `Unsupported`.
+
+**Reconnect.** `@net.reconnecting(client, url, on_event, options~, backoff~, ...)` keeps a socket alive: connect, deliver
+events, wait `Backoff` (exponential `initial_ms * factor^n`, capped by `max_ms`, reduced by `jitter`, seeded `JitterRng` so
+tests are deterministic), connect again. `on_event(ws, ev)` sees every event of every connection (`Open` again after each
+reconnect) and can send through `ws`. A successful `Open` resets the attempt counter; `max_attempts`, `retry_if` (default:
+`Network`, `Timeout`, `QueueFull` and `HandshakeFailed` 5xx/408/429; never `Tls`, `InvalidUrl`, other 4xx or `Cancelled`) and `reconnect_on_clean` bound it.
+Cancelling `options.cancel` aborts the open connection, interrupts a backoff sleep and ends the loop with `Cancelled`.
+
+**Tests without a network.** `MockWebSocketClient` routes URLs to scripted peers (`echo`, `reject`, or a handler that gets a
+`MockWsPeer` to `send_text`, `close`, `drop` the connection, answer pings, `fail` with an error), records the `WsRequest`s it
+saw (headers, subprotocols) and honours the same cancel/limit semantics, so application code is testable on `native` and
+`js` alike. The RFC 6455 codec (`encode_frame`, `WsFrameParser`, `WsAssembler`, close-code and UTF-8 validation, the
+`Sec-WebSocket-Accept` computation) is portable too and verified against the RFC's examples.
+
+### WebSocket backends
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Stack | libcurl `CURLOPT_CONNECT_ONLY` (DNS, proxy, TLS) + our own RFC 6455 | `NSURLSessionWebSocketTask` through the ObjC runtime (macOS 10.15+, deployment target stays 13.0) | WinHTTP `WinHttpWebSocketCompleteUpgrade/Send/Receive/Shutdown/Close` |
+| Threads | one `poll()` thread per connection (read, write, heartbeat on one loop) | URLSession delegate queue + one small timer thread (connect timeout, heartbeat) | a reader thread (connect, then `Receive`) and a writer thread (`Send`, close) |
+| TLS / trust | libcurl's backend and the system CA bundle | system TLS and trust store | Schannel and the Windows certificate store |
+| Links / needs | `libcurl4` at run time (`dlopen`), `-ldl -lpthread` | libSystem only (CI: `otool -L`, minos 13.0) | `winhttp.lib` |
+| Client `send_ping` | yes (payload echoed in the pong) | yes, **the pong payload is not exposed**: `Pong(b"")` | **no**: WinHTTP has no ping API, `send_ping` raises `Unsupported` |
+| Heartbeat | our ping + dead-peer detection (no pong within 2 intervals: `Error(Timeout)`, `Closed(1006)`) | same, driven by the timer thread | WinHTTP's own keep-alive (`WINHTTP_OPTION_WEB_SOCKET_KEEPALIVE_INTERVAL`, has a floor); no `Pong` events and no quick dead-peer detection |
+| Server pings | answered by us | answered by URLSession | answered by WinHTTP |
+| Cancel | flag + wake pipe, the socket is closed | `cancel` + `invalidateAndCancel` | `WinHttpCloseHandle` aborts the blocked call |
+
+Behavioural differences worth knowing:
+
+- **Close and in-flight replies (macOS).** `NSURLSession` ends its receive loop at `cancelWithCloseCode:`, so a message the
+  server sends *after* the client's close frame can be dropped (Linux and Windows deliver everything the server sent before
+  its own close frame). Messages the client queued before `close()` are always flushed first: the shim holds the close frame
+  until every pending send completed.
+- **Pong payloads.** Only Linux surfaces the pong's payload; macOS reports an empty one, Windows reports none.
+- **Subprotocols.** The first protocol the server selects is reported in `Open`; a server selecting one that was not offered
+  is a `Protocol` error on all backends. Reserved headers (`Host`, `Upgrade`, `Connection`, `Sec-WebSocket-*`) are rejected
+  up front (`WsError::Network("header ... is set by the WebSocket handshake itself")`) because each stack generates them itself.
+- **Compression.** `permessage-deflate` is never offered; a server that selects an extension anyway is a `Protocol` error
+  on Linux; on macOS and Windows the system stack decides (their defaults may negotiate compression on their own).
+- **Backpressure.** Incoming messages wait in a bounded queue (about 2 MiB); the reader stops reading the socket above it
+  and resumes below ~512 KiB, so a slow consumer slows the sender through TCP instead of growing memory. Outgoing messages
+  are chunked into 64 KiB frames (a 1 MiB message does not monopolise the socket) and bounded by the 8 MiB queue.
+- **Proxy.** Linux: libcurl's environment (`https_proxy`, `no_proxy`; tunnelling through `CONNECT`). macOS: system proxy
+  settings. Windows: the system/WPAD configuration, except loopback targets, which never use a proxy.
+- **App Transport Security (macOS app bundles).** Cleartext `ws://` to a non-local host is blocked by ATS in a `.app` unless
+  its `Info.plist` allows it (reported as `Network("App Transport Security blocked ...")`); `wss://` is unaffected.
+
+**Security notes.** Certificates are always validated against the system trust store; there is no insecure mode, no
+certificate pinning and no client certificate support. Put secrets in `headers` (sent only on the upgrade request) rather
+than in the URL, which ends up in logs. `max_message_bytes` bounds memory per message (a hostile peer cannot make the
+client buffer more); a peer that violates the protocol (unmasked/over-long control frame, invalid UTF-8 in a text message
+or a close reason, reserved bits, bad `Sec-WebSocket-Accept`) is disconnected with the matching close code (1002/1007/1009).
+`ws://` is cleartext: use `wss://` for anything but loopback and development.
 
 ## Async: how a request waits without blocking the UI
 

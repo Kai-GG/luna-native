@@ -610,12 +610,25 @@ void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *head
 int luna_net_windows_ws_valid(void *h) { return h != NULL; }
 void *luna_net_windows_ws_fd(void *h) { HANDLE fd = ((Ws *)h)->rfd; ((Ws *)h)->rfd = NULL; return fd; }
 
+/* WinHttpCloseHandle may wait for the call that is blocked on the handle to
+ * unwind, so it never runs on the caller's thread (the UI / async loop): a
+ * short-lived thread, holding its own reference, closes the handles. */
+static unsigned __stdcall closer_thread(void *arg) {
+  Ws *w = (Ws *)arg;
+  close_handles(w);
+  ws_unref(w);
+  return 0;
+}
+
 void luna_net_windows_ws_cancel(void *h) {
   Ws *w = (Ws *)h;
   InterlockedExchange(&w->cancel_flag, 1);
   finish(w, ER_CANCELLED, 0, "cancelled", 1006, "", 0, 0);
-  close_handles(w); /* aborts the call each thread may be blocked in */
   wake_all(w);
+  InterlockedIncrement(&w->refs);
+  uintptr_t th = _beginthreadex(NULL, 0, closer_thread, w, 0, NULL);
+  if (th) CloseHandle((HANDLE)th);
+  else { InterlockedDecrement(&w->refs); close_handles(w); }
 }
 
 void luna_net_windows_ws_close_gate(void *h) {
