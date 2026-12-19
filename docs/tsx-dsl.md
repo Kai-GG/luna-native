@@ -583,11 +583,11 @@ luna bundle                                               # release 构建并打
 | `estimateHeight` | `(index) => 高度`：按**行号**给每行的估计高度（整数逻辑像素；降为 `Double` 并四舍五入为整数像素） |
 | `itemHeights` | 表达式（响应式），每行高度的数组；比估计优先 |
 | `defaultHeight` / `itemHeight` | 没有其它信息的行的高度（默认 36） |
-| `measure` | 布尔字面量：行挂载后用真实布局高度**回写**到索引（`on_frame`），不必整体重算 |
+| `measure` | 布尔字面量：行不再被强制为估计高度，而是按内容高度布局，挂载后用真实高度**回写**到索引（`on_frame`），视口上方没布局过的行先按估计、滚入后变精确 |
 | `stickToBottom` | 响应式布尔：为真且列表本来就在末尾（`24px` 容差）时，新增行/行高变化后跟随到末尾；用户向上滚动即停止，滚回末尾恢复 |
 | `overscan`、`viewport`、`style`、`cursor`、`id` | 同定高列表 |
 
-索引是 Fenwick 树（`HeightIndex`，整数像素），挂载窗口、行偏移与 `scroll_to_index` 都是 `O(log N)`；一万行以上仍只挂载视口附近的几十个节点（`tests/gtk-wave2a-v060.sh` 用 10,000 行验证）。行高度按**键**保存，重排不丢。
+默认模式（没有 `measure`）下，行被强制为该行的高度且不收缩——**行的根元素不要再写会变化的布局 `style`（`height` 等）**，那个绑定归列表所有；只写视觉样式没问题。索引是 Fenwick 树（`HeightIndex`，整数像素），挂载窗口、行偏移与 `scroll_to_index` 都是 `O(log N)`；一万行以上仍只挂载视口附近的几十个节点（`tests/gtk-wave2a-v060.sh` 用 10,000 行验证）。行高度按**键**保存，重排不丢。
 `scrollToIndex(id, 行号)`、`scrollToIndexAt(id, 行号, "start" | "center" | "end" | "nearest")` 与 `scrollToEnd(id)` 同时适用于定高和变高的 `VirtualList`、`Table` 的 `body`、`Tree`（降为 `rt.scroll_to_index` / `scroll_to_index_at` / `scroll_list_to_end`）。需要 `Int → Double` 时用 `px(n)`。
 
 ### 14.2 `<Markdown>`（别名 `<RichText>`）

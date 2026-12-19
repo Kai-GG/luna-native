@@ -253,7 +253,6 @@ pub impl @core.App for Wave2a with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:99:12
   ignore(rt.bind_virtual_list_var(18, 19, fn() { msgs.get() }, fn(m) { m.id }, fn(m, i) {
     let _id4 = rt.new_id()
-    rt.bind_style(_id4, fn() { { ..@core.Style::new(), height: if i() % 3 == 0 { @core.px(20.0) } else { @core.px((if i() % 3 == 1 { 34 } else { 48 })) } } })
     rt.bind_text(_id4, fn() { "\{m().text}" })
     @core.label(_id4, "")
   }, estimate_height=fn(_i) { @core.to_px({

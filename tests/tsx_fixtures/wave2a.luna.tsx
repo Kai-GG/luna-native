@@ -97,7 +97,7 @@ export default function Wave2a() {
           </Row>
           <Markdown id="w_md" content={md()} onLinkClick={(url) => setLink(url)} onCopyCode={(code) => setCopied(code)} style={{ height: 160 }} />
           <VirtualList id="w_log" each={msgs()} key={(m) => m.id} estimateHeight={(i) => 20 + (i % 3) * 14} stickToBottom={follow()} overscan={3} style={{ height: 120 }}>
-            {(m, i) => <Text style={{ height: i() % 3 == 0 ? 20 : (i() % 3 == 1 ? 34 : 48) }}>{m().text}</Text>}
+            {(m, i) => <Text>{m().text}</Text>}
           </VirtualList>
           <VirtualList id="w_fixed" each={msgs()} key={(m) => m.id} itemHeight={20} style={{ height: 60 }}>
             {(m) => <Text style={{ height: 20 }}>{m().text}</Text>}
