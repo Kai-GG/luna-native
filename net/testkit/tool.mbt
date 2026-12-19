@@ -66,13 +66,14 @@ pub struct WsCaps {
 
 ///|
 pub fn WsCaps::full() -> WsCaps {
-  { client_ping: true, pong_payload: true, }
+  { client_ping: true, pong_payload: true, echo_before_close: true, }
 }
 
 ///|
 pub fn WsCaps::new(
   client_ping~ : Bool = true,
   pong_payload~ : Bool = true,
+  echo_before_close~ : Bool = true,
 ) -> WsCaps {
-  { client_ping, pong_payload, }
+  { client_ping, pong_payload, echo_before_close, }
 }
