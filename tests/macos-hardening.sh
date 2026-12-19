@@ -12,7 +12,9 @@
 # and images (real NSEvents through NSWindow: click, double click, release away, hover),
 # <Input> placeholder / password / Return, a file drop and the OpenExternal safety rules; then protocol v9:
 # the NSStatusItem (title, tooltip, icon, menu choice -> MenuSelected, click -> TrayActivated, update, remove) and
-# Notify from an unbundled binary (recorded, never delivered, never raises).
+# Notify from an unbundled binary (recorded, never delivered, never raises); then protocol v10: focusable
+# containers and labels (the Focus patch, a real click, Blur), the navigation keys, window limits / position /
+# centre / always-on-top / focus and one-shot timers.
 # The tool exits non-zero (or dies on an NSException) on failure.
 set -eu
 exe=${1:?Pass absolute path to macos_hardening.exe}
@@ -36,6 +38,9 @@ for line in \
   'luna-hardening: file drop ok' \
   'luna-hardening: OpenExternal safety ok' \
   'luna-hardening: tray and notifications ok' \
+  'luna-hardening: focus and navigation keys ok' \
+  'luna-hardening: window commands ok' \
+  'luna-hardening: timers ok' \
   'luna-hardening: passed'; do
   grep -qF "$line" "$out" || { echo "FAILED: missing '$line'" >&2; exit 1; }
 done

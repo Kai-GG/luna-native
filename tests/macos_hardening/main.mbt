@@ -93,6 +93,23 @@ extern "C" fn luna_macos_debug_tray_title_is(text : Bytes, len : Int32) -> Int32
 extern "C" fn luna_macos_debug_last_notify_is(text : Bytes, len : Int32) -> Int32 = "luna_macos_debug_last_notify_is"
 
 ///|
+/// Protocol v10 probes: what 0 focusable, 1 the focus view accepts first responder, 2 it is the first responder.
+extern "C" fn luna_macos_debug_focus(id : Int32, what : Int32) -> Int32 = "luna_macos_debug_focus"
+
+///|
+/// Window probes: 0 / 1 content min width / height, 2 / 3 content max width / height, 4 level, 5 visible.
+extern "C" fn luna_macos_debug_window(win : Int32, what : Int32) -> Int32 = "luna_macos_debug_window"
+
+///|
+/// A synthetic key-down through the backend's key reporting, as if node `focused` had keyboard focus: 1 when the
+/// key was swallowed, 0 when it is left to AppKit.
+extern "C" fn luna_macos_debug_key(
+  code : Int32,
+  flags : Int32,
+  focused : Int32,
+) -> Int32 = "luna_macos_debug_key"
+
+///|
 #borrow(name, value)
 extern "C" fn c_setenv(name : Bytes, value : Bytes, overwrite : Int32) -> Int32 = "setenv"
 
@@ -289,6 +306,7 @@ fn main {
   check_boxes(host)
   check_interactions(host)
   check_tray(host)
+  check_v10(host)
   host.close()
   println("luna-hardening: passed")
   ignore(c_flush_all(0L))
@@ -990,4 +1008,235 @@ fn check_tray(host : @common.NativeHost[@macos.MacShim]) -> Unit {
   // and back, to be removed again by close
   check(host.apply([@core.Patch::SetTray(spec)]), "SetTray again", 328)
   println("luna-hardening: tray and notifications ok")
+}
+
+///|
+fn drain_all(
+  host : @common.NativeHost[@macos.MacShim],
+) -> Array[@core.Event] {
+  let out = []
+  while true {
+    match host.try_next_typed_event() {
+      Some(e) => out.push(e)
+      None => break
+    }
+  }
+  out
+}
+
+///|
+/// Protocol v10: keyboard focus on containers and labels (the Focus patch, a real click through NSWindow, Blur), the
+/// navigation keys (reported by name; a focused container swallows them, an input keeps its arrows), window limits,
+/// position, centring, always-on-top and focus, and one-shot timers.
+fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
+  let win : Int32 = 9
+  check(
+    host.apply([
+      @core.Patch::OpenWindow(win, "V10", 400, 300),
+      @core.Patch::Create(600, -win, 0, "column", ""),
+      @core.Patch::Create(601, 600, 0, "column", ""),
+      @core.Patch::Create(602, 601, 0, "label", "inside the card"),
+      @core.Patch::Create(603, 600, 1, "label", "link"),
+      @core.Patch::Create(604, 600, 2, "input", ""),
+    ]),
+    "v10 tree",
+    400,
+  )
+  check(
+    @core.Host::place(host, [
+      @core.Frame::new(600, 0, 0, 400, 300),
+      @core.Frame::new(601, 10, 10, 200, 80),
+      @core.Frame::new(602, 14, 14, 100, 20),
+      @core.Frame::new(603, 10, 100, 120, 24),
+      @core.Frame::new(604, 10, 140, 150, 28),
+    ]),
+    "place the v10 tree",
+    401,
+  )
+  ignore(drain_all(host))
+  // nothing is focusable until asked
+  check(
+    luna_macos_debug_focus(601, 0) == 0 && luna_macos_debug_focus(601, 1) == 0,
+    "a plain container does not accept first responder",
+    402,
+  )
+  check(
+    !host.apply([@core.Patch::Focus(601)]),
+    "Focus on a plain container is refused",
+    403,
+  )
+  check(
+    !host.apply([@core.Patch::SetFocusable(99, true)]),
+    "SetFocusable on an unknown node is refused",
+    404,
+  )
+  check(
+    host.apply([
+      @core.Patch::SetFocusable(601, true),
+      @core.Patch::SetFocusable(603, true),
+    ]),
+    "SetFocusable",
+    405,
+  )
+  check(
+    luna_macos_debug_focus(601, 1) == 1 && luna_macos_debug_focus(603, 1) == 1,
+    "a focusable container and label accept first responder",
+    406,
+  )
+  // the Focus patch moves the first responder
+  check(host.apply([@core.Patch::Focus(601)]), "Focus a container", 407)
+  check(luna_macos_debug_focus(601, 2) == 1, "the container is first responder", 408)
+  check(host.apply([@core.Patch::Focus(603)]), "Focus a label", 409)
+  check(
+    luna_macos_debug_focus(603, 2) == 1 && luna_macos_debug_focus(601, 2) == 0,
+    "focus moved to the label",
+    410,
+  )
+  check(host.apply([@core.Patch::Blur]), "Blur", 411)
+  check(
+    luna_macos_debug_focus(603, 2) == 0 && luna_macos_debug_focus(601, 2) == 0,
+    "nothing keeps focus after Blur",
+    412,
+  )
+  // a real click: on the empty card, then on the link label; a click on nothing focusable keeps focus
+  mouse(win, 1, 150, 70, 1)
+  mouse(win, 2, 150, 70, 1)
+  check(luna_macos_debug_focus(601, 2) == 1, "a click focuses the card", 413)
+  mouse(win, 1, 380, 280, 1)
+  mouse(win, 2, 380, 280, 1)
+  check(luna_macos_debug_focus(601, 2) == 1, "a click elsewhere keeps focus", 414)
+  mouse(win, 1, 40, 110, 1)
+  mouse(win, 2, 40, 110, 1)
+  check(luna_macos_debug_focus(603, 2) == 1, "a click focuses the link label", 415)
+  check(
+    host.apply([@core.Patch::SetFocusable(603, false)]),
+    "SetFocusable off",
+    416,
+  )
+  check(
+    luna_macos_debug_focus(603, 1) == 0,
+    "a label that is no longer focusable refuses first responder",
+    417,
+  )
+  ignore(drain_all(host))
+  // navigation keys: reported by name; a focused container swallows them, an input keeps its arrows
+  check(luna_macos_debug_key(125, 0, 601) == 1, "ArrowDown is swallowed by a focused container", 420)
+  check(luna_macos_debug_key(125, 0, 604) == 0, "ArrowDown is left to an input", 421)
+  check(luna_macos_debug_key(125, 0, 0) == 0, "ArrowDown is left to AppKit with nothing focused", 422)
+  check(luna_macos_debug_key(124, 0x20000, 601) == 1, "Shift+ArrowRight is swallowed", 423)
+  check(luna_macos_debug_key(115, 0, 601) == 1, "Home", 424)
+  check(luna_macos_debug_key(119, 0, 601) == 1, "End", 425)
+  check(luna_macos_debug_key(116, 0, 601) == 1, "PageUp", 426)
+  check(luna_macos_debug_key(121, 0, 601) == 1, "PageDown", 427)
+  check(luna_macos_debug_key(126, 0, 601) == 1, "ArrowUp", 428)
+  check(luna_macos_debug_key(123, 0, 601) == 1, "ArrowLeft", 429)
+  check(luna_macos_debug_key(48, 0, 0) == 1, "Tab is still swallowed", 430)
+  let keys = drain_all(host)
+  let want : Array[@core.Event] = [
+    KeyPressed("ArrowDown", 0),
+    KeyPressed("ArrowDown", 0),
+    KeyPressed("ArrowDown", 0),
+    KeyPressed("ArrowRight", 1),
+    KeyPressed("Home", 0),
+    KeyPressed("End", 0),
+    KeyPressed("PageUp", 0),
+    KeyPressed("PageDown", 0),
+    KeyPressed("ArrowUp", 0),
+    KeyPressed("ArrowLeft", 0),
+    KeyPressed("Tab", 0),
+  ]
+  if keys != want {
+    println(
+      "luna-hardening: keys: expected \{@debug.to_string(want)} but got \{@debug.to_string(keys)}",
+    )
+  }
+  check(keys == want, "the keys reach the core by name", 431)
+  println("luna-hardening: focus and navigation keys ok")
+  // window commands on the second window
+  check(
+    !host.apply([@core.Patch::SetWindowPosition(99, 1, 1)]),
+    "an unknown window is refused (position)",
+    440,
+  )
+  check(
+    !host.apply([@core.Patch::SetWindowConstraints(99, 1, 1, 0, 0)]),
+    "an unknown window is refused (limits)",
+    441,
+  )
+  check(!host.apply([@core.Patch::CenterWindow(99)]), "an unknown window is refused (centre)", 442)
+  check(
+    host.apply([@core.Patch::SetWindowConstraints(win, 200, 120, 800, 600)]),
+    "SetWindowConstraints",
+    443,
+  )
+  check(
+    luna_macos_debug_window(win, 0) == 200 &&
+    luna_macos_debug_window(win, 1) == 120 &&
+    luna_macos_debug_window(win, 2) == 800 &&
+    luna_macos_debug_window(win, 3) == 600,
+    "the content size limits are on the window",
+    444,
+  )
+  check(
+    host.apply([@core.Patch::SetWindowConstraints(win, 0, 0, 0, 0)]),
+    "SetWindowConstraints clears",
+    445,
+  )
+  check(
+    luna_macos_debug_window(win, 0) == 0 && luna_macos_debug_window(win, 2) == 100000,
+    "no limit again",
+    446,
+  )
+  check(
+    host.apply([@core.Patch::SetAlwaysOnTop(win, true)]) &&
+    luna_macos_debug_window(win, 4) == 3,
+    "always on top is the floating level",
+    447,
+  )
+  check(
+    host.apply([@core.Patch::SetAlwaysOnTop(win, false)]) &&
+    luna_macos_debug_window(win, 4) == 0,
+    "and the normal level again",
+    448,
+  )
+  check(host.apply([@core.Patch::FocusWindow(win)]), "FocusWindow", 449)
+  let (sw, sh) = @core.Host::screen_size(host)
+  check(sw > 0 && sh > 0, "the screen has a size", 450)
+  check(
+    host.apply([@core.Patch::SetWindowPosition(win, 120, 140)]),
+    "SetWindowPosition",
+    451,
+  )
+  check(
+    @core.Host::window_position(host, win) == (120, 140),
+    "the position reads back: \{@debug.to_string(@core.Host::window_position(host, win))}",
+    452,
+  )
+  let moved = drain_all(host).contains(@core.Event::WindowMoved(win, 120, 140))
+  println("luna-hardening: WindowMoved reported for the programmatic move: \{moved}")
+  check(host.apply([@core.Patch::CenterWindow(win)]), "CenterWindow", 453)
+  let (cx, cy) = @core.Host::window_position(host, win)
+  check(
+    cx >= 0 && cy >= 0 && cx < sw && cy < sh,
+    "the centred window is on the screen: \{cx},\{cy} of \{sw}x\{sh}",
+    454,
+  )
+  println("luna-hardening: window commands ok")
+  // a one-shot timer
+  check(!host.apply([@core.Patch::SetTimer(0, 10)]), "a timer needs a tag", 460)
+  check(!host.apply([@core.Patch::SetTimer(7, -1)]), "a timer needs a delay", 461)
+  check(host.apply([@core.Patch::SetTimer(7, 20)]), "SetTimer", 462)
+  let fired : Array[@core.Event] = []
+  for _ in 0..<100 {
+    if fired.length() == 0 {
+      ignore(@common.Shim::poll(host.shim, 20))
+      for e in drain_all(host) {
+        if e is TimerFired(_) {
+          fired.push(e)
+        }
+      }
+    }
+  }
+  check(fired == [TimerFired(7)], "the timer fired once", 463)
+  println("luna-hardening: timers ok")
 }

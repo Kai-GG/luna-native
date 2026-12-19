@@ -1,7 +1,7 @@
 /* AppKit binding through the Objective-C runtime (no headers or SDK needed at
  * build time beyond libc).
  *
- * Exports the luna_macos_* shim ABI (protocol v9) described in docs/host-protocol.md.
+ * Exports the luna_macos_* shim ABI (protocol v10) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
  * 13 slider.
@@ -11,7 +11,8 @@
  * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded,
  * 19 clicked, 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
  * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = offset from the press in points),
- * 28 tray-activated (protocol v9). */
+ * 28 tray-activated (protocol v9), 29 window-moved (id=win, a, b = x, y of the window's top-left corner in points),
+ * 30 timer-fired (id=tag) (protocol v10). */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -31,6 +32,8 @@ typedef struct Win {
   int id;
   Id window, content;
   int width, height, resized, tracking;
+  int px, py, pos_known;       /* the last position reported (points, y down from the top of the primary screen) */
+  int minw, minh, maxw, maxh;  /* content size limits (0 = none), protocol v10 */
   struct Win *next;
 } Win;
 typedef struct Vis {
@@ -61,6 +64,7 @@ typedef struct Node {
   int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press, 16 drag) and the pointer state */
   double prx, pry;   /* where the primary button went down (window points): a drag is reported relative to it */
   int ldx, ldy;      /* the last drag offset reported */
+  int focusable;     /* protocol v10: a container, label or image that takes keyboard focus (click, Tab, Focus) */
   int password;      /* input: shows bullets (a secure cell is installed) */
   int slide_last;    /* slider: the last integer position known to the core (set by SetSliderPosition or reported), so a drag reports each position once */
   struct Node *next;
@@ -153,8 +157,21 @@ static int detect_dark_theme(void) {
   return (nm && strstr(nm,"Dark")!=NULL) ? 1 : 0;
 }
 static Node *node_for_view(Id v) {
-  for(Node *n=nodes;n;n=n->next) if(!n->dead && (n->view==v || n->inner==v)) return n;
+  for(Node *n=nodes;n;n=n->next) if(!n->dead && (n->view==v || n->inner==v || (!n->view && n->deco==v))) return n;
   return NULL;
+}
+/* The view that holds keyboard focus for a node (protocol v10): a container's decoration view, a scroll container's
+ * document view, a text area's text view, otherwise the control itself. */
+static Id focus_target(const Node *n) {
+  if(n->kind==1 || n->kind==4) return n->deco;
+  if(n->kind==6 || n->kind==9) return n->inner;
+  return n->view;
+}
+/* acceptsFirstResponder of the container, label, image and scroll document views: only a node made focusable. */
+static signed char on_accepts_responder(Id self,Sel sel) {
+  (void)sel;
+  for(Node *n=nodes;n;n=n->next) if(!n->dead && n->focusable && focus_target(n)==self) return 1;
+  return 0;
 }
 static Node *node_for_responder(Id r) {
   if(!r) return NULL;
@@ -313,6 +330,29 @@ static void on_resize(Id self,Sel sel,Id note) {
   Rect r=rect_of(w->content,"bounds");
   int ww=(int)r.size.width, hh=(int)r.size.height;
   if(ww!=w->width || hh!=w->height) { w->width=ww; w->height=hh; w->resized=1; }
+}
+/* The top-left corner of a window in points, y down from the top of the primary screen. */
+static void win_position(Win *w,int *x,int *y) {
+  *x=0; *y=0; if(!w || !w->window) return;
+  Id screens=M0(get_class("NSScreen"),"screens");
+  Id primary=(screens && ML0(screens,"count")>0) ? ((Id (*)(Id,Sel,unsigned long))send_msg)(screens,selector("objectAtIndex:"),0UL) : NULL;
+  Rect pf=primary ? rect_of(primary,"frame") : (Rect){{0,0},{0,0}};
+  Rect f=rect_of(w->window,"frame");
+  *x=(int)f.origin.x; *y=(int)(pf.size.height-(f.origin.y+f.size.height));
+}
+static void on_moved(Id self,Sel sel,Id note) {
+  (void)self;(void)sel;
+  Win *w=win_for_nswindow(M0(note,"object")); if(!w) return;
+  int x,y; win_position(w,&x,&y);
+  if(w->pos_known && (x!=w->px || y!=w->py)) enqueue(29,w->id,x,y,NULL);
+  w->px=x; w->py=y; w->pos_known=1;
+}
+void luna_macos_wakeup(void);
+static void on_timer(Id self,Sel sel,Id timer) {
+  (void)self;(void)sel;
+  Id info=M0(timer,"userInfo"); if(!info) return;
+  enqueue(30,((int (*)(Id,Sel))send_msg)(info,selector("intValue")),0,0,NULL);
+  luna_macos_wakeup(); /* a timer does not end a blocked poll by itself */
 }
 static void on_backing(Id self,Sel sel,Id note) {
   (void)self;(void)sel;
@@ -769,6 +809,7 @@ static Win *open_win(int id,const char *title,int w,int h) {
   entry->id=id; entry->window=nw; entry->content=content;
   entry->width=ww; entry->height=hh; entry->next=wins; wins=entry;
   MV1(nw,"makeKeyAndOrderFront:",NULL);
+  win_position(entry,&entry->px,&entry->py); entry->pos_known=1;
   return entry;
 }
 
@@ -788,6 +829,7 @@ static Win *open_win(int id,const char *title,int w,int h) {
 #define MV1R(obj,name,arg) ((Id (*)(Id,Sel,Id))send_msg)(obj,selector(name),arg)
 static int node_cmp(const Node *a,const Node *b);
 static int node_depth(const Node *n);
+static int descendant(Node *n,int id);
 static Rect rect_to_window(Id view,Rect r) {
   Rect o;
 #if defined(__x86_64__)
@@ -818,22 +860,26 @@ static int node_window_rect(Node *n,Rect *out) {
   return r.size.width>0 && r.size.height>0;
 }
 static int rect_has(Rect r,Point p) { return p.x>=r.origin.x && p.x<r.origin.x+r.size.width && p.y>=r.origin.y && p.y<r.origin.y+r.size.height; }
-/* The innermost interactive node of window `win_id` (with one of `mask`'s bits) under the window point. */
+/* The topmost interactive node of window `win_id` (with one of `mask`'s bits) under the window point: the last in
+ * paint order (pre-order), so a node inside another wins over it, and an overlay painted after the page (a modal's
+ * backdrop) wins over whatever lies below it, however deep that is. */
 static Node *pick_target(int win_id,Point p,int mask) {
-  Node *best=NULL; int best_depth=-1;
+  Node *best=NULL;
   for(Node *n=nodes;n;n=n->next) {
     if(n->dead || n->win_id!=win_id || !(n->interact&mask)) continue;
     Rect r; if(!node_window_rect(n,&r) || !rect_has(r,p)) continue;
-    int d=node_depth(n);
-    if(d>best_depth || (d==best_depth && best && node_cmp(n,best)>0)) { best=n; best_depth=d; }
+    if(!best || node_cmp(n,best)>0) best=n;
   }
   return best;
 }
+/* Is `n` hidden from the pointer at `p` by a pointer-taking node painted over it (one that is not inside it)? */
+static int covered_by(Node *n,Node *top) { return top && top!=n && node_cmp(top,n)>0 && !descendant(top,n->id); }
 /* Hover is whatever the geometry says; `outside` means the pointer left the window. */
 static void hover_update(int win_id,Point p,int outside) {
+  Node *top=outside ? NULL : pick_target(win_id,p,IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG);
   for(Node *n=nodes;n;n=n->next) {
     if(n->dead || n->win_id!=win_id || !(n->interact&IA_HOVER)) continue;
-    Rect r; int inside=!outside && node_window_rect(n,&r) && rect_has(r,p);
+    Rect r; int inside=!outside && node_window_rect(n,&r) && rect_has(r,p) && !covered_by(n,top);
     if(inside && !n->hover) { n->hover=1; enqueue(21,n->id,0,0,NULL); }
     else if(!inside && n->hover) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
   }
@@ -877,9 +923,27 @@ static int pointer_drag(Id event) {
   if(dx!=n->ldx || dy!=n->ldy) { n->ldx=dx; n->ldy=dy; enqueue(27,n->id,dx,dy,NULL); }
   return 1;
 }
+/* A press on a focusable container, label or image (the innermost one under the pointer, unless an overlay painted
+ * over it takes the pointer) gives it keyboard focus. */
+static void focus_click(Id event) {
+  Win *w=win_for_nswindow(M0(event,"window")); if(!w) return;
+  Point p=((Point (*)(Id,Sel))send_msg)(event,selector("locationInWindow"));
+  Node *best=NULL;
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || n->win_id!=w->id || !n->focusable) continue;
+    Rect r; if(!node_window_rect(n,&r) || !rect_has(r,p)) continue;
+    if(!best || node_cmp(n,best)>0) best=n;
+  }
+  if(!best) return;
+  if(covered_by(best,pick_target(w->id,p,IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG))) return;
+  Id t=focus_target(best); if(!t) return;
+  MV1(w->window,"makeFirstResponder:",t);
+  poll_focus();
+}
 /* A view that is not interactive itself passes an unclaimed press on to the next responder, as NSView does. */
 static void on_mouse_down(Id self,Sel sel,Id event) {
   (void)sel;
+  focus_click(event);
   if(pointer_down(event)) return;
   Id next=M0(self,"nextResponder"); if(next) MV1(next,"mouseDown:",event);
 }
@@ -1206,6 +1270,8 @@ int luna_macos_open(void) {
        !add_method(cls,selector("windowDidBecomeKey:"),(void *)on_become_key,"v@:@") ||
        !add_method(cls,selector("windowDidResignKey:"),(void *)on_resign_key,"v@:@") ||
        !add_method(cls,selector("windowDidResize:"),(void *)on_resize,"v@:@") ||
+       !add_method(cls,selector("windowDidMove:"),(void *)on_moved,"v@:@") ||
+       !add_method(cls,selector("lunaTimer:"),(void *)on_timer,"v@:@") ||
        !add_method(cls,selector("windowDidChangeBackingProperties:"),(void *)on_backing,"v@:@") ||
        !add_method(cls,selector("observeValueForKeyPath:ofObject:change:context:"),(void *)on_observe,"v@:@@@*") ||
        !add_method(cls,selector("mouseMoved:"),(void *)on_mouse_moved,"v@:@") ||
@@ -1221,6 +1287,7 @@ int luna_macos_open(void) {
        !add_method(flipped_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
        !add_method(flipped_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
        !add_method(flipped_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@") ||
+       !add_method(flipped_cls,selector("acceptsFirstResponder"),(void *)on_accepts_responder,"c@:") ||
        !add_method(flipped_cls,selector("draggingEntered:"),(void *)on_dragging_entered,"Q@:@") ||
        !add_method(flipped_cls,selector("draggingUpdated:"),(void *)on_dragging_entered,"Q@:@") ||
        !add_method(flipped_cls,selector("performDragOperation:"),(void *)on_perform_drag,"c@:@")) goto fail;
@@ -1231,6 +1298,7 @@ int luna_macos_open(void) {
        !add_method(deco_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(deco_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
        !add_method(deco_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
+       !add_method(deco_cls,selector("acceptsFirstResponder"),(void *)on_accepts_responder,"c@:") ||
        !add_method(deco_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(deco_cls);
     Id image_cls=allocate_class(get_class("NSView"),"LunaImageView",0); if(!image_cls) goto fail;
@@ -1239,6 +1307,7 @@ int luna_macos_open(void) {
        !add_method(image_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(image_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
        !add_method(image_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
+       !add_method(image_cls,selector("acceptsFirstResponder"),(void *)on_accepts_responder,"c@:") ||
        !add_method(image_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(image_cls);
     Id label_cls=allocate_class(get_class("NSTextField"),"LunaLabel",0); if(!label_cls) goto fail;
@@ -1246,6 +1315,7 @@ int luna_macos_open(void) {
        !add_method(label_cls,selector("mouseDown:"),(void *)on_mouse_down,"v@:@") ||
        !add_method(label_cls,selector("mouseUp:"),(void *)on_mouse_up,"v@:@") ||
        !add_method(label_cls,selector("mouseDragged:"),(void *)on_mouse_dragged,"v@:@") ||
+       !add_method(label_cls,selector("acceptsFirstResponder"),(void *)on_accepts_responder,"c@:") ||
        !add_method(label_cls,selector("acceptsFirstMouse:"),(void *)on_accepts_first_mouse,"c@:@")) goto fail;
     register_class(label_cls);
     class_registered=1;
@@ -1572,7 +1642,61 @@ static void remove_nodes_for_window(int win_id) {
  * 27 set-context-menu, 28 move, 29 set-interactive, 30 set-placeholder,
  * 31 set-password, 32 open-external, 33 set-tray, 34 set-tray-icon,
  * 35 remove-tray, 36 notify */
+/* ---- Protocol v10 ops 37..45 ---- */
+#define FLT_MAX_SIZE 3.4028234663852886e38
+static Rect primary_screen_rect(const char *which) {
+  Id screens=M0(get_class("NSScreen"),"screens");
+  Id primary=(screens && ML0(screens,"count")>0) ? ((Id (*)(Id,Sel,unsigned long))send_msg)(screens,selector("objectAtIndex:"),0UL) : NULL;
+  Rect none={{0,0},{0,0}};
+  return primary ? rect_of(primary,which) : none;
+}
+static void apply_limits(Win *w) {
+  Size mn={(double)(w->minw>0 ? w->minw : 0),(double)(w->minh>0 ? w->minh : 0)};
+  Size mx={w->maxw>0 ? (double)w->maxw : FLT_MAX_SIZE,w->maxh>0 ? (double)w->maxh : FLT_MAX_SIZE};
+  ((void (*)(Id,Sel,Size))send_msg)(w->window,selector("setContentMinSize:"),mn);
+  ((void (*)(Id,Sel,Size))send_msg)(w->window,selector("setContentMaxSize:"),mx);
+}
+static int v10_set(int op,int id,int a,int b) {
+  if(op==38) { /* blur: no node keeps keyboard focus */
+    for(Win *w=wins;w;w=w->next) if(w->window) MV1(w->window,"makeFirstResponder:",NULL);
+    poll_focus(); return 0; }
+  if(op==39) { /* set-timer: id = tag, a = delay ms */
+    if(id<=0 || a<0) return -1;
+    Id num=((Id (*)(Id,Sel,int))send_msg)(get_class("NSNumber"),selector("numberWithInt:"),id);
+    ((Id (*)(Id,Sel,double,Id,Sel,Id,signed char))send_msg)(get_class("NSTimer"),selector("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),(double)a/1000.0,target,selector("lunaTimer:"),num,(signed char)0);
+    return 0; }
+  if(op==37) { /* set-focusable */
+    Node *n=find(id); if(!n) return -1;
+    if(!(n->kind==1 || n->kind==2 || n->kind==4 || n->kind==6 || n->kind==10)) return 0; /* native controls always take focus */
+    n->focusable=a!=0;
+    return 0; }
+  Win *w=find_win(id); if(!w || !w->window) return -1;
+  switch(op) {
+  case 40: /* focus-window */
+    MV1(w->window,"makeKeyAndOrderFront:",NULL);
+    ((void (*)(Id,Sel,int))send_msg)(app,selector("activateIgnoringOtherApps:"),1);
+    return 0;
+  case 41: if(a<0 || b<0) return -1; w->minw=a; w->minh=b; apply_limits(w); return 0;
+  case 42: if(a<0 || b<0) return -1; w->maxw=a; w->maxh=b; apply_limits(w); return 0;
+  case 43: { /* set-window-position: the top-left corner, y down from the top of the primary screen */
+    Rect pf=primary_screen_rect("frame");
+    Point tl={(double)a,pf.size.height-(double)b};
+    ((void (*)(Id,Sel,Point))send_msg)(w->window,selector("setFrameTopLeftPoint:"),tl);
+    return 0; }
+  case 44: { /* center-window: the middle of the primary screen's usable area (NSWindow center is not the middle) */
+    Rect vf=primary_screen_rect("visibleFrame");
+    Rect f=rect_of(w->window,"frame");
+    Point o={vf.origin.x+(vf.size.width-f.size.width)/2.0,vf.origin.y+(vf.size.height-f.size.height)/2.0};
+    ((void (*)(Id,Sel,Point))send_msg)(w->window,selector("setFrameOrigin:"),o);
+    return 0; }
+  case 45: /* set-always-on-top: NSFloatingWindowLevel (3) / NSNormalWindowLevel (0) */
+    MVL(w->window,"setLevel:",a ? 3 : 0);
+    return 0;
+  }
+  return -1;
+}
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
+  if(op>=37 && op<=45) return v10_set(op,id,a,b);
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
     Win *w=find_win(n->win_id);
@@ -1586,10 +1710,19 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
       else if(n->kind==10 || n->kind==12) return 0; /* a plain NSView (image, progress bar): no setEnabled:, sending it throws */
       else MVL(n->view,"setEnabled:",a?1:0); /* label, button, input, checkbox, toggle, select, slider: NSControls */
       return 0;
-    case 3:
-      if(!n->view || !w || n->kind==2 || n->kind==6) return -1;
-      MV1(w->window,"makeFirstResponder:",n->kind==9 ? n->inner : n->view);
-      poll_focus(); return 0;
+    case 3: {
+      if(!w) return -1;
+      Id t;
+      if(n->kind==1 || n->kind==2 || n->kind==4 || n->kind==6 || (n->kind==10 && n->focusable)) {
+        if(!n->focusable) return -1; /* protocol v10: only what SetFocusable made focusable */
+        t=focus_target(n);
+      } else {
+        if(!n->view) return -1;
+        t=n->kind==9 ? n->inner : n->view;
+      }
+      if(!t) return -1;
+      MV1(w->window,"makeFirstResponder:",t);
+      poll_focus(); return 0; }
     case 4: {
       if(!n->view || !w) return -1;
       /* An out-of-range NSRange makes setSelectedRange: throw NSRangeException: clamp both ends to the text (UTF-16 units). */
@@ -1898,7 +2031,19 @@ static int key_event(Id event) {
   if(flags & 0x100000) mods|=8|16;
   int swallow=0;
   static const int fkeys[12]={122,120,99,118,96,97,98,100,101,109,103,111};
-  if(code==48) { strcpy(name,"Tab"); swallow=1; }
+  /* protocol v10: arrows, Home / End, Page Up / Down (the numeric keypad and function flags are not modifiers) */
+  const char *nav=NULL;
+  switch(code) {
+  case 126: nav="ArrowUp"; break; case 125: nav="ArrowDown"; break; case 123: nav="ArrowLeft"; break; case 124: nav="ArrowRight"; break;
+  case 115: nav="Home"; break; case 119: nav="End"; break; case 116: nav="PageUp"; break; case 121: nav="PageDown"; break;
+  }
+  if(nav) {
+    strcpy(name,nav);
+    /* a focused container owns the navigation keys (AppKit would beep); an input keeps them for its caret */
+    Node *f=focused_id ? find(focused_id) : NULL;
+    swallow=f && (f->kind==1 || f->kind==2 || f->kind==4 || f->kind==6 || f->kind==10);
+  }
+  else if(code==48) { strcpy(name,"Tab"); swallow=1; }
   else if(code==36 || code==76) strcpy(name,"Enter");
   else if(code==53) strcpy(name,"Escape");
   else {
@@ -2032,6 +2177,7 @@ int luna_macos_event_text_len(void) { return cur.text ? (int)strlen(cur.text) : 
 int luna_macos_event_text_byte(int index) { return (unsigned char)cur.text[index]; }
 int luna_macos_metric(int win_id,int kind) {
   if(kind==3) return detect_dark_theme();
+  if(kind==6 || kind==7) { Rect vf=primary_screen_rect("visibleFrame"); return (int)(kind==6 ? vf.size.width : vf.size.height); }
   Win *w=find_win(win_id);
   if(!w) return kind==2 ? 100 : 0;
   if(kind==0) return w->width;
@@ -2042,6 +2188,7 @@ int luna_macos_metric(int win_id,int kind) {
     int p=(int)(f*100.0+0.5);
     return p>0?p:100;
   }
+  if(kind==4 || kind==5) { int x,y; win_position(w,&x,&y); return kind==4 ? x : y; }
   return 0;
 }
 int luna_macos_scale(void) { return luna_macos_metric(0,2); }
@@ -2292,6 +2439,43 @@ int luna_macos_debug_last_notify_is(const unsigned char *text,int len) {
 /* Renders window `win_id`'s content view (all its subviews, layers included) into a bitmap. what=0: counts the pixels of
  * [x0,x1) x [y0,y1) (points, from the top left) that differ from the colour 0xRRGGBB by more than 32 in any channel;
  * what=1: the colour 0xRRGGBB of the pixel at (x0,y0). -1 on failure. */
+/* Protocol v10 probes. what: 0 the node is focusable, 1 its focus view accepts first responder, 2 it is the first
+ * responder of its window. */
+int luna_macos_debug_focus(int id,int what) {
+  Node *n=find(id); if(!n) return -1;
+  Id t=focus_target(n); if(!t) return -1;
+  switch(what) {
+  case 0: return n->focusable;
+  case 1: return ((signed char (*)(Id,Sel))send_msg)(t,selector("acceptsFirstResponder")) ? 1 : 0;
+  case 2: { Win *w=find_win(n->win_id); return (w && w->window && M0(w->window,"firstResponder")==t) ? 1 : 0; }
+  }
+  return -1;
+}
+/* Window probes. what: 0 / 1 content min width / height, 2 / 3 content max width / height (capped at 100000),
+ * 4 window level, 5 visible. */
+int luna_macos_debug_window(int win_id,int what) {
+  Win *w=find_win(win_id); if(!w || !w->window) return -1;
+  if(what>=0 && what<=3) {
+    Size sz=((Size (*)(Id,Sel))send_msg)(w->window,selector(what<2 ? "contentMinSize" : "contentMaxSize"));
+    double v=(what&1) ? sz.height : sz.width;
+    return v>100000.0 ? 100000 : (int)v;
+  }
+  if(what==4) return (int)ML0(w->window,"level");
+  if(what==5) return ((signed char (*)(Id,Sel))send_msg)(w->window,selector("isVisible")) ? 1 : 0;
+  return -1;
+}
+/* Run key_event with a synthetic key-down (macOS virtual key `code`, NSEvent modifier `flags`) as if node `focused`
+ * had keyboard focus; returns whether the key was swallowed (1) or left to AppKit (0), -1 when the event could not be made. */
+int luna_macos_debug_key(int code,int flags,int focused) {
+  Id ev=((Id (*)(Id,Sel,unsigned long,Point,unsigned long,double,long,Id,Id,Id,signed char,unsigned short))send_msg)(get_class("NSEvent"),
+    selector("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+    10UL,(Point){0,0},(unsigned long)flags,0.0,0L,NULL,cstr(""),cstr(""),(signed char)0,(unsigned short)code);
+  if(!ev) return -1;
+  int saved=focused_id; focused_id=focused;
+  int r=key_event(ev);
+  focused_id=saved;
+  return r;
+}
 int luna_macos_debug_pixels(int win_id,int what,int x0,int y0,int x1,int y1,int rgb) {
   Win *w=find_win(win_id); if(!w || !w->content) return -1;
   Id content=w->content;
@@ -2387,6 +2571,9 @@ int luna_macos_debug_hit(int win_id,int x,int y) { (void)win_id;(void)x;(void)y;
 int luna_macos_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
 int luna_macos_debug_drop_registered(int win_id) { (void)win_id;return -1; }
 int luna_macos_debug_tray(int what,int k) { (void)what;(void)k;return -1; }
+int luna_macos_debug_focus(int id,int what) { (void)id;(void)what;return -1; }
+int luna_macos_debug_window(int win_id,int what) { (void)win_id;(void)what;return -1; }
+int luna_macos_debug_key(int code,int flags,int focused) { (void)code;(void)flags;(void)focused;return -1; }
 int luna_macos_debug_tray_title_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_macos_debug_last_notify_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_macos_debug_external_ok(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
