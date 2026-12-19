@@ -162,6 +162,10 @@ jobs:
         timeout-minutes: 10
         run: |
           LUNA_KEEP_LOG="$RUNNER_TEMP/macos-stream-workbench-trace.log" sh tests/macos-stream-workbench.sh "$(pwd)/_build/native/debug/build/cmd/stream_workbench_macos/stream_workbench_macos.exe"
+      - name: Luna AI Chat UI test (loopback fixture, Demo Markdown streaming, Modal/Popover, 2,000-row VirtualList, secondary Settings window, Notify from unbundled binary)
+        timeout-minutes: 10
+        run: |
+          LUNA_KEEP_LOG="$RUNNER_TEMP/macos-ai-chat-trace.log" sh tests/macos-ai-chat.sh "$(pwd)/_build/native/debug/build/cmd/ai_chat_macos/ai_chat_macos.exe"
       - name: Async I/O sample self-test (timer, file, loopback HTTP on the AppKit loop)
         run: perl -e 'alarm 90; exec @ARGV' "$(pwd)/_build/native/debug/build/cmd/async_io_macos/async_io_macos.exe" --selftest
       - name: Async I/O sample UI test (System Events click while tasks run)
@@ -365,6 +369,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: ./tests/windows-stream-workbench.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\stream_workbench_windows\stream_workbench_windows.exe).Path
+      - name: Luna AI Chat end-to-end (loopback fixture, Demo Markdown streaming, Modal/Popover, 2,000-row VirtualList, secondary Settings window, JSON persistence)
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./tests/windows-ai-chat.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\ai_chat_windows\ai_chat_windows.exe).Path
       - name: Sample app with OS-level input (SendInput mouse and Unicode keys)
         shell: pwsh
         run: ./tests/windows-physical.ps1 -Executable (Resolve-Path .\_build\native\debug\build\cmd\counter_windows\counter_windows.exe).Path

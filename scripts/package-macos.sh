@@ -12,6 +12,11 @@
 #   LUNA_EXEC_NAME=luna-tsx-todo LUNA_BUNDLE_ID=io.github.kai-gg.luna-tsx-todo \
 #     sh scripts/package-macos.sh dist
 #
+#   # Luna AI Chat (the v0.6.0 flagship):
+#   LUNA_TARGET=cmd/ai_chat_macos LUNA_APP_NAME="Luna AI Chat" \
+#   LUNA_EXEC_NAME=luna-ai-chat LUNA_BUNDLE_ID=io.github.kai-gg.luna-ai-chat \
+#     sh scripts/package-macos.sh dist
+#
 #   # Stream & Log Workbench (the v0.5.0 flagship):
 #   LUNA_TARGET=cmd/stream_workbench_macos LUNA_APP_NAME="Luna Stream Workbench" \
 #   LUNA_EXEC_NAME=luna-stream-workbench LUNA_BUNDLE_ID=io.github.kai-gg.luna-stream-workbench \

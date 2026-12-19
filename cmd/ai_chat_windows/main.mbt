@@ -11,6 +11,11 @@ fn say(line : String) -> Unit {
 /// Luna AI Chat on Windows (Win32 + WinHTTP SSE & WebSocket).
 async fn main {
   let opts = @app.LaunchOptions::parse(@env.args())
+  if opts.trace {
+    say(
+      "luna-ids: chat_list=\{@app.id_chat_list} prompt_input=\{@app.id_prompt_input} send_btn=\{@app.id_send_btn} stop_btn=\{@app.id_stop_btn} demo_btn=\{@app.id_demo_btn} bench_btn=\{@app.id_bench_btn} palette_btn=\{@app.id_palette_btn} mode_pop_btn=\{@app.id_mode_pop_btn} ws_toggle_btn=\{@app.id_ws_toggle_btn} settings_btn=\{@app.id_settings_btn} clear_btn=\{@app.id_clear_btn} workspace_tree=\{@app.id_workspace_tree} inspector_tabs=\{@app.id_inspector_tabs} status_flash=\{@app.id_status_flash} settings_save_btn=\{@app.id_settings_save_btn} settings_close_btn=\{@app.id_settings_close_btn} new_chat_btn=\{@app.id_new_chat_btn}",
+    )
+  }
   let tasks = @app.launch_tasks(
     @httpc.NativeHttpClient::new(),
     @httpc.NativeWebSocketClient::new(),

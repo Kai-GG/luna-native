@@ -38,18 +38,18 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
 - 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v10](docs/host-protocol.md) ·
-  [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
+  [TSX DSL 编译器](docs/tsx-dsl.md) · [`luna` 命令行](docs/cli.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS/WebSocket](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 试用预编译 Demo（GitHub Releases）
 
-不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行四个应用：
-**Luna Stream Workbench**（v0.5.0 旗舰应用：多文件 TSX、SSE 流、1 万行列表、系统托盘与通知）、**Luna Repo Explorer**（v0.4 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
+不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行五个应用：
+**Luna AI Chat**（v0.6.0 旗舰应用：7 文件 TSX、SSE + WebSocket 协作房间、变高 `<VirtualList>`、纯 MoonBit `<Markdown>`、`<Table>` / `<Tree>`、`<Modal>` / `<Popover>` 与多窗口设置）、**Luna Stream Workbench**（v0.5.0 旗舰应用：多文件 TSX、SSE 流、1 万行列表、系统托盘与通知）、**Luna Repo Explorer**（v0.4 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
 
 | 平台 | 压缩包 | 说明 |
 | --- | --- | --- |
-| macOS **arm64（Apple Silicon）** | `luna-stream-workbench-<版本>-macos-arm64.zip`、`luna-repo-explorer-<版本>-macos-arm64.zip`、`luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`（`Luna Stream Workbench.app` 等）；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna Stream Workbench.app"`（`Luna Repo Explorer.app`、`Luna TSX Todo.app`、`Luna Native.app` 同理，详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
-| Windows x64 | `luna-stream-workbench-<版本>-windows-x64.zip`、`luna-repo-explorer-<版本>-windows-x64.zip`、`luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
-| Linux x64 | `luna-stream-workbench-<版本>-linux-x64.tar.gz`、`luna-repo-explorer-<版本>-linux-x64.tar.gz`、`luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示；Luna Stream Workbench 与 Luna Repo Explorer 联网还需要 `libcurl4`。 |
+| macOS **arm64（Apple Silicon）** | `luna-ai-chat-<版本>-macos-arm64.zip`、`luna-stream-workbench-<版本>-macos-arm64.zip`、`luna-repo-explorer-<版本>-macos-arm64.zip`、`luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`（`Luna AI Chat.app`、`Luna Stream Workbench.app` 等）；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna AI Chat.app"`（其余 `.app` 同理，详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
+| Windows x64 | `luna-ai-chat-<版本>-windows-x64.zip`、`luna-stream-workbench-<版本>-windows-x64.zip`、`luna-repo-explorer-<版本>-windows-x64.zip`、`luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
+| Linux x64 | `luna-ai-chat-<版本>-linux-x64.tar.gz`、`luna-stream-workbench-<版本>-linux-x64.tar.gz`、`luna-repo-explorer-<版本>-linux-x64.tar.gz`、`luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示；Luna AI Chat、Luna Stream Workbench 与 Luna Repo Explorer 联网还需要 `libcurl4`。 |
 
 每个发布页还附有 `SHA256SUMS.txt` 用于校验。每个压缩包（以及 macOS `.app` 的 `Contents/Resources`）都附带 `LICENSE`、`NOTICE` 和 `taffy/LICENSE-MIT`。
 
@@ -212,7 +212,7 @@ moon build cmd/ai_chat --target native && _build/native/debug/build/cmd/ai_chat/
 LUNA_DATA_DIR=/tmp/luna-ai-demo _build/native/debug/build/cmd/ai_chat/ai_chat.exe --fixture --trace             # 离线：内置回环 SSE + WebSocket 夹具服务器
 ```
 
-测试：`moon test examples/ai_chat`（native 21 个、JS 19 个：`MemoryHost`、`MockHttpClient`、`MockWebSocketClient`、2,000 条变高消息挂载节点 `<= 50`、`CancelToken`、`Tree`/`Table`/`Modal`/`Popover`/次级窗口与 `WindowBounds` 持久化）；Linux CI 在 Xvfb 下运行 `tests/gtk-ai-chat.sh`，macOS arm64 CI 验证 `--release` 二进制为 `minos 13.0` 且仅链接 `/usr/lib/libSystem.B.dylib`（无 OpenSSL / `libcurl`），Windows CI 同步构建与测试（不支持 macOS x86-64）。
+测试：`moon test examples/ai_chat`（native 21 个、JS 19 个：`MemoryHost`、`MockHttpClient`、`MockWebSocketClient`、2,000 条变高消息挂载节点 `<= 50`、`CancelToken`、`Tree`/`Table`/`Modal`/`Popover`/次级窗口与 `WindowBounds` 持久化）；三平台 CI 端到端运行 `tests/gtk-ai-chat.sh`（Xvfb）、`tests/macos-ai-chat.sh` 与 `tests/windows-ai-chat.ps1`，macOS arm64 CI 验证 `--release` 二进制为 `minos 13.0` 且仅链接 `/usr/lib/libSystem.B.dylib`（无 OpenSSL / `libcurl`）（**不支持 macOS x86-64**）。
 
 ### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
 
@@ -265,7 +265,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 “**已验证**”是我们实际观察到、并能在 CI 日志或真机记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
 “**未验证**”就是没有验证。
 
-下表汇总了当前 **0.5.0 / 宿主协议 v9（纯 MoonBit Taffy 布局引擎）** 在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果。
+下表汇总了当前 **0.6.0 / 宿主协议 v10（纯 MoonBit Taffy 布局引擎）** 在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果。
 表中标注“真机”的内容来自 **2026-12-12 的真机验证**，那是 **Taffy 集成前的 0.3 / 协议 v4 版本**（macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`），
 此后**没有**在真机上复跑；0.4 起新增的控件、视觉样式、网络与后端硬化只有 CI 记录（见下表“0.4 起新增”一行）。
 
@@ -289,6 +289,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 | 高 DPI / 缩放因子 | **已验证**（CI + 本地，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **已验证（真机 2x Retina）**：真机 macOS 15.7.1 Liquid Retina XDR 屏上主窗口与次级窗口均报告 `scale 200` 且全套端到端通过；跨显示器动态切缩放（`windowDidChangeBackingProperties:`）**未验证** | **部分验证**：per-monitor DPI v2；CI 与真机 Win11（100% 屏）上通过 `LUNA_FORCE_SCALE=150` 覆盖走通换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
 | 0.4 起新增：控件、原生 HTTP、Repo Explorer、后端硬化 | **已验证**（仅 CI）：Widgets 画廊端到端（含 `GDK_SCALE=2`）、Repo Explorer 端到端（回环 fixture、PNG 头像、保存重载）、libcurl 原生 HTTP（回环 + 真实 HTTPS + 取消）、`luna-tsx --check` 与 `--watch` | **已验证**（仅 CI，无真机记录）：`tests/macos_hardening`（读回帧并渲染位图，检查标签内边距与输入框边框）、Widgets 与 Repo Explorer UI 测试、`NSURLSession` 原生 HTTP、Widgets/Repo Explorer 二进制只链接系统库且 `minos 13.0`、`.app` 打包校验 | **已验证**（仅 CI，无真机记录）：`tests/windows_hardening`、Widgets 与 Repo Explorer 端到端、WinHTTP 原生 HTTP（回环 + 真实 HTTPS + 取消） |
 | 0.5.0 新增：协议 v8/v9、流式 HTTP/SSE、`VirtualList` / `SplitPane` / `Tabs`、托盘与通知、Stream Workbench | **已验证**（仅 CI）：`tests/gtk-wave2.sh`、Stream Workbench 端到端（本地 SSE fixture、libcurl 流式、1 万行 `VirtualList` 原生行数恒定、`SplitPane`、`Tabs`、`SetTray` / `RemoveTray` / `Notify`）、所有示例的 `luna-tsx --check` | **已验证**（仅 CI，无真机记录）：`tests/macos_hardening` 的 `check_tray` 与指针交互、Stream Workbench UI 测试（`NSURLSession` 流式、`NSStatusItem`；未打包二进制的 `Notify` 只记录、不显示）、二进制 `minos 13.0` 且只链接 libSystem | **已验证**（仅 CI，无真机记录）：`tests/windows_hardening` 的 `check_tray`、Stream Workbench 端到端（WinHTTP 流式、`Shell_NotifyIconW`；气泡通知或无显示，绝不崩溃） |
+| 0.6.0 新增：协议 v10、原生 WebSocket、变高 `VirtualList` / `Markdown` / `Table` / `Tree`、`luna` CLI、Luna AI Chat | **已验证**（仅 CI）：`tests/gtk-wave1a.sh`、`tests/gtk-wave2a-v060.sh`、`tests/gtk-ai-chat.sh`、`net/linux` 回环 WebSocket 集成、`tests/luna-cli.sh`、全部示例的 `luna-tsx --check` | **已验证**（仅 CI，无真机记录）：`net/macos` `NSURLSessionWebSocketTask` 回环集成、`tests/macos_hardening` v10 校验、`tests/macos-ai-chat.sh`、`tests/luna-cli.sh`（含签名 `.app`）、二进制 `minos 13.0` 且只链接 `/usr/lib/libSystem.B.dylib` | **已验证**（仅 CI，无真机记录）：`net/windows` `WinHttpWebSocket*` 回环集成与泄漏测试隔离、`tests/windows_hardening` v10 校验、`tests/windows-ai-chat.ps1`、`tests/luna-cli.ps1` |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
 | 打包、签名、安装器、无障碍 API | **部分**：Release 工作流发布预编译 `tar.gz`（不含安装器与签名） | **部分**：`scripts/package-macos.sh` 构建 arm64 发布版 `Luna Native.app`（含 `Info.plist`、`AppIcon.icns` 与 ad-hoc 签名），CI 校验包结构、架构与 `codesign --verify`，Release 工作流把它与 Windows/Linux 压缩包一起发布到 GitHub Releases；Developer ID 签名、公证、DMG 安装器与无障碍 API **没有** | **部分**：Release 工作流发布预编译 `zip`（不含安装器与签名） |
 
@@ -318,7 +319,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 - TSX 编译器：JSX 只能出现在组件 `return`、`<For>` 渲染函数、`fallback` 和 JSX 子节点里的 `{cond ? <A /> : <B />}` / `{cond && <A />}` 中，不能出现在其它表达式里（如 `list.map(x => <X />)`）；
   `<Show>`/`<For>` 的分支与行可以是单个元素或片段 `<>...</>`；`<Window title={...}>` 可以是响应式的；组件可以拆到多个 `.luna.tsx` 文件并相互导入（只支持相对路径、循环导入报错、整个程序生成一份 `.gen.mbt`）；
   TSX 样式支持 [`docs/tsx-dsl.md`](docs/tsx-dsl.md) 第 5 节的布局属性与第 5.1 节的视觉属性（颜色、字体、边框色与逐边宽度、圆角、不透明度、对齐），不支持渐变/阴影/样式继承；没有 source map。详见 [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制)。
-- 没有无障碍 API、系统托盘/通知、正式分发签名或安装器；完整的缺口清单见
+- 没有无障碍 API、正式分发签名或安装器；完整的缺口清单见
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题)。
 
 ## 许可证
