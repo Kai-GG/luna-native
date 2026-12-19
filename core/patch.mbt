@@ -41,6 +41,16 @@
 /// body)` shows a native desktop notification. A host without a tray or
 /// notification service (a bare CI session, an unbundled macOS binary) accepts
 /// both and shows nothing: neither is ever an error the app must handle.
+///
+/// Protocol v10 adds `SetFocusable(id, on)` (a container, label or image takes
+/// keyboard focus: by click and by `Focus`; the host reports it with the usual
+/// `FocusChanged`), the command `Blur` (no node keeps keyboard focus), the
+/// one-shot timer `SetTimer(tag, delay_ms)` (reported as `TimerFired(tag)`), and
+/// the window commands `FocusWindow(win)` (raise and activate),
+/// `SetWindowConstraints(win, min_w, min_h, max_w, max_h)` (content size
+/// limits in logical pixels, `0` = no limit), `SetWindowPosition(win, x, y)`
+/// (top-left corner in logical screen pixels), `CenterWindow(win)` and
+/// `SetAlwaysOnTop(win, on)`.
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -80,6 +90,14 @@ pub(all) enum Patch {
   SetTray(TraySpec)
   RemoveTray
   Notify(String, String)
+  SetFocusable(Int32, Bool)
+  Blur
+  SetTimer(Int32, Int32)
+  FocusWindow(Int32)
+  SetWindowConstraints(Int32, Int32, Int32, Int32, Int32)
+  SetWindowPosition(Int32, Int32, Int32)
+  CenterWindow(Int32)
+  SetAlwaysOnTop(Int32, Bool)
 }
 
 ///|

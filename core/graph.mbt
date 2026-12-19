@@ -110,6 +110,19 @@ priv struct ReactiveState {
   ui_dirty_set : @hashset.HashSet[Int32]
   mut next_id : Int32
   mut theme_signal : Signal[Theme]?
+  /// `on_key` bindings by scope element ID (see `focus.mbt`).
+  key_scopes : @hashmap.HashMap[Int32, Array[KeyBinding]]
+  /// `on_window_key` bindings by window ID.
+  window_keys : @hashmap.HashMap[Int32, Array[KeyBinding]]
+  /// `set_timeout` callbacks by timer tag.
+  timers : @hashmap.HashMap[Int32, () -> Unit]
+  mut next_timer : Int32
+  /// Modals and popovers bound with `bind_modal` / `bind_popover`, and the
+  /// tooltips (floating, hover-driven) bound with `bind_tooltip`.
+  overlays : Array[OverlayReg]
+  mut overlay_seq : Int32
+  /// `on_window_geometry` handlers by window ID.
+  geometry : @hashmap.HashMap[Int32, (WindowBounds) -> Unit]
 }
 
 ///|
@@ -139,6 +152,13 @@ fn ReactiveState::new() -> ReactiveState {
     ui_dirty_set: @hashset.HashSet([]),
     next_id: first_dynamic_id,
     theme_signal: None,
+    key_scopes: @hashmap.HashMap([]),
+    window_keys: @hashmap.HashMap([]),
+    timers: @hashmap.HashMap([]),
+    next_timer: 1,
+    overlays: [],
+    overlay_seq: 0,
+    geometry: @hashmap.HashMap([]),
   }
 }
 

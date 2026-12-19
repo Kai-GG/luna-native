@@ -2,7 +2,7 @@
 /// Version of the host protocol (patches, events, frames, threading rules)
 /// described in `docs/host-protocol.md`. It changes only with a breaking
 /// change of that document.
-pub let protocol_version : Int32 = 9
+pub let protocol_version : Int32 = 10
 
 ///|
 /// A native backend. A host is opened by its platform module and then handed
@@ -32,6 +32,9 @@ pub let protocol_version : Int32 = 9
 /// - `place` positions the frames it is given (only the ones that changed
 ///   since the last call, or all of them after a scale change); see `Frame`
 ///   for the coordinate spaces.
+/// - `window_position` is the top-left corner of a window in logical screen
+///   pixels and `screen_size` the size of the primary screen's work area (`0, 0`
+///   when unknown). (Protocol v10.)
 /// - `close` releases native resources; it may be called more than once.
 /// - `protocol_version` is the protocol the host implements; the default is
 ///   the current one, so only a host built for another version overrides it.
@@ -48,6 +51,8 @@ pub(open) trait Host {
   fn measure_styled(Self, String, String, Int32, FontSpec) -> (Int32, Int32) = _
   fn window_viewport(Self, Int32) -> (Int32, Int32) = _
   fn window_scale_percent(Self, Int32) -> Int32 = _
+  fn window_position(Self, Int32) -> (Int32, Int32) = _
+  fn screen_size(Self) -> (Int32, Int32) = _
   fn theme(Self) -> Theme = _
 }
 
@@ -92,6 +97,16 @@ impl Host with fn window_viewport(self, win_id) {
 ///|
 impl Host with fn window_scale_percent(self, _) {
   self.scale_percent()
+}
+
+///|
+impl Host with fn window_position(_, _) {
+  (0, 0)
+}
+
+///|
+impl Host with fn screen_size(_) {
+  (0, 0)
 }
 
 ///|

@@ -99,6 +99,12 @@ pub(all) struct Ext {
   placeholder : String
   /// `input` (protocol v8): show bullets instead of the characters.
   password : Bool
+  /// Container, `label` or `image` (protocol v10): the node takes keyboard
+  /// focus (by click, `Runtime::focus` and Tab) and receives `KeyDown`.
+  focusable : Bool
+  /// Container, `label` or `image` (protocol v10): the look while the node has
+  /// keyboard focus, merged over the base visual style (a focus ring).
+  focus_style : VisualStyle?
 }
 
 ///|
@@ -119,6 +125,8 @@ pub let default_ext : Ext = {
   pressed_style: None,
   placeholder: "",
   password: false,
+  focusable: false,
+  focus_style: None,
 }
 
 ///|
@@ -206,8 +214,14 @@ fn ext_of_pointer(
   interactive : Int32,
   hover_style : VisualStyle?,
   pressed_style : VisualStyle?,
+  focusable : Bool,
+  focus_style : VisualStyle?,
 ) -> Ext {
-  if interactive == 0 && hover_style is None && pressed_style is None {
+  if interactive == 0 &&
+    hover_style is None &&
+    pressed_style is None &&
+    !focusable &&
+    focus_style is None {
     ext_of_menu(menu)
   } else {
     {
@@ -216,6 +230,8 @@ fn ext_of_pointer(
       interactive,
       hover_style: hover_style.map(fn(v) { v.normalize() }),
       pressed_style: pressed_style.map(fn(v) { v.normalize() }),
+      focusable,
+      focus_style: focus_style.map(fn(v) { v.normalize() }),
     }
   }
 }
@@ -535,6 +551,8 @@ pub fn image(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -546,7 +564,9 @@ pub fn image(
     enabled: true,
     cursor,
     ext: {
-      ..ext_of_pointer(menu, interactive, hover_style, pressed_style),
+      ..ext_of_pointer(
+        menu, interactive, hover_style, pressed_style, focusable, focus_style,
+      ),
       image: source,
       fit,
     },
@@ -753,6 +773,12 @@ fn validate_ext(node : Element) -> TreeError? {
       InvalidWidget(id, "only containers, labels and images are interactive"),
     )
   }
+  if (ext.focusable || ext.focus_style is Some(_)) &&
+    !is_interactive_kind(node.kind) {
+    return Some(
+      InvalidWidget(id, "only containers, labels and images take focusable and focus_style"),
+    )
+  }
   if ext.placeholder != "" || ext.password {
     if node.kind != kind_input {
       return Some(InvalidWidget(id, "placeholder and password are for input"))
@@ -867,6 +893,9 @@ fn mount_ext(node : Element, out : Array[Patch]) -> Unit {
   if mask != 0 {
     out.push(SetInteractive(id, mask))
   }
+  if e.focusable {
+    out.push(SetFocusable(id, true))
+  }
   if e.menu.length() > 0 {
     out.push(SetContextMenu(id, e.menu))
   }
@@ -925,6 +954,9 @@ fn diff_ext(
   let next_mask = effective_interactive(next)
   if old_mask != next_mask {
     out.push(SetInteractive(id, next_mask))
+  }
+  if old.focusable != next.focusable {
+    out.push(SetFocusable(id, next.focusable))
   }
   if old.menu != next.menu {
     out.push(SetContextMenu(id, next.menu))

@@ -9,6 +9,10 @@ let divider_hover : Color = Color::rgb(150, 150, 158)
 let divider_drag : Color = Color::rgb(90, 130, 220)
 
 ///|
+/// The divider while it has keyboard focus (protocol v10).
+let divider_focus : Color = Color::rgb(60, 110, 220)
+
+///|
 fn divider_visual(c : Color) -> VisualStyle {
   { ..VisualStyle::new(), background_color: Some(c), }
 }
@@ -34,6 +38,7 @@ pub fn split_pane_element(
   min_second~ : Double = 0.0,
   style~ : Style = Style::new(),
   cursor~ : String = "",
+  keyboard~ : Bool = true,
 ) -> Element {
   let dir = if horizontal { FlexDirection::Row } else { FlexDirection::Column }
   let (a, b) = split_grow(initial_ratio)
@@ -60,6 +65,8 @@ pub fn split_pane_element(
         cursor=if horizontal { cursor_ew_resize } else { cursor_ns_resize },
         hover_style=Some(divider_visual(divider_hover)),
         pressed_style=Some(divider_visual(divider_drag)),
+        focusable=keyboard,
+        focus_style=if keyboard { Some(divider_visual(divider_focus)) } else { None },
       ),
       make(second_id, second, b, min_second),
     ],
@@ -132,9 +139,14 @@ pub fn split_clamp(
 /// and you decide what to do with it. `on_resize` is also called for an
 /// uncontrolled pane. The ratio is applied as flex weights, so dragging
 /// relayouts the two panes only and sends no patch; sizes are read back with
-/// `on_frame`. Containers cannot take keyboard focus in the protocol, so the
-/// divider has no keyboard handling; offer your own buttons/shortcut that set
-/// the controlled ratio when you need one.
+/// `on_frame`.
+///
+/// Keyboard (protocol v10): the divider takes keyboard focus (click it or Tab
+/// to it; `split_pane_element(keyboard=false)` opts out) and then ArrowLeft /
+/// ArrowRight (ArrowUp / ArrowDown for a vertical pane) move it by `key_step`
+/// pixels, Shift plus an arrow by `key_step_large`, Home / End send it to the
+/// smallest / largest first pane the minimums allow. All of them go through
+/// the same clamping and `on_resize` as a drag.
 pub fn Runtime::bind_split_pane(
   self : Runtime,
   id : Int32,
@@ -147,6 +159,8 @@ pub fn Runtime::bind_split_pane(
   on_resize? : (Double) -> Unit,
   min_first~ : Double = 0.0,
   min_second~ : Double = 0.0,
+  key_step~ : Int32 = 16,
+  key_step_large~ : Int32 = 64,
 ) -> Unit {
   ignore(id)
   let own : Signal[Double] = Signal::new(self, initial_ratio)
@@ -192,6 +206,39 @@ pub fn Runtime::bind_split_pane(
     }
   })
   self.on_double_click(divider_id, fn() { apply(initial_ratio) })
+  // Keyboard: the divider is a focus target (see `split_pane_element`).
+  let nudge = fn(delta : Int32) {
+    let avail = (first_px.val + second_px.val).to_double()
+    if avail > 0.0 {
+      let want = first_px.val.to_double() + delta.to_double()
+      apply(split_clamp(want, avail, min_first, min_second) / avail)
+    }
+  }
+  let (less, more) = if horizontal {
+    ("ArrowLeft", "ArrowRight")
+  } else {
+    ("ArrowUp", "ArrowDown")
+  }
+  ignore(self.on_key(divider_id, less, fn() { nudge(-key_step) }))
+  ignore(self.on_key(divider_id, more, fn() { nudge(key_step) }))
+  ignore(self.on_key(divider_id, "Shift+\{less}", fn() { nudge(-key_step_large) }))
+  ignore(self.on_key(divider_id, "Shift+\{more}", fn() { nudge(key_step_large) }))
+  ignore(
+    self.on_key(divider_id, "Home", fn() {
+      let avail = (first_px.val + second_px.val).to_double()
+      if avail > 0.0 {
+        apply(split_clamp(0.0, avail, min_first, min_second) / avail)
+      }
+    }),
+  )
+  ignore(
+    self.on_key(divider_id, "End", fn() {
+      let avail = (first_px.val + second_px.val).to_double()
+      if avail > 0.0 {
+        apply(split_clamp(avail, avail, min_first, min_second) / avail)
+      }
+    }),
+  )
 }
 
 ///|

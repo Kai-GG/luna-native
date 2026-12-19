@@ -169,6 +169,14 @@ fn normalize_key(key : String) -> String {
   match k {
     "esc" | "escape" => "Escape"
     "enter" | "return" => "Enter"
+    "up" | "arrowup" => "ArrowUp"
+    "down" | "arrowdown" => "ArrowDown"
+    "left" | "arrowleft" => "ArrowLeft"
+    "right" | "arrowright" => "ArrowRight"
+    "home" => "Home"
+    "end" => "End"
+    "pageup" | "pgup" => "PageUp"
+    "pagedown" | "pgdn" => "PageDown"
     _ =>
       match function_keys.search_by(fn(f) { f.to_lower() == k }) {
         Some(i) => function_keys[i]
@@ -221,7 +229,17 @@ pub fn shortcut(id : Int32, spec : String) -> Shortcut {
 
 ///|
 fn is_named_key(key : String) -> Bool {
-  key == "Escape" || key == "Enter" || function_keys.contains(key)
+  key == "Escape" ||
+  key == "Enter" ||
+  key == "ArrowUp" ||
+  key == "ArrowDown" ||
+  key == "ArrowLeft" ||
+  key == "ArrowRight" ||
+  key == "Home" ||
+  key == "End" ||
+  key == "PageUp" ||
+  key == "PageDown" ||
+  function_keys.contains(key)
 }
 
 ///|
@@ -267,7 +285,7 @@ fn validate_shortcuts(
     }
     if !(is_named_key(sc.key) || sc.key.to_array().length() == 1) {
       return Some(
-        InvalidShortcut(win_id, "shortcut \{sc.id}: key must be one character, Escape, Enter or F1..F12"),
+        InvalidShortcut(win_id, "shortcut \{sc.id}: key must be one character, Escape, Enter, F1..F12, an arrow key, Home, End, PageUp or PageDown"),
       )
     }
     if sc.key.contains("\u{0}") || has_menu_control_char(sc.key) {
@@ -302,6 +320,136 @@ pub(all) struct Window {
   icon : Icon?
   menus : Array[Menu]
   shortcuts : Array[Shortcut]
+  /// Protocol v10: size limits, position, centring and always-on-top.
+  options : WindowOptions
+}
+
+///|
+/// Placement and limits of a window (protocol v10). Everything is in logical
+/// pixels; a `0` limit means none. `position` is the top-left corner of the
+/// window in screen coordinates (`None` = where the system puts it); `center`
+/// centres it on the screen when the window opens (and again whenever
+/// `center` turns from `false` to `true`), and wins over `position` at open.
+/// The options are declarative like the rest of the window: a change of a
+/// field becomes the matching command, an unchanged window sends nothing. A
+/// window the user moves keeps where the user put it until the app changes
+/// its declared `position`.
+#derive(Eq, Debug)
+pub(all) struct WindowOptions {
+  min_width : Int32
+  min_height : Int32
+  max_width : Int32
+  max_height : Int32
+  position : (Int32, Int32)?
+  center : Bool
+  always_on_top : Bool
+}
+
+///|
+pub let default_window_options : WindowOptions = {
+  min_width: 0,
+  min_height: 0,
+  max_width: 0,
+  max_height: 0,
+  position: None,
+  center: false,
+  always_on_top: false,
+}
+
+///|
+pub fn WindowOptions::new(
+  min_width~ : Int32 = 0,
+  min_height~ : Int32 = 0,
+  max_width~ : Int32 = 0,
+  max_height~ : Int32 = 0,
+  position~ : (Int32, Int32)? = None,
+  center~ : Bool = false,
+  always_on_top~ : Bool = false,
+) -> WindowOptions {
+  {
+    min_width,
+    min_height,
+    max_width,
+    max_height,
+    position,
+    center,
+    always_on_top,
+  }
+}
+
+///|
+fn WindowOptions::has_limits(self : WindowOptions) -> Bool {
+  self.min_width != 0 ||
+  self.min_height != 0 ||
+  self.max_width != 0 ||
+  self.max_height != 0
+}
+
+///|
+/// The commands that make a freshly opened window `win_id` match `self`.
+fn WindowOptions::open_patches(
+  self : WindowOptions,
+  win_id : Int32,
+  out : Array[Patch],
+) -> Unit {
+  if self.has_limits() {
+    out.push(
+      SetWindowConstraints(
+        win_id,
+        self.min_width,
+        self.min_height,
+        self.max_width,
+        self.max_height,
+      ),
+    )
+  }
+  if self.center {
+    out.push(CenterWindow(win_id))
+  } else {
+    match self.position {
+      Some((x, y)) => out.push(SetWindowPosition(win_id, x, y))
+      None => ()
+    }
+  }
+  if self.always_on_top {
+    out.push(SetAlwaysOnTop(win_id, true))
+  }
+}
+
+///|
+/// The commands that turn the options `old` of an open window into `self`.
+fn WindowOptions::diff_patches(
+  self : WindowOptions,
+  old : WindowOptions,
+  win_id : Int32,
+  out : Array[Patch],
+) -> Unit {
+  if self.has_limits() != old.has_limits() ||
+    self.min_width != old.min_width ||
+    self.min_height != old.min_height ||
+    self.max_width != old.max_width ||
+    self.max_height != old.max_height {
+    out.push(
+      SetWindowConstraints(
+        win_id,
+        self.min_width,
+        self.min_height,
+        self.max_width,
+        self.max_height,
+      ),
+    )
+  }
+  if self.center && !old.center {
+    out.push(CenterWindow(win_id))
+  } else if self.position != old.position {
+    match self.position {
+      Some((x, y)) => out.push(SetWindowPosition(win_id, x, y))
+      None => ()
+    }
+  }
+  if self.always_on_top != old.always_on_top {
+    out.push(SetAlwaysOnTop(win_id, self.always_on_top))
+  }
 }
 
 ///|
@@ -314,8 +462,168 @@ pub fn Window::new(
   icon~ : Icon? = None,
   menus~ : Array[Menu] = [],
   shortcuts~ : Array[Shortcut] = [],
+  options~ : WindowOptions = default_window_options,
 ) -> Window {
-  { id, title, width, height, root, icon, menus, shortcuts, }
+  { id, title, width, height, root, icon, menus, shortcuts, options, }
+}
+
+///|
+/// A window's outer geometry, for persisting and restoring it (protocol v10):
+/// the top-left corner `x`, `y` in logical screen pixels and the content size
+/// `width` x `height` in logical pixels. It is what `Event::WindowGeometry`
+/// reports; `encode` / `decode` turn it into a short text an app can keep in a
+/// settings file, and `restore` brings a stored one back onto the screen.
+#derive(Eq, Debug)
+pub(all) struct WindowBounds {
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+///|
+pub fn WindowBounds::new(
+  x : Int32,
+  y : Int32,
+  width : Int32,
+  height : Int32,
+) -> WindowBounds {
+  { x, y, width, height, }
+}
+
+///|
+/// A decimal integer with an optional leading `-`, within the `Int32` range.
+fn parse_i32(text : String) -> Int32? {
+  let chars = text.to_array()
+  if chars.length() == 0 {
+    return None
+  }
+  let neg = chars[0] == '-'
+  let mut acc : Int64 = 0
+  let mut digits = 0
+  for i = if neg { 1 } else { 0 }; i < chars.length(); i = i + 1 {
+    let d = chars[i].to_int() - '0'.to_int()
+    if d < 0 || d > 9 {
+      return None
+    }
+    acc = acc * 10L + d.to_int64()
+    digits = digits + 1
+    if acc > 2147483648L {
+      return None
+    }
+  }
+  if digits == 0 {
+    return None
+  }
+  let v = if neg { -acc } else { acc }
+  if v > 2147483647L || v < -2147483648L {
+    None
+  } else {
+    Some(v.to_int())
+  }
+}
+
+///|
+/// `x,y,width,height`, e.g. `"120,80,900,640"`.
+pub fn WindowBounds::encode(self : WindowBounds) -> String {
+  "\{self.x},\{self.y},\{self.width},\{self.height}"
+}
+
+///|
+/// The bounds `encode` wrote, or `None` for anything else (wrong field count,
+/// not a number, a non-positive size). Spaces around the numbers are ignored.
+pub fn WindowBounds::decode(text : String) -> WindowBounds? {
+  let parts = text.split(",").collect()
+  if parts.length() != 4 {
+    return None
+  }
+  let nums : Array[Int32] = []
+  for p in parts {
+    match parse_i32(p.trim(chars=" ").to_owned()) {
+      Some(n) => nums.push(n)
+      None => return None
+    }
+  }
+  if nums[2] <= 0 || nums[3] <= 0 {
+    return None
+  }
+  Some({ x: nums[0], y: nums[1], width: nums[2], height: nums[3], })
+}
+
+///|
+/// Make stored bounds safe to restore on a screen of `screen_w` x `screen_h`
+/// logical pixels (a monitor may have gone away or become smaller): the size
+/// is limited to the screen and to at least `min_w` x `min_h`, and the window is
+/// moved so that at least `margin` pixels of it stay visible on every side
+/// that could hide it (a title bar can always be grabbed). A screen of
+/// unknown size (`0`) only limits the size from below.
+pub fn WindowBounds::clamp(
+  self : WindowBounds,
+  screen_w : Int32,
+  screen_h : Int32,
+  min_w~ : Int32 = 100,
+  min_h~ : Int32 = 80,
+  margin~ : Int32 = 80,
+) -> WindowBounds {
+  let mut w = if self.width < min_w { min_w } else { self.width }
+  let mut h = if self.height < min_h { min_h } else { self.height }
+  let mut x = self.x
+  let mut y = self.y
+  if screen_w > 0 && screen_h > 0 {
+    if w > screen_w {
+      w = screen_w
+    }
+    if h > screen_h {
+      h = screen_h
+    }
+    let m = if margin > w { w } else { margin }
+    let mv = if margin > h { h } else { margin }
+    // At least `m` columns / `mv` rows stay on the screen.
+    if x > screen_w - m {
+      x = screen_w - m
+    }
+    if x < m - w {
+      x = m - w
+    }
+    if y > screen_h - mv {
+      y = screen_h - mv
+    }
+    // The title bar must not go above the top edge.
+    if y < 0 {
+      y = 0
+    }
+  }
+  { x, y, width: w, height: h, }
+}
+
+///|
+/// Bounds decoded from `text` and clamped for the screen, or `None` when the
+/// text is not valid bounds.
+pub fn WindowBounds::restore(
+  text : String,
+  screen_w : Int32,
+  screen_h : Int32,
+) -> WindowBounds? {
+  match WindowBounds::decode(text) {
+    Some(b) => Some(b.clamp(screen_w, screen_h))
+    None => None
+  }
+}
+
+///|
+/// The window `win` with the size and position of `bounds`: its declared
+/// `width` / `height` and `options.position`.
+pub fn Window::with_bounds(self : Window, bounds : WindowBounds) -> Window {
+  {
+    ..self,
+    width: bounds.width,
+    height: bounds.height,
+    options: {
+      ..self.options,
+      center: false,
+      position: Some((bounds.x, bounds.y)),
+    },
+  }
 }
 
 ///|
@@ -355,6 +663,17 @@ pub fn validate_windows(windows : Array[Window]) -> Result[Unit, TreeError] {
     }
     if w.width < 0 || w.height < 0 {
       return Err(InvalidWindow(w.id, "window size must be non-negative"))
+    }
+    let o = w.options
+    if o.min_width < 0 ||
+      o.min_height < 0 ||
+      o.max_width < 0 ||
+      o.max_height < 0 {
+      return Err(InvalidWindow(w.id, "window size limits must be non-negative"))
+    }
+    if (o.max_width != 0 && o.max_width < o.min_width) ||
+      (o.max_height != 0 && o.max_height < o.min_height) {
+      return Err(InvalidWindow(w.id, "window maximum size is below its minimum"))
     }
     match w.icon {
       Some(ic) =>

@@ -639,7 +639,7 @@ test "shortcuts parse, validate and match like the chords the hosts report" {
     ok([shortcut(1, "Mod+Tab")]),
     Err(
       InvalidShortcut(
-        0, "shortcut 1: key must be one character, Escape, Enter or F1..F12",
+        0, "shortcut 1: key must be one character, Escape, Enter, F1..F12, an arrow key, Home, End, PageUp or PageDown",
       ),
     ),
   )
