@@ -719,6 +719,13 @@ fn Gen::tr_object(self : Gen, items : Array[TT]) -> String {
         other => other.first().text
       }
       parts.push(key + ": " + self.tr_item(seg[2:]))
+    } else if seg.length() == 1 &&
+      seg[0].first().kind == Ident &&
+      self.lookup(seg[0].first().text) is None &&
+      self.src.syms.contains(seg[0].first().text) {
+      // `{ TITLE }` with a renamed helper: the field keeps the written name
+      let n = seg[0].first().text
+      parts.push(n + ": " + self.src.syms[n])
     } else {
       parts.push(self.tr_item(seg[:]))
     }
@@ -861,6 +868,9 @@ fn Gen::tr_ident(
       } else if unsupported_words.contains(name) {
         self.err(t.off, "'\{name}' is not supported in Luna TSX expressions")
         (name, 0)
+      } else if self.src.syms.contains(name) {
+        // a top-level helper of this file that is renamed in the output
+        (self.src.syms[name], 0)
       } else {
         match (dsl_call_target(name), next) {
           (Some(target), Some(Group(o, _, _))) if o.text == "(" => {

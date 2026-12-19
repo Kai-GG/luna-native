@@ -10,10 +10,33 @@ priv struct Module {
   /// Component names visible in this file: its own and the imported ones, by
   /// local name. Shared with `Component::ns` of every component of the file.
   ns : Map[String, Component]
-  /// `export function` / `export const` that are not components:
-  /// name -> "function" or "constant".
-  helpers : Map[String, String]
+  /// The top-level helper functions and constants of this file (not the
+  /// components), exported or not, by the name they are written with.
+  helpers : Map[String, Helper]
+  /// The helpers of other files that this file imports: local name, the
+  /// module that defines it and the name it has there.
+  imported : Array[ImportedHelper]
   mut default_comp : Component?
+}
+
+///|
+/// A top-level `function` / `const` of a file. Every file has its own symbol
+/// table: the entry file's helpers keep their names in the generated MoonBit,
+/// those of an imported file get the file's prefix (`lib__shout`), so two files
+/// may use the same names (see `Loader::assign_symbols`).
+priv struct Helper {
+  kind : String
+  exported : Bool
+  off : Int32
+  /// The name in the generated MoonBit; set once all modules are loaded.
+  mut mbt : String
+}
+
+///|
+priv struct ImportedHelper {
+  local_name : String
+  imported : String
+  dep : Module
 }
 
 ///|
@@ -159,6 +182,7 @@ fn Loader::load(self : Loader, file : String, text : String) -> Module? {
     comps: [],
     ns: Map([]),
     helpers: Map([]),
+    imported: [],
     default_comp: None,
   }
   for it in items {
@@ -179,11 +203,13 @@ fn Loader::load(self : Loader, file : String, text : String) -> Module? {
             m.default_comp = Some(c)
           }
         }
-      Func(f) => if f.exported { m.helpers[f.name] = "function" }
-      Const(toks, exported) =>
-        if exported {
-          m.helpers[const_name(toks).0] = "constant"
+      Func(f) => self.add_helper(m, "function", f.name, f.off, f.exported)
+      Const(toks, exported) => {
+        let (name, off) = const_name(toks)
+        if name != "" {
+          self.add_helper(m, "constant", name, off, exported)
         }
+      }
       _ => ()
     }
   }
@@ -217,6 +243,30 @@ fn Loader::load(self : Loader, file : String, text : String) -> Module? {
   self.mods[mkey(file)] = m
   self.order.push(m)
   Some(m)
+}
+
+///|
+/// Register a helper of `m`; a second one of the same name in the same file
+/// is an error (other files may use the name freely).
+fn Loader::add_helper(
+  self : Loader,
+  m : Module,
+  kind : String,
+  name : String,
+  off : Int32,
+  exported : Bool,
+) -> Unit {
+  match m.helpers.get(name) {
+    Some(prev) => {
+      let (line, col) = m.src.line_col(prev.off)
+      self.err(
+        m.src,
+        off,
+        "\{kind} \{name} is already defined at \{m.file}:\{line}:\{col}",
+      )
+    }
+    None => m.helpers[name] = { kind, exported, off, mbt: name, }
+  }
 }
 
 ///|
@@ -356,30 +406,203 @@ fn Loader::bind_import(
         m.ns[n.local_name] = c
       }
     None =>
-      // an exported function or constant lives in the one generated MoonBit
-      // package, so naming it in the import only has to be valid
-      if dep.helpers.contains(n.imported) {
-        if n.local_name != n.imported {
+      match dep.helpers.get(n.imported) {
+        Some(h) =>
+          if !h.exported {
+            self.err(
+              m.src,
+              n.off,
+              "\{h.kind} \{n.imported} is not exported by \"\{d.spec}\"; write 'export \{if h.kind == "function" { "function" } else { "const" }} \{n.imported}' there",
+            )
+          } else if m.helpers.contains(n.local_name) ||
+            m.imported.any(fn(i) { i.local_name == n.local_name }) {
+            self.err(
+              m.src,
+              n.off,
+              "'\{n.local_name}' is already defined or imported in this file",
+            )
+          } else {
+            m.imported.push({
+              local_name: n.local_name,
+              imported: n.imported,
+              dep,
+            })
+          }
+        None => {
+          let exported = dep.comps
+            .filter(fn(c) { c.exported })
+            .map(fn(c) { c.name })
+          let hs = dep.helpers
+            .iter()
+            .filter(fn(e) { e.1.exported })
+            .map(fn(e) { e.0 })
+            .collect()
+          let all = exported + hs
+          let hint = if all.length() > 0 {
+            "; it exports \{all.join(", ")}"
+          } else {
+            ""
+          }
           self.err(
             m.src,
             n.off,
-            "the \{dep.helpers[n.imported]} \{n.imported} cannot be renamed on import; use its own name",
+            "\"\{d.spec}\" has no export named \{n.imported}\{hint}",
           )
         }
-      } else {
-        let exported = dep.comps
-          .filter(fn(c) { c.exported })
-          .map(fn(c) { c.name })
-        let hint = if exported.length() > 0 {
-          "; it exports \{exported.join(", ")}"
-        } else {
-          ""
-        }
-        self.err(
-          m.src,
-          n.off,
-          "\"\{d.spec}\" has no export named \{n.imported}\{hint}",
-        )
       }
+  }
+}
+
+///|
+/// The path of `file` as name segments: `a/b/utils.luna.tsx` -> `a`, `b`,
+/// `utils`. Each segment is reduced to identifier characters.
+fn module_segments(file : String) -> Array[String] {
+  let out : Array[String] = []
+  let raw = mkey(file).split("/").map(fn(x) { x.to_owned() }).collect()
+  for i in 0..<raw.length() {
+    let mut seg = raw[i]
+    if seg == "" || seg == "." || seg == ".." {
+      continue
+    }
+    if i == raw.length() - 1 {
+      if seg.has_suffix(".luna.tsx") {
+        seg = substr(seg, 0, seg.length() - 9)
+      } else if seg.has_suffix(".tsx") {
+        seg = substr(seg, 0, seg.length() - 4)
+      }
+    }
+    let sb = StringBuilder()
+    for c in seg {
+      sb.write_char(if is_ident_char(c) { c } else { '_' })
+    }
+    let t = sb.to_string()
+    if t != "" {
+      out.push(t)
+    }
+  }
+  out
+}
+
+///|
+/// The last `k` segments joined with `_` (all of them when there are fewer).
+fn segments_tail(segs : Array[String], k : Int32) -> String {
+  let from = if k >= segs.length() { 0 } else { segs.length() - k }
+  segs[from:].iter().collect().join("_")
+}
+
+///|
+/// A name fragment that is safe at the start of a MoonBit value name: it starts
+/// with a lowercase letter.
+fn lower_start(s : String) -> String {
+  if s == "" {
+    return "m"
+  }
+  let cs = s.to_array()
+  let c = cs[0]
+  if c >= 'A' && c <= 'Z' {
+    cs[0] = (c.to_int() + 32).unsafe_to_char()
+    String::from_array(cs[:])
+  } else if c >= 'a' && c <= 'z' {
+    s
+  } else {
+    "m_" + s
+  }
+}
+
+///|
+/// The prefix of every non-entry module: its file name without extension
+/// (`utils.luna.tsx` -> `utils`), preceded by as many parent directories as it
+/// takes to tell it from every other module (`a/utils` and `b/utils` ->
+/// `a_utils`, `b_utils`). Deterministic for a given set of files.
+fn module_prefixes(mods : Array[Module], entry : Module) -> Map[String, String] {
+  let chosen : Map[String, String] = Map([])
+  let used : Map[String, Bool] = Map([])
+  let segs : Map[String, Array[String]] = Map([])
+  let pending : Array[Module] = []
+  for m in mods {
+    if mkey(m.file) != mkey(entry.file) {
+      segs[mkey(m.file)] = module_segments(m.file)
+      pending.push(m)
+    }
+  }
+  let mut k = 1
+  let mut left = pending
+  while left.length() > 0 && k <= 32 {
+    let counts : Map[String, Int32] = Map([])
+    for m in left {
+      let c = lower_start(segments_tail(segs[mkey(m.file)], k))
+      counts[c] = counts.get_or_default(c, 0) + 1
+    }
+    let rest : Array[Module] = []
+    for m in left {
+      let c = lower_start(segments_tail(segs[mkey(m.file)], k))
+      if counts[c] == 1 && !used.contains(c) {
+        chosen[mkey(m.file)] = c
+        used[c] = true
+      } else {
+        rest.push(m)
+      }
+    }
+    left = rest
+    k = k + 1
+  }
+  // identical sanitized paths (`a-b.tsx` and `a_b.tsx`): number them
+  let mut n = 2
+  for m in left {
+    let base = lower_start(segments_tail(segs[mkey(m.file)], 1))
+    let mut c = "\{base}\{n}"
+    while used.contains(c) {
+      n = n + 1
+      c = "\{base}\{n}"
+    }
+    chosen[mkey(m.file)] = c
+    used[c] = true
+    n = n + 1
+  }
+  chosen
+}
+
+///|
+/// Give every top-level helper function and constant its name in the one
+/// generated MoonBit package, and fill each file's symbol table.
+///
+/// The entry file keeps the names it was written with. A helper of an imported
+/// file is `<file prefix>__<name>` (`lib__shout`), exported or not, so two
+/// files can define the same `const TITLE` or `function format` without
+/// clashing, and an import can rename a helper (`import { shout as yell }`).
+fn Loader::assign_symbols(self : Loader, entry : Module) -> Unit {
+  let prefixes = module_prefixes(self.order, entry)
+  let taken : Map[String, String] = Map([])
+  for m in self.order {
+    let is_entry = mkey(m.file) == mkey(entry.file)
+    for e in m.helpers {
+      let (name, h) = e
+      h.mbt = if is_entry {
+        name
+      } else {
+        "\{prefixes.get_or_default(mkey(m.file), "m")}__\{name}"
+      }
+      let (line, col) = m.src.line_col(h.off)
+      match taken.get(h.mbt) {
+        Some(prev) =>
+          self.err(
+            m.src,
+            h.off,
+            "\{h.kind} \{name} would be generated as \{h.mbt}, which is already the name of the helper at \{prev}; rename one of them",
+          )
+        None => taken[h.mbt] = "\{m.file}:\{line}:\{col}"
+      }
+      if h.mbt != name {
+        m.src.syms[name] = h.mbt
+      }
+    }
+  }
+  for m in self.order {
+    for i in m.imported {
+      match i.dep.helpers.get(i.imported) {
+        Some(h) => if h.mbt != i.local_name { m.src.syms[i.local_name] = h.mbt }
+        None => ()
+      }
+    }
   }
 }

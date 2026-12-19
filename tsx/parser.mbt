@@ -377,6 +377,16 @@ fn Parser::parse_container(self : Parser) -> Node? raise SyntaxFail {
       break
     }
     let t = lx.next_tok()
+    if out.length() == 0 && stack.is_empty() && t.is_punct("(") {
+      // `{(cond ? <A /> : <B />)}`: a parenthesized conditional
+      match self.try_parenthesized_cond() {
+        Some(el) => {
+          self.expect('}', "'}' to end the conditional")
+          return Some(Element(el))
+        }
+        None => ()
+      }
+    }
     if t.kind == Punct && t.text.length() == 1 {
       let ch = t.text[0].unsafe_to_char()
       if ch == '(' || ch == '[' || ch == '{' {
@@ -436,6 +446,36 @@ fn Parser::parse_container(self : Parser) -> Node? raise SyntaxFail {
 }
 
 ///|
+/// After the `(` that opens a `{...}` child: the conditional it wraps, when the
+/// parentheses hold one (`(a ? <A /> : <B />)`, `(a && <A />)`, nested
+/// conditionals included) and nothing else. Anything else is an ordinary
+/// expression: the position is restored and `None` is returned.
+fn Parser::try_parenthesized_cond(self : Parser) -> ElementNode? {
+  let lx = self.lx
+  let save = lx.pos
+  let save_operand = lx.prev_operand
+  let r : ElementNode? = self.parenthesized_cond() catch { _ => None }
+  if r is None {
+    lx.pos = save
+    lx.prev_operand = save_operand
+  }
+  r
+}
+
+///|
+fn Parser::parenthesized_cond(self : Parser) -> ElementNode? raise SyntaxFail {
+  let el = self.parse_nested_cond("conditional")
+  let lx = self.lx
+  lx.skip_ws()
+  if lx.peek() == ')' {
+    lx.pos = lx.pos + 1
+    Some(el)
+  } else {
+    None
+  }
+}
+
+///|
 /// Whether JSX starts here: `<`, or `(` and then `<`. The position is kept.
 fn Parser::jsx_start_ahead(self : Parser) -> Bool raise SyntaxFail {
   let lx = self.lx
@@ -446,6 +486,12 @@ fn Parser::jsx_start_ahead(self : Parser) -> Bool raise SyntaxFail {
     lx.pos = lx.pos + 1
     lx.skip_ws()
     r = lx.peek() == '<'
+    if !r {
+      // `(cond ? <A /> : <B />)`: a parenthesized nested conditional
+      let operand = lx.prev_operand
+      r = self.try_parenthesized_cond() is Some(_)
+      lx.prev_operand = operand
+    }
   }
   lx.pos = save
   r
@@ -529,7 +575,8 @@ fn Parser::parse_branch(
   }
   if lx.peek() == '(' {
     lx.pos = lx.pos + 1
-    let inner = self.parse_branch(what, allow_chain)
+    // the parentheses delimit a nested conditional, also after `&&`
+    let inner = self.parse_branch(what, true)
     lx.skip_ws()
     self.expect(')', "')' to close the parenthesized \{what}")
     return inner

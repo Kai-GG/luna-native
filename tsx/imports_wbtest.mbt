@@ -183,8 +183,10 @@ test "exported helper functions and constants are shared by all files" {
     ),
     [("lib.luna.tsx", lib)],
   )
-  assert_true(code.contains("pub fn shout("))
-  assert_true(code.contains("shout(\"hey\")") || code.contains("shout("))
+  assert_true(code.contains("pub fn lib__shout("))
+  assert_true(
+    code.contains("lib__shout(\"hey\")") || code.contains("lib__shout("),
+  )
 }
 
 ///|
@@ -382,14 +384,12 @@ test "a file of exported components only is a library, not an app" {
 }
 
 ///|
-test "two files defining the same helper function is an error" {
+test "two files defining the same helper function no longer clash" {
   let lib = "export function dup(): string {\n  return \"a\";\n}\nexport function L() {\n  return <Text>l</Text>;\n}\n"
   let src = "import { L } from \"./lib\";\nexport function dup(): string {\n  return \"b\";\n}\nexport default function App() {\n  return <Window title=\"t\"><L /></Window>;\n}\n"
-  assert_true(
-    mf(src, [("lib.luna.tsx", lib)]).contains(
-      "app.luna.tsx:2:17: error: function dup is already defined at lib.luna.tsx:1:17",
-    ),
-  )
+  let code = mf(src, [("lib.luna.tsx", lib)])
+  assert_true(code.contains("pub fn dup("))
+  assert_true(code.contains("pub fn lib__dup("))
 }
 
 ///|

@@ -507,6 +507,7 @@ fn split_context_menus(nodes : Array[Node]) -> (Array[Node], Array[ElementNode])
 fn Gen::context_menu_arg(
   self : Gen,
   menus : Array[ElementNode],
+  id : String,
   args : Array[String],
   sink : Array[String],
 ) -> Unit {
@@ -518,9 +519,32 @@ fn Gen::context_menu_arg(
   }
   let m = menus[0]
   self.check_attrs(m, [])
-  let items = self.menu_items(m.children, "ContextMenu", sink)
-  if items.length() > 0 {
-    args.push("menu=[\n\{items.join(",\n")},\n]")
+  let dynamic : Array[Bool] = []
+  let entries = self.menu_entries(
+    m.children,
+    "ContextMenu",
+    sink,
+    true,
+    dynamic,
+  )
+  if dynamic.length() == 0 {
+    // static: part of the element's constructor
+    let items : Array[String] = []
+    for e in entries {
+      match e {
+        Item(x) => items.push(x)
+        Cond(_, _, _) => ()
+      }
+    }
+    if items.length() > 0 {
+      args.push("menu=[\n\{items.join(",\n")},\n]")
+    }
+  } else {
+    // reactive labels / states or conditional entries: one binding rebuilds
+    // the entry list, the runtime sends a patch only when it changed
+    sink.push(
+      "rt.bind_context_menu(\{id}, fn() {\nlet items : Array[@core.MenuItem] = []\n\{menu_entry_stmts(entries)}\nitems\n})",
+    )
   }
 }
 
@@ -889,7 +913,7 @@ fn Gen::gen_element(
       self.cursor_arg(el, id, args, sink)
       self.pointer_props(el, id, args, sink)
       let (body, menus) = split_context_menus(el.children)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       let kids = self.gen_nodes(body, sink)
       [container_expr(ctor, id, kids, args)]
     }
@@ -911,7 +935,7 @@ fn Gen::gen_element(
       self.cursor_arg(el, id, args, sink)
       self.pointer_props(el, id, args, sink)
       let (body, menus) = split_context_menus(el.children)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       let text = self.text_content({ ..el, children: body, }, id, sink)
       [leaf_expr("label", id, text, args)]
     }
@@ -931,7 +955,7 @@ fn Gen::gen_element(
       )
       self.handler(el, ["onClick"], "press", id, sink)
       let (body, menus) = split_context_menus(el.children)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       let text = self.text_content({ ..el, children: body, }, id, sink)
       [leaf_expr("button", id, text, args)]
     }
@@ -964,7 +988,7 @@ fn Gen::gen_element(
       if tag == "Input" {
         self.input_extras(el, id, args, sink)
       }
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       let mut text = "\"\""
       match find_attr(el, "value") {
         Some(a) => {
@@ -1011,7 +1035,7 @@ fn Gen::gen_element(
       self.handler(el, ["onToggle", "onChange"], "toggle", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
       let (body, menus) = split_context_menus(el.children)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       let text = self.text_content({ ..el, children: body, }, id, sink)
       [
         leaf_expr(
@@ -1037,7 +1061,7 @@ fn Gen::gen_element(
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
       self.pointer_props(el, id, args, sink)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       let mut src = "@core.Empty"
       match find_attr(el, "src") {
         Some(a) => {
@@ -1086,7 +1110,7 @@ fn Gen::gen_element(
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       self.bool_arg(
         el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
       )
@@ -1118,7 +1142,7 @@ fn Gen::gen_element(
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       self.widget_prop(el, "value", "bind_value", "value", id, args, sink)
       self.widget_prop(
         el, "indeterminate", "bind_indeterminate", "indeterminate", id, args, sink,
@@ -1136,7 +1160,7 @@ fn Gen::gen_element(
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
-      self.context_menu_arg(menus, args, sink)
+      self.context_menu_arg(menus, id, args, sink)
       self.bool_arg(
         el, "enabled", "bind_enabled", "enabled", false, id, args, sink,
       )

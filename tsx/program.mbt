@@ -139,16 +139,84 @@ fn Gen::static_attr(self : Gen, el : ElementNode, name : String) -> String? {
 }
 
 ///|
-/// The `@core.menu_item(...)` expressions of the `<MenuItem>` and
-/// `<MenuSeparator>` children of a `<Menu>` or `<ContextMenu>`; `what` names
-/// the parent in diagnostics.
-fn Gen::menu_items(
+/// One entry of a menu under construction: an item expression, or a condition
+/// that picks entries (a `<Show>` / `cond && <MenuItem>` / `cond ? ... : ...` in
+/// a `<ContextMenu>`).
+priv enum MenuEntry {
+  Item(String)
+  Cond(String, Array[MenuEntry], Array[MenuEntry])
+}
+
+///|
+/// The text of a menu item label. With `dyn_ok` it may read signals or local
+/// values (`dynamic` is then set); otherwise it must be static.
+fn Gen::menu_label(
+  self : Gen,
+  nodes : Array[Node],
+  off : Int32,
+  dyn_ok : Bool,
+  dynamic : Array[Bool],
+) -> String {
+  if !dyn_ok {
+    return self.static_text(nodes, "a menu item label", off)
+  }
+  let parts : Array[TextPart] = []
+  self.text_parts(nodes, parts, "MenuItem")
+  let sb = StringBuilder()
+  sb.write_char('"')
+  for p in parts {
+    match p {
+      Lit(s) => sb.write_string(escape_mbt_string(s))
+      Ex(out) => {
+        if out.reactive || out.has_local {
+          dynamic.push(true)
+        }
+        write_interpolated(sb, out.text)
+      }
+    }
+  }
+  sb.write_char('"')
+  sb.to_string()
+}
+
+///|
+/// An attribute of a menu item: static, or (with `dyn_ok`) any expression.
+fn Gen::menu_attr(
+  self : Gen,
+  it : ElementNode,
+  name : String,
+  dyn_ok : Bool,
+  dynamic : Array[Bool],
+) -> String? {
+  if !dyn_ok {
+    return self.static_attr(it, name)
+  }
+  match find_attr(it, name) {
+    None => None
+    Some(a) => {
+      let out = self.attr_out(a)
+      if out.reactive || out.has_local {
+        dynamic.push(true)
+      }
+      Some(out.text)
+    }
+  }
+}
+
+///|
+/// The entries of the `<MenuItem>` and `<MenuSeparator>` children of a `<Menu>`
+/// or `<ContextMenu>`; `what` names the parent in diagnostics. A
+/// `<ContextMenu>` (`dyn_ok`) may also hold conditions and reactive labels and
+/// states; `dynamic` is set when it does.
+fn Gen::menu_entries(
   self : Gen,
   nodes : Array[Node],
   what : String,
   sink : Array[String],
-) -> Array[String] {
-  let items : Array[String] = []
+  dyn_ok : Bool,
+  dynamic : Array[Bool],
+) -> Array[MenuEntry] {
+  let items : Array[MenuEntry] = []
   for n in nodes {
     match n {
       Element({ tag: "MenuItem", .. } as it) => {
@@ -157,29 +225,58 @@ fn Gen::menu_items(
         ])
         let id = self.alloc_id(it, sink)
         let args : Array[String] = []
-        match self.static_attr(it, "shortcut") {
+        match self.menu_attr(it, "shortcut", dyn_ok, dynamic) {
           Some(s) => args.push("shortcut=\{s}")
           None => ()
         }
-        match self.static_attr(it, "enabled") {
+        match self.menu_attr(it, "enabled", dyn_ok, dynamic) {
           Some(s) => args.push("enabled=\{s}")
           None => ()
         }
-        match self.static_attr(it, "disabled") {
+        match self.menu_attr(it, "disabled", dyn_ok, dynamic) {
           Some(s) => args.push("enabled=!(\{s})")
           None => ()
         }
         self.handler(it, ["onSelect", "onMenu"], "menu", id, sink)
-        let label = self.static_text(
-          it.children,
-          "a menu item label",
-          it.tag_off,
-        )
+        let label = self.menu_label(it.children, it.tag_off, dyn_ok, dynamic)
         let a = if args.length() > 0 { ", " + args.join(", ") } else { "" }
-        items.push("@core.menu_item(\{id}, \{label}\{a})")
+        items.push(Item("@core.menu_item(\{id}, \{label}\{a})"))
       }
       Element({ tag: "MenuSeparator", .. }) =>
-        items.push("@core.menu_separator()")
+        items.push(Item("@core.menu_separator()"))
+      Element({ tag: "Show", .. } as sh) if dyn_ok => {
+        self.check_attrs(sh, ["when", "fallback"])
+        dynamic.push(true)
+        let cond = match find_attr(sh, "when") {
+          Some(a) => self.attr_out(a).text
+          None => {
+            self.err(sh.tag_off, "<Show> needs a when={condition} prop")
+            "false"
+          }
+        }
+        let then_ = self.menu_entries(sh.children, what, sink, dyn_ok, dynamic)
+        let else_ = match find_attr(sh, "fallback") {
+          Some({ value: Jsx(fb), .. }) =>
+            self.menu_entries([Element(fb)], what, sink, dyn_ok, dynamic)
+          Some({ off, .. }) => {
+            self.err(
+              off, "fallback must be an element: fallback={<MenuItem>...</MenuItem>}",
+            )
+            []
+          }
+          None => []
+        }
+        items.push(Cond(cond, then_, else_))
+      }
+      Element({ tag: "" | "Fragment", .. } as fr) =>
+        for e in self.menu_entries(fr.children, what, sink, dyn_ok, dynamic) {
+          items.push(e)
+        }
+      Element({ tag: "For", .. } as e) if dyn_ok =>
+        self.err(
+          e.tag_off,
+          "<For> is not supported inside <ContextMenu>: write the entries out with conditions (cond && <MenuItem>), or build the list in MoonBit with Runtime::bind_context_menu",
+        )
       Element(e) =>
         self.err(
           e.tag_off,
@@ -194,6 +291,46 @@ fn Gen::menu_items(
     }
   }
   items
+}
+
+///|
+/// The `@core.menu_item(...)` expressions of the `<MenuItem>` and
+/// `<MenuSeparator>` children of a `<Menu>` (static).
+fn Gen::menu_items(
+  self : Gen,
+  nodes : Array[Node],
+  what : String,
+  sink : Array[String],
+) -> Array[String] {
+  let out : Array[String] = []
+  for e in self.menu_entries(nodes, what, sink, false, []) {
+    match e {
+      Item(x) => out.push(x)
+      Cond(_, _, _) => ()
+    }
+  }
+  out
+}
+
+///|
+/// `items.push(...)` statements (and `if` statements for conditions) that build
+/// the entries of a dynamic menu.
+fn menu_entry_stmts(entries : Array[MenuEntry]) -> String {
+  let lines : Array[String] = []
+  for e in entries {
+    match e {
+      Item(x) => lines.push("items.push(\{x})")
+      Cond(c, t, f) =>
+        if f.length() == 0 {
+          lines.push("if \{c} {\n\{menu_entry_stmts(t)}\n}")
+        } else {
+          lines.push(
+            "if \{c} {\n\{menu_entry_stmts(t)}\n} else {\n\{menu_entry_stmts(f)}\n}",
+          )
+        }
+    }
+  }
+  lines.join("\n")
 }
 
 ///|
@@ -486,6 +623,10 @@ fn compile_modules(
   file : String,
   core_alias : String,
 ) -> Result[Compiled, Array[Diagnostic]] {
+  ld.assign_symbols(entry)
+  if ld.diags.length() > 0 {
+    return Err(ld.diags)
+  }
   let g = Gen::new(entry.src, entry.ns)
   let order = entry.comps
   // the root component of the entry file
@@ -518,24 +659,14 @@ fn compile_modules(
     !order.any(fn(c) { returns_window(c.root) })
   // top-level helpers and raw MoonBit of every file, dependencies first
   let top : Array[String] = []
-  let defined : Map[String, String] = Map([])
   for m in ld.order {
     g.src = m.src
     g.components = m.ns
     for it in m.items {
       match it {
         Raw(r) => top.push("///|\n" + r.trim(chars=" \t\n").to_owned())
-        Func(f) => {
-          g.define_once(defined, "function", f.name, f.off)
-          top.push(g.gen_function(f))
-        }
-        Const(toks, exported) => {
-          let (name, off) = const_name(toks)
-          if name != "" {
-            g.define_once(defined, "constant", name, off)
-          }
-          top.push(g.gen_const(toks, exported))
-        }
+        Func(f) => top.push(g.gen_function(f))
+        Const(toks, exported) => top.push(g.gen_const(toks, exported))
         Component(_) | Import(_) => ()
       }
     }
@@ -582,20 +713,9 @@ fn compile_modules(
 }
 
 ///|
-/// Report a second top-level function or constant of the same name (all files
-/// of a program share one generated MoonBit package).
-fn Gen::define_once(
-  self : Gen,
-  defined : Map[String, String],
-  kind : String,
-  name : String,
-  off : Int32,
-) -> Unit {
-  let (line, col) = self.src.line_col(off)
-  match defined.get(name) {
-    Some(prev) => self.err(off, "\{kind} \{name} is already defined at \{prev}")
-    None => defined[name] = "\{self.src.file}:\{line}:\{col}"
-  }
+/// The name a top-level helper of the file being generated has in the output.
+fn Gen::sym(self : Gen, name : String) -> String {
+  self.src.syms.get(name).unwrap_or(name)
 }
 
 ///|
@@ -635,7 +755,7 @@ fn Gen::gen_function(self : Gen, f : FuncDecl) -> String {
     ""
   }
   let body = self.with_scope(inner, fn() { self.tr_block(build_tree(f.body)) })
-  "///|\n\{self.mark(f.off)}\n\{if f.exported { "pub " } else { "" }}fn \{f.name}(\{ps.join(", ")})\{ret} {\n\{body}\n}"
+  "///|\n\{self.mark(f.off)}\n\{if f.exported { "pub " } else { "" }}fn \{self.sym(f.name)}(\{ps.join(", ")})\{ret} {\n\{body}\n}"
 }
 
 ///|
@@ -650,7 +770,7 @@ fn Gen::gen_const(self : Gen, toks : Array[Tok], exported : Bool) -> String {
   let c = find_leaf(tree[:], ":")
   let ty = if c == 2 && c < eq { " : " + self.tr_type(tree[3:eq]) } else { "" }
   let value = self.tr_item(tree[eq + 1:])
-  "///|\n\{if exported { "pub " } else { "" }}let \{name}\{ty} = \{value}"
+  "///|\n\{if exported { "pub " } else { "" }}let \{self.sym(name)}\{ty} = \{value}"
 }
 
 ///|

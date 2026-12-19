@@ -28,6 +28,12 @@ priv struct Src {
   file : String
   chars : Array[Char]
   line_starts : Array[Int32]
+  /// The module's symbol table: the name a top-level helper function or
+  /// constant has in this file -> the name it has in the generated MoonBit
+  /// (`lib__shout`). Only names that are renamed are listed; the module
+  /// loader fills it once every module is known, and it travels with the
+  /// source when a component of another file is inlined.
+  syms : Map[String, String]
 }
 
 ///|
@@ -44,7 +50,7 @@ fn Src::new(file : String, text : String) -> Src {
       line_starts.push(i + 1)
     }
   }
-  { file, chars, line_starts, }
+  { file, chars, line_starts, syms: Map([]), }
 }
 
 ///|

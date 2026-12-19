@@ -11,7 +11,7 @@ pub fn dot_glyph(on : Bool) -> String {
 
 ///|
 // @luna-tsx tests/tsx_fixtures/multi_badges.luna.tsx:5:17
-pub fn badge_title(label : String) -> String {
+pub fn multi_badges__badge_title(label : String) -> String {
   return "[\{label}]"
 }
 
@@ -69,7 +69,7 @@ pub impl @core.App for Multi with fn view(_) {
         @core.label(6, ""),
         @core.row(7, [
           @core.label(8, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-          @core.label(9, "\{badge_title("count")}"),
+          @core.label(9, "\{multi_badges__badge_title("count")}"),
         ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
       ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
     ], style={ ..@core.Style::new(), padding: @core.edges_all(4.0), gap: @core.gap_all(2.0) }),
@@ -116,7 +116,7 @@ pub impl @core.App for Multi with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:8:3
   let n = rt.create_signal(1)
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:9:3
-  let label = fn() { badge_title("n=\{n.get()}") }
+  let label = fn() { multi_badges__badge_title("n=\{n.get()}") }
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:13:8
   self.press[2] = fn() { n.set(n.get() + 1) }
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:16:12 <Card>
@@ -128,7 +128,7 @@ pub impl @core.App for Multi with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:19:12 <StatusBadge>
   // @luna-tsx tests/tsx_fixtures/multi_badges.luna.tsx:12:8 <Dot>
   rt.bind_text(11, fn() { "\{dot_glyph(((n.get() > 2)))}" })
-  rt.bind_text(12, fn() { "\{badge_title((label()))}" })
+  rt.bind_text(12, fn() { "\{multi_badges__badge_title((label()))}" })
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:21:14
   rt.show(14, fn() { n.get() > 1 }, fn() {
     let _id1 = rt.new_id()
