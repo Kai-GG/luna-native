@@ -53,6 +53,7 @@ enum { S_CONNECTING = 0, S_OPEN = 1, S_CLOSING = 2, S_CLOSED = 3 };
 #define CLOSE_TIMEOUT_MS 5000
 
 static volatile LONG live_ws; /* connections not yet fully released */
+#define TRACE(...) do { fprintf(stderr, "[ws-trace %lu] ", (unsigned long)GetTickCount()); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); fflush(stderr); } while (0) /* TEMP */
 
 typedef struct Ev { struct Ev *next; int kind, code, flag; size_t len; uint8_t *data; } Ev;
 typedef struct Out { struct Out *next; int kind; size_t len; uint8_t *data; } Out;
@@ -140,6 +141,7 @@ static void push_event(Ws *w, int kind, const void *data, size_t len) {
 
 /* The connection is over: queue `Error` (when err != 0) and `Closed` exactly once. */
 static void finish(Ws *w, int err, int err_flag, const char *err_msg, int code, const char *reason, size_t rlen, int clean) {
+  TRACE("finish err=%d code=%d clean=%d msg=%s", err, code, clean, err_msg ? err_msg : "");
   EnterCriticalSection(&w->lock);
   if (!w->terminal) {
     w->terminal = 1;
@@ -250,6 +252,7 @@ static unsigned __stdcall writer_thread(void *arg);
 /* Connect: returns 0 when the upgrade succeeded (w->ws is set, protocol filled). */
 static int do_connect(Ws *w, char *protocol, size_t pcap) {
   int rc = -1;
+  TRACE("connect %s", w->url);
   wchar_t *wurl = NULL, *host = NULL, *wheaders = NULL, *wagent = NULL;
   const char *agent = "luna-native-net/0.6";
   char *agent_copy = NULL, *hbuf = NULL;
@@ -342,7 +345,9 @@ static int do_connect(Ws *w, char *protocol, size_t pcap) {
   }
   if (wheaders[0] && !WinHttpAddRequestHeaders(q, wheaders, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) { fail_from_error(w, "WinHttpAddRequestHeaders"); goto out; }
 
+  TRACE("send request");
   if (!WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) { fail_from_error(w, "WinHttpSendRequest"); goto out; }
+  TRACE("receive response");
   if (!WinHttpReceiveResponse(q, NULL)) { fail_from_error(w, "WinHttpReceiveResponse"); goto out; }
 
   DWORD code = 0, sz = sizeof code;
@@ -366,6 +371,7 @@ static int do_connect(Ws *w, char *protocol, size_t pcap) {
       }
     }
   }
+  TRACE("status %lu, complete upgrade", (unsigned long)code);
   HINTERNET wsh = WinHttpWebSocketCompleteUpgrade(q, 0);
   if (!wsh) { fail_from_error(w, "WinHttpWebSocketCompleteUpgrade"); goto out; }
   /* the request handle was consumed by the upgrade as far as we are concerned: close it */
@@ -424,7 +430,9 @@ static void reader_main(Ws *w) {
 
     DWORD got = 0;
     WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
+    TRACE("receive");
     DWORD err = WinHttpWebSocketReceive(wsh, chunk, RECV_CHUNK, &got, &type);
+    TRACE("received err=%lu type=%d got=%lu", (unsigned long)err, (int)type, (unsigned long)got);
     if (err != ERROR_SUCCESS) {
       if (is_terminal(w) || cancelled(w)) break;
       if (err == ERROR_WINHTTP_TIMEOUT) continue;
