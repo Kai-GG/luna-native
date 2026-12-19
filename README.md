@@ -67,7 +67,7 @@ moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名；LUNA_TARGET=cmd/tsx_todo_macos 等变量可打包其他 Demo）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
-moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例（含两个旗舰应用）+ 编译夹具（Repo Explorer 与 Stream Workbench 的异步部分只在 native 编译）
+moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench examples/ai_chat tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例（含三个旗舰应用）+ 编译夹具（异步与本地文件部分只在 native 编译）
 sh tests/tsx-watch.sh                          # luna-tsx --watch 端到端（先 moon build cmd/luna-tsx --target native）
 moon run cmd/tsx_todo --target native          # 由 TSX 编译出的待办应用（Linux；cmd/tsx_todo_macos、cmd/tsx_todo_windows）
 ```
@@ -199,6 +199,20 @@ LUNA_DATA_DIR=/tmp/luna-demo _build/native/debug/build/cmd/stream_workbench/stre
 `core/tray_wbtest.mbt`、`desktop/gtk/tray_wbtest.mbt` 覆盖协议层；三平台端到端 `tests/gtk-stream-workbench.sh`、`tests/macos-stream-workbench.sh`、`tests/windows-stream-workbench.ps1`（回环夹具 + 临时数据目录）。
 **诚实说明**：macOS 与 Windows 脚本只在 CI 上验证（开发机是 Linux）；CI 还检查 `stream_workbench_macos` 的 `minos 13.0` 与只链接 `libSystem`。
 **macOS 未打包的二进制不会弹出通知**（`UNUserNotificationCenter` 在没有 bundle 的进程里会抛异常，所以只在带 bundle identifier 的 `.app` 里才投递；见 [平台后端笔记](docs/platform-hosts.md)）；GTK 的托盘依赖 `GtkStatusIcon`（GNOME 需要 AppIndicator 扩展），通知依赖 `notify-send`。
+
+#### v0.6.0 旗舰应用：Luna AI Chat（7 文件 TSX、SSE + WebSocket、变高虚拟列表、Markdown/Table/Tree 与多窗口）
+
+[`examples/ai_chat`](examples/ai_chat/README.md)（`cmd/ai_chat`、`cmd/ai_chat_macos`、`cmd/ai_chat_windows`）把 v0.6.0 的全部能力端到端串联起来：
+- **多文件 TSX 与按文件符号隔离**：由 7 个 `.luna.tsx` 模块（`app`、`components`、`sidebar`、`chat_pane`、`inspector`、`modals`、`settings_window`）组成，各自持有隔离的私有辅助符号，由 `luna-tsx` 编译为单一 `app.gen.mbt`；领域状态、协议解析与存储为纯 MoonBit，可在 `--target native` 与 `--target js` 上无界面测试。
+- **实时 SSE + 离线 Demo 模式 + 全双工 WebSocket 房间**：支持 OpenAI 兼容 `/v1/chat/completions` 流式 SSE（`fetch_sse` + `CancelToken`，密码 `<Input>` Bearer token 仅存内存）、开箱即用的离线 **Demo Mode**（逐块流式输出含标题、代码块、链接、表格的 Markdown），以及基于 `net/` 原生 WebSocket + `reconnecting` 辅助器的实时协作房间。
+- **v0.6.0 核心组件与协议 v10**：聊天消息流使用变高 `<VirtualList measure stickToBottom>`（“2k Msgs”基准按钮载入 2,000 条变高消息，实测活跃挂载节点始终 `<= 50`）与纯 MoonBit `<Markdown streaming>`（代码块一键 Copy、外链 `OpenExternal`）；左侧 `<Tree>` 工作区折叠树带键盘导航与响应式 `<ContextMenu>`；右侧 `<Tabs>` 内含可排序/拖拉列宽的 `<Table>` 指标表与可聚焦模板卡（`focusable` + `focusStyle` + 作用域快捷键）；嵌套可键盘/鼠标缩放的 `<SplitPane>`；声明式次级 **Settings** `<Window>`（含 `WindowBounds` 持久化）、`Ctrl/Cmd+K` 命令面板 `<Modal>`、锚定模式切换 `<Popover>`、tooltip、拖拽文件附加、托盘与完成通知。
+
+```sh
+moon build cmd/ai_chat --target native && _build/native/debug/build/cmd/ai_chat/ai_chat.exe                       # Linux（GTK）：默认离线 Demo Mode，可切换 SSE / WS
+LUNA_DATA_DIR=/tmp/luna-ai-demo _build/native/debug/build/cmd/ai_chat/ai_chat.exe --fixture --trace             # 离线：内置回环 SSE + WebSocket 夹具服务器
+```
+
+测试：`moon test examples/ai_chat`（native 21 个、JS 19 个：`MemoryHost`、`MockHttpClient`、`MockWebSocketClient`、2,000 条变高消息挂载节点 `<= 50`、`CancelToken`、`Tree`/`Table`/`Modal`/`Popover`/次级窗口与 `WindowBounds` 持久化）；Linux CI 在 Xvfb 下运行 `tests/gtk-ai-chat.sh`，macOS arm64 CI 验证 `--release` 二进制为 `minos 13.0` 且仅链接 `/usr/lib/libSystem.B.dylib`（无 OpenSSL / `libcurl`），Windows CI 同步构建与测试（不支持 macOS x86-64）。
 
 ### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
 

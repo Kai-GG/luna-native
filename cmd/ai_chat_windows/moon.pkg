@@ -1,0 +1,13 @@
+import {
+  "luna-native/luna/examples/ai_chat" @app,
+  "luna-native/luna/desktop/windows",
+  "luna-native/luna/net/windows" @httpc,
+  "luna-native/luna/core",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+)

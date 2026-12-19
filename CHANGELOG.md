@@ -5,6 +5,32 @@ protocol. The host protocol has its own number (`core.protocol_version`).
 
 ## [Unreleased]
 
+### v0.6.0 (in progress — host protocol v10)
+
+Luna Native 0.6.0 brings the host protocol from v9 to **v10**, adds native 3-OS full-duplex WebSockets, variable-height virtualization, pure MoonBit rich widgets (`Markdown`, `Table`, `Tree`), TSX per-file symbol isolation & the unified `luna` CLI, and the **Luna AI Chat** flagship multi-file TSX application:
+
+- **TSX symbol isolation, reactive `<ContextMenu>` and the `luna` CLI (#37, Wave 1C).**
+  - Per-file TSX symbol tables with deterministic name mangling (`<module>__<symbol>`), allowing sibling `.luna.tsx` modules to define private helpers and constants with identical names without collision and to import/rename non-component helpers and constants.
+  - Reactive `<ContextMenu>` lowering to `Runtime::bind_context_menu` (dynamic labels, `disabled` states, conditional `&&` / ternary entries) plus parenthesized and nested ternary JSX conditionals.
+  - Unified `luna` developer CLI (`cmd/luna`, `docs/cli.md`) with `new`, `dev`, `check`, and `bundle` commands verified end-to-end on Linux, macOS arm64 (signed `.app`), and Windows (`tests/luna-cli.sh`, `tests/luna-cli.ps1`).
+- **Protocol v10: keyboard focus system, overlays and multi-window lifecycle (#39, Wave 1A).** `core.protocol_version` is **10**.
+  - Container keyboard focus (`focusable`, `focus_style`, `Focused`/`Blurred`/`KeyDown`, Tab / Shift+Tab document-order traversal, node-scoped shortcuts, and keyboard-resizable `SplitPane` dividers with Arrow / Shift+Arrow).
+  - Declarative overlay layers (`overlay_layer`, `bind_modal` with focus trap / backdrop / Escape close / suspended window shortcuts, anchored `bind_popover` with placement & outside-click close, hover-delayed `bind_tooltip`) — all applied as incremental patches without rebuilding the view.
+  - Multi-window lifecycle and geometry persistence (`WindowOptions` min/max constraints, start position, `center`, `always_on_top`; `CloseRequested` / `cancel_close` / `close_window`; `WindowMoved` / `on_window_geometry` + `WindowBounds` encode/decode/clamp/restore) across core, GTK 3, AppKit, and Win32, verified end-to-end by `tests/gtk-wave1a.sh`.
+- **Variable-height `<VirtualList>`, `<Markdown>`, `<Table>`, `<Tree>` and TSX v10 bindings (#40, Wave 2A).**
+  - Variable-height `VirtualList` (`Runtime::bind_virtual_list_var`, `O(log N)` Fenwick `HeightIndex`, `measure`, `estimateHeight`, `itemHeights`, `stickToBottom`, `scrollToIndex`, `scrollToIndexAt`, `scrollToEnd`).
+  - Pure MoonBit `<Markdown>` (`core/markdown.mbt`, `core/markdown_view.mbt`) supporting headings, inline bold/italic/strike/code, links (`onLinkClick`), fenced code blocks with a working **Copy** button (`onCopyCode`), lists, blockquotes, tables, and `streaming` mode for partial mid-stream text.
+  - Virtualized `<Table>` (`TableColumn`, clickable column sorting, draggable column resizing, row selection/activation, custom cell renderers) and `<Tree>` (expand/collapse hierarchy, badges/icons, keyboard Up/Down/Left/Right navigation).
+  - Full TSX v10 compiler bindings (`<Markdown>`, `<Table>`/`<TableColumn>`, `<Tree>`, `<Modal>`, `<Popover>`, variable-height `<VirtualList>`, `focusable`/`focusStyle`/`onKeyDown`/`shortcuts`/`tooltip`, window options & `bounds`), verified on `MemoryHost` (`tests/tsx_fixtures/wave2a_wbtest.mbt`) and GTK 3 (`tests/gtk-wave2a-v060.sh`).
+- **Native 3-OS full-duplex WebSocket (`net/`) and Windows cleanup (#38, Wave 1B).**
+  - Portable `WebSocket` / `WebSocketClient` / `WsOptions` API, RFC 6455 frame codec & UTF-8 reassembler (`net/ws_frame.mbt`), deterministic `MockWebSocketClient` + `MockWsPeer`, and `reconnecting` helper with exponential backoff, jitter, and `CancelToken`.
+  - Three independent native backends: Linux (`net/linux`, libcurl connect-only), macOS (`net/macos`, `NSURLSessionWebSocketTask`, zero OpenSSL / `libcurl`), and Windows (`net/windows`, WinHTTP WebSocket), verified with loopback RFC 6455 integration scenarios across all three platforms; removed temporary v0.5.0 Windows debug scaffolding.
+- **Luna AI Chat flagship multi-file TSX app (`examples/ai_chat`, `cmd/ai_chat*`, Wave 2B).**
+  - 7-file TSX desktop client (`app`, `components`, `sidebar`, `chat_pane`, `inspector`, `modals`, `settings_window`) with pure MoonBit state, protocol, store, and native services modules (`examples/ai_chat/README.md`).
+  - Combines OpenAI-compatible `/v1/chat/completions` SSE streaming (`fetch_sse` + `CancelToken`), built-in offline **Demo Mode** streaming Markdown, and native WebSocket live collaboration rooms (`reconnecting` + `CancelToken`).
+  - Exercises variable-height `<VirtualList measure stickToBottom>` (2,000 variable-height messages with `<= 50` mounted nodes), `<Markdown streaming>` with code Copy & `OpenExternal` links, `<Tree>` + reactive `<ContextMenu>`, sortable/resizable `<Table>` in `<Tabs>`, nested `<SplitPane>`, secondary Settings `<Window>` with `WindowBounds` persistence, `Ctrl/Cmd+K` Command Palette `<Modal>`, anchored `<Popover>`, tooltips, file drop context attachment, atomic JSON persistence, tray, and desktop notifications.
+  - Verified by 21 native / 19 JS tests (`examples/ai_chat/*_wbtest.mbt`), GTK 3 E2E under Xvfb (`tests/gtk-ai-chat.sh`), 3-OS CI builds, and macOS arm64 `--release` binary checks (`minos = 13.0`, `/usr/lib/libSystem.B.dylib` only).
+
 ## [0.5.0] - 2026-12-19 — host protocol v9
 
 Luna Native 0.5.0 is the interaction-and-streaming release. It is built from five pull requests (#31–#35); the host protocol goes

@@ -1,0 +1,511 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/ai_chat"
+
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/net",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn accent_col(Bool) -> @core.Color
+
+pub fn active_conversation_or_first(Array[Conversation], String) -> Conversation
+
+pub fn active_messages(Array[Conversation], String) -> Array[ChatMessage]
+
+pub fn active_title(Array[Conversation], String) -> String
+
+pub let app_user_agent : String
+
+pub fn append_delta_to_message(Array[Conversation], String, Int32, String, String) -> Array[Conversation]
+
+pub fn append_message(Array[Conversation], String, ChatMessage) -> Array[Conversation]
+
+pub fn attachments_summary(Array[AttachedFile]) -> String
+
+pub fn badge_bg(String, Bool) -> @core.Color
+
+pub fn badge_fg(String, Bool) -> @core.Color
+
+pub fn base_name(String) -> String
+
+pub fn bench_messages(Int32) -> Array[ChatMessage]
+
+pub fn border_col(Bool) -> @core.Color
+
+pub fn bubble_bg(String, Bool) -> @core.Color
+
+pub fn build_chat_request_body(String, Array[ChatMessage], String) -> Bytes
+
+pub fn build_chat_sse_request(String, String, String, Array[ChatMessage], String) -> @net.HttpRequest
+
+pub fn card_bg(Bool) -> @core.Color
+
+pub fn clear_conversation_messages(Array[Conversation], String) -> Array[Conversation]
+
+pub fn compare_metrics(MetricEntry, MetricEntry, String) -> Int32
+
+pub fn compose_prompt_with_attachments(String, Array[AttachedFile]) -> String
+
+pub fn connect_ws_room(String, String, (WsRoomEvent) -> Unit) -> Unit
+
+pub fn conv_mode_or(Array[Conversation], String, String) -> String
+
+pub fn convert_loaded_files(Array[LoadedFile]) -> DropResult
+
+pub fn create_conversation(Array[Conversation], String, String, String) -> CreateConvResult
+
+pub fn data_location() -> String
+
+pub fn default_conversations() -> Array[Conversation]
+
+pub fn default_metrics() -> Array[MetricEntry]
+
+pub fn default_settings() -> AppSettings
+
+pub fn default_snapshot() -> StoreSnapshot
+
+pub fn delete_conversation(Array[Conversation], String) -> Array[Conversation]
+
+pub fn demo_chunks_for_prompt(String) -> Array[String]
+
+pub fn disconnect_ws_room() -> Unit
+
+pub fn effective_dark(String, Bool) -> Bool
+
+pub fn error_of_http(@net.HttpError) -> String
+
+pub fn error_of_ws(@net.WsError) -> String
+
+pub fn estimate_message_height(Array[ChatMessage], Int32) -> Int32
+
+pub fn export_conversation_json(Conversation) -> String
+
+pub fn export_file_name(String) -> String
+
+pub fn export_json_async(String, String, (String) -> Unit) -> Unit
+
+pub fn find_conversation(Array[Conversation], String) -> Conversation?
+
+pub fn find_metric_detail(Array[MetricEntry], Int32?) -> String
+
+pub fn finish_message(Array[Conversation], String, Int32, String, suffix? : String) -> Array[Conversation]
+
+pub fn focus_bg(Bool) -> @core.Color
+
+pub fn format_bytes(Int32) -> String
+
+pub fn hover_bg(Bool) -> @core.Color
+
+pub let id_bench_btn : Int32
+
+pub let id_chat_header : Int32
+
+pub let id_chat_list : Int32
+
+pub let id_chat_pane : Int32
+
+pub let id_chat_subtitle : Int32
+
+pub let id_chat_title : Int32
+
+pub let id_chat_toolbar : Int32
+
+pub let id_clear_btn : Int32
+
+pub let id_composer_row : Int32
+
+pub let id_ctx_delete : Int32
+
+pub let id_ctx_export : Int32
+
+pub let id_ctx_pin : Int32
+
+pub let id_ctx_rename : Int32
+
+pub let id_demo_btn : Int32
+
+pub let id_inner_split : Int32
+
+pub let id_inspector_pane : Int32
+
+pub let id_inspector_tabs : Int32
+
+pub let id_main_root : Int32
+
+pub let id_menu_bench : Int32
+
+pub let id_menu_demo_stream : Int32
+
+pub let id_menu_new_chat : Int32
+
+pub let id_menu_palette : Int32
+
+pub let id_menu_quit : Int32
+
+pub let id_menu_save : Int32
+
+pub let id_menu_settings : Int32
+
+pub let id_mode_pop_btn : Int32
+
+pub let id_new_chat_btn : Int32
+
+pub let id_new_room_btn : Int32
+
+pub let id_outer_split : Int32
+
+pub let id_palette_btn : Int32
+
+pub let id_prompt_input : Int32
+
+pub let id_send_btn : Int32
+
+pub let id_settings_api_token : Int32
+
+pub let id_settings_bounds_info : Int32
+
+pub let id_settings_btn : Int32
+
+pub let id_settings_close_btn : Int32
+
+pub let id_settings_model_name : Int32
+
+pub let id_settings_root : Int32
+
+pub let id_settings_save_btn : Int32
+
+pub let id_settings_sse_url : Int32
+
+pub let id_settings_status : Int32
+
+pub let id_settings_ws_url : Int32
+
+pub let id_sidebar_pane : Int32
+
+pub let id_status_bar : Int32
+
+pub let id_status_bounds : Int32
+
+pub let id_status_flash : Int32
+
+pub let id_stop_btn : Int32
+
+pub let id_theme_dark_btn : Int32
+
+pub let id_theme_light_btn : Int32
+
+pub let id_theme_system_btn : Int32
+
+pub let id_tree_context_host : Int32
+
+pub let id_tree_filter_input : Int32
+
+pub let id_tree_status : Int32
+
+pub let id_workspace_tree : Int32
+
+pub let id_ws_toggle_btn : Int32
+
+pub fn initial_main_bounds() -> @core.WindowBounds?
+
+pub fn initial_settings_bounds() -> @core.WindowBounds?
+
+pub fn input_bg(Bool) -> @core.Color
+
+pub fn is_attachable_path(String) -> Bool
+
+pub fn is_folder_id(String) -> Bool
+
+pub fn join_path(String, String) -> String
+
+pub fn load_bench_into(Array[Conversation], String, Int32) -> Array[Conversation]
+
+pub fn load_store_async((StoreLoad) -> Unit) -> Unit
+
+pub fn mode_label(String) -> String
+
+pub fn model_presets() -> Array[String]
+
+pub fn muted_fg(Bool) -> @core.Color
+
+pub fn next_conv_id(Array[Conversation]) -> String
+
+pub fn next_message_id(Array[Conversation]) -> Int32
+
+pub fn on_ready(() -> Unit) -> Unit
+
+pub fn parse_openai_sse_data(String) -> ParsedSseChunk
+
+pub fn phase_label(String) -> String
+
+pub fn phase_tone(String) -> String
+
+pub fn press_bg(Bool) -> @core.Color
+
+pub fn prompt_templates() -> Array[PromptTemplate]
+
+pub fn push_metric(Array[MetricEntry], String, String, String, Int32, Int32, String) -> Array[MetricEntry]
+
+pub fn read_files_async(Array[String], (Array[LoadedFile]) -> Unit) -> Unit
+
+pub fn rename_conversation(Array[Conversation], String, String) -> Array[Conversation]
+
+pub fn reset_services() -> Unit
+
+pub fn resolve_sse_endpoint(String, String) -> Result[String, String]
+
+pub fn resolve_ws_endpoint(String, String) -> Result[String, String]
+
+pub fn restore_saved_bounds(String) -> @core.WindowBounds?
+
+pub fn role_tone(String) -> String
+
+pub async fn[C : @net.StreamingHttpClient] run_ai_sse_stream(C, String, String, String, Array[ChatMessage], String, @net.CancelToken, (AiStreamEvent) -> Unit) -> Unit
+
+pub async fn[C : @net.WebSocketClient] run_ws_room(C, String, String, WsRoomHandle, (WsRoomEvent) -> Unit, max_attempts? : Int32, initial_ms? : Int32) -> Unit
+
+pub fn save_store_async(StoreSnapshot, (String) -> Unit) -> Unit
+
+pub fn selected_conv_pinned(Array[Conversation], String) -> Bool
+
+pub fn selected_conv_title(Array[Conversation], String) -> String
+
+pub fn send_ws_error(String) -> String
+
+pub fn send_ws_message(String) -> Result[Int32, String]
+
+pub fn set_services(Services) -> Unit
+
+pub fn sidebar_bg(Bool) -> @core.Color
+
+pub fn snapshot_load_from_text(String?) -> StoreLoad
+
+pub fn snapshot_to_text(StoreSnapshot) -> String
+
+pub fn sse_endpoint_error(String) -> String
+
+pub fn sse_endpoint_resolved(String) -> String
+
+pub fn sse_url_or_default(String) -> String
+
+pub fn start_demo_stream(String, (AiStreamEvent) -> Unit) -> Unit
+
+pub fn start_sse_stream(String, String, String, Array[ChatMessage], String, (AiStreamEvent) -> Unit) -> Unit
+
+pub fn stop_ai_stream() -> Unit
+
+pub let store_version : Int32
+
+pub fn stream_ev_bytes(AiStreamEvent) -> Int32
+
+pub fn stream_ev_chunks(AiStreamEvent) -> Int32
+
+pub fn stream_ev_kind(AiStreamEvent) -> String
+
+pub fn stream_ev_text(AiStreamEvent) -> String
+
+pub fn surface_bg(Bool) -> @core.Color
+
+pub fn text_fg(Bool) -> @core.Color
+
+pub fn toggle_pin_conversation(Array[Conversation], String) -> Array[Conversation]
+
+pub fn tray_icon_rgba(Bool) -> Bytes
+
+pub fn tray_spec(Bool, String) -> @core.TraySpec
+
+pub fn update_conversation(Array[Conversation], String, (Conversation) -> Conversation) -> Array[Conversation]
+
+pub let welcome_markdown : String
+
+pub let win_main : Int32
+
+pub let win_settings : Int32
+
+pub fn workspace_tree_nodes(Array[Conversation], String) -> Array[@core.TreeNode]
+
+pub fn ws_endpoint_error(String) -> String
+
+pub fn ws_endpoint_resolved(String) -> String
+
+pub fn ws_ev_bytes(WsRoomEvent) -> Int32
+
+pub fn ws_ev_code(WsRoomEvent) -> Int32
+
+pub fn ws_ev_kind(WsRoomEvent) -> String
+
+pub fn ws_ev_text(WsRoomEvent) -> String
+
+pub fn ws_url_or_default(String) -> String
+
+// Errors
+
+// Types and methods
+pub struct AiChat {
+  // private fields
+}
+pub fn AiChat::new() -> Self
+pub impl @core.App for AiChat
+
+#derive(Eq)
+pub(all) enum AiStreamEvent {
+  Delta(String)
+  Progress(Int32)
+  Done(Int32, Int32)
+  Failed(String)
+  Cancelled
+}
+
+#derive(Eq)
+pub(all) struct AppSettings {
+  mode : String
+  sse_url : String
+  model_name : String
+  ws_url : String
+  theme_mode : String
+  tray_enabled : Bool
+  main_bounds : String
+  settings_bounds : String
+}
+
+#derive(Eq)
+pub(all) struct AttachedFile {
+  path : String
+  name : String
+  content : String
+  bytes : Int32
+}
+
+#derive(Eq)
+pub(all) struct ChatMessage {
+  id : Int32
+  role : String
+  author : String
+  content : String
+  meta : String
+  streaming : Bool
+}
+
+pub(all) struct Config {
+  data_dir : String
+  ai_url : String
+  ai_model : String
+  ws_url : String
+  fixture_http : String
+  fixture_ws : String
+}
+pub fn Config::data_file(Self) -> String
+pub fn Config::export_dir(Self) -> String
+pub fn Config::resolve(String, (String) -> String?) -> Self
+
+#derive(Eq)
+pub(all) struct Conversation {
+  id : String
+  folder : String
+  title : String
+  mode : String
+  model : String
+  pinned : Bool
+  messages : Array[ChatMessage]
+}
+
+pub(all) struct CreateConvResult {
+  convs : Array[Conversation]
+  id : String
+}
+
+pub(all) struct DropResult {
+  files : Array[AttachedFile]
+  note : String
+}
+
+pub(all) struct LoadedFile {
+  path : String
+  text : String
+  error : String
+}
+
+#derive(Eq)
+pub(all) struct MetricEntry {
+  id : Int32
+  kind : String
+  target : String
+  status : String
+  latency_ms : Int32
+  bytes : Int32
+  detail : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ParsedSseChunk {
+  Text(String)
+  StreamDone
+  Ignore
+}
+
+#derive(Eq)
+pub(all) struct PromptTemplate {
+  id : String
+  title : String
+  description : String
+  prompt : String
+}
+
+pub struct Services {
+  start_demo : (String, (AiStreamEvent) -> Unit) -> Unit
+  start_sse : (String, String, String, Array[ChatMessage], String, (AiStreamEvent) -> Unit) -> Unit
+  cancel_stream : () -> Unit
+  ws_connect : (String, String, (WsRoomEvent) -> Unit) -> Unit
+  ws_send : (String) -> Result[Int32, String]
+  ws_disconnect : () -> Unit
+  load_store : ((StoreLoad) -> Unit) -> Unit
+  save_store : (StoreSnapshot, (String) -> Unit) -> Unit
+  read_files : (Array[String], (Array[LoadedFile]) -> Unit) -> Unit
+  export_json : (String, String, (String) -> Unit) -> Unit
+  initial_main_bounds : @core.WindowBounds?
+  initial_settings_bounds : @core.WindowBounds?
+  fixture_http : String
+  fixture_ws : String
+  default_sse_url : String
+  default_ws_url : String
+  location : String
+}
+
+pub(all) struct StoreLoad {
+  snapshot : StoreSnapshot
+  message : String
+  existed : Bool
+}
+
+#derive(Eq)
+pub(all) struct StoreSnapshot {
+  settings : AppSettings
+  active_id : String
+  conversations : Array[Conversation]
+}
+
+#derive(Eq)
+pub(all) enum WsRoomEvent {
+  Connecting(String)
+  Connected(String)
+  PeerMessage(String, Int32)
+  Pong(Int32)
+  Reconnecting(Int32, Int32, String)
+  Disconnected(Int32, String)
+  Error(String)
+}
+
+pub struct WsRoomHandle {
+  // private fields
+}
+pub fn WsRoomHandle::disconnect(Self) -> Unit
+pub fn WsRoomHandle::is_open(Self) -> Bool
+pub fn WsRoomHandle::new(@net.CancelToken) -> Self
+pub fn WsRoomHandle::send_text(Self, String) -> Result[Int32, String]
+pub fn WsRoomHandle::sent_bytes(Self) -> Int32
+
+// Type aliases
+
+// Traits
