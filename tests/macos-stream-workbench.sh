@@ -77,6 +77,10 @@ start_app() {
   done
   [ "$i" -lt 200 ] || fail 'Window unavailable; check Accessibility permissions'
   script="tell application \"System Events\" to tell first process whose unix id is $pid"
+  # The CI display is small (1024x768) and a new window can sit near the bottom edge: put it at the top of the
+  # screen so every real click below lands on it.
+  osascript -e "$script" -e 'set frontmost to true' -e 'set position of window 1 to {100, 40}' -e 'end tell' >/dev/null 2>&1 || true
+  sleep 0.6
 }
 ax() { osascript -e "$script" -e 'set frontmost to true' "$@" -e 'end tell'; }
 press() { ax -e "click button \"$1\" of window 1" >/dev/null; }
