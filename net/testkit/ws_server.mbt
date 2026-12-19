@@ -392,10 +392,6 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
 }
 
 ///|
-/// TEMP diagnostics hook (set by a platform test to print progress).
-pub let trace_hook : Ref[(String) -> Unit] = Ref(_ => ())
-
-///|
 /// Run `f` with a loopback WebSocket server, then shut it down.
 pub async fn with_ws_server(f : async (WsTestServer) -> Unit) -> Unit {
   @async.with_task_group(group => {
@@ -412,11 +408,10 @@ pub async fn with_ws_server(f : async (WsTestServer) -> Unit) -> Unit {
     group.spawn_bg(no_wait=true, () => {
       server.run_forever(tcp => ws_serve(srv, tcp), allow_failure=true)
     })
-    (trace_hook.val)("server up :\{srv.port}")
     f(srv)
-    (trace_hook.val)("scenario body done :\{srv.port}")
-    (trace_hook.val)("server closing :\{srv.port}")
+    // No `server.close()` here: closing the listener while its accept task is
+    // still pending makes the cancellation below hang on Windows (the HTTP test
+    // server does not close it either).
     group.return_immediately()
   })
-  (trace_hook.val)("server group finished")
 }

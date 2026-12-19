@@ -360,16 +360,37 @@ let r = @net.send(mock, @net.HttpRequest::get("https://api.test/old"))  // 200 f
 
 | Layer | What | Where it runs |
 | --- | --- | --- |
-| `net/*_wbtest.mbt` (36 tests, plus the streaming ones below) | URL parsing and resolution, header lookup, redirects 301/302/303/307/308, cross-origin stripping, loops, `Manual`, byte cap, header injection, mock, cancel token | Linux native + JS; macOS and Windows native |
-| `net/<os>/*_wbtest.mbt` (19 each, the same `net/testkit` scenarios) | loopback server: GET, POST + custom headers and body, 1 MiB body, PUT/PATCH/DELETE/custom/HEAD, 4xx/5xx, redirects (method rewriting, cross-origin credential stripping), loop, byte cap (5000 / 5001 / 3 MB), timeout, refused connection, bad URLs, no cookie leak, non-blocking concurrency, task cancel, token cancel, leak check | each OS, on its own backend |
+| `net/*_wbtest.mbt` (88 tests with the WebSocket ones, plus the streaming ones below) | URL parsing and resolution, header lookup, redirects 301/302/303/307/308, cross-origin stripping, loops, `Manual`, byte cap, header injection, mock, cancel token; **WebSocket**: RFC 6455 codec against the RFC vectors (every frame size class, masking, fragmentation, control frames, close codes, UTF-8, `Sec-WebSocket-Accept`), `MockWebSocketClient`, ready-state transitions, idempotent close/abort/dispose, error mapping, `Backoff` / jitter / `reconnecting` (retry, reset, give-up, cancel during backoff) | Linux native + JS; macOS and Windows native |
+| `net/<os>/*_wbtest.mbt` (26 HTTP tests each, the same `net/testkit` scenarios) | loopback server: GET, POST + custom headers and body, 1 MiB body, PUT/PATCH/DELETE/custom/HEAD, 4xx/5xx, redirects (method rewriting, cross-origin credential stripping), loop, byte cap (5000 / 5001 / 3 MB), timeout, refused connection, bad URLs, no cookie leak, non-blocking concurrency, task cancel, token cancel, leak check; streaming: chunk 1 delivered while the server is still *waiting* to produce chunk 2 (true streaming) with a ticker proving the loop stays live, SSE split mid-UTF-8/CRLF, download progress, `302` into a stream, cancel by token and by task (the server sees the disconnect), byte cap, idle timeout, refused, dropped mid-body, raising callback, backpressure; no leaked native requests/handles | each OS, on its own backend |
+| `net/<os>/ws_wbtest.mbt` (14 each, the same `net/testkit` WebSocket scenarios against a loopback RFC 6455 server) | `ws://` handshake with custom headers and subprotocol negotiation; text and binary echo, small, 70 kB text, 100 kB and 1 MiB binary (multi-frame), plus server pushes of 250 kB and 3 MB; fragmented incoming messages with a ping in between; ping and pong (both directions); client-initiated close and server-initiated close with code and reason, idempotent; refused port, `401`/`503`/`200` instead of an upgrade, connect timeout, bad URLs and options; `wss://` to a self-signed server is rejected as `Tls`; `CancelToken` and task cancellation during connect and on an open connection; abnormal ends (dropped TCP, protocol violation from the server); heartbeat; full duplex (server pushes while the client sends); saturation (300 x 20 kB without a deadlock, `QueueFull` back-pressure); no leaks (cancelled, refused, rejected, dropped, disposed connections leave **zero** native connections) | each OS, on its own backend |
 | HTTPS | a self-signed TLS server must fail with `HttpError::Tls` (checked for `127.0.0.1` and `localhost`); a real handshake with certificate validation against the system trust store succeeds for `https://example.com/` or `https://www.iana.org/` (needs outbound network, retried; a `Tls` error fails at once) | each OS |
-| `net/stream_wbtest.mbt`, `net/sse_wbtest.mbt` (16 tests) | `SseParser` (every possible chunk split, UTF-8 and CRLF split mid-sequence, BOM, comments, multi-line data, `id`/`retry`, `finish`), `fetch_stream`/`fetch_sse` on `MockHttpClient`: incremental delivery, progress, redirects + credential stripping before the body, `Manual`/`Follow(n)`, byte cap, mid-stream failure, cancellation | Linux native + JS; macOS and Windows native |
-| `net/<os>/*_wbtest.mbt` streaming (7 each, the same `net/testkit` scenarios) | loopback server: chunk 1 delivered while the server is still *waiting* to produce chunk 2 (true streaming) with a ticker proving the loop stays live; SSE with events split mid-UTF-8/CRLF arriving 40 ms apart; 80 kB download with monotonic progress ending at `Content-Length`; `302` into a stream and cross-origin credential stripping; cancel by token (callback and other task) and by task, checking the server sees the disconnect; byte cap, idle timeout, refused, connection dropped mid-body, raising callback, 3 MB through a slow consumer (backpressure); no leaked native requests/handles | each OS, on its own backend |
-| `tests/net_fetch_<os> --selftest` | loopback + redirects + cross-origin + streaming (chunked, SSE, progress, redirect, cancel) + real HTTPS from a standalone binary | each OS |
+| `tests/net_fetch_<os> --selftest` | loopback + redirects + cross-origin + streaming (chunked, SSE, progress, redirect, cancel) + WebSocket (handshake, echo incl. 1 MiB, ping/pong, both closes, cancel, zero leaks) + real HTTPS from a standalone binary | each OS |
 | macOS binary | with `MACOSX_DEPLOYMENT_TARGET=13.0`: `scripts/verify-macos-binary.sh` (minos 13.0, system libraries only) and `otool -L` with a grep that fails on `libssl`/`libcrypto`/`libcurl` | macOS arm64 |
 
 Run locally: `moon test net --target native`, `moon test net --target js`, `moon test net/linux --target native`
 (Linux needs `libcurl4` and `python3`; the TLS test server is a short Python script the test writes to a temp directory).
+
+**Test isolation.** The generated async test driver runs up to ten tests of a package *concurrently* on one scheduler, but the
+native live-object counters (`live_requests`, `live_handles`, `live_websockets`) are process-wide. Every platform test is
+therefore wrapped in `@testkit.shared(...)`, and the leak checks (names containing "no leaks") in `@testkit.exclusive(...)`:
+an exclusive test waits until no shared test is running, blocks new ones, and may then assert that the counters fall to
+**zero**. (Before v0.6.0 the Windows leak check compared against a baseline and needed debug counters to explain a stray
+request; see the next section.)
+
+### The v0.5.0 Windows `GET /hang` leftover: what it was
+
+The v0.5.0 Windows leak test occasionally saw one extra live request at its start: a buffered `GET /hang` parked in
+`WinHttpSendRequest`, never cancelled (`cancel=0`, both references held). It was **not a leak and not a cancellation problem**:
+because tests of one package run concurrently (above), that request belonged to another test (the timeout and cancel
+scenarios deliberately park a request on `/hang` with a 60 s timeout) that was legitimately in flight while the leak test took
+its snapshot. The counters being process-wide made it look like a stray. The fix is the isolation above: the leak checks now
+run alone and assert an absolute zero, and the diagnostics added for the investigation (`debug_stages`, the per-stage counters,
+the request registry and the baseline-relative comparison) are gone from `windows.c` / `windows.mbt`.
+WinHTTP itself behaved: `WinHttpCloseHandle` aborts a call blocked in `WinHttpSendRequest` / `ReceiveResponse` /
+`WebSocketReceive` promptly (the task-cancel scenario asserts < 1.5 s on the Windows runner).
+Two Windows observations that are *not* bugs here but worth knowing: `WinHttpCloseHandle` is called from a short helper thread
+for WebSocket cancellation (it may wait for the blocked call to unwind, and cancel runs on the UI/async loop thread), and the
+WinHTTP connect/receive timeouts are coarse (a 150 ms connect timeout took ~3.5 s to fire on a runner).
 
 ## Limits (honest record)
 
@@ -379,6 +400,13 @@ Run locally: `moon test net --target native`, `moon test net --target js`, `moon
 - Windows cancellation relies on `WinHttpCloseHandle` aborting a blocked synchronous call; if a stack ignored that, the caller
   would still resume at once but the worker would linger until its timeout (the `live_*` counters in the leak test would show it).
 - The real-HTTPS tests depend on the public internet; the self-signed rejection test does not.
+- WebSocket: the loopback tests prove the protocol, not interoperability with every server. Not covered: `permessage-deflate`,
+  proxies that require authentication, client certificates, very long-lived connections, an IPv6 literal URL on every stack,
+  a `wss://` handshake against a *trusted* public server in CI (only the self-signed rejection is exercised; the HTTPS tests
+  cover the trust store). Windows: no client `send_ping`, no `Pong` events, a coarse connect timeout, and no quick dead-peer
+  detection (the scenarios assert only what WinHTTP promises). macOS: a pong carries no payload and a reply sent after the
+  client's close frame can be dropped. The macOS and Windows backends are validated only by CI runners (arm64 macOS,
+  `windows-latest`).
 - Streams are one-way: no request-body streaming, no automatic SSE reconnect, and the idle timeout is measured by the platform
   stack (Windows/macOS) or by the worker loop (Linux), so its precision is about a few hundred milliseconds. A response that
   is gzip/deflate/br encoded reports no `total_bytes`. A server that drops a chunked stream without its terminating chunk

@@ -53,7 +53,6 @@ enum { S_CONNECTING = 0, S_OPEN = 1, S_CLOSING = 2, S_CLOSED = 3 };
 #define CLOSE_TIMEOUT_MS 5000
 
 static volatile LONG live_ws; /* connections not yet fully released */
-#define TRACE(...) do { fprintf(stderr, "[ws-trace %lu] ", (unsigned long)GetTickCount()); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); fflush(stderr); } while (0) /* TEMP */
 
 typedef struct Ev { struct Ev *next; int kind, code, flag; size_t len; uint8_t *data; } Ev;
 typedef struct Out { struct Out *next; int kind; size_t len; uint8_t *data; } Out;
@@ -82,7 +81,6 @@ typedef struct Ws {
 
 static void ws_unref(Ws *w) {
   if (InterlockedDecrement(&w->refs) != 0) return;
-  TRACE("free %p", (void *)w);
   if (w->wfd) CloseHandle(w->wfd);
   if (w->rfd) CloseHandle(w->rfd);
   DeleteCriticalSection(&w->lock);
@@ -142,7 +140,6 @@ static void push_event(Ws *w, int kind, const void *data, size_t len) {
 
 /* The connection is over: queue `Error` (when err != 0) and `Closed` exactly once. */
 static void finish(Ws *w, int err, int err_flag, const char *err_msg, int code, const char *reason, size_t rlen, int clean) {
-  TRACE("finish err=%d code=%d clean=%d msg=%s", err, code, clean, err_msg ? err_msg : "");
   EnterCriticalSection(&w->lock);
   if (!w->terminal) {
     w->terminal = 1;
@@ -253,7 +250,6 @@ static unsigned __stdcall writer_thread(void *arg);
 /* Connect: returns 0 when the upgrade succeeded (w->ws is set, protocol filled). */
 static int do_connect(Ws *w, char *protocol, size_t pcap) {
   int rc = -1;
-  TRACE("connect %s", w->url);
   wchar_t *wurl = NULL, *host = NULL, *wheaders = NULL, *wagent = NULL;
   const char *agent = "luna-native-net/0.6";
   char *agent_copy = NULL, *hbuf = NULL;
@@ -346,9 +342,7 @@ static int do_connect(Ws *w, char *protocol, size_t pcap) {
   }
   if (wheaders[0] && !WinHttpAddRequestHeaders(q, wheaders, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) { fail_from_error(w, "WinHttpAddRequestHeaders"); goto out; }
 
-  TRACE("send request");
   if (!WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) { fail_from_error(w, "WinHttpSendRequest"); goto out; }
-  TRACE("receive response");
   if (!WinHttpReceiveResponse(q, NULL)) { fail_from_error(w, "WinHttpReceiveResponse"); goto out; }
 
   DWORD code = 0, sz = sizeof code;
@@ -372,7 +366,6 @@ static int do_connect(Ws *w, char *protocol, size_t pcap) {
       }
     }
   }
-  TRACE("status %lu, complete upgrade", (unsigned long)code);
   HINTERNET wsh = WinHttpWebSocketCompleteUpgrade(q, 0);
   if (!wsh) { fail_from_error(w, "WinHttpWebSocketCompleteUpgrade"); goto out; }
   /* the request handle was consumed by the upgrade as far as we are concerned: close it */
@@ -431,9 +424,7 @@ static void reader_main(Ws *w) {
 
     DWORD got = 0;
     WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
-    TRACE("receive");
     DWORD err = WinHttpWebSocketReceive(wsh, chunk, RECV_CHUNK, &got, &type);
-    TRACE("received err=%lu type=%d got=%lu", (unsigned long)err, (int)type, (unsigned long)got);
     if (err != ERROR_SUCCESS) {
       if (is_terminal(w) || cancelled(w)) break;
       if (err == ERROR_WINHTTP_TIMEOUT) continue;
@@ -487,13 +478,11 @@ static void reader_main(Ws *w) {
   }
   free(chunk);
   free(msg.p);
-  TRACE("reader loop over");
 }
 
 static unsigned __stdcall reader_thread(void *arg) {
   Ws *w = (Ws *)arg;
   reader_main(w);
-  TRACE("reader %p leaving", arg);
   /* whatever ended the loop, the connection is over now */
   if (!is_terminal(w)) finish_error(w, ER_NETWORK, 0, "connection closed");
   wake_all(w);
@@ -539,7 +528,6 @@ static unsigned __stdcall writer_thread(void *arg) {
           ? (last ? WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE)
           : (last ? WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE);
         err = WinHttpWebSocketSend(wsh, t, (o->data && n) ? o->data + off : NULL, (DWORD)n);
-        if (err != ERROR_SUCCESS) TRACE("send kind=%d type=%d off=%zu n=%zu total=%zu err=%lu", o->kind, (int)t, off, n, o->len, (unsigned long)err);
         off += n;
       } while (err == ERROR_SUCCESS && off < o->len);
       free(o->data); free(o);
@@ -589,7 +577,6 @@ static char *dup_n(const uint8_t *p, int n) {
 void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *headers, int hlen,
                                const uint8_t *protocols, int plen, int connect_timeout_ms,
                                int64_t max_message, int heartbeat_ms) {
-  TRACE("API open");
   Ws *w = (Ws *)calloc(1, sizeof *w);
   if (!w) return NULL;
   InterlockedIncrement(&live_ws);
@@ -620,7 +607,6 @@ void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *head
   return w;
 }
 
-void luna_net_windows_ws_trace(const uint8_t *msg, int len) { TRACE("TEST %.*s", len, (const char *)msg); }
 int luna_net_windows_ws_valid(void *h) { return h != NULL; }
 void *luna_net_windows_ws_fd(void *h) { HANDLE fd = ((Ws *)h)->rfd; ((Ws *)h)->rfd = NULL; return fd; }
 
@@ -629,16 +615,13 @@ void *luna_net_windows_ws_fd(void *h) { HANDLE fd = ((Ws *)h)->rfd; ((Ws *)h)->r
  * short-lived thread, holding its own reference, closes the handles. */
 static unsigned __stdcall closer_thread(void *arg) {
   Ws *w = (Ws *)arg;
-  TRACE("closer %p start", arg);
   close_handles(w);
-  TRACE("closer %p done", arg);
   ws_unref(w);
   return 0;
 }
 
 void luna_net_windows_ws_cancel(void *h) {
   Ws *w = (Ws *)h;
-  TRACE("API cancel %p", h);
   InterlockedExchange(&w->cancel_flag, 1);
   finish(w, ER_CANCELLED, 0, "cancelled", 1006, "", 0, 0);
   wake_all(w);
@@ -650,7 +633,6 @@ void luna_net_windows_ws_cancel(void *h) {
 
 void luna_net_windows_ws_close_gate(void *h) {
   Ws *w = (Ws *)h;
-  TRACE("API close_gate %p", h);
   EnterCriticalSection(&w->lock);
   w->gate_closed = 1;
   LeaveCriticalSection(&w->lock);
@@ -728,7 +710,7 @@ int luna_net_windows_ws_state(void *h) {
   return s;
 }
 
-void luna_net_windows_ws_release(void *h) { TRACE("API release %p", h); ws_unref((Ws *)h); }
+void luna_net_windows_ws_release(void *h) { ws_unref((Ws *)h); }
 int luna_net_windows_ws_live(void) { return (int)live_ws; }
 int luna_net_windows_ws_supported(void) { return 1; }
 
@@ -740,7 +722,6 @@ void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *head
   (void)connect_timeout_ms; (void)max_message; (void)heartbeat_ms;
   return 0;
 }
-void luna_net_windows_ws_trace(const uint8_t *msg, int len) { (void)msg; (void)len; }
 int luna_net_windows_ws_valid(void *h) { (void)h; return 0; }
 void *luna_net_windows_ws_fd(void *h) { (void)h; return 0; }
 void luna_net_windows_ws_cancel(void *h) { (void)h; }
