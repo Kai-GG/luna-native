@@ -107,6 +107,10 @@ foreach ($line in @(
   'luna-hardening: file drop ok',
   'luna-hardening: OpenExternal safety ok',
   'luna-hardening: tray and notifications ok',
+  'luna-hardening: focus and navigation keys ok',
+  'luna-hardening: overlay click blocking ok',
+  'luna-hardening: window commands ok',
+  'luna-hardening: timers ok',
   'luna-hardening: passed')) {
   if (-not $out.Contains($line)) { throw "missing '$line'" }
 }
