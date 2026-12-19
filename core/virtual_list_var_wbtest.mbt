@@ -332,11 +332,11 @@ test "virtual_list_var: scroll_to_index is exact for variable heights, every ali
   let keys = mounted_keys(host)
   assert_true(keys.contains(5000) && keys[0] >= 4995)
   assert_true(host.node_count() <= 50)
-  h.scroll_to_index(100, align=End)
+  h.scroll_to_index(100, align=ScrollEnd)
   assert_true(session.flush() is Ok(true))
   let vh = h.viewport_height()
   assert_eq(host.scroll_of(2), Some((0, h.row_offset(100) + h.row_height(100) - vh)))
-  h.scroll_to_index(200, align=Center)
+  h.scroll_to_index(200, align=ScrollCenter)
   assert_true(session.flush() is Ok(true))
   assert_eq(
     host.scroll_of(2),
@@ -344,10 +344,10 @@ test "virtual_list_var: scroll_to_index is exact for variable heights, every ali
   )
   // Nearest leaves a visible row alone and scrolls to a hidden one
   let y_now = host.scroll_of(2).unwrap().1
-  h.scroll_to_index(200, align=Nearest)
+  h.scroll_to_index(200, align=ScrollNearest)
   assert_true(session.flush() is Ok(true))
   assert_eq(host.scroll_of(2).unwrap().1, y_now)
-  h.scroll_to_index(9999, align=Nearest)
+  h.scroll_to_index(9999, align=ScrollNearest)
   assert_true(session.flush() is Ok(true))
   assert_true(mounted_keys(host).contains(9999))
   // through the runtime, by the container's ID (what TSX scrollToIndex uses)
@@ -368,10 +368,10 @@ test "virtual_list_var: scroll_to_index on a fixed-height list" {
   app.runtime.scroll_to_index(2, 500)
   assert_true(session.flush() is Ok(true))
   assert_eq(host.scroll_of(2), Some((0, 500 * 36)))
-  app.runtime.scroll_to_index(2, 3, align=Nearest)
+  app.runtime.scroll_to_index(2, 3, align=ScrollNearest)
   assert_true(session.flush() is Ok(true))
   assert_eq(host.scroll_of(2), Some((0, 3 * 36)))
-  app.runtime.scroll_to_index(2, 100, align=End)
+  app.runtime.scroll_to_index(2, 100, align=ScrollEnd)
   assert_true(session.flush() is Ok(true))
   let y = host.scroll_of(2).unwrap().1
   assert_true(y > 0 && y < 100 * 36)

@@ -1,6 +1,6 @@
 ///|
 /// A piece of inline Markdown (see `parse_markdown`).
-#derive(Eq, Debug)
+#derive(Eq, Debug, Hash)
 pub(all) enum MdInline {
   MdText(String)
   /// `` `code` ``
@@ -19,7 +19,7 @@ pub(all) enum MdInline {
 
 ///|
 /// The alignment of a Markdown table column (`:---`, `:---:`, `---:`).
-#derive(Eq, Debug)
+#derive(Eq, Debug, Hash)
 pub(all) enum MdAlign {
   MdAlignDefault
   MdAlignLeft
@@ -29,7 +29,7 @@ pub(all) enum MdAlign {
 
 ///|
 /// A block of Markdown (see `parse_markdown`).
-#derive(Eq, Debug)
+#derive(Eq, Debug, Hash)
 pub(all) enum MdBlock {
   /// `# ...` to `###### ...`: the level (1..6) and the text.
   MdHeading(Int32, Array[MdInline])

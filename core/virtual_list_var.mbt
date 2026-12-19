@@ -5,14 +5,14 @@ let follow_slack : Int32 = 24
 
 ///|
 /// Where `VirtualListHandle::scroll_to_index` puts the row: at the top of the
-/// viewport (`Start`), in the middle (`Center`), at the bottom (`End`), or
+/// viewport (`ScrollStart`), in the middle (`ScrollCenter`), at the bottom (`ScrollEnd`), or
 /// only as far as needed to make it fully visible (`Nearest`, which does
 /// nothing for a row that already is).
 pub(all) enum ScrollAlign {
-  Start
-  Center
-  End
-  Nearest
+  ScrollStart
+  ScrollCenter
+  ScrollEnd
+  ScrollNearest
 }
 
 ///|
@@ -27,10 +27,10 @@ fn scroll_target(
   view_h : Int32,
 ) -> Int32? {
   let y = match align {
-    Start => Some(row_top)
-    End => Some(row_top + row_h - view_h)
-    Center => Some(row_top + row_h / 2 - view_h / 2)
-    Nearest =>
+    ScrollStart => Some(row_top)
+    ScrollEnd => Some(row_top + row_h - view_h)
+    ScrollCenter => Some(row_top + row_h / 2 - view_h / 2)
+    ScrollNearest =>
       if row_top < scroll_y {
         Some(row_top)
       } else if row_top + row_h > scroll_y + view_h {
@@ -134,7 +134,7 @@ pub fn[K] VirtualListHandle::viewport_height(
 pub fn[K] VirtualListHandle::scroll_to_index(
   self : VirtualListHandle[K],
   index : Int32,
-  align~ : ScrollAlign = Start,
+  align~ : ScrollAlign = ScrollStart,
 ) -> Unit {
   let n = self.heights.count()
   if n == 0 {
@@ -498,7 +498,7 @@ pub fn Runtime::scroll_to_index(
   self : Runtime,
   id : Int32,
   index : Int32,
-  align~ : ScrollAlign = Start,
+  align~ : ScrollAlign = ScrollStart,
 ) -> Unit {
   match self.reactive.list_scrollers.get(id) {
     Some(f) => f(index, align)
