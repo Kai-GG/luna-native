@@ -1,4 +1,4 @@
-/* Win32 backend: exports the luna_windows_* shim ABI v8 described in
+/* Win32 backend: exports the luna_windows_* shim ABI v9 described in
  * docs/host-protocol.md. Element kinds: 1 column, 2 label, 3 button, 4 row,
  * 5 input, 6 scroll, 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select,
  * 12 progress, 13 slider.
@@ -8,7 +8,7 @@
  * 16 option-selected, 17 value-changed, 18 image-decoded, 19 clicked,
  * 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
  * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = the
- * offset from the press in logical pixels).
+ * offset from the press in logical pixels), 28 tray-activated (protocol v9).
  * (9, composition, is not produced on Windows: EDIT keeps IME composition
  * internal.) */
 #include <stdlib.h>
@@ -1098,8 +1098,176 @@ static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   }
   return DefWindowProcW(w,msg,wp,lp);
 }
+/* ---- System tray and notifications (protocol v9, set ops 33..36) ----
+ * A Shell_NotifyIconW icon of window 0 (uID 1). The shell reports the mouse through LUNA_WM_TRAY: a left click is
+ * TrayActivated, a right click opens the tray's popup menu, whose items arrive as WM_COMMAND (MenuSelected) like
+ * every other menu. A notification is a balloon / toast (NIF_INFO) on the tray icon; with no tray it uses a temporary
+ * icon (uID 2) that a timer removes. LUNA_DISABLE_NOTIFY=1 records the notification without showing it. If the shell
+ * is not running Shell_NotifyIconW fails: that is not an error for the app, nothing is shown. */
+#define LUNA_WM_TRAY (WM_APP+2)
+#define LUNA_TRAY_UID 1
+#define LUNA_NOTE_UID 2
+static int tray_shown, tray_menu_items, tray_clicks, tray_has_image, tray_notified;
+static HMENU tray_menu;
+static HICON tray_hicon;
+static wchar_t tray_tip[128];
+static char tray_text[512];
+static char last_notify[8400];
+static int notify_count, notify_shown;
+static int note_icon_live;
+static UINT_PTR note_timer;
+static void fill_nid(NOTIFYICONDATAW *nid,HWND hwnd,UINT uid) {
+  memset(nid,0,sizeof *nid);
+  nid->cbSize=sizeof *nid; nid->hWnd=hwnd; nid->uID=uid;
+}
+static void CALLBACK note_timer_proc(HWND h,UINT m,UINT_PTR id,DWORD t) {
+  (void)h;(void)m;(void)id;(void)t;
+  Win *w0=find_win(0);
+  if(note_icon_live && w0 && w0->window) { NOTIFYICONDATAW nid; fill_nid(&nid,w0->window,LUNA_NOTE_UID); Shell_NotifyIconW(NIM_DELETE,&nid); }
+  note_icon_live=0;
+  if(note_timer) { KillTimer(NULL,note_timer); note_timer=0; }
+}
+static void tray_clear_menu(void) {
+  if(tray_menu) { DestroyMenu(tray_menu); tray_menu=NULL; }
+  tray_menu_items=0;
+}
+static void tray_destroy(void) {
+  Win *w0=find_win(0);
+  if(tray_shown && w0 && w0->window) { NOTIFYICONDATAW nid; fill_nid(&nid,w0->window,LUNA_TRAY_UID); Shell_NotifyIconW(NIM_DELETE,&nid); }
+  tray_shown=0;
+  note_timer_proc(NULL,0,0,0);
+  if(tray_hicon) { DestroyIcon(tray_hicon); tray_hicon=NULL; }
+  tray_has_image=0;
+  tray_clear_menu();
+}
+static void tray_nid_icon(NOTIFYICONDATAW *nid) {
+  nid->hIcon=tray_hicon ? tray_hicon : LoadIconW(NULL,IDI_APPLICATION);
+}
+/* a left click is TrayActivated, a right click shows the menu */
+static void tray_message(HWND hwnd,LPARAM lp) {
+  switch(LOWORD(lp)) {
+  case WM_LBUTTONUP:
+    tray_clicks++; enqueue(28,0,0,0,NULL); break;
+  case WM_RBUTTONUP: case WM_CONTEXTMENU:
+    if(tray_menu && tray_menu_items>0) {
+      POINT pt; GetCursorPos(&pt);
+      SetForegroundWindow(hwnd); /* or the menu would not close when the user clicks elsewhere */
+      TrackPopupMenu(tray_menu,TPM_RIGHTBUTTON|TPM_BOTTOMALIGN|TPM_LEFTALIGN,pt.x,pt.y,0,hwnd,NULL);
+      PostMessageW(hwnd,WM_NULL,0,0);
+    }
+    break;
+  }
+}
+/* id = menu text length, a = title length, b = tooltip length; payload: title, tooltip, menu */
+static int tray_set(int menu_len,int title_len,int tip_len,const unsigned char *text,int len) {
+  if(title_len<0 || tip_len<0 || menu_len<0 || (long)title_len+tip_len+menu_len!=len) return -1;
+  wchar_t *wt=wide(text,title_len); if(!wt) return -1;
+  wchar_t *wtip=wide(text+title_len,tip_len); if(!wtip) { free(wt); return -1; }
+  char *menu=copy_cstr(text+title_len+tip_len,menu_len); if(!menu) { free(wt); free(wtip); return -1; }
+  Win *w0=find_win(0);
+  int rc=0;
+  if(w0 && w0->window) {
+    wcsncpy(tray_tip,wtip[0] ? wtip : wt,127); tray_tip[127]=0;
+    NOTIFYICONDATAW nid; fill_nid(&nid,w0->window,LUNA_TRAY_UID);
+    nid.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP; nid.uCallbackMessage=LUNA_WM_TRAY;
+    tray_nid_icon(&nid);
+    wcsncpy(nid.szTip,tray_tip,127);
+    if(!tray_shown) { if(Shell_NotifyIconW(NIM_ADD,&nid)) tray_shown=1; }
+    else Shell_NotifyIconW(NIM_MODIFY,&nid);
+    tray_clear_menu();
+    if(*menu) {
+      HMENU m=CreatePopupMenu();
+      if(m) {
+        char *p=menu;
+        while(*p) {
+          char *nl=strchr(p,'\n'); if(nl) *nl=0;
+          if(p[0]=='I') tray_menu_items++;
+          append_menu_line(m,p);
+          if(!nl) break;
+          p=nl+1;
+        }
+        tray_menu=m;
+      }
+    }
+    snprintf(tray_text,sizeof tray_text,"%.*s",title_len<(int)sizeof tray_text-1 ? title_len : (int)sizeof tray_text-1,(const char *)text);
+  }
+  free(wt); free(wtip); free(menu);
+  return rc;
+}
+static int tray_set_icon(int iw,int ih,const unsigned char *rgba,int len) {
+  Win *w0=find_win(0);
+  if(!w0 || !w0->window) return 0;
+  HICON hicon=NULL;
+  if(iw!=0) {
+    if(iw<0 || ih<=0 || (long)iw*ih*4!=len) return -1;
+    BITMAPV5HEADER bi; memset(&bi,0,sizeof bi);
+    bi.bV5Size=sizeof bi; bi.bV5Width=iw; bi.bV5Height=-ih; bi.bV5Planes=1; bi.bV5BitCount=32;
+    bi.bV5Compression=BI_BITFIELDS;
+    bi.bV5RedMask=0x00FF0000; bi.bV5GreenMask=0x0000FF00; bi.bV5BlueMask=0x000000FF; bi.bV5AlphaMask=0xFF000000;
+    HDC dc=GetDC(NULL);
+    unsigned char *bits=NULL;
+    HBITMAP color=CreateDIBSection(dc,(BITMAPINFO *)&bi,DIB_RGB_COLORS,(void **)&bits,NULL,0);
+    ReleaseDC(NULL,dc);
+    if(!color || !bits) { if(color) DeleteObject(color); return -1; }
+    for(int i=0;i<iw*ih;i++) {
+      bits[i*4+0]=rgba[i*4+2]; bits[i*4+1]=rgba[i*4+1]; bits[i*4+2]=rgba[i*4+0]; bits[i*4+3]=rgba[i*4+3];
+    }
+    HBITMAP mask=CreateBitmap(iw,ih,1,1,NULL);
+    ICONINFO ii; memset(&ii,0,sizeof ii); ii.fIcon=TRUE; ii.hbmColor=color; ii.hbmMask=mask;
+    hicon=CreateIconIndirect(&ii);
+    DeleteObject(color); if(mask) DeleteObject(mask);
+    if(!hicon) return -1;
+  }
+  if(tray_hicon) {
+    HICON old=tray_hicon; tray_hicon=hicon; tray_has_image=hicon!=NULL;
+    if(tray_shown) { NOTIFYICONDATAW nid; fill_nid(&nid,w0->window,LUNA_TRAY_UID); nid.uFlags=NIF_ICON; tray_nid_icon(&nid); Shell_NotifyIconW(NIM_MODIFY,&nid); }
+    DestroyIcon(old);
+  } else {
+    tray_hicon=hicon; tray_has_image=hicon!=NULL;
+    if(tray_shown) { NOTIFYICONDATAW nid; fill_nid(&nid,w0->window,LUNA_TRAY_UID); nid.uFlags=NIF_ICON; tray_nid_icon(&nid); Shell_NotifyIconW(NIM_MODIFY,&nid); }
+  }
+  return 0;
+}
+/* id = title length, payload: title then body */
+static int notify_show(int title_len,const unsigned char *text,int len) {
+  if(title_len<=0 || title_len>len) return -1;
+  char *t8=copy_cstr(text,title_len); if(!t8) return -1;
+  char *b8=copy_cstr(text+title_len,len-title_len); if(!b8) { free(t8); return -1; }
+  snprintf(last_notify,sizeof last_notify,"%s\n%s",t8,b8);
+  free(t8); free(b8);
+  notify_count++;
+  const char *off=getenv("LUNA_DISABLE_NOTIFY");
+  if(off && *off && strcmp(off,"0")!=0) return 0;
+  wchar_t *wt=wide(text,title_len), *wb=wide(text+title_len,len-title_len);
+  Win *w0=find_win(0);
+  if(wt && wb && w0 && w0->window) {
+    NOTIFYICONDATAW nid; fill_nid(&nid,w0->window,tray_shown ? LUNA_TRAY_UID : LUNA_NOTE_UID);
+    int ok=1;
+    if(!tray_shown) {
+      note_timer_proc(NULL,0,0,0); /* a previous temporary icon */
+      nid.uFlags=NIF_ICON|NIF_TIP; nid.uCallbackMessage=0;
+      tray_nid_icon(&nid);
+      wcsncpy(nid.szTip,L"Luna Native",127);
+      ok=Shell_NotifyIconW(NIM_ADD,&nid) ? 1 : 0;
+      if(ok) note_icon_live=1;
+    }
+    if(ok) {
+      nid.uFlags=NIF_INFO; nid.dwInfoFlags=NIIF_INFO;
+      wcsncpy(nid.szInfoTitle,wt,63); nid.szInfoTitle[63]=0;
+      wcsncpy(nid.szInfo,wb,255); nid.szInfo[255]=0;
+      if(Shell_NotifyIconW(NIM_MODIFY,&nid)) notify_shown++;
+      if(note_icon_live) {
+        if(note_timer) KillTimer(NULL,note_timer);
+        note_timer=SetTimer(NULL,0,10000,note_timer_proc);
+      }
+    }
+  }
+  free(wt); free(wb);
+  return 0; /* best effort: no shell, no service, no toast is not an error */
+}
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
   switch(msg) {
+    case LUNA_WM_TRAY: tray_message(w,lp); return 0;
     case WM_SIZE: {
       Win *win=win_for_hwnd(w);
       if(win) { win->width=LOWORD(lp); win->height=HIWORD(lp); win->resized=1; }
@@ -1502,6 +1670,12 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
     if(op==29) return set_interactive(n,a); /* a = bits: 1 click, 2 double-click, 4 hover, 8 press, 16 drag */
     if(op==30) return set_placeholder(n,text,len);
     return set_password(n,a);
+  }
+  if(op>=33 && op<=36) {
+    if(op==33) return tray_set(id,a,b,text,len);
+    if(op==34) return tray_set_icon(a,b,text,len);
+    if(op==35) { tray_destroy(); return 0; }
+    return notify_show(id,text,len);
   }
   if(op==32) { /* open-external: payload = the target (id, a, b unused) */
     char *t=copy_cstr(text,len); if(!t) return -1;
@@ -2239,7 +2413,33 @@ int luna_windows_debug_external_ok(const unsigned char *text,int len) {
 int luna_windows_debug_last_external_is(const unsigned char *text,int len) {
   return (int)strlen(last_external)==len && memcmp(last_external,text,(size_t)len)==0;
 }
+int luna_windows_debug_tray(int what,int k) {
+  switch(what) {
+  case 0: return tray_shown ? 1 : 0;
+  case 1: return tray_shown || tray_menu ? tray_menu_items : -1;
+  case 2: {
+    if(!tray_menu || k<0 || k>=GetMenuItemCount(tray_menu)) return -1;
+    UINT mid=GetMenuItemID(tray_menu,k);
+    if(mid==0 || mid==(UINT)-1) return -1;
+    enqueue(13,(int)mid,0,0,NULL); return 0; }
+  case 3: { /* left click, through the window procedure like the shell's message */
+    Win *w0=find_win(0); if(!w0 || !w0->window) return -1;
+    SendMessageW(w0->window,LUNA_WM_TRAY,LUNA_TRAY_UID,WM_LBUTTONUP); return 0; }
+  case 4: return tray_has_image;
+  case 5: return notify_count;
+  case 6: return notify_shown;
+  case 7: return tray_clicks;
+  }
+  return -1;
+}
+int luna_windows_debug_tray_title_is(const unsigned char *text,int len) {
+  return (tray_shown || tray_menu) && (int)strlen(tray_text)==len && memcmp(tray_text,text,(size_t)len)==0;
+}
+int luna_windows_debug_last_notify_is(const unsigned char *text,int len) {
+  return (int)strlen(last_notify)==len && memcmp(last_notify,text,(size_t)len)==0;
+}
 void luna_windows_close(void) {
+  tray_destroy(); /* NIM_DELETE while window 0 still exists, or the icon would linger until the mouse passes over it */
   while(wins) {
     Win *w=wins; wins=w->next;
     if(w->window) DestroyWindow(w->window);
@@ -2288,6 +2488,9 @@ int luna_windows_debug_hit(int win_id,int x,int y) { (void)win_id;(void)x;(void)
 int luna_windows_debug_return(int id) { (void)id;return -1; }
 int luna_windows_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
 int luna_windows_debug_drop_registered(int win_id) { (void)win_id;return -1; }
+int luna_windows_debug_tray(int what,int k) { (void)what;(void)k;return -1; }
+int luna_windows_debug_tray_title_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
+int luna_windows_debug_last_notify_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_windows_debug_disable_external_open(void) { return -1; }
 int luna_windows_debug_external_ok(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_windows_debug_last_external_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }

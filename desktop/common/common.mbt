@@ -29,7 +29,17 @@ pub(open) trait Shim {
   /// 30 set-placeholder (payload: the hint, empty clears),
   /// 31 set-password (`a`: 1 = hide the characters),
   /// 32 open-external (payload: a URL or a local path; the host re-checks it
-  /// and refuses with -1 what `core.is_safe_external_target` would refuse).
+  /// and refuses with -1 what `core.is_safe_external_target` would refuse),
+  /// 33 set-tray (protocol v9; `id`: byte length of the menu text, `a`: byte
+  /// length of the title, `b`: byte length of the tooltip; payload: title,
+  /// tooltip and `encode_menu_items` text, concatenated; shows the tray icon
+  /// or replaces its title, tooltip and menu, and keeps its image),
+  /// 34 set-tray-icon (`a` x `b` raw RGBA8; `a == 0` restores the default
+  /// icon; a no-op while no tray is shown),
+  /// 35 remove-tray (a no-op while none is shown),
+  /// 36 notify (`id`: byte length of the title; payload: title and body
+  /// concatenated; best effort, a host without a notification service
+  /// returns 0 and shows nothing).
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
   /// Block for the next event and return its kind (see `next_typed_event`).
@@ -283,7 +293,11 @@ pub fn[S : Shim] NativeHost::apply_one(
         0,
       )
     SetRange(id, min, max, step) =>
-      if !(min - min == 0.0 && max - max == 0.0 && max > min && step >= 0.0 && step - step == 0.0) {
+      if !(min - min == 0.0 &&
+        max - max == 0.0 &&
+        max > min &&
+        step >= 0.0 &&
+        step - step == 0.0) {
         -1
       } else {
         self.sliders[id] = (min, max, step)
@@ -319,6 +333,35 @@ pub fn[S : Shim] NativeHost::apply_one(
       } else {
         -1
       }
+    SetTray(spec) => {
+      let t = @utf8.encode(spec.title)
+      let tip = @utf8.encode(spec.tooltip)
+      let m = @utf8.encode(encode_menu_items(spec.menu))
+      let all = concat_bytes(concat_bytes(t, tip), m)
+      let rc = self.shim.set(
+        33,
+        m.length(),
+        t.length(),
+        tip.length(),
+        all,
+        all.length(),
+      )
+      if rc < 0 {
+        rc
+      } else {
+        match spec.icon {
+          Some(i) =>
+            self.shim.set(34, 0, i.width, i.height, i.rgba, i.rgba.length())
+          None => self.shim.set(34, 0, 0, 0, none, 0)
+        }
+      }
+    }
+    RemoveTray => self.shim.set(35, 0, 0, 0, none, 0)
+    Notify(title, body) => {
+      let t = @utf8.encode(title)
+      let all = concat_bytes(t, @utf8.encode(body))
+      self.shim.set(36, t.length(), 0, 0, all, all.length())
+    }
     Create(id, parent, index, kind, text) => {
       let b = @utf8.encode(text)
       self.shim.create(id, parent, index, kind_code(kind), b, b.length())
@@ -471,6 +514,7 @@ fn[S : Shim] NativeHost::decode_event(
     25 => Submitted(id)
     26 => FilesDropped(id, split_paths(self.event_text()))
     27 => PointerDragged(id, a, b)
+    28 => TrayActivated
     _ => Closed
   }
 }

@@ -1,7 +1,7 @@
 /* AppKit binding through the Objective-C runtime (no headers or SDK needed at
  * build time beyond libc).
  *
- * Exports the luna_macos_* shim ABI (protocol v8) described in docs/host-protocol.md.
+ * Exports the luna_macos_* shim ABI (protocol v9) described in docs/host-protocol.md.
  * Element kinds: 1 column, 2 label, 3 button, 4 row, 5 input, 6 scroll,
  * 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select, 12 progress,
  * 13 slider.
@@ -10,7 +10,8 @@
  * 11 activated, 12 theme-changed, 13 menu-selected, 14 clipboard-read,
  * 15 dialog-result, 16 option-selected, 17 value-changed, 18 image-decoded,
  * 19 clicked, 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
- * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = offset from the press in points). */
+ * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = offset from the press in points),
+ * 28 tray-activated (protocol v9). */
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
@@ -190,6 +191,31 @@ static void on_menu(Id self,Sel sel,Id sender) {
    * equivalent must not also report MenuSelected. */
   if(in_key_equivalent) return;
   enqueue(13,(int)ML0(sender,"tag"),0,0,NULL);
+}
+/* ---- System tray and notifications (protocol v9, set ops 33..36) ----
+ * An NSStatusItem in the menu bar; its menu is a plain NSMenu whose items reuse the `lunaMenu:` action, so a choice is
+ * a MenuSelected like every other menu. A left click is TrayActivated; a right click (or Control-click) opens the
+ * menu: AppKit would otherwise open an attached menu on every click and never report the activation. */
+static Id tray_item,tray_menu;
+static int tray_menu_items,tray_clicks;
+static char tray_text[512];
+static char last_notify[8400];
+static int notify_count,notify_delivered;
+static void on_tray(Id self,Sel sel,Id sender) {
+  (void)self;(void)sel;(void)sender;
+  Id ev=M0(app,"currentEvent");
+  long type=ev ? ML0(ev,"type") : 0; /* NSEventTypeRightMouseUp = 4 */
+  unsigned long mods=ev ? (unsigned long)ML0(ev,"modifierFlags") : 0; /* NSEventModifierFlagControl = 1 << 18 */
+  int right=type==4 || (mods & (1UL<<18));
+  if(right && tray_menu && tray_menu_items>0 && tray_item) {
+    Id button=M0(tray_item,"button");
+    MV1(tray_item,"setMenu:",tray_menu);
+    if(button) MV1(button,"performClick:",NULL);
+    MV1(tray_item,"setMenu:",NULL);
+  } else {
+    tray_clicks++;
+    enqueue(28,0,0,0,NULL);
+  }
 }
 static void on_select(Id self,Sel sel,Id sender) {
   (void)self;(void)sel;
@@ -1001,6 +1027,110 @@ static int open_external(const char *target) {
   if(url) ((signed char (*)(Id,Sel,Id))send_msg)(M0(get_class("NSWorkspace"),"sharedWorkspace"),selector("openURL:"),url);
   return 0; /* best effort: a missing handler must not close the application */
 }
+static Id build_context_menu(const unsigned char *data,int len);
+static void tray_clear_menu(void) {
+  if(tray_menu) { MV0(tray_menu,"release"); tray_menu=NULL; }
+  tray_menu_items=0;
+}
+static void tray_destroy(void) {
+  if(tray_item) {
+    Id bar=M0(get_class("NSStatusBar"),"systemStatusBar");
+    MV1(M0(tray_item,"button"),"setTarget:",NULL);
+    if(bar) MV1(bar,"removeStatusItem:",tray_item);
+    MV0(tray_item,"release");
+    tray_item=NULL;
+  }
+  tray_clear_menu();
+}
+/* payload = title, tooltip and the menu text; id = menu length, a = title length, b = tooltip length */
+static int tray_set(int menu_len,int title_len,int tip_len,const unsigned char *text,int len) {
+  if(!app || title_len<0 || tip_len<0 || menu_len<0 || (long)title_len+tip_len+menu_len!=len) return -1;
+  Id title=str(text,title_len), tip=str(text+title_len,tip_len);
+  if(!title || !tip) return -1;
+  if(!tray_item) {
+    Id bar=M0(get_class("NSStatusBar"),"systemStatusBar"); if(!bar) return 0; /* no menu bar: quiet */
+    Id item=((Id (*)(Id,Sel,double))send_msg)(bar,selector("statusItemWithLength:"),-1.0); /* NSVariableStatusItemLength */
+    if(!item) return 0;
+    M0(item,"retain");
+    tray_item=item;
+    Id button=M0(item,"button");
+    if(button) {
+      MV1(button,"setTarget:",target);
+      ((void (*)(Id,Sel,Sel))send_msg)(button,selector("setAction:"),selector("lunaTray:"));
+      ((long (*)(Id,Sel,unsigned long))send_msg)(button,selector("sendActionOn:"),(1UL<<2)|(1UL<<4)); /* left and right mouse up */
+    }
+  }
+  Id button=M0(tray_item,"button");
+  if(button) { MV1(button,"setTitle:",title); MV1(button,"setToolTip:",tip); }
+  tray_clear_menu();
+  if(menu_len>0) {
+    Id m=build_context_menu(text+title_len+tip_len,menu_len);
+    if(m) {
+      tray_menu=m;
+      for(unsigned long i=0,n=(unsigned long)ML0(m,"numberOfItems"); i<n; i++) {
+        Id mi=((Id (*)(Id,Sel,long))send_msg)(m,selector("itemAtIndex:"),(long)i);
+        if(mi && ML0(mi,"tag")>0) tray_menu_items++;
+      }
+    }
+  }
+  snprintf(tray_text,sizeof tray_text,"%.*s",title_len<(int)sizeof tray_text-1 ? title_len : (int)sizeof tray_text-1,(const char *)text);
+  return 0;
+}
+static int tray_set_icon(int w,int h,const unsigned char *rgba,int len) {
+  if(!tray_item) return 0;
+  Id button=M0(tray_item,"button"); if(!button) return 0;
+  if(w==0) { MV1(button,"setImage:",NULL); return 0; }
+  if(w<0 || h<0 || (long)w*h*4!=len) return -1;
+  typedef Id (*BmpInitFn)(Id,Sel,unsigned char **,long,long,long,long,signed char,signed char,Id,long,long);
+  Id *cs_ptr=(Id *)dlsym(appkit,"NSDeviceRGBColorSpace");
+  Id cs=(cs_ptr && *cs_ptr) ? *cs_ptr : cstr("NSDeviceRGBColorSpace");
+  Id rep=((BmpInitFn)send_msg)(M0(get_class("NSBitmapImageRep"),"alloc"),
+    selector("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:"),
+    NULL,(long)w,(long)h,8L,4L,(signed char)1,(signed char)0,cs,(long)(w*4),32L);
+  if(!rep) return -1;
+  unsigned char *dst=((unsigned char *(*)(Id,Sel))send_msg)(rep,selector("bitmapData"));
+  if(dst) premultiply_rgba(dst,rgba,(long)w*h);
+  Size sz={(double)w,(double)h};
+  Id img=((Id (*)(Id,Sel,Size))send_msg)(M0(get_class("NSImage"),"alloc"),selector("initWithSize:"),sz);
+  if(!img) { MV0(rep,"release"); return -1; }
+  MV1(img,"addRepresentation:",rep); MV0(rep,"release");
+  /* the menu bar is 22 points high: show the image at most 18 points tall, keeping its aspect */
+  double scale=18.0/(double)(w>h ? w : h);
+  Size shown={(double)w*scale,(double)h*scale};
+  ((void (*)(Id,Sel,Size))send_msg)(img,selector("setSize:"),shown);
+  MV1(button,"setImage:",img); MV0(img,"release");
+  return 0;
+}
+/* A notification (payload = title then body, id = title length). It is best effort and never a failure: an unbundled
+ * binary (a CLI run from a terminal or CI: no bundle identifier) is not allowed to use the notification centre, so
+ * nothing is shown and, above all, nothing is called that would raise; a bundled app delivers through the
+ * (deprecated, but present on every supported macOS) NSUserNotificationCenter. LUNA_DISABLE_NOTIFY=1 records only. */
+static int notify_show(int title_len,const unsigned char *text,int len) {
+  if(title_len<=0 || title_len>len) return -1;
+  char *title=copy_cstr(text,title_len); if(!title) return -1;
+  char *body=copy_cstr(text+title_len,len-title_len); if(!body) { free(title); return -1; }
+  snprintf(last_notify,sizeof last_notify,"%s\n%s",title,body);
+  notify_count++;
+  const char *off=getenv("LUNA_DISABLE_NOTIFY");
+  if(!(off && *off && strcmp(off,"0")!=0) && app) {
+    Id bundle=M0(get_class("NSBundle"),"mainBundle");
+    Id bid=bundle ? M0(bundle,"bundleIdentifier") : NULL;
+    Id ncls=get_class("NSUserNotificationCenter"), ucls=get_class("NSUserNotification");
+    if(bid && ncls && ucls) {
+      Id center=M0(ncls,"defaultUserNotificationCenter");
+      Id note=M0(M0(ucls,"alloc"),"init");
+      if(center && note) {
+        MV1(note,"setTitle:",cstr(title));
+        MV1(note,"setInformativeText:",cstr(body));
+        MV1(center,"deliverNotification:",note);
+        notify_delivered++;
+      }
+      if(note) MV0(note,"release");
+    }
+  }
+  free(title); free(body);
+  return 0;
+}
 /* An input's placeholder text, and bullets instead of its text. */
 static int set_placeholder(Node *n,const unsigned char *text,int len) {
   if(n->kind!=5 || !n->view) return -1;
@@ -1064,6 +1194,7 @@ int luna_macos_open(void) {
     if(!add_method(cls,selector("lunaClick:"),(void *)on_click,"v@:@") ||
        !add_method(cls,selector("lunaToggle:"),(void *)on_toggle,"v@:@") ||
        !add_method(cls,selector("lunaMenu:"),(void *)on_menu,"v@:@") ||
+       !add_method(cls,selector("lunaTray:"),(void *)on_tray,"v@:@") ||
        !add_method(cls,selector("lunaSelect:"),(void *)on_select,"v@:@") ||
        !add_method(cls,selector("lunaSlide:"),(void *)on_slide,"v@:@") ||
        !add_method(cls,selector("controlTextDidChange:"),(void *)on_change,"v@:@") ||
@@ -1439,7 +1570,8 @@ static void remove_nodes_for_window(int win_id) {
  * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
  * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
  * 27 set-context-menu, 28 move, 29 set-interactive, 30 set-placeholder,
- * 31 set-password, 32 open-external */
+ * 31 set-password, 32 open-external, 33 set-tray, 34 set-tray-icon,
+ * 35 remove-tray, 36 notify */
 int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
@@ -1610,6 +1742,10 @@ int luna_macos_set(int op,int id,int a,int b,const unsigned char *text,int len) 
   case 31: { /* set-password: a = 1 shows bullets */
     Node *n=find(id); if(!n) return -1;
     return set_password(n,a); }
+  case 33: return tray_set(id,a,b,text,len); /* set-tray */
+  case 34: return tray_set_icon(a,b,text,len); /* set-tray-icon */
+  case 35: tray_destroy(); return 0; /* remove-tray */
+  case 36: return notify_show(id,text,len); /* notify */
   case 32: { /* open-external: payload = the target (id, a, b unused) */
     char *t=copy_cstr(text,len); if(!t) return -1;
     int rc=open_external(t); free(t); return rc; }
@@ -2126,6 +2262,33 @@ int luna_macos_debug_external_ok(const unsigned char *text,int len) {
 int luna_macos_debug_last_external_is(const unsigned char *text,int len) {
   return (int)strlen(last_external)==len && memcmp(last_external,text,(size_t)len)==0;
 }
+/* Tray / notification probes. what: 0 shown (1/0), 1 selectable menu items, 2 choose menu item k (index), 3 left click,
+ * 4 has an image, 5 notifications requested, 6 delivered to the notification centre, 7 clicks seen, 8 bundled (1/0). */
+int luna_macos_debug_tray(int what,int k) {
+  switch(what) {
+  case 0: return tray_item ? 1 : 0;
+  case 1: return tray_item ? tray_menu_items : -1;
+  case 2: {
+    if(!tray_menu || k<0 || k>=(int)ML0(tray_menu,"numberOfItems")) return -1;
+    Id mi=((Id (*)(Id,Sel,long))send_msg)(tray_menu,selector("itemAtIndex:"),(long)k);
+    if(!mi || ML0(mi,"tag")<=0) return -1;
+    enqueue(13,(int)ML0(mi,"tag"),0,0,NULL);
+    return 0; }
+  case 3: if(!tray_item) return -1; tray_clicks++; enqueue(28,0,0,0,NULL); return 0;
+  case 4: { if(!tray_item) return -1; Id b=M0(tray_item,"button"); return b && M0(b,"image") ? 1 : 0; }
+  case 5: return notify_count;
+  case 6: return notify_delivered;
+  case 7: return tray_clicks;
+  case 8: { Id bundle=M0(get_class("NSBundle"),"mainBundle"); return bundle && M0(bundle,"bundleIdentifier") ? 1 : 0; }
+  }
+  return -1;
+}
+int luna_macos_debug_tray_title_is(const unsigned char *text,int len) {
+  return tray_item && (int)strlen(tray_text)==len && memcmp(tray_text,text,(size_t)len)==0;
+}
+int luna_macos_debug_last_notify_is(const unsigned char *text,int len) {
+  return (int)strlen(last_notify)==len && memcmp(last_notify,text,(size_t)len)==0;
+}
 /* Renders window `win_id`'s content view (all its subviews, layers included) into a bitmap. what=0: counts the pixels of
  * [x0,x1) x [y0,y1) (points, from the top left) that differ from the colour 0xRRGGBB by more than 32 in any channel;
  * what=1: the colour 0xRRGGBB of the pixel at (x0,y0). -1 on failure. */
@@ -2164,6 +2327,7 @@ int luna_macos_debug_pixels(int win_id,int what,int x0,int y0,int x1,int y1,int 
   return count;
 }
 void luna_macos_close(void) {
+  if(app) tray_destroy();
   while(nodes) { Node *n=nodes; nodes=n->next; if(n->kind==5 && n->view) MV1(n->view,"setDelegate:",NULL); if(n->kind==9 && n->inner) MV1(n->inner,"setDelegate:",NULL); free_node(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
@@ -2222,6 +2386,9 @@ int luna_macos_debug_return(int id) { (void)id;return -1; }
 int luna_macos_debug_hit(int win_id,int x,int y) { (void)win_id;(void)x;(void)y;return -1; }
 int luna_macos_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
 int luna_macos_debug_drop_registered(int win_id) { (void)win_id;return -1; }
+int luna_macos_debug_tray(int what,int k) { (void)what;(void)k;return -1; }
+int luna_macos_debug_tray_title_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
+int luna_macos_debug_last_notify_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_macos_debug_external_ok(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_macos_debug_last_external_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 #endif

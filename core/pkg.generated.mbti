@@ -242,6 +242,8 @@ pub fn track_px(Double) -> @taffy.GridTemplateComponent
 
 pub fn track_repeat(@taffy.RepetitionCount, Array[@taffy.TrackSizingFunction], line_names? : Array[Array[String]]) -> @taffy.GridTemplateComponent
 
+pub fn tray_spec_valid(TraySpec) -> Bool
+
 pub fn update(Element, Element) -> Array[Patch]
 
 pub fn update_window(Int32, Element, Element) -> Array[Patch]
@@ -363,6 +365,7 @@ pub(all) enum Event {
   PointerDragged(Int32, Int32, Int32)
   Submitted(Int32)
   FilesDropped(Int32, Array[String])
+  TrayActivated
 }
 
 #derive(Eq, @debug.Debug)
@@ -477,13 +480,19 @@ pub struct MemoryHost {
   mut created : Int32
   mut queued : Int32
   external_opens : Array[String]
+  mut tray : TraySpec?
+  mut tray_sets : Int32
+  mut tray_removes : Int32
+  notifications : Array[(String, String)]
 }
 pub fn MemoryHost::border_width_of(Self, Int32) -> Double?
 pub fn MemoryHost::box_of(Self, Int32) -> VisualBox?
 pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
 pub fn MemoryHost::children_of(Self, Int32) -> Array[Int32]?
 pub fn MemoryHost::choose_context_item(Self, Int32, Int32) -> Unit
+pub fn MemoryHost::choose_tray_item(Self, Int32) -> Unit
 pub fn MemoryHost::click(Self, Int32) -> Unit
+pub fn MemoryHost::click_tray(Self) -> Unit
 pub fn MemoryHost::clipboard_text(Self) -> String
 pub fn MemoryHost::compose(Self, Int32, String) -> Unit
 pub fn MemoryHost::context_menu_of(Self, Int32) -> Array[MenuItem]?
@@ -505,6 +514,7 @@ pub fn MemoryHost::is_closed(Self) -> Bool
 pub fn MemoryHost::menus_of(Self, Int32) -> Array[Menu]?
 pub fn MemoryHost::new(width? : Int32, height? : Int32) -> Self
 pub fn MemoryHost::node_count(Self) -> Int32
+pub fn MemoryHost::notifications(Self) -> Array[(String, String)]
 pub fn MemoryHost::options_of(Self, Int32) -> Array[String]?
 pub fn MemoryHost::password_of(Self, Int32) -> Bool?
 pub fn MemoryHost::pick_option(Self, Int32, Int32) -> Unit
@@ -535,6 +545,9 @@ pub fn MemoryHost::submit(Self, Int32) -> Unit
 pub fn MemoryHost::text_of(Self, Int32) -> String?
 pub fn MemoryHost::title_of(Self, Int32) -> String?
 pub fn MemoryHost::toggle(Self, Int32) -> Unit
+pub fn MemoryHost::tray(Self) -> TraySpec?
+pub fn MemoryHost::tray_remove_count(Self) -> Int32
+pub fn MemoryHost::tray_set_count(Self) -> Int32
 pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
 pub fn MemoryHost::unhover(Self, Int32) -> Unit
 pub fn MemoryHost::user_focus(Self, Int32) -> Unit
@@ -605,6 +618,9 @@ pub(all) enum Patch {
   SetPlaceholder(Int32, String)
   SetPassword(Int32, Bool)
   OpenExternal(String)
+  SetTray(TraySpec)
+  RemoveTray
+  Notify(String, String)
 }
 
 pub struct Resource[T] {
@@ -681,6 +697,7 @@ pub fn Runtime::is_dirty(Self) -> Bool
 pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
 pub fn Runtime::new() -> Self
 pub fn Runtime::new_id(Self) -> Int32
+pub fn Runtime::notify(Self, String, String) -> Bool
 pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::on_click(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_double_click(Self, Int32, () -> Unit) -> Unit
@@ -691,6 +708,7 @@ pub fn Runtime::on_hover(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_scroll(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
+pub fn Runtime::on_tray_activate(Self, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
 pub fn Runtime::on_window_file_drop(Self, Int32, (Array[String]) -> Unit) -> Unit
 pub fn Runtime::open_external(Self, String) -> Bool
@@ -700,12 +718,14 @@ pub fn Runtime::palette(Self) -> ThemePalette
 pub fn Runtime::quit(Self) -> Unit
 pub fn Runtime::reactive_errors(Self) -> Array[String]
 pub fn Runtime::read_clipboard(Self, Int32) -> Unit
+pub fn Runtime::remove_tray(Self) -> Unit
 pub fn Runtime::request_commit(Self) -> Unit
 pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::scroll_to_row(Self, Int32, Int32, Double) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
+pub fn Runtime::set_tray(Self, TraySpec) -> Bool
 pub fn Runtime::show(Self, Int32, () -> Bool, () -> Element, else_? : () -> Element) -> Unit
 pub fn Runtime::show_many(Self, Int32, () -> Bool, () -> Array[Element], else_? : () -> Array[Element]) -> Unit
 pub fn Runtime::take_commands(Self) -> Array[Patch]
@@ -860,6 +880,15 @@ pub struct TracingHost[H] {
 }
 pub fn[H] TracingHost::new(H, (String) -> Unit) -> Self[H]
 pub impl[H : Host] Host for TracingHost[H]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TraySpec {
+  title : String
+  tooltip : String
+  icon : Icon?
+  menu : Array[MenuItem]
+}
+pub fn TraySpec::new(String, tooltip? : String, icon? : Icon?, menu? : Array[MenuItem]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TreeError {

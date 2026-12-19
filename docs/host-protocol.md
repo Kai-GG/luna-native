@@ -1,7 +1,12 @@
-# 宿主协议 v8（Host protocol v8）
+# 宿主协议 v9（Host protocol v9）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 8` (v8 adds pointer
+> desktop backend. Version `core.protocol_version = 9` (v9 adds the system tray
+> and native notifications: the patches `SetTray(TraySpec)`, `RemoveTray` and the
+> command `Notify(title, body)`, the `TrayActivated` event (a click on a tray
+> menu item is an ordinary `MenuSelected(id)`), shim ops 33..36 and event kind
+> 28; a host without a tray or notification service accepts both and shows
+> nothing, see "系统托盘与桌面通知（v9）" below; v8 adds pointer
 > interaction on containers, labels and images (`SetInteractive` and the
 > `Clicked`/`DoubleClicked`/`PointerEntered`/`PointerExited`/`PointerDown`/
 > `PointerUp` events), the `<Input>` placeholder / password / `Submitted`,
@@ -31,7 +36,7 @@
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **8**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **9**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -98,6 +103,8 @@
 | `MessageDialog(tag, title, message, confirm)` | 显示原生消息框（`confirm=false` 仅 OK，`true` 为 OK/Cancel）；宿主以 `DialogResult(tag, ok, "")` 回复。 |
 | `SetInteractive(id, flags)` | （v8，`column`/`row`/`scroll`/`label`/`image`）选择该节点要报告哪些指针事件：`flags` 是 `interact_click=1`、`interact_double_click=2`、`interact_hover=4`、`interact_press=8`、`interact_drag=16` 的位集合，`0` = 什么也不报告（普通节点从不产生指针事件，宿主也不必为它跟踪指针）。其他 kind（按钮、输入等有自己的鼠标处理）、未知位、负数返回失败。关掉 `hover` 位时宿主若仍处于悬停会补发 `PointerExited`。见下节。 |
 | `SetPlaceholder(id, text)` / `SetPassword(id, on)` | （v8，`input`）占位提示（输入为空时以灰色显示）与密码模式（以圆点显示、不可复制出明文由系统控件负责）。对 `input` 之外返回失败；不产生事件，也不改变 `TextChanged` 的全文快照。 |
+| `SetTray(TraySpec)` / `RemoveTray` | （v9）显示或更新系统托盘图标（`title` 短标题、`tooltip` 悬停文字、可选 RGBA `icon`、`menu` 菜单项）；再次 `SetTray` 整体替换四项，`RemoveTray` 移除（没有托盘时是空操作）。托盘菜单项被选中是普通的 `MenuSelected(id)`，点击图标是 `TrayActivated`。见下节。 |
+| `Notify(title, body)` | （v9，**命令**）显示一条系统桌面通知。`title` 不能为空（核心与后端都拒绝）；没有通知服务（无头 CI、未打包的 macOS 二进制、没有 shell 的 Windows 会话）时**接受并什么都不显示**，从不是应用需要处理的错误。 |
 | `OpenExternal(target)` | （v8，**命令**）用系统默认程序打开 `http(s)://`、`mailto:`、`file://` 链接或本地路径。`target` 必须通过 `core.is_safe_external_target`；不安全的目标返回失败（宿主不执行任何动作）。系统找不到处理程序不算失败（尽力而为，不会关闭应用）。见下节“安全策略”。 |
 | `Remove(id)` | 递归卸载子树，并丢弃该子树尚未交付的事件；ID 之后可复用。 |
 
@@ -141,6 +148,7 @@
 | `PointerDragged(id, dx, dy)` | （v8，Wave 2A）主键在带 `interact_drag` 的节点上按住并移动：`dx`/`dy` 是**相对按下点**的偏移（逻辑像素，窗口坐标，y 向下），每次移动一条，按下点之后至释放之间；节点之外与窗口之外也继续报告（鼠标已被捕获）。`interact_drag` 隐含 `interact_press`（`PointerDown`/`PointerUp` 成对），释放后仍按几何判断 `Clicked`。 |
 | `PointerDown(id)` / `PointerUp(id)` | （v8）主键在带 `interact_press` 的节点上按下 / 释放（释放可以发生在节点之外，保证成对）。 |
 | `Submitted(id)` | （v8）在单行 `input` 中按 Enter。`textarea` 里 Enter 是换行，**从不**报告它。同一次按键仍会产生 `KeyPressed("Enter")`。 |
+| `TrayActivated` | （v9）用户点击（激活）了 `SetTray` 设置的托盘图标；没有托盘时不会产生。托盘菜单里的选择走 `MenuSelected(id)`。 |
 | `FilesDropped(win_id, paths)` | （v8）从文件管理器把本地文件拖到窗口 `win_id` 上，`paths` 是绝对路径数组。 |
 
 **Tab 与焦点遍历**：`Tab` 在核心里处理——宿主吞掉 Tab 键并只报告 `KeyPressed("Tab", mods)`，运行器按树顺序
@@ -204,6 +212,18 @@
 AppKit 用 `NSWorkspace openURL:`，Win32 用 `ShellExecuteW("open")`。**测试开关**：环境变量 `LUNA_DISABLE_EXTERNAL_OPEN=1` 时，宿主校验并记录目标，但不启动任何程序。
 
 **无响应的事件。** 节点被删除时，它尚未交付的 v8 事件与其它节点事件一样被丢弃。
+
+## 系统托盘与桌面通知（v9）
+
+**托盘。** `Runtime::set_tray(TraySpec)`（`TraySpec::new(title, tooltip~, icon~, menu~)`）排队 `SetTray` 并返回 `Bool`：规格非法（标题或提示含控制字符、图标宽高非正或大于 512、RGBA 字节数不是 宽×高×4、菜单项 id 重复或文字非法）时返回 `false` 且**不排队任何补丁**；`Runtime::remove_tray()` 排队 `RemoveTray`（没有托盘时是空操作）。菜单项用与窗口菜单相同的 `MenuItem`（`id == 0` 是分隔线，`enabled` 控制可选），菜单 id 与窗口菜单**共用 `MenuSelected(id)`**，因此一个 `<MenuItem id="menu_quit" onSelect>` 的处理器同时服务窗口菜单与托盘菜单。点击图标（左键 / 激活）是 `TrayActivated`，用 `Runtime::on_tray_activate(f)`（TSX：`<Window onTrayActivate={…}>`）订阅（每个运行时一个处理器，后设置的替换先设置的），也可以在 `on_event` 里匹配；右键（或 macOS 的 Control-click）打开菜单。
+
+**通知。** `Runtime::notify(title, body)` 排队 `Notify`，同样返回 `Bool`（空标题或含控制字符的文字返回 `false`，不排队）。通知是**命令**，不是状态：不进入快照，不可撤销，没有回执，也没有“用户点了通知”的事件（各平台对此没有统一语义）。
+
+**尽力而为。** 托盘与通知依赖桌面环境：没有状态栏/通知区域、没有通知守护进程、未打包的 macOS 二进制时，宿主**接受补丁并且什么也不显示**（返回成功），应用不需要探测。环境变量 `LUNA_DISABLE_NOTIFY=1` 让宿主只记录通知而不显示（测试与 CI 用）。
+
+**C 垫片。** `set` 的 op 33 set-tray（`id` = 菜单文本长度，`a` = 标题长度，`b` = 提示长度，载荷依次是标题、提示、菜单文本，菜单文本与 `set-menu` 同一行格式）、34 set-tray-icon（`a`/`b` = 宽/高，载荷为非预乘 RGBA8；`a == 0` 清除图标）、35 remove-tray、36 notify（`id` = 标题字节数，载荷为标题接正文）；事件 kind 28 = `TrayActivated`。失败返回 -1。
+
+**测试宿主。** `MemoryHost` 记录 `tray()`（当前 `TraySpec`）、`notifications()`、`tray_set_count()`、`tray_remove_count()`，并提供 `click_tray()`、`choose_tray_item(id)` 来模拟，使应用的托盘逻辑在 native 与 JS 上都是确定的单元测试；`TracingHost` 打印 `set-tray`、`remove-tray`、`notify`、`tray-activated`。
 
 ## 视觉样式（v5）
 
@@ -322,8 +342,8 @@ AppKit `NSEvent` 键盘事件、Win32 `WM_KEYDOWN`，都在控件处理之前，
 | `open() -> 0 或 -1` | 打开宿主与主窗口（window 0）；缺少运行库/显示/不在对应系统上返回 -1。 |
 | `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。`parent <= 0` 为窗口 `-parent` 的根。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。**v8 新增**：29 set-interactive（`a` = 位集合 1 click、2 double-click、4 hover、8 press、16 drag，`0` 关闭；仅 column/row/scroll/label/image，其余、未知位、负数返回 -1）、30 set-placeholder（载荷为文本，仅 input）、31 set-password（`a` = 1 显示圆点，仅 input）、32 open-external（载荷为目标，`id`/`a`/`b` 不用；后端校验失败返回 -1，不执行任何动作）。失败 -1。 |
-| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果，16 选项，17 值，18 图片已解码；**v8**：19 Clicked、20 DoubleClicked、21 PointerEntered、22 PointerExited、23 PointerDown、24 PointerUp、25 Submitted（均以 `event_id` 为节点），26 FilesDropped（`event_id` 为窗口，`event_text` 是以 `\n` 分隔的绝对路径），27 PointerDragged（`event_id` 为节点，`a`/`b` 为 dx/dy，逻辑像素）。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。**v8 新增**：29 set-interactive（`a` = 位集合 1 click、2 double-click、4 hover、8 press、16 drag，`0` 关闭；仅 column/row/scroll/label/image，其余、未知位、负数返回 -1）、30 set-placeholder（载荷为文本，仅 input）、31 set-password（`a` = 1 显示圆点，仅 input）、32 open-external（载荷为目标，`id`/`a`/`b` 不用；后端校验失败返回 -1，不执行任何动作）。**v9 新增**：33 set-tray、34 set-tray-icon、35 remove-tray、36 notify（载荷见“系统托盘与桌面通知（v9）”）。失败 -1。 |
+| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果，16 选项，17 值，18 图片已解码；**v8**：19 Clicked、20 DoubleClicked、21 PointerEntered、22 PointerExited、23 PointerDown、24 PointerUp、25 Submitted（均以 `event_id` 为节点），26 FilesDropped（`event_id` 为窗口，`event_text` 是以 `\n` 分隔的绝对路径），27 PointerDragged（`event_id` 为节点，`a`/`b` 为 dx/dy，逻辑像素）；**v9**：28 TrayActivated（无节点）。 |
 | `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
 | `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |
 | `set(op, id, a, b, bytes, len)`（v6 新增 op） | 20 set-image（`a=-1` 清空；`a,b>0` 为 RGBA8 宽高；否则载荷是编码文件）、21 set-image-fit（0 contain、1 cover、2 fill、3 original）、22 set-options（载荷为用 `\n` 连接的选项，`a` = 个数）、23 set-selected、24 set-progress（`a` = 值×10000，`b` = 不确定）、25 set-slider-ticks（`a` = 最大位置）、26 set-slider-position、27 set-context-menu（载荷同菜单栏条目行，无 `M` 行；空 = 清除）、28 move（`a` = 父节点，`b` = 新下标）。元素 kind 10 image、11 select、12 progress、13 slider；事件 kind 16 option-selected（`a` = 下标）、17 value-changed（`a` = 位置）、18 image-decoded（`a`,`b` = 宽高，`0,0` 失败）。 |
@@ -351,6 +371,9 @@ MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` �
   `luna: ...` 行（`launch` 在带 `--trace` 参数时启用）。端到端脚本用这些行断言核心与后端的交互。
 
 ## 自定义宿主迁移
+
+0.5.0（协议 v9，系统托盘与通知）：`Patch` 新增 `SetTray(TraySpec)`、`RemoveTray`、`Notify(String, String)`，`Event` 新增 `TrayActivated`（宿主与应用的 `match` 需要补全）；`core.protocol_version` 为 9，旧宿主得到 `ProtocolMismatch`。
+C 垫片 `set` 新增 op 33–36，事件新增 kind 28；`desktop/common` 的 `NativeHost` 已映射。没有托盘的宿主可以对 `SetTray`/`RemoveTray`/`Notify` 直接返回成功并忽略。
 
 0.5.0（协议 v8，指针交互）：`Patch` 新增 `SetInteractive`、`SetPlaceholder`、`SetPassword`、`OpenExternal`；`Event` 新增 `Clicked`、`DoubleClicked`、`PointerEntered`、`PointerExited`、`PointerDown`、`PointerUp`、`PointerDragged`、`Submitted`、`FilesDropped`
 （宿主与应用的 `match` 需要补全）；`Ext` 新增交互与输入字段（用构造函数或 `{ ..e, … }` 的代码不受影响，手写完整字面量需要补 `default_ext` 的新字段）；`core.protocol_version` 为 8，旧宿主得到 `ProtocolMismatch`。

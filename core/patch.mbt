@@ -34,6 +34,13 @@
 /// `SetPassword(id, on)` (`input`), and the command `OpenExternal(target)`
 /// (open an `http(s)`/`mailto`/`file` URL or a local path with the system's
 /// default handler).
+///
+/// Protocol v9 adds the system tray and notifications: `SetTray(spec)` shows
+/// the tray icon (or updates it: title, tooltip, icon and menu are replaced
+/// as a whole), `RemoveTray` removes it, and the command `Notify(title,
+/// body)` shows a native desktop notification. A host without a tray or
+/// notification service (a bare CI session, an unbundled macOS binary) accepts
+/// both and shows nothing: neither is ever an error the app must handle.
 #derive(Eq, Debug)
 pub(all) enum Patch {
   Create(Int32, Int32, Int32, String, String)
@@ -70,6 +77,9 @@ pub(all) enum Patch {
   SetPlaceholder(Int32, String)
   SetPassword(Int32, Bool)
   OpenExternal(String)
+  SetTray(TraySpec)
+  RemoveTray
+  Notify(String, String)
 }
 
 ///|

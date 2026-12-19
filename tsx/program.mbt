@@ -301,11 +301,15 @@ fn Gen::gen_window(
   sink : Array[String],
 ) -> WindowOut? {
   self.check_attrs(el, [
-    "title", "width", "height", "icon", "onKeyDown", "onFileDrop",
+    "title", "width", "height", "icon", "onKeyDown", "onFileDrop", "onTrayActivate",
   ])
   sink.push(self.mark(el.tag_off))
   match self.handler_expr(el, "onFileDrop", 1) {
     Some(h) => sink.push("rt.on_window_file_drop(\{index}, \{h})")
+    None => ()
+  }
+  match self.handler_expr(el, "onTrayActivate", 0) {
+    Some(h) => sink.push("rt.on_tray_activate(\{h})")
     None => ()
   }
   match find_attr(el, "onKeyDown") {

@@ -89,7 +89,9 @@ fn Runtime::register_handler(
 /// nothing. The handler belongs to the current owner and is removed when it is
 /// disposed. `Event::Clicked(id)` also reaches `App::on_event`.
 pub fn Runtime::on_click(self : Runtime, id : Int32, f : () -> Unit) -> Unit {
-  self.register_handler(id, fn(h, on) { h.click = if on { Some(f) } else { None } })
+  self.register_handler(id, fn(h, on) {
+    h.click = if on { Some(f) } else { None }
+  })
 }
 
 ///|
@@ -113,7 +115,9 @@ pub fn Runtime::on_hover(
   id : Int32,
   f : (Bool) -> Unit,
 ) -> Unit {
-  self.register_handler(id, fn(h, on) { h.hover = if on { Some(f) } else { None } })
+  self.register_handler(id, fn(h, on) {
+    h.hover = if on { Some(f) } else { None }
+  })
 }
 
 ///|
@@ -124,7 +128,9 @@ pub fn Runtime::on_press(
   id : Int32,
   f : (Bool) -> Unit,
 ) -> Unit {
-  self.register_handler(id, fn(h, on) { h.press = if on { Some(f) } else { None } })
+  self.register_handler(id, fn(h, on) {
+    h.press = if on { Some(f) } else { None }
+  })
 }
 
 ///|
@@ -137,7 +143,9 @@ pub fn Runtime::on_drag(
   id : Int32,
   f : (Int32, Int32) -> Unit,
 ) -> Unit {
-  self.register_handler(id, fn(h, on) { h.drag = if on { Some(f) } else { None } })
+  self.register_handler(id, fn(h, on) {
+    h.drag = if on { Some(f) } else { None }
+  })
 }
 
 ///|
@@ -171,7 +179,8 @@ pub fn Runtime::on_frame(
   self.reactive.frame_watch[id] = w
   self.on_cleanup(fn() {
     match self.reactive.frame_watch.get(id) {
-      Some(cur) if physical_equal(cur, w) => self.reactive.frame_watch.remove(id)
+      Some(cur) if physical_equal(cur, w) =>
+        self.reactive.frame_watch.remove(id)
       _ => ()
     }
   })
@@ -185,7 +194,12 @@ priv struct FrameWatch {
 
 ///|
 /// Tell the frame watchers the sizes the placer found; true when one ran.
-fn Runtime::notify_frame(self : Runtime, id : Int32, w : Int32, h : Int32) -> Bool {
+fn Runtime::notify_frame(
+  self : Runtime,
+  id : Int32,
+  w : Int32,
+  h : Int32,
+) -> Bool {
   match self.reactive.frame_watch.get(id) {
     Some(fw) =>
       if fw.last != Some((w, h)) {
@@ -203,7 +217,9 @@ fn Runtime::notify_frame(self : Runtime, id : Int32, w : Int32, h : Int32) -> Bo
 /// Run `f` when Enter is pressed in the single-line `input` `id`
 /// (`Event::Submitted(id)`).
 pub fn Runtime::on_submit(self : Runtime, id : Int32, f : () -> Unit) -> Unit {
-  self.register_handler(id, fn(h, on) { h.submit = if on { Some(f) } else { None } })
+  self.register_handler(id, fn(h, on) {
+    h.submit = if on { Some(f) } else { None }
+  })
 }
 
 ///|
@@ -234,9 +250,98 @@ pub fn Runtime::on_window_file_drop(
 }
 
 ///|
+/// Whether `spec` is a tray spec the hosts accept: no NUL or control
+/// characters in the texts, valid menu items (positive unique IDs, non-empty
+/// labels), and an icon whose RGBA data matches its size.
+pub fn tray_spec_valid(spec : TraySpec) -> Bool {
+  if has_control_char(spec.title) || has_control_char(spec.tooltip) {
+    return false
+  }
+  match spec.icon {
+    Some(i) =>
+      if i.width <= 0 ||
+        i.height <= 0 ||
+        i.width > 512 ||
+        i.height > 512 ||
+        i.rgba.length() != i.width.to_int() * i.height.to_int() * 4 {
+        return false
+      }
+    None => ()
+  }
+  let seen : @hashset.HashSet[Int32] = @hashset.HashSet([])
+  validate_menu_items(0, spec.menu, seen) is None
+}
+
+///|
+/// Show (or update) the system tray icon after the next commit
+/// (`Patch::SetTray`, protocol v9): the whole spec replaces the previous one.
+/// The icon's menu reports `MenuSelected(id)`; a click on the icon itself
+/// reports `TrayActivated` (see `on_tray_activate`). Returns `false`, and
+/// queues nothing, for an invalid spec (see `tray_spec_valid`). On a host
+/// without a tray (a minimal Linux session) it is a quiet no-op.
+pub fn Runtime::set_tray(self : Runtime, spec : TraySpec) -> Bool {
+  if !tray_spec_valid(spec) {
+    self.record_error("set_tray: invalid tray spec")
+    return false
+  }
+  self.queue_command(SetTray(spec))
+  true
+}
+
+///|
+/// Remove the system tray icon after the next commit (`Patch::RemoveTray`).
+pub fn Runtime::remove_tray(self : Runtime) -> Unit {
+  self.queue_command(RemoveTray)
+}
+
+///|
+/// Show a native desktop notification after the next commit
+/// (`Patch::Notify`). It is best effort: a host that cannot show one (no
+/// notification service, an unbundled macOS binary, `LUNA_DISABLE_NOTIFY=1`)
+/// accepts the patch and shows nothing. Returns `false`, and queues nothing,
+/// for an empty title or a text with control characters.
+pub fn Runtime::notify(self : Runtime, title : String, body : String) -> Bool {
+  if title == "" ||
+    has_notify_control_char(title) ||
+    has_notify_control_char(body) {
+    self.record_error("notify: invalid notification text")
+    return false
+  }
+  self.queue_command(Notify(title, body))
+  true
+}
+
+///|
+/// Notification text may contain line breaks (a body) but no other control
+/// character (and never NUL).
+fn has_notify_control_char(text : String) -> Bool {
+  for c in text {
+    let n = c.to_int()
+    if (n < 32 && n != 10 && n != 9) || n == 127 || (n >= 128 && n < 160) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Run `f` when the tray icon is clicked (`Event::TrayActivated`). One
+/// handler per runtime; a later call replaces it, and it is removed with the
+/// current owner.
+pub fn Runtime::on_tray_activate(self : Runtime, f : () -> Unit) -> Unit {
+  self.reactive.tray_handler = Some(f)
+  self.on_cleanup(fn() { self.reactive.tray_handler = None })
+}
+
+///|
 /// Call the handlers registered for `event`.
 fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
   match event {
+    TrayActivated =>
+      match self.reactive.tray_handler {
+        Some(f) => f()
+        None => ()
+      }
     FilesDropped(win_id, paths) => {
       match self.reactive.drop_handler {
         Some(f) => f(win_id, paths)

@@ -192,6 +192,13 @@ fn dsl_call_target(name : String) -> String? {
     // `openExternal(target)` hands a URL or a local path to the system
     // (returns whether the request was accepted)
     "openExternal" => Some("rt.open_external")
+    // protocol v9: `notify(title, body)` shows a desktop notification,
+    // `setTray(spec)` shows / updates the tray icon (`spec` is a `TraySpec`
+    // value from a MoonBit helper, `new` is not TSX), `removeTray()` hides it
+    // (`notify` and `setTray` return whether the request was valid)
+    "notify" => Some("rt.notify")
+    "setTray" => Some("rt.set_tray")
+    "removeTray" => Some("rt.remove_tray")
     "createEffect" => Some("rt.create_effect")
     "createRenderEffect" => Some("rt.create_render_effect")
     "createMemo" => Some("rt.create_memo")
@@ -489,10 +496,16 @@ fn Gen::tr_arrow(
 }
 
 ///|
-/// A lone `openExternal(...)` call: it returns whether the system accepted the
-/// request, which a statement or a handler body ignores.
+/// A lone `openExternal(...)`, `notify(...)` or `setTray(...)` call: it returns
+/// whether the request was accepted, which a statement or a handler body ignores.
 fn is_bool_statement_call(seg : ArrayView[TT]) -> Bool {
-  seg.length() == 2 && seg[0].is_leaf_ident("openExternal") && seg[1].is_group("(")
+  seg.length() == 2 &&
+  (
+    seg[0].is_leaf_ident("openExternal") ||
+    seg[0].is_leaf_ident("notify") ||
+    seg[0].is_leaf_ident("setTray")
+  ) &&
+  seg[1].is_group("(")
 }
 
 ///|

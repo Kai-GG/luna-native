@@ -65,6 +65,11 @@ enum Step {
   /// `PointerDragged(id, dx, dy)`, delivered only to a node with `interact_drag`.
   Drag(Int32, Int32, Int32)
   Submit(Int32)
+  /// A click on the tray icon; dropped if no tray is shown when it is due.
+  TrayClick
+  /// The user chooses item `id` of the tray's menu; dropped if the tray has
+  /// no such enabled item when it is due.
+  TrayChoose(Int32)
 }
 
 ///|
@@ -106,6 +111,14 @@ pub struct MemoryHost {
   mut queued : Int32
   /// Every target `OpenExternal` accepted, in order.
   external_opens : Array[String]
+  /// The tray icon shown by `SetTray` (`None` = none).
+  mut tray : TraySpec?
+  /// Every `SetTray` accepted, in order (an update counts).
+  mut tray_sets : Int32
+  /// Every `RemoveTray` accepted that actually removed a tray.
+  mut tray_removes : Int32
+  /// Every notification `Notify` accepted, `(title, body)`, in order.
+  notifications : Array[(String, String)]
 }
 
 ///|
@@ -143,6 +156,10 @@ pub fn MemoryHost::new(
     created: 0,
     queued: 0,
     external_opens: [],
+    tray: None,
+    tray_sets: 0,
+    tray_removes: 0,
+    notifications: [],
   }
 }
 
@@ -288,7 +305,11 @@ pub fn MemoryHost::pick_option(
 ///|
 /// Simulate the user dragging a `slider` to `value` (snapped to its step like
 /// a native slider): `ValueChanged` is delivered with the snapped value.
-pub fn MemoryHost::slide_to(self : MemoryHost, id : Int32, value : Double) -> Unit {
+pub fn MemoryHost::slide_to(
+  self : MemoryHost,
+  id : Int32,
+  value : Double,
+) -> Unit {
   self.script.push(Slide(id, value))
 }
 
@@ -338,7 +359,12 @@ pub fn MemoryHost::press_up(self : MemoryHost, id : Int32) -> Unit {
 /// logical pixels since the press (`PointerDragged`), delivered only if the
 /// node asked for `interact_drag`. Combine with `press_down` / `press_up` for
 /// a whole drag gesture.
-pub fn MemoryHost::drag(self : MemoryHost, id : Int32, dx : Int32, dy : Int32) -> Unit {
+pub fn MemoryHost::drag(
+  self : MemoryHost,
+  id : Int32,
+  dx : Int32,
+  dy : Int32,
+) -> Unit {
   self.script.push(Drag(id, dx, dy))
 }
 
@@ -356,6 +382,45 @@ pub fn MemoryHost::drop_files(
   paths : Array[String],
 ) -> Unit {
   self.script.push(Deliver(FilesDropped(win_id, paths)))
+}
+
+///|
+/// Simulate a click on the tray icon (`TrayActivated`). Like a real tray, it
+/// is dropped if no tray is shown when it is due.
+pub fn MemoryHost::click_tray(self : MemoryHost) -> Unit {
+  self.script.push(TrayClick)
+}
+
+///|
+/// Simulate the user choosing item `item_id` of the tray's menu
+/// (`MenuSelected(item_id)`). Dropped if the tray has no such enabled item
+/// when it is due.
+pub fn MemoryHost::choose_tray_item(self : MemoryHost, item_id : Int32) -> Unit {
+  self.script.push(TrayChoose(item_id))
+}
+
+///|
+/// The tray the app set (`None` if none is shown).
+pub fn MemoryHost::tray(self : MemoryHost) -> TraySpec? {
+  self.tray
+}
+
+///|
+/// The notifications shown so far as `(title, body)`.
+pub fn MemoryHost::notifications(self : MemoryHost) -> Array[(String, String)] {
+  self.notifications.copy()
+}
+
+///|
+/// How many `SetTray` patches the host accepted.
+pub fn MemoryHost::tray_set_count(self : MemoryHost) -> Int32 {
+  self.tray_sets
+}
+
+///|
+/// How many times a shown tray was removed.
+pub fn MemoryHost::tray_remove_count(self : MemoryHost) -> Int32 {
+  self.tray_removes
 }
 
 ///|
@@ -451,9 +516,9 @@ pub fn MemoryHost::slider_of(
   self : MemoryHost,
   id : Int32,
 ) -> (Double, Double, Double, Double)? {
-  self.nodes.get(id).map(fn(n) {
-    (n.slider_value, n.slider_min, n.slider_max, n.slider_step)
-  })
+  self.nodes
+  .get(id)
+  .map(fn(n) { (n.slider_value, n.slider_min, n.slider_max, n.slider_step) })
 }
 
 ///|
@@ -970,7 +1035,9 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
       }
     SetInteractive(id, flags) =>
       match self.nodes.get(id) {
-        Some(n) if is_interactive_kind(n.kind) && flags >= 0 && flags <= interact_all => {
+        Some(n) if is_interactive_kind(n.kind) &&
+          flags >= 0 &&
+          flags <= interact_all => {
           n.interactive = flags
           true
         }
@@ -993,6 +1060,28 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
           true
         }
         _ => false
+      }
+    SetTray(spec) =>
+      if tray_spec_valid(spec) {
+        self.tray = Some(spec)
+        self.tray_sets = self.tray_sets + 1
+        true
+      } else {
+        false
+      }
+    RemoveTray => {
+      if self.tray is Some(_) {
+        self.tray_removes = self.tray_removes + 1
+      }
+      self.tray = None
+      true
+    }
+    Notify(title, body) =>
+      if title != "" && !title.contains("\u{0}") && !body.contains("\u{0}") {
+        self.notifications.push((title, body))
+        true
+      } else {
+        false
       }
     OpenExternal(target) =>
       if is_safe_external_target(target) {
@@ -1192,6 +1281,12 @@ fn MemoryHost::skip_dead_steps(self : MemoryHost) -> Unit {
           Some(n) => !(n.kind == kind_input && n.enabled)
           None => true
         }
+      TrayClick => self.tray is None
+      TrayChoose(id) =>
+        match self.tray {
+          Some(t) => !t.menu.any(fn(m) { m.id == id && id > 0 && m.enabled })
+          None => true
+        }
       _ => false
     }
     if dead {
@@ -1215,7 +1310,11 @@ pub impl Host for MemoryHost with fn try_next_event(self) {
 ///|
 /// The event of a scripted pointer step, or `None` when the node does not
 /// exist or did not opt in to it (a real host tracks nothing for it).
-fn MemoryHost::pointer_event(self : MemoryHost, id : Int32, code : Int32) -> Event? {
+fn MemoryHost::pointer_event(
+  self : MemoryHost,
+  id : Int32,
+  code : Int32,
+) -> Event? {
   match self.nodes.get(id) {
     Some(n) => {
       let need = match code {
@@ -1256,6 +1355,8 @@ pub impl Host for MemoryHost with fn next_event(self) {
       }
     Drag(id, dx, dy) => PointerDragged(id, dx, dy)
     Submit(id) => Submitted(id)
+    TrayClick => TrayActivated
+    TrayChoose(id) => MenuSelected(id)
     Deliver(event) => event
     Resize(win_id, w, h) => {
       match self.windows.get(win_id) {

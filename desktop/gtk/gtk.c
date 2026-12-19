@@ -22,6 +22,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <time.h>
+#include <fcntl.h>
 
 typedef void Widget;
 typedef struct { int x,y,width,height; } Allocation;
@@ -180,6 +181,10 @@ static void (*scale_draw_value)(Widget *,int), (*range_set_range)(Widget *,doubl
 static double (*range_get_value)(Widget *);
 static void (*accel_label_set_accel)(Widget *,unsigned,unsigned), (*accel_label_widget)(Widget *,Widget *), (*menuitem_activate)(Widget *), (*label_set_xalign_fn)(Widget *,float);
 static void (*menu_popup_at_pointer)(Widget *,void *), (*menu_popup_legacy)(Widget *,void *,void *,void *,void *,unsigned,unsigned);
+/* GtkStatusIcon (protocol v9 tray), all optional */
+static void *(*status_icon_new)(void);
+static void (*status_icon_pixbuf)(void *,void *), (*status_icon_icon_name)(void *,const char *), (*status_icon_tooltip)(void *,const char *), (*status_icon_title)(void *,const char *), (*status_icon_visible)(void *,int);
+static void *status_icon_position_menu;
 static int (*translate_coords)(Widget *,Widget *,int,int,int *,int *);
 static void (*gdk_window_origin)(void *,int *,int *);
 static unsigned (*unicode_to_keyval)(unsigned);
@@ -793,6 +798,14 @@ int luna_gtk_open(void) {
     LOAD(lib,menuitem_activate,"gtk_menu_item_activate");
     *(void **)(&menu_popup_at_pointer)=dlsym(lib,"gtk_menu_popup_at_pointer");
     *(void **)(&menu_popup_legacy)=dlsym(lib,"gtk_menu_popup");
+    /* GtkStatusIcon (deprecated, optional): without it SetTray is a quiet no-op */
+    *(void **)(&status_icon_new)=dlsym(lib,"gtk_status_icon_new");
+    *(void **)(&status_icon_pixbuf)=dlsym(lib,"gtk_status_icon_set_from_pixbuf");
+    *(void **)(&status_icon_icon_name)=dlsym(lib,"gtk_status_icon_set_from_icon_name");
+    *(void **)(&status_icon_tooltip)=dlsym(lib,"gtk_status_icon_set_tooltip_text");
+    *(void **)(&status_icon_title)=dlsym(lib,"gtk_status_icon_set_title");
+    *(void **)(&status_icon_visible)=dlsym(lib,"gtk_status_icon_set_visible");
+    status_icon_position_menu=dlsym(lib,"gtk_status_icon_position_menu");
     LOAD(lib,translate_coords,"gtk_widget_translate_coordinates"); LOAD(lib,container_children,"gtk_container_get_children");
     LOAD(gdk,gdk_window_origin,"gdk_window_get_origin"); LOAD(gdk,unicode_to_keyval,"gdk_unicode_to_keyval");
     /* gestures (GTK 3.14+): optional, context menus are simply unavailable without them */
@@ -1370,6 +1383,143 @@ static int open_external(const char *target) {
   return 0; /* best effort: a missing handler must not close the application */
 }
 
+
+/* ---- System tray and notifications (protocol v9, set ops 33..36) ----
+ *
+ * The tray is a GtkStatusIcon (deprecated in GTK 3.14 but still shipped by
+ * every GTK 3; the symbols are looked up at run time like everything else
+ * here). Without a tray manager (a bare Xvfb session, GNOME without the
+ * AppIndicator extension) the icon simply is not embedded: the patches are
+ * still accepted and nothing is shown, which is the documented behaviour.
+ * Notifications go through the `notify-send` tool when it exists. */
+static void *tray_icon=NULL;
+static Widget *tray_menu=NULL;
+static int tray_menu_items=0, tray_has_image=0, tray_clicks=0;
+static unsigned long tray_sig_activate=0, tray_sig_popup=0;
+static char last_notify[8400];
+static int notify_count=0, notify_spawned=0;
+static char tray_text[512];
+static void on_tray_activate(void *icon, void *data) { (void)icon; (void)data; tray_clicks++; enqueue(28,0,0,0,NULL); }
+static void on_tray_popup(void *icon, unsigned button, unsigned time, void *data) {
+  (void)data;
+  if (!tray_menu || tray_menu_items==0) return;
+  if (menu_popup_legacy) menu_popup_legacy(tray_menu,NULL,NULL,status_icon_position_menu,icon,button,time);
+  else if (menu_popup_at_pointer) menu_popup_at_pointer(tray_menu,NULL);
+}
+static void tray_clear_menu(void) {
+  if (tray_menu) { destroy(tray_menu); tray_menu=NULL; }
+  tray_menu_items=0;
+}
+static void tray_destroy(void) {
+  if (tray_icon) {
+    if (status_icon_visible) status_icon_visible(tray_icon,0);
+    if (signal_disconnect) {
+      if (tray_sig_activate) signal_disconnect(tray_icon,tray_sig_activate);
+      if (tray_sig_popup) signal_disconnect(tray_icon,tray_sig_popup);
+    }
+    g_object_unref_fn(tray_icon);
+    tray_icon=NULL;
+  }
+  tray_sig_activate=tray_sig_popup=0;
+  tray_clear_menu();
+  tray_has_image=0;
+}
+/* a=title length, b=tooltip length, id=menu text length; payload title,tooltip,menu. */
+static int tray_set(int menu_len,int title_len,int tip_len,const unsigned char *text,int len) {
+  if (title_len<0 || tip_len<0 || menu_len<0 || (long)title_len+tip_len+menu_len!=len) return -1;
+  char *title=copy_text(text,title_len); if (!title) return -1;
+  char *tip=copy_text(text+title_len,tip_len); if (!tip) { free(title); return -1; }
+  char *menu=copy_text(text+title_len+tip_len,menu_len); if (!menu) { free(title); free(tip); return -1; }
+  int rc=0;
+  if (!status_icon_new) rc=0; /* no GtkStatusIcon in this GTK: accepted, nothing shown */
+  else {
+    if (!tray_icon) {
+      tray_icon=status_icon_new();
+      if (!tray_icon) { rc=0; goto done; } /* quiet: no tray available */
+      if (status_icon_icon_name) status_icon_icon_name(tray_icon,"application-x-executable");
+      tray_sig_activate=signal_connect(tray_icon,"activate",(void (*)(void))on_tray_activate,NULL,NULL,0);
+      tray_sig_popup=signal_connect(tray_icon,"popup-menu",(void (*)(void))on_tray_popup,NULL,NULL,0);
+      tray_has_image=0;
+    }
+    if (status_icon_title) status_icon_title(tray_icon,title);
+    if (status_icon_tooltip) status_icon_tooltip(tray_icon,*tip ? tip : title);
+    if (status_icon_visible) status_icon_visible(tray_icon,1);
+    tray_clear_menu();
+    if (*menu) {
+      Widget *m=menu_new();
+      if (m) {
+        char *p=menu;
+        while (*p) {
+          char *nl=strchr(p,'\n'); if (nl) *nl=0;
+          tray_menu_items+=append_menu_line(m,p);
+          if (!nl) break;
+          p=nl+1;
+        }
+        show_all(m);
+        tray_menu=m;
+      }
+    }
+  }
+  snprintf(tray_text,sizeof tray_text,"%s",title);
+done:
+  free(title); free(tip); free(menu);
+  return rc;
+}
+static int tray_set_icon(int w,int h,const unsigned char *rgba,int len) {
+  if (!tray_icon) return 0;
+  if (w==0) { /* back to the generic icon */
+    if (status_icon_icon_name) status_icon_icon_name(tray_icon,"application-x-executable");
+    tray_has_image=0; return 0;
+  }
+  if (w<0 || h<0 || (long)w*h*4!=len || !status_icon_pixbuf) return -1;
+  void *pb=pixbuf_new(0,1,8,w,h); if (!pb) return -1;
+  unsigned char *dst=pixbuf_pixels(pb); int stride=pixbuf_rowstride(pb);
+  for (int y=0; y<h; y++) memcpy(dst+(size_t)y*stride,rgba+(size_t)y*w*4,(size_t)w*4);
+  status_icon_pixbuf(tray_icon,pb);
+  g_object_unref_fn(pb);
+  tray_has_image=1;
+  return 0;
+}
+static int on_path(const char *tool) {
+  const char *path=getenv("PATH"); if (!path) return 0;
+  char buf[4096];
+  for (const char *p=path; *p; ) {
+    const char *e=strchr(p,':'); size_t n=e ? (size_t)(e-p) : strlen(p);
+    if (n+strlen(tool)+2<sizeof buf) {
+      memcpy(buf,p,n); buf[n]=0;
+      snprintf(buf+n,sizeof buf-n,"%s%s",n ? "/" : "./",tool);
+      if (access(buf,X_OK)==0) return 1;
+    }
+    if (!e) break;
+    p=e+1;
+  }
+  return 0;
+}
+static void spawn_notify_send(const char *title,const char *body) {
+  pid_t pid=fork();
+  if (pid<0) return;
+  if (pid==0) {
+    pid_t g=fork();
+    if (g!=0) _exit(0); /* reparented: no zombie to reap, never blocks the loop */
+    int dn=open("/dev/null",O_RDWR);
+    if (dn>=0) { dup2(dn,0); dup2(dn,1); dup2(dn,2); if (dn>2) close(dn); }
+    execlp("notify-send","notify-send","-a","Luna Native","--",title,body,(char *)NULL);
+    _exit(127);
+  }
+  int st; waitpid(pid,&st,0);
+}
+static int notify_show(int title_len,const unsigned char *text,int len) {
+  if (title_len<=0 || title_len>len) return -1;
+  char *title=copy_text(text,title_len); if (!title) return -1;
+  char *body=copy_text(text+title_len,len-title_len); if (!body) { free(title); return -1; }
+  snprintf(last_notify,sizeof last_notify,"%s\n%s",title,body);
+  notify_count++;
+  const char *off=getenv("LUNA_DISABLE_NOTIFY");
+  if (!(off && *off && strcmp(off,"0")!=0) && on_path("notify-send")) { spawn_notify_send(title,body); notify_spawned++; }
+  free(title); free(body);
+  return 0; /* best effort: no notification service is not an error */
+}
+
 static Widget *host_layout(Node *p, int win_id) {
   while (p) { if (p->kind==6) return p->inner; p=find(p->parent); }
   Win *win=find_win(win_id);
@@ -1546,7 +1696,8 @@ static void remove_nodes_for_window(int win_id) {
  * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
  * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
  * 27 set-context-menu, 28 move, 29 set-interactive, 30 set-placeholder,
- * 31 set-password, 32 open-external */
+ * 31 set-password, 32 open-external, 33 set-tray, 34 set-tray-icon,
+ * 35 remove-tray, 36 notify */
 int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
   if (op>=29 && op<=31) {
     Node *n=find(id); if (!n) return -1;
@@ -1561,6 +1712,14 @@ int luna_gtk_set(int op,int id,int a,int b,const unsigned char *text,int len) {
       if (n->kind!=5 || (a!=0 && a!=1)) return -1;
       if (entry_visibility) entry_visibility(n->widget,a==0);
       return 0;
+    }
+  }
+  if (op>=33 && op<=36) {
+    switch (op) {
+    case 33: return tray_set(id,a,b,text,len);
+    case 34: return tray_set_icon(a,b,text,len);
+    case 35: tray_destroy(); return 0;
+    default: return notify_show(id,text,len);
     }
   }
   if (op==32) { /* open-external */
@@ -2031,6 +2190,7 @@ void luna_gtk_close(void) {
     if (st && theme_sig1) { signal_disconnect(st,theme_sig1); theme_sig1=0; }
     if (st && theme_sig2) { signal_disconnect(st,theme_sig2); theme_sig2=0; }
   }
+  tray_destroy();
   while (wins) {
     Win *w=wins; wins=w->next;
     if (w->gesture) g_object_unref_fn(w->gesture);
@@ -2356,4 +2516,36 @@ int luna_gtk_test_open_external(const unsigned char *text,int len) {
 }
 int luna_gtk_test_last_external_is(const unsigned char *text,int len) {
   return (int)strlen(last_external)==len && memcmp(last_external,text,(size_t)len)==0;
+}
+
+/* Tray / notification probes. what: 0 shown (1/0), 1 menu item count,
+ * 2 choose menu entry k (index in the menu), 3 click the icon, 4 has a custom
+ * image, 5 notifications requested, 6 notify-send processes spawned,
+ * 7 activations seen (clicks), 8 popup menu present. */
+int luna_gtk_test_tray(int what,int k) {
+  switch (what) {
+  case 0: return tray_icon ? 1 : 0;
+  case 1: return tray_icon ? tray_menu_items : -1;
+  case 2: {
+    if (!tray_menu) return -1;
+    void *kids=container_children(tray_menu);
+    int count=(int)glist_length(kids), r=-1;
+    if (k>=0 && k<count) { menuitem_activate(glist_nth(kids,(unsigned)k)); r=0; }
+    glist_free(kids);
+    return r; }
+  case 3: if (!tray_icon) return -1; on_tray_activate(tray_icon,NULL); return 0;
+  case 4: return tray_has_image;
+  case 5: return notify_count;
+  case 6: return notify_spawned;
+  case 7: return tray_clicks;
+  case 8: return tray_menu ? 1 : 0;
+  }
+  return -1;
+}
+int luna_gtk_test_tray_title_is(const unsigned char *text,int len) {
+  return tray_icon && (int)strlen(tray_text)==len && memcmp(tray_text,text,(size_t)len)==0;
+}
+/* The last notification as `title\nbody`. */
+int luna_gtk_test_last_notify_is(const unsigned char *text,int len) {
+  return (int)strlen(last_notify)==len && memcmp(last_notify,text,(size_t)len)==0;
 }

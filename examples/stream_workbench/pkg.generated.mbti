@@ -1,0 +1,305 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "luna-native/luna/examples/stream_workbench"
+
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/net",
+}
+
+// Values
+pub fn base_name(String) -> String
+
+pub fn bench_items(Int32) -> Array[(String, String)]
+
+pub let bench_rows_large : Int32
+
+pub let bench_rows_small : Int32
+
+pub fn data_location() -> String
+
+pub fn default_store() -> Store
+
+pub fn dropped_note(Array[LoadedFile], Int32, Int32) -> String
+
+pub fn endpoint_error(String) -> String
+
+pub fn endpoint_or_empty(String) -> String
+
+pub fn endpoint_summary(String, String) -> String
+
+pub fn error_of_http(@net.HttpError) -> String
+
+pub fn export_async(String, String, (String) -> Unit) -> Unit
+
+pub fn export_file_name(String) -> String
+
+pub fn export_text(String, String, String) -> String
+
+pub fn files_text(Array[String]) -> String
+
+pub fn filter_rows(Array[Row], String) -> Array[Row]
+
+pub fn find_row(Array[Row], Int32) -> Row?
+
+pub fn format_bytes(Int32) -> String
+
+pub fn hover_bg(Bool) -> @core.Color
+
+pub let id_app_title : Int32
+
+pub let id_bench_button : Int32
+
+pub let id_bench_small_button : Int32
+
+pub let id_clear_button : Int32
+
+pub let id_connect_button : Int32
+
+pub let id_controls : Int32
+
+pub let id_filter_input : Int32
+
+pub let id_header : Int32
+
+pub let id_left : Int32
+
+pub let id_list_controls : Int32
+
+pub let id_list_count : Int32
+
+pub let id_menu_bench : Int32
+
+pub let id_menu_connect : Int32
+
+pub let id_menu_notify : Int32
+
+pub let id_menu_quit : Int32
+
+pub let id_menu_reload : Int32
+
+pub let id_menu_save : Int32
+
+pub let id_menu_stop : Int32
+
+pub let id_metrics : Int32
+
+pub let id_progress_row : Int32
+
+pub let id_progress_text : Int32
+
+pub let id_right : Int32
+
+pub let id_root : Int32
+
+pub let id_row_list : Int32
+
+pub let id_split : Int32
+
+pub let id_status_line : Int32
+
+pub let id_stop_button : Int32
+
+pub let id_stream_progress : Int32
+
+pub let id_tabs : Int32
+
+pub let id_theme_note : Int32
+
+pub let id_token_input : Int32
+
+pub let id_url_input : Int32
+
+pub fn initial_model() -> Model
+
+pub fn initial_url(String) -> String
+
+pub fn inspect_body(Array[Row], Int32) -> String
+
+pub fn inspect_link(Array[Row], Int32) -> String
+
+pub fn inspect_meta(Array[Row], Int32) -> String
+
+pub fn inspect_title(Array[Row], Int32) -> String
+
+pub fn is_loadable_path(String) -> Bool
+
+pub fn is_running(Model) -> Bool
+
+pub fn join_path(String, String) -> String
+
+pub fn load_store_async((StoreLoad) -> Unit) -> Unit
+
+pub fn loaded_names(Array[LoadedFile]) -> String
+
+pub let max_rows : Int32
+
+pub fn model_add(Model, String, Array[(String, String)], String) -> Model
+
+pub fn model_apply(Model, StreamEvent) -> Model
+
+pub fn model_begin(Model, String) -> Model
+
+pub fn model_cancelled(Model) -> Model
+
+pub fn model_clear(Model) -> Model
+
+pub fn model_dismiss_error(Model) -> Model
+
+pub fn model_failed(Model, String) -> Model
+
+pub fn model_from_files(Model, Array[LoadedFile]) -> Model
+
+pub fn model_load(Model, String, Array[(String, String)], String) -> Model
+
+pub fn on_ready(() -> Unit) -> Unit
+
+pub fn phase_label(Model) -> String
+
+pub fn phase_tone(Model) -> String
+
+pub fn press_bg(Bool) -> @core.Color
+
+pub fn progress_indeterminate(Model) -> Bool
+
+pub fn progress_text(Model) -> String
+
+pub fn progress_value(Model) -> Double
+
+pub fn read_files_async(Array[String], (Array[LoadedFile]) -> Unit) -> Unit
+
+pub fn reset_services() -> Unit
+
+pub fn resolve_endpoint(String, String) -> Result[String, String]
+
+pub fn row_summary(Row) -> String
+
+pub fn row_tone(Row) -> String
+
+pub async fn[C : @net.StreamingHttpClient] run_stream(C, String, String, @net.CancelToken, (StreamEvent) -> Unit) -> Unit
+
+pub fn save_store_async(Store, (String) -> Unit) -> Unit
+
+pub fn scaled(Double, Int32) -> Double
+
+pub fn select_bg(Bool) -> @core.Color
+
+pub fn set_services(Services) -> Unit
+
+pub fn start_stream(String, String, (StreamEvent) -> Unit) -> Unit
+
+pub fn stop_stream() -> Unit
+
+pub fn store_load_from_text(String?) -> StoreLoad
+
+pub fn store_to_text(Store) -> String
+
+pub let store_version : Int32
+
+pub fn stream_request(String, String) -> @net.HttpRequest
+
+pub fn text_items(String) -> Array[(String, String)]
+
+pub fn tone_bg(String, Bool) -> @core.Color
+
+pub fn tone_fg(String, Bool) -> @core.Color
+
+pub fn tray_icon_rgba(Bool) -> Bytes
+
+pub fn tray_spec(Bool) -> @core.TraySpec
+
+pub let user_agent : String
+
+// Errors
+
+// Types and methods
+pub(all) struct Config {
+  data_dir : String
+  stream_url : String
+  fixture_base : String
+}
+pub fn Config::data_file(Self) -> String
+pub fn Config::export_dir(Self) -> String
+pub fn Config::resolve(String, (String) -> String?) -> Self
+
+pub(all) struct LoadedFile {
+  path : String
+  text : String
+  error : String
+}
+
+#derive(Eq)
+pub(all) struct Model {
+  rows : Array[Row]
+  next_id : Int32
+  phase : Phase
+  events : Int32
+  bytes : Int32
+  total : Int32
+  error : String
+  runs : Int32
+  source : String
+  note : String
+}
+
+#derive(Eq)
+pub(all) enum Phase {
+  Idle
+  Connecting
+  Streaming
+  Done
+  Failed
+  Cancelled
+}
+
+#derive(Eq)
+pub(all) struct Row {
+  id : Int32
+  src : String
+  kind : String
+  text : String
+}
+
+pub struct Services {
+  connect : (String, String, (StreamEvent) -> Unit) -> Unit
+  cancel : () -> Unit
+  load_store : ((StoreLoad) -> Unit) -> Unit
+  save_store : (Store, (String) -> Unit) -> Unit
+  read_files : (Array[String], (Array[LoadedFile]) -> Unit) -> Unit
+  export_text : (String, String, (String) -> Unit) -> Unit
+  fixture_base : String
+  default_url : String
+  location : String
+}
+
+#derive(Eq)
+pub(all) struct Store {
+  url : String
+  filter : String
+  notes : String
+  tray : Bool
+}
+
+pub(all) struct StoreLoad {
+  store : Store
+  message : String
+  existed : Bool
+}
+
+#derive(Eq)
+pub(all) enum StreamEvent {
+  Opened(Int32, String, Int32)
+  Items(Array[(String, String)])
+  Progress(Int32, Int32)
+  Finished
+  Failed(String)
+}
+
+pub struct StreamWorkbench {
+  // private fields
+}
+pub fn StreamWorkbench::new() -> Self
+pub impl @core.App for StreamWorkbench
+
+// Type aliases
+
+// Traits

@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v7
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v9
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
                                       │
                                       ▼
@@ -33,7 +33,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
   `--release`). See "Fine-grained reactivity" below.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v7](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v9](docs/host-protocol.md) ·
   [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -41,7 +41,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 
 Skip the build: download the prebuilt `--release` binaries from
 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run three apps:
-**Luna Repo Explorer** (the v0.4.2 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
+**Luna Stream Workbench** (the v0.5.0 flagship, build from source: multi-file TSX, SSE streams, a 10,000-row list, system tray and notifications), **Luna Repo Explorer** (the v0.4.2 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
 
 | Platform | Archives | Notes |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed; LUNA_TARGET=cmd/tsx_todo_macos etc. packages another demo)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
-moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native   # TSX compiler (113) + TSX examples + compiled fixtures (190 in all; 184 on JS, where Repo Explorer's async part compiles on native only)
+moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native   # TSX compiler + TSX examples (both flagship apps) + compiled fixtures (the async parts of Repo Explorer and Stream Workbench compile on native only)
 sh tests/tsx-watch.sh                          # luna-tsx --watch end to end (run moon build cmd/luna-tsx --target native first)
 moon run cmd/tsx_todo --target native          # todo app compiled from TSX (Linux; cmd/tsx_todo_macos, cmd/tsx_todo_windows)
 ```
@@ -216,6 +216,30 @@ avatar, widget interactions, save and reload persistence across restarts, cancel
 Windows scripts are verified by CI only (the development machine is Linux); CI also checks that `repo_explorer_macos` has `minos 13.0`
 and links only `libSystem`.
 
+#### The v0.5.0 flagship: Luna Stream & Log Workbench (multi-file TSX, SSE streams, a 10,000-row list, tray and notifications)
+
+[`examples/stream_workbench`](examples/stream_workbench/app.luna.tsx) (`cmd/stream_workbench`, `cmd/stream_workbench_macos`,
+`cmd/stream_workbench_windows`) ties every 0.5.0 feature together, written entirely in `.luna.tsx`:
+**multi-file components** (`components.luna.tsx`: `StatusPill`, `MetricCard`, `StreamRow`, `EmptyState`, using `? :` and `&&` conditional JSX, imported by `app.luna.tsx`);
+**streaming SSE with progress and cancel** (`net/`'s `fetch_stream` + `SseParser` + `HttpProgress` + `CancelToken` behind a mockable `Services` layer; Connect / Stop buttons, live event and byte counters,
+error banners; an optional Bearer token typed into `<Input password={true}>` and kept in memory only; the endpoint in `<Input placeholder onSubmit>`);
+a **10,000-row `<VirtualList>` + draggable `<SplitPane>` + `<Tabs>`** (the left pane lists streamed events and loaded log lines with a filter box, rows with click / hover / pressed styles and reactive selection, and
+"5,000 / 10,000 rows" buttons that generate benchmark data while the number of native nodes stays constant; the right pane has Inspector / Notes & Files / Settings & System tabs: pretty-printed JSON, an `openExternal` link, copy and export;
+session notes, save / reload under `LUNA_DATA_DIR`, drop `.txt`/`.log`/`.jsonl` files on the window to load them into the list; an endpoint summary, a test notification and the tray switch);
+and the **system tray and native notifications** (protocol v9: `setTray` / `removeTray` / `notify` and `<Window onTrayActivate>`; tray menu items reuse the window menu's `MenuSelected`).
+
+```sh
+moon build cmd/stream_workbench --target native && _build/native/debug/build/cmd/stream_workbench/stream_workbench.exe            # Linux (GTK): type any SSE endpoint
+LUNA_DATA_DIR=/tmp/luna-demo _build/native/debug/build/cmd/stream_workbench/stream_workbench.exe --fixture --trace  # offline: built-in loopback SSE / chunked fixture server
+```
+
+Tests: `moon test examples/stream_workbench` (43 on native, 36 on JS: model, config, store, `MockHttpClient` scenarios for SSE / line streams / progress / cancel / errors, a 10,000-row `VirtualList`, `SplitPane`, `Tabs`, `FilesDropped`, `Notify`, the tray,
+save and reload through local files; the 7 that use real files, the fixture server and the launch options are native-only); `core/tray_wbtest.mbt` and `desktop/gtk/tray_wbtest.mbt` cover the protocol layer; three-platform end-to-end scripts
+`tests/gtk-stream-workbench.sh`, `tests/macos-stream-workbench.sh` and `tests/windows-stream-workbench.ps1` (loopback fixture and a temporary data directory).
+**Honest notes**: the macOS and Windows scripts are verified by CI only (the development machine is Linux); CI also checks that `stream_workbench_macos` has `minos 13.0` and links only `libSystem`.
+**An unbundled macOS binary shows no notification** (`UNUserNotificationCenter` raises in a process without a bundle, so delivery happens only from an `.app` with a bundle identifier; see [platform host notes](docs/platform-hosts.md));
+the GTK tray uses `GtkStatusIcon` (GNOME needs an AppIndicator extension) and notifications need `notify-send`.
+
 ### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
 
 UI state, Taffy layout and all MoonBit code stay on the OS main thread. Each backend implements `moonbitlang/core/async`'s
@@ -305,7 +329,7 @@ Notes:
 - Desktop integration & events (protocol v4): multiple windows (`App::windows()`), window title and RGBA icon, native
   menu bars, 8 standard cursors, clipboard write/read, open/save/message dialogs, light/dark theme detection, and
   interceptable close (`CloseRequested` + `Runtime::cancel_close()`); full patch and event lists are in
-  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is currently 7: v5 visual styles, v6 widgets/context menus/shortcuts/`Move`, v7 box metrics; see the next items).
+  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is currently 9: v5 visual styles, v6 widgets/context menus/shortcuts/`Move`, v7 box metrics, v8 pointer interaction / input enhancements / file drop / OpenExternal / drag, v9 system tray and notifications; the last two are described in `docs/host-protocol.md`).
 - Widgets, context menus, shortcuts and in-place reordering (protocol v6, 0.4 stage 2): `image` (in-memory PNG, JPEG or raw RGBA with
   `Contain`/`Cover`/`Fill`/`Original`; the core reads the file header for the intrinsic size and the hosts decode with the **operating
   system's own decoders** - GdkPixbuf, ImageIO via `NSImage`, GDI+ - so corrupt data safely draws nothing), `select`, `progress`
