@@ -24,7 +24,7 @@
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v9
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v10
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
                                       │
                                       ▼
@@ -37,7 +37,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   里用 `bind_text`、`bind_style` 等把信号绑到已挂载的节点，更新只修补那一个节点并局部重排，不重建、不 diff 整棵树
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
-- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v9](docs/host-protocol.md) ·
+- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v10](docs/host-protocol.md) ·
   [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 试用预编译 Demo（GitHub Releases）
@@ -291,7 +291,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 
 - 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`、`image`、`select`、`progress`、`slider`（以及复用逻辑容器 `kind_column` 的 `grid`、`block` 构造器）；
   布局由纯 MoonBit `taffy/` 引擎驱动，支持 CSS Block、Flexbox（含多行换行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、绝对/固定/相对定位、`margin`/`border`/`padding`/`gap`、`aspect-ratio` 与 `display: None`（6,604/6,604 非 float 上游 Gentest 夹具通过）；标签按平台文本引擎度量换行。
-- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，当前版本号 `core.protocol_version` 为 9（v5 视觉样式、v6 控件/右键菜单/快捷键/`Move`、v7 盒子度量、v8 指针交互/输入增强/文件拖放/OpenExternal/拖动、v9 系统托盘与通知，后两者见 [`docs/host-protocol.md`](docs/host-protocol.md)）。
+- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，当前版本号 `core.protocol_version` 为 10（v5 视觉样式、v6 控件/右键菜单/快捷键/`Move`、v7 盒子度量、v8 指针交互/输入增强/文件拖放/OpenExternal/拖动、v9 系统托盘与通知、v10 键盘焦点系统/覆盖层（Modal、Tooltip、Popover）/窗口管理，后几项见 [`docs/host-protocol.md`](docs/host-protocol.md)）。
 - 控件、右键菜单、快捷键与就地重排（协议 v6，0.4 第 2 阶段）：`image`（内存中的 PNG/JPEG/原始 RGBA，`Contain`/`Cover`/`Fill`/`Original`，固有尺寸由核心读文件头得到，**用系统自带解码器**：GdkPixbuf、ImageIO(`NSImage`)、GDI+，损坏数据安全地什么也不画）、`select`、`progress`（含不确定）、`slider`（`min`/`max`/`step`）；
   任意元素的右键菜单（`GtkMenu`/`NSMenu`/`TrackPopupMenu`，条目事件 `MenuSelected`）；窗口级键盘快捷键（`Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` + 键，`ShortcutActivated`）；keyed `<For>` 重排发出 `Move`，原生控件（焦点、输入文字）原地保留。
   TSX：`<Image>`、`<Select>`、`<Progress>`、`<Slider>`、`<ContextMenu>`、`<Shortcut>`（带 `file:line:col` 诊断），见 [`examples/widgets`](examples/widgets/app.luna.tsx)、[`docs/tsx-dsl.md`](docs/tsx-dsl.md) 与 [`docs/host-protocol.md`](docs/host-protocol.md#控件菜单与快捷键v6)；验证范围与平台限制见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。

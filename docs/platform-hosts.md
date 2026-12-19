@@ -289,3 +289,27 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
   - macOS 与 Windows 的新代码在 Linux 开发机上只能做语法检查，**运行行为只由 CI 覆盖**：`tests/macos_hardening`、`tests/windows_hardening` 的 `check_tray`（状态项/通知区图标出现与消失、图标、菜单项数、选择菜单项 → `MenuSelected`、点击 → `TrayActivated`、更新替换、重复 `RemoveTray`、未打包的 `Notify`），以及三平台的 `stream_workbench` 端到端脚本。托盘图标的实际像素与点击没有在真机上验证。
 - **验证**：核心（`core/tray_wbtest.mbt`：`SetTray`/`RemoveTray`/`Notify`/`TrayActivated` 在 `MemoryHost` 上，非法规格不排队）；GTK 白盒（`desktop/gtk/tray_wbtest.mbt`）；TSX（`tsx/interactive_wbtest.mbt`：`notify`、`setTray`、`removeTray`、`onTrayActivate`）；
   `tests/gtk-stream-workbench.sh`、`tests/macos-stream-workbench.sh`、`tests/windows-stream-workbench.ps1`（托盘勾选框 → `set-tray`、测试通知按钮 → `notify`、取消勾选 → `remove-tray`）。
+
+## 0.6.0 Wave 1A：键盘焦点、覆盖层与窗口管理（协议 v10）
+
+协议语义（`SetFocusable` / `Blur` / `SetTimer` / 窗口命令、`WindowMoved` / `TimerFired`、导航键、覆盖层）见 [`host-protocol.md`](host-protocol.md#键盘焦点覆盖层与窗口管理（v10）)。
+覆盖层由核心合成，三个后端**没有**覆盖层专用代码；后端要做的是：可聚焦容器、导航键、定时器与窗口命令。
+
+| | GTK 3 | AppKit | Win32 |
+| --- | --- | --- | --- |
+| 可聚焦容器（op 37） | 容器装饰控件设 `can-focus`，点击 `grab_focus`；`focus-in/out-event` → `FocusChanged` | 装饰/图片/label 类重写 `acceptsFirstResponder`，点击 `makeFirstResponder:`；`focus_target` 解析到节点 | 没有原生焦点可给装饰：后端维护**虚拟焦点**（`vfocus`），按下时设置，`poll_state` 把它与原生焦点合并后报告 `FocusChanged` |
+| 导航键 | `on_key` 对方向键/Home/End/PageUp/PageDown 仅在持有焦点的节点是容器/label/image/按钮类时吞掉并报告 `KeyPressed`，输入类控件照旧自己处理 | `keyCode` 123–126、115、119、116、121，同样的吞键规则 | `key_event` 预分发，同样的吞键规则 |
+| 点击穿透 | 无事件的装饰设 `gdk_window_set_pass_through`，所以覆盖层之外的装饰不抢点击 | `pick_target` 按绘制顺序取最上层，`covered_by` 让被覆盖的悬停失效 | `pick_target` 按绘制顺序；落在原生控件上、但被更晚的“吃点击”覆盖层盖住的按下被**消费**（`mouse_msg` 返回 2，`pump_message` 不再分发，对应的释放也被消费） |
+| 定时器（op 39） | `g_timeout_add`，到期入队事件 30 | `NSTimer` + `luna_macos_wakeup` | 线程消息窗口上的 `SetTimer`/`WM_TIMER`，到期即 `KillTimer` 并入队事件 30；同时最多 256 个，关闭时 `kill_timers` |
+| 尺寸限制（41/42） | `gtk_window_set_geometry_hints`（加上菜单栏高度） | `setContentMinSize:` / `setContentMaxSize:`（无限制为 `FLT_MAX`） | `WM_GETMINMAXINFO`（换算窗口边框）；`clamp_to_limits` 立即夹住 |
+| 位置/居中/置顶（43–45） | `gtk_window_move`、按工作区手动居中、`keep_above` | `setFrameTopLeftPoint:`、按 `visibleFrame` 居中、窗口层级 3/0 | `SetWindowPos`（`HWND_TOPMOST`/`NOTOPMOST`）、按工作区居中 |
+| 窗口移动（事件 29） | `configure-event`（第一次只建立基线，不报告） | `windowDidMove:` | `WM_MOVE`（最小化时忽略） |
+| 指标 4–7 | 窗口位置 + 工作区（`GdkMonitor` 工作区） | `frame` 与 `visibleFrame` | `GetWindowRect` 与 `SPI_GETWORKAREA` |
+
+- **诚实限制**：
+  - **Win32 的覆盖层是“输入阻断”而非“视觉遮盖”。** 容器是画在原生子窗口**之下**的装饰，所以遮罩与面板不会盖住页面上的原生按钮/输入框，也不会把它们压暗；点击由后端消费以保证模态语义，但原生控件仍然可见。GTK 与 AppKit 按创建顺序真实遮盖。
+  - **悬停只对容器、label 与 image 有效**（`SetInteractive` 的 hover 位）。原生按钮不报告悬停，所以 tooltip 的目标应该是这三类节点；tooltip 对键盘焦点同样有效。
+  - 没有窗口管理器的 Xvfb 不一定尊重位置请求与几何提示：`tests/gtk-wave1a.sh` 用 `xprop`/`xwininfo` 验证了这里的行为，但在带窗口管理器的桌面上，具体位置可被管理器调整（核心只把窗口位置当作“请求”）。`FocusWindow` 同样是尽力而为（Win32 前台锁、Wayland 下的 XWayland）。
+  - **macOS 与 Windows 的新代码在 Linux 开发机上只能做语法检查，运行行为只由 CI 覆盖**：`tests/macos_hardening`、`tests/windows_hardening` 的 `check_v10`（焦点与点击获得焦点、`Blur`、导航键、窗口命令、定时器；Windows 另有“覆盖层点击阻断”）。没有真机记录。
+- **验证**：核心（`core/focus_wbtest.mbt`、`core/overlay_wbtest.mbt`、`core/windows_wbtest.mbt`、`core/split_keyboard_wbtest.mbt`、`core/v10_*_wbtest.mbt`，native 与 JS 两个目标）；GTK 白盒（`desktop/gtk/v10_wbtest.mbt`）；
+  `tests/gtk-wave1a.sh`（Xvfb + xdotool 的真实输入：点击获得焦点、方向键、Tab / Shift+Tab、tooltip 穿透、popover、modal 陷阱与遮罩、`SplitPane` 键盘、次级窗口的限制/位置/移动与缩放事件、被拦截的关闭，并断言根节点从不重建）。

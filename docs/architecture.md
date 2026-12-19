@@ -351,6 +351,16 @@ async fn main {
 - **快捷键在核心里匹配**：宿主早就把“修饰键 + 按键”报告为 `KeyPressed`（在控件处理之前），运行器只需对当前激活窗口的 `Window.shortcuts` 匹配一次，三个平台行为一致，也没有各平台原生加速表的差异。
 - **滑块**在垫片里只有整数位置，值与位置的互换在 `desktop/common`（`slider_position`/`slider_value_at` 在核心里，`NativeHost` 记住每个滑块的范围），这样 C 垫片更小，三个后端不会各自舍入。
 
+### 5.6 键盘焦点、覆盖层与窗口管理（0.6.0 Wave 1A，协议 v10）
+
+设计取舍：**把复杂度放在核心，宿主只多几个命令。** 覆盖层（Modal / Tooltip / Popover）不是宿主概念：`overlay_layer(id)` 是窗口根节点末尾一个常驻的空容器，
+`bind_modal` / `bind_popover` / `bind_tooltip` 用一个条件 `Memo` 只挂载/卸载这一层的子树（内容在独立的所有者作用域里构建，关闭即释放），
+因此打开覆盖层是增量补丁（`full_commits == 0`），页面其余部分不被重新求值；三个后端靠“扁平绝对布局 + 创建顺序即 z 序”自然得到叠放。
+焦点遍历与按键路由同样在核心：宿主只报告 `KeyPressed`（含 v10 的导航键）与 `FocusChanged`，运行器据此合成 `Focused` / `Blurred` / `KeyDown`，
+把按键交给持有焦点的节点的作用域绑定（最内层命中者消耗它），再到窗口作用域绑定，`Escape` 关闭最上层覆盖层，Modal 打开时 Tab 在面板内循环、窗口快捷键暂停。
+多窗口的位置、尺寸限制、居中与置顶是 `Window::options` 的声明式字段，由 diff 变成命令；几何由运行器合成 `WindowGeometry`，`WindowBounds` 负责（反）序列化与夹取，核心不碰文件系统。
+代价与限制：Win32 的容器是画在原生子窗口之下的装饰，覆盖层只能**阻断输入**而不能视觉遮盖原生控件；原生按钮不报告悬停，tooltip 目标须是容器/label/image（见 [`platform-hosts.md`](platform-hosts.md)）。
+
 ## 6. 已知缺口与未决问题
 
 - 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排与在中间插入现在是 `Move`/就地 `Create`（协议 v6），换父节点仍是移除后重建；绑定的行/分支内不能嵌套复用已挂载的 ID。

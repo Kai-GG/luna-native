@@ -1,7 +1,15 @@
-# 宿主协议 v9（Host protocol v9）
+# 宿主协议 v10（Host protocol v10）
 
 > English summary: the contract between the shared MoonBit core and a native
-> desktop backend. Version `core.protocol_version = 9` (v9 adds the system tray
+> desktop backend. Version `core.protocol_version = 10` (v10 adds the keyboard
+> focus system and window management: the patches `SetFocusable(id, on)`,
+> `Blur`, `SetTimer(tag, delay_ms)`, `FocusWindow`, `SetWindowConstraints`,
+> `SetWindowPosition`, `CenterWindow` and `SetAlwaysOnTop`, the host events
+> `WindowMoved` and `TimerFired`, the runner-synthesized events `Focused`,
+> `Blurred`, `KeyDown` and `WindowGeometry`, navigation keys in `KeyPressed`,
+> core-composed overlays (modal, tooltip, popover), shim ops 37..45, event
+> kinds 29/30 and metrics 4..7; see "键盘焦点、覆盖层与窗口管理（v10）" below;
+> v9 adds the system tray
 > and native notifications: the patches `SetTray(TraySpec)`, `RemoveTray` and the
 > command `Notify(title, body)`, the `TrayActivated` event (a click on a tray
 > menu item is an ordinary `MenuSelected(id)`), shim ops 33..36 and event kind
@@ -36,7 +44,7 @@
 
 ## 版本与兼容性
 
-- 常量 `core.protocol_version`（当前 **9**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
+- 常量 `core.protocol_version`（当前 **10**；迁移见 CHANGELOG）。`Host::protocol_version` 有默认实现，
   返回当前版本；只有为别的版本构建的宿主才需要覆盖它。`core.run` 在挂载前检查，
   不一致返回 `Err(ProtocolMismatch(v))` 并关闭宿主。
 - 兼容规则（0.x 阶段的约定）：
@@ -106,6 +114,14 @@
 | `SetTray(TraySpec)` / `RemoveTray` | （v9）显示或更新系统托盘图标（`title` 短标题、`tooltip` 悬停文字、可选 RGBA `icon`、`menu` 菜单项）；再次 `SetTray` 整体替换四项，`RemoveTray` 移除（没有托盘时是空操作）。托盘菜单项被选中是普通的 `MenuSelected(id)`，点击图标是 `TrayActivated`。见下节。 |
 | `Notify(title, body)` | （v9，**命令**）显示一条系统桌面通知。`title` 不能为空（核心与后端都拒绝）；没有通知服务（无头 CI、未打包的 macOS 二进制、没有 shell 的 Windows 会话）时**接受并什么都不显示**，从不是应用需要处理的错误。 |
 | `OpenExternal(target)` | （v8，**命令**）用系统默认程序打开 `http(s)://`、`mailto:`、`file://` 链接或本地路径。`target` 必须通过 `core.is_safe_external_target`；不安全的目标返回失败（宿主不执行任何动作）。系统找不到处理程序不算失败（尽力而为，不会关闭应用）。见下节“安全策略”。 |
+| `SetFocusable(id, on)` | （v10，`column`/`row`/`scroll`/`label`/`image`）让该节点可以接收键盘焦点：点击获得焦点、`Focus(id)` 与 Tab 遍历都会选中它；宿主照常报告 `FocusChanged`。其他 kind（按钮、输入等本来就可聚焦）、未知节点返回失败。`on = false` 时若它正持有焦点，焦点被释放（`MemoryHost` 静默释放；原生宿主随各自的失焦通知报告 `FocusChanged(id, false)`）。 |
+| `Blur` | （v10，**命令**）没有节点保持键盘焦点；之前持有焦点的节点报告 `FocusChanged(id, false)`。没有焦点时是空操作。由 `Runtime::blur` 产生。 |
+| `SetTimer(tag, delay_ms)` | （v10，**命令**）一次性定时器：`delay_ms` 毫秒后宿主报告 `TimerFired(tag)`，每个 `SetTimer` 恰好触发一次。`tag` 必须为正且由发送方保证唯一（`Runtime::set_timeout` 递增分配，原生后端按 `tag` 最多同时保持 256 个未到期定时器）；对同一个未到期的 `tag` 重复发送，行为由宿主决定（不应依赖）。`delay_ms = 0` 在下一轮事件循环触发。宿主关闭时丢弃未到期的定时器。由 `Runtime::set_timeout` 产生，那里的回调被取消（所有者清理）后到期的事件只是被忽略。 |
+| `FocusWindow(win)` | （v10，**命令**）把窗口 `win` 提到前面并激活（成功后宿主报告 `Activated(win, true)`）。窗口管理器可以拒绝抢占焦点（尤其 Win32 的前台锁），这是尽力而为。 |
+| `SetWindowConstraints(win, min_w, min_h, max_w, max_h)` | （v10）窗口**内容区**的尺寸限制，逻辑像素，`0` = 该方向不限制。宿主之后不让用户把窗口拖出这个范围；`MemoryHost` 立即把已在范围之外的窗口夹进范围；原生宿主把限制交给窗口系统（GTK 几何提示、AppKit `setContentMin/MaxSize:`、Win32 `WM_GETMINMAXINFO`），之后的缩放像用户缩放一样报告 `Resized`/`WindowResized`。负数或（两者都 > 0 时）`min > max` 返回失败。 |
+| `SetWindowPosition(win, x, y)` | （v10）把窗口左上角移到逻辑屏幕坐标 `(x, y)`（原点为主屏工作区左上角，y 向下；三个后端都把本机坐标换算成这个约定）。宿主随后报告一次 `WindowMoved`。窗口管理器（或没有窗口管理器的 xvfb）可以忽略精确位置。 |
+| `CenterWindow(win)` | （v10，**命令**）把窗口居中到主屏工作区。 |
+| `SetAlwaysOnTop(win, on)` | （v10）窗口是否置顶（GTK `keep_above`、AppKit 浮动窗口层级、Win32 `HWND_TOPMOST`）。 |
 | `Remove(id)` | 递归卸载子树，并丢弃该子树尚未交付的事件；ID 之后可复用。 |
 
 - 批次**不是事务**：失败后宿主状态未定义，运行器关闭宿主并返回 `BatchRejected`。
@@ -128,7 +144,7 @@
 | `FocusChanged(id, gained)` | 控件获得/失去键盘焦点（包括 `Focus` 补丁之后）。 |
 | `SelectionChanged(id, start, end)` | input/textarea 的光标或选区变化，UTF-16 偏移（GTK 的码点偏移、Win32 多行控件的 CRLF 偏移由后端换算）。`SetSelection` 之后宿主也会报告一次。 |
 | `Scrolled(id, x, y)` | 用户滚动了 `scroll`，逻辑像素偏移；会被夹到合法范围。 |
-| `KeyPressed(key, mods)` | 供快捷键使用：`Tab`、`Escape`、`Enter`、`F1`..`F12`，以及带 Ctrl/Alt/Cmd(Super) 的任意按键（`key` 为小写字符）。`mods` 是 `mod_shift=1`、`mod_ctrl=2`、`mod_alt=4`、`mod_meta=8`、`mod_primary=16`（macOS 的 Cmd、其他系统的 Ctrl）的位集合。 |
+| `KeyPressed(key, mods)` | 供快捷键使用：`Tab`、`Escape`、`Enter`、`F1`..`F12`，以及带 Ctrl/Alt/Cmd(Super) 的任意按键（`key` 为小写字符）。**v10 起还有导航键** `ArrowUp`、`ArrowDown`、`ArrowLeft`、`ArrowRight`、`Home`、`End`、`PageUp`、`PageDown`：当持有焦点的是容器/label/image（或其他自己不使用方向键的控件）时宿主吞掉它们并报告 `KeyPressed`；`input`、`textarea`、`select`、`slider`、`scroll` 与带选项的控件仍自己处理，不被吞掉。`mods` 是 `mod_shift=1`、`mod_ctrl=2`、`mod_alt=4`、`mod_meta=8`、`mod_primary=16`（macOS 的 Cmd、其他系统的 Ctrl）的位集合。 |
 | `Composition(id, preedit)` | 输入法正在组字的文本（结束时为空串）；提交后才有 `TextChanged`。**仅 GTK、AppKit 报告；Win32 不报告。** |
 | `WindowResized(win_id)` | 次级窗口（`win_id > 0`）的视口或缩放变化；运行器重新布局该窗口。 |
 | `CloseRequested(win_id)` | 用户请求关闭窗口 `win_id`（点击关闭按钮 / `WM_DELETE_WINDOW` / `windowShouldClose:` / `WM_CLOSE`）。应用可在 `on_event` 中调用 `Runtime::cancel_close()` 拦截；否则运行器关闭该窗口（主窗口 0 结束运行，次级窗口发出 `CloseWindow`）。 |
@@ -149,6 +165,11 @@
 | `PointerDown(id)` / `PointerUp(id)` | （v8）主键在带 `interact_press` 的节点上按下 / 释放（释放可以发生在节点之外，保证成对）。 |
 | `Submitted(id)` | （v8）在单行 `input` 中按 Enter。`textarea` 里 Enter 是换行，**从不**报告它。同一次按键仍会产生 `KeyPressed("Enter")`。 |
 | `TrayActivated` | （v9）用户点击（激活）了 `SetTray` 设置的托盘图标；没有托盘时不会产生。托盘菜单里的选择走 `MenuSelected(id)`。 |
+| `WindowMoved(win_id, x, y)` | （v10）窗口 `win_id` 的左上角移到了逻辑屏幕坐标 `(x, y)`；拖动时被合并。第一次配置（窗口刚映射）只建立基线，**不**报告。程序性 `SetWindowPosition` 之后也会报告。 |
+| `TimerFired(tag)` | （v10）`SetTimer(tag, …)` 的一次性定时器到期。 |
+| `Focused(id)` / `Blurred(id)` | （v10，**由运行器合成**）紧跟在对应的 `FocusChanged(id, gained)` 之后交给应用；宿主不产生它们，也不经过 `TracingHost`。 |
+| `KeyDown(id, key, mods)` | （v10，**由运行器合成**）持有键盘焦点的节点 `id` 收到按键：紧跟在 `KeyPressed(key, mods)` 之后。宿主不产生它。 |
+| `WindowGeometry(win, x, y, w, h)` | （v10，**由运行器合成**）移动或缩放之后的窗口几何：位置为逻辑屏幕坐标，`w`×`h` 为内容区逻辑像素。这是应用持久化 `WindowBounds` 用的事件。 |
 | `FilesDropped(win_id, paths)` | （v8）从文件管理器把本地文件拖到窗口 `win_id` 上，`paths` 是绝对路径数组。 |
 
 **Tab 与焦点遍历**：`Tab` 在核心里处理——宿主吞掉 Tab 键并只报告 `KeyPressed("Tab", mods)`，运行器按树顺序
@@ -212,6 +233,61 @@
 AppKit 用 `NSWorkspace openURL:`，Win32 用 `ShellExecuteW("open")`。**测试开关**：环境变量 `LUNA_DISABLE_EXTERNAL_OPEN=1` 时，宿主校验并记录目标，但不启动任何程序。
 
 **无响应的事件。** 节点被删除时，它尚未交付的 v8 事件与其它节点事件一样被丢弃。
+
+## 键盘焦点、覆盖层与窗口管理（v10）
+
+v10 把“键盘优先的桌面应用”所需的三件事放进协议：可聚焦的容器与焦点事件、核心合成的覆盖层（Modal / Tooltip / Popover）、
+以及多窗口的生命周期与几何。所有语义在 `MemoryHost`（native 与 JS）里都有确定的参考实现。
+
+### 焦点系统
+
+- **可聚焦容器。** `column`/`row`/`scroll`/`label`/`image` 默认不可聚焦；元素构造函数的 `focusable~ = true`（或 `Runtime::bind_focusable(id, f)` 的响应式版本）
+  让核心发出 `SetFocusable(id, true)`。可聚焦节点参与 Tab 遍历（树顺序，`Shift+Tab` 反向），点击获得焦点，`Runtime::focus(id)` 可以直接指定。
+  `Runtime::blur()` 发出 `Blur`，之后没有节点持有焦点。
+- **焦点事件。** 宿主照常报告 `FocusChanged(id, gained)`；运行器紧接着合成 `Focused(id)` / `Blurred(id)` 交给应用（它们**不经过宿主的跟踪输出**）。
+  `Runtime::observe_node(id, hover~, press~, focus~)` 是不占用 `on_hover` / `on_press` 槽位的监听方式。
+- **焦点样式。** `Element` 的 `focus_style : VisualStyle?`（`Runtime::bind_focus_style(id, f)` 为响应式版本）在节点持有焦点时覆盖视觉样式；
+  它与 hover / pressed 样式一样走 `SetVisualStyle`，**增量**更新，不重建节点。
+- **按键。** 宿主对 `KeyPressed` 的约定见上（含 v10 的导航键）。运行器把按键交给：① 持有焦点的节点（合成 `KeyDown(id, key, mods)`），
+  再按 `Runtime::on_key(scope_id, chord, f)` 注册的节点作用域绑定**由内向外**查找，最内层命中者消耗该键；② 没有命中时，窗口作用域绑定
+  `Runtime::on_window_key(win_id, chord, f)` 与声明式窗口快捷键；③ `Escape` 关闭最上层的覆盖层。chord 语法同窗口快捷键（`"Mod+K"`、`"Escape"`、`"ArrowDown"`、`"Shift+ArrowRight"`），
+  非法 chord 返回 `false` 且不注册。`SplitPane`（`bind_split_pane`）因此自带键盘调整：持有焦点的分隔条上方向键按 `key_step` 像素调整（Shift 加方向键按 `key_step_large`），Home / End 把它送到两端（`split_pane_element(keyboard=false)` 可关闭）。
+- **Modal 陷阱。** 模态框打开期间 Tab / Shift+Tab 只在它的面板内循环，打开时焦点进入面板、关闭时回到打开前的节点，窗口级快捷键被暂停。
+- 容器之外的控件（按钮、输入等）本来就可聚焦，`SetFocusable` 对它们返回失败；它们的方向键由控件自己处理，宿主不吞。
+
+### 覆盖层
+
+覆盖层完全由核心合成，**宿主没有“覆盖层”概念**：它们只是窗口根节点上最后创建的绝对定位子树（创建顺序即 z 序），所以三个后端不需要新增任何绘制代码。
+
+- `overlay_layer(layer_id)` 返回一个**始终存在**的空层，放在窗口根节点的最后一个孩子。打开/关闭只挂载/卸载这一层的子树，
+  页面其余部分既不重新求值也不比对，因此**增量更新**（`full_commits == 0`）。
+- `Runtime::bind_modal(layer_id, open, content, on_close~, close_on_backdrop~, close_on_escape~, backdrop~, panel_style~)`：带遮罩与居中面板；遮罩吃掉所有点击，
+  点击遮罩与 Escape 调用 `on_close`（应清除 `open` 读取的信号）。
+- `Runtime::bind_popover(layer_id, anchor_id, open, content, on_close~, placement~, offset~, close_on_outside~, close_on_escape~, autofocus~, panel_style~)`：锚定在 `anchor_id` 的 `placement` 一侧
+  （`Top/Bottom/Left/Right/TopStart/TopEnd/BottomStart/BottomEnd`，放不下时翻到另一侧并夹进窗口，布局移动时跟随锚点）；点击面板之外只关闭、不穿透到下层。
+- `Runtime::bind_tooltip(layer_id, target_id, text, delay_ms~ = 500, placement~, offset~, bubble_style~)`：指针停留 `delay_ms`（宿主定时器，不轮询）或目标获得键盘焦点时显示；
+  指针离开或按下、失焦、Escape、窗口失活时消失。`place_floating(anchor, size, viewport, placement)` 是纯函数，可单独测试。
+- **平台限制。** 悬停只对 `column`/`row`/`scroll`/`label`/`image` 有效（`SetInteractive` 的 `hover` 位），**原生按钮不报告悬停**，所以 tooltip 的目标应是容器、label 或 image。
+  Win32 上面板与遮罩是画在原生子窗口**之下**的“装饰”：页面上的原生控件不会被视觉遮住或压暗；输入则由后端吞掉落在遮罩/面板之外的点击来阻断
+  （见 `desktop/windows` 的 `mouse_msg`）。GTK 与 AppKit 按创建顺序真实遮盖。
+
+### 多窗口与窗口选项
+
+- `Window::options : WindowOptions { min_width, min_height, max_width, max_height, position, center, always_on_top }`（`WindowOptions::new(...)`，全部可选，`0` = 不限制）是**声明式**的：
+  某个字段变化就变成对应命令（`SetWindowConstraints` / `SetWindowPosition` / `CenterWindow` / `SetAlwaysOnTop`），没有变化不发任何东西；用户拖动过的窗口保持用户放的位置，直到应用改变声明的 `position`。
+  `center` 在窗口打开时居中，并在由 `false` 变 `true` 时再居中一次，打开时优先于 `position`。
+- 命令式入口：`Runtime::focus_window`、`close_window`、`set_window_size`、`move_window`、`center_window`。`close_window` 与用户关闭等价（宿主关闭、应用收到 `WindowClosed`，应用须停止在 `App::windows` 中列出它）；
+  拦截关闭的流程不变：在 `CloseRequested` 处理器里调 `cancel_close()`，用户确认后再 `close_window`。
+- **几何与持久化。** 移动或缩放之后运行器合成 `WindowGeometry(win, x, y, w, h)`；`Runtime::on_window_geometry(win, f)` 以 `WindowBounds` 回调。
+  `WindowBounds::encode()` / `decode(text)` 把几何序列化为一行文本，`WindowBounds::restore(text, screen_w, screen_h)` 解码并夹进屏幕（`clamp` 保证至少 `margin` 像素可见、最小尺寸），
+  `Window::with_bounds(bounds)` 把它套回窗口声明。核心**不碰文件系统**，应用自己决定存哪里。`Host::window_position(win)` / `Host::screen_size()`（工作区，未知为 `0, 0`）供恢复时使用。
+- `SetTimer`/`TimerFired` 是通用的一次性定时器（`Runtime::set_timeout(ms, f) -> tag`、`clear_timeout(tag)`），tooltip 的延迟也用它。
+
+### 测试宿主与跟踪
+
+`MemoryHost` 新增 `user_move_window(win, x, y)`、`advance_time(ms)`（虚拟时钟，到期的 `SetTimer` 按序触发）、`pending_timers()`、`timer_requests()`、`set_screen_size(w, h)`、
+`window_constraints_of`、`always_on_top_of`、`raise_count_of`、`active_window_id`、`focusable_of`；`TracingHost` 打印 `set-focusable`、`blur`、`set-timer`、`focus-window`、`set-window-constraints`、`set-window-position`、`center-window`、`set-always-on-top`
+以及 `window-moved`、`timer-fired`（合成事件 `Focused`/`Blurred`/`KeyDown`/`WindowGeometry` 不经过宿主，因而不出现在跟踪里）。
 
 ## 系统托盘与桌面通知（v9）
 
@@ -342,10 +418,10 @@ AppKit `NSEvent` 键盘事件、Win32 `WM_KEYDOWN`，都在控件处理之前，
 | `open() -> 0 或 -1` | 打开宿主与主窗口（window 0）；缺少运行库/显示/不在对应系统上返回 -1。 |
 | `create(id, parent, index, kind, utf8, len)` | kind 编码：1 column，2 label，3 button，4 row，5 input，6 scroll，7 checkbox，8 toggle，9 textarea。`parent <= 0` 为窗口 `-parent` 的根。失败 -1。 |
 | `text(id, utf8, len)` / `remove(id)` | 对应 `SetText` / `Remove`。失败 -1。 |
-| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。**v8 新增**：29 set-interactive（`a` = 位集合 1 click、2 double-click、4 hover、8 press、16 drag，`0` 关闭；仅 column/row/scroll/label/image，其余、未知位、负数返回 -1）、30 set-placeholder（载荷为文本，仅 input）、31 set-password（`a` = 1 显示圆点，仅 input）、32 open-external（载荷为目标，`id`/`a`/`b` 不用；后端校验失败返回 -1，不执行任何动作）。**v9 新增**：33 set-tray、34 set-tray-icon、35 remove-tray、36 notify（载荷见“系统托盘与桌面通知（v9）”）。失败 -1。 |
-| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果，16 选项，17 值，18 图片已解码；**v8**：19 Clicked、20 DoubleClicked、21 PointerEntered、22 PointerExited、23 PointerDown、24 PointerUp、25 Submitted（均以 `event_id` 为节点），26 FilesDropped（`event_id` 为窗口，`event_text` 是以 `\n` 分隔的绝对路径），27 PointerDragged（`event_id` 为节点，`a`/`b` 为 dx/dy，逻辑像素）；**v9**：28 TrayActivated（无节点）。 |
+| `set(op, id, a, b, utf8, len)` | `op` 1 checked、2 enabled、3 focus、4 selection、5 scroll-to、6 cursor（0..7）、7 open-window、8 close-window、9 set-title、10 set-icon（RGBA 字节）、11 set-menu（行序列化）、12 set-clipboard、13 read-clipboard、14 open-file-dialog、15 save-file-dialog、16 message-dialog、17 set-window-size（`a`/`b` 为宽/高，逻辑像素）、18 set-visual-style（`a` = 边框宽 ×100，载荷见“视觉样式”）、19 set-measure-font（`a` = 字号 ×100，`b` = 字重，载荷为字体族）。**v8 新增**：29 set-interactive（`a` = 位集合 1 click、2 double-click、4 hover、8 press、16 drag，`0` 关闭；仅 column/row/scroll/label/image，其余、未知位、负数返回 -1）、30 set-placeholder（载荷为文本，仅 input）、31 set-password（`a` = 1 显示圆点，仅 input）、32 open-external（载荷为目标，`id`/`a`/`b` 不用；后端校验失败返回 -1，不执行任何动作）。**v9 新增**：33 set-tray、34 set-tray-icon、35 remove-tray、36 notify（载荷见“系统托盘与桌面通知（v9）”）。**v10 新增**：37 set-focusable（`a` = 1/0，仅 column/row/scroll/label/image）、38 blur、39 set-timer（`id` = tag，`a` = 延迟毫秒，一次性，到期报告事件 kind 30）、40 focus-window、41 set-window-min-size / 42 set-window-max-size（`id` = 窗口，`a`×`b` = 内容区逻辑像素，`0` = 不限制）、43 set-window-position（`a`,`b` = 左上角逻辑屏幕坐标）、44 center-window、45 set-always-on-top（`a` = 1/0）。失败 -1。 |
+| `next() -> int` | 阻塞取事件，返回事件种类：0 关闭，1 缩放（`event_id` 为窗口 ID），2 按下，3 文本，4 Toggled，5 焦点，6 选区，7 滚动，8 按键，9 组字，10 关闭请求，11 激活，12 主题变化，13 菜单项，14 剪贴板读取，15 对话框结果，16 选项，17 值，18 图片已解码；**v8**：19 Clicked、20 DoubleClicked、21 PointerEntered、22 PointerExited、23 PointerDown、24 PointerUp、25 Submitted（均以 `event_id` 为节点），26 FilesDropped（`event_id` 为窗口，`event_text` 是以 `\n` 分隔的绝对路径），27 PointerDragged（`event_id` 为节点，`a`/`b` 为 dx/dy，逻辑像素）；**v9**：28 TrayActivated（无节点）；**v10**：29 WindowMoved（`event_id` 为窗口，`a`/`b` 为 x/y）、30 TimerFired（`event_id` 为 tag）。 |
 | `event_id()` / `event_a()` / `event_b()` / `event_text_len()` / `event_text_byte(i)` | 配合 `next()` 读取上一事件载荷与文本字节。 |
-| `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1）。 |
+| `width()` / `height()` / `scale()` / `metric(win_id, kind)` | 窗口逻辑视口、缩放百分比与系统主题（`metric` kind：0 宽，1 高，2 缩放，3 深色 0/1；**v10**：4 窗口 x，5 窗口 y，6 主屏工作区宽，7 主屏工作区高，逻辑像素）。 |
 | `set(op, id, a, b, bytes, len)`（v6 新增 op） | 20 set-image（`a=-1` 清空；`a,b>0` 为 RGBA8 宽高；否则载荷是编码文件）、21 set-image-fit（0 contain、1 cover、2 fill、3 original）、22 set-options（载荷为用 `\n` 连接的选项，`a` = 个数）、23 set-selected、24 set-progress（`a` = 值×10000，`b` = 不确定）、25 set-slider-ticks（`a` = 最大位置）、26 set-slider-position、27 set-context-menu（载荷同菜单栏条目行，无 `M` 行；空 = 清除）、28 move（`a` = 父节点，`b` = 新下标）。元素 kind 10 image、11 select、12 progress、13 slider；事件 kind 16 option-selected（`a` = 下标）、17 value-changed（`a` = 位置）、18 image-decoded（`a`,`b` = 宽高，`0,0` 失败）。 |
 | `frame(id,x,y,w,h,cw,ch)` | 摆放（逻辑像素；Win32 在内部按窗口缩放换算）；`cw/ch` 是 `scroll` 的内容尺寸，其他控件传宽高。 |
 | `measure(kind,utf8,len,max_width)` / `measure_height()` | 偏好宽度（逻辑像素，失败 -1）；随后读取高度。 |
@@ -371,6 +447,13 @@ MoonBit 侧：`Shim` trait 新增带默认实现的 `poll`/`try_next`；`Host` �
   `luna: ...` 行（`launch` 在带 `--trace` 参数时启用）。端到端脚本用这些行断言核心与后端的交互。
 
 ## 自定义宿主迁移
+
+0.6.0（协议 v10，键盘焦点、覆盖层与窗口管理）：`Patch` 新增 `SetFocusable`、`Blur`、`SetTimer`、`FocusWindow`、`SetWindowConstraints`、`SetWindowPosition`、`CenterWindow`、`SetAlwaysOnTop`，
+`Event` 新增 `WindowMoved`、`TimerFired`、`WindowGeometry`、`Focused`、`Blurred`、`KeyDown`（宿主与应用的 `match` 需要补全；后四个由运行器合成，宿主从不产生）；`Host` 新增带默认实现的
+`window_position`（默认 `(0, 0)`）与 `screen_size`（默认 `(0, 0)`）；`Window` 新增 `options`、`Element` 新增 `focusable`/`focus_style`（构造函数与 `{ ..e, … }` 不受影响，手写完整字面量需要补默认值）；
+`KeyPressed` 现在还会带导航键名；`core.protocol_version` 为 10，旧宿主得到 `ProtocolMismatch`。C 垫片 `set` 新增 op 37–45，事件新增 kind 29/30，`metric` 新增 kind 4–7（不改变既有函数）；
+`desktop/common` 的 `NativeHost` 已映射。不支持窗口管理的宿主可以对窗口命令直接返回成功并忽略，`SetTimer` 则必须实现（tooltip 依赖它）。
+覆盖层不需要任何宿主代码。
 
 0.5.0（协议 v9，系统托盘与通知）：`Patch` 新增 `SetTray(TraySpec)`、`RemoveTray`、`Notify(String, String)`，`Event` 新增 `TrayActivated`（宿主与应用的 `match` 需要补全）；`core.protocol_version` 为 9，旧宿主得到 `ProtocolMismatch`。
 C 垫片 `set` 新增 op 33–36，事件新增 kind 28；`desktop/common` 的 `NativeHost` 已映射。没有托盘的宿主可以对 `SetTray`/`RemoveTray`/`Notify` 直接返回成功并忽略。

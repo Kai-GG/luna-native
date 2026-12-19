@@ -8,7 +8,7 @@ import {
 }
 
 // Values
-pub fn block(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn block(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub fn button(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -16,7 +16,7 @@ pub fn changes_structure(Array[Patch]) -> Bool
 
 pub fn checkbox(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
-pub fn column(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn column(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub let cursor_crosshair : String
 
@@ -35,6 +35,8 @@ pub let cursor_text : String
 pub let cursor_wait : String
 
 pub let default_ext : Ext
+
+pub let default_window_options : WindowOptions
 
 pub fn describe_run_error(RunError) -> String
 
@@ -66,6 +68,8 @@ pub fn event_from_id(Int32) -> Event
 
 pub let first_dynamic_id : Int32
 
+pub fn first_focus_within(Element, Int32) -> Int32
+
 pub fn format_event(Event) -> String
 
 pub fn format_patch(Patch) -> String
@@ -78,7 +82,7 @@ pub fn gap_xy(Double, Double) -> @taffy.Size[@taffy.LengthPercentage]
 
 pub fn gap_zero() -> @taffy.Size[@taffy.LengthPercentage]
 
-pub fn grid(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn grid(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub fn grid_line(Int32) -> @taffy.Line[@taffy.GridPlacement]
 
@@ -86,7 +90,7 @@ pub fn grid_range(Int32, Int32) -> @taffy.Line[@taffy.GridPlacement]
 
 pub fn grid_span(Int32) -> @taffy.Line[@taffy.GridPlacement]
 
-pub fn image(Int32, ImageSource, fit? : ImageFit, style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn image(Int32, ImageSource, fit? : ImageFit, style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub fn image_dimensions(Bytes) -> (Int32, Int32)?
 
@@ -142,7 +146,7 @@ pub let kind_textarea : String
 
 pub let kind_toggle : String
 
-pub fn label(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn label(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub fn layout(Element, Int32, Int32) -> Array[Frame]
 
@@ -184,11 +188,21 @@ pub let mod_primary : Int32
 
 pub let mod_shift : Int32
 
+pub fn modal_panel_style() -> Style
+
 pub fn next_focus(Element, Int32, Bool) -> Int32
+
+pub fn next_focus_within(Element, Int32, Int32, Bool) -> Int32
+
+pub fn overlay_layer(Int32) -> Element
 
 pub fn parse_shortcut(String) -> (String, Int32)?
 
 pub fn pct(Double) -> @taffy.Dimension
+
+pub fn place_floating((Int32, Int32, Int32, Int32), (Int32, Int32), (Int32, Int32), Placement, offset? : Int32, margin? : Int32) -> (Int32, Int32, Placement)
+
+pub fn popover_panel_style() -> Style
 
 pub fn progress(Int32, value? : Double, indeterminate? : Bool, style? : Style, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -200,11 +214,11 @@ pub fn[H : Host] relayout(H, Element) -> Bool
 
 pub fn rgba_is_valid(Int32, Int32, Bytes) -> Bool
 
-pub fn row(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn row(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
 
-pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?) -> Element
+pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
 pub fn select(Int32, Array[String], selected? : Int32, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -222,7 +236,7 @@ pub fn snap_slider_value(Double, Double, Double, Double) -> Double
 
 pub fn split_clamp(Double, Double, Double, Double) -> Double
 
-pub fn split_pane_element(Int32, Int32, Int32, Int32, Array[Element], Array[Element], horizontal? : Bool, divider_size? : Double, initial_ratio? : Double, min_first? : Double, min_second? : Double, style? : Style, cursor? : String) -> Element
+pub fn split_pane_element(Int32, Int32, Int32, Int32, Array[Element], Array[Element], horizontal? : Bool, divider_size? : Double, initial_ratio? : Double, min_first? : Double, min_second? : Double, style? : Style, cursor? : String, keyboard? : Bool) -> Element
 
 pub fn tab_bar_element(Int32, Array[TabItem], style? : Style) -> Element
 
@@ -366,6 +380,12 @@ pub(all) enum Event {
   Submitted(Int32)
   FilesDropped(Int32, Array[String])
   TrayActivated
+  WindowMoved(Int32, Int32, Int32)
+  TimerFired(Int32)
+  WindowGeometry(Int32, Int32, Int32, Int32, Int32)
+  Focused(Int32)
+  Blurred(Int32)
+  KeyDown(Int32, String, Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -386,6 +406,8 @@ pub(all) struct Ext {
   pressed_style : VisualStyle?
   placeholder : String
   password : Bool
+  focusable : Bool
+  focus_style : VisualStyle?
 }
 
 #derive(Eq, @debug.Debug)
@@ -484,7 +506,16 @@ pub struct MemoryHost {
   mut tray_sets : Int32
   mut tray_removes : Int32
   notifications : Array[(String, String)]
+  timers : Array[(Int32, Int32)]
+  mut now : Int32
+  timer_log : Array[(Int32, Int32)]
+  mut active_window : Int32
+  mut screen_width : Int32
+  mut screen_height : Int32
 }
+pub fn MemoryHost::active_window_id(Self) -> Int32
+pub fn MemoryHost::advance_time(Self, Int32) -> Unit
+pub fn MemoryHost::always_on_top_of(Self, Int32) -> Bool?
 pub fn MemoryHost::border_width_of(Self, Int32) -> Double?
 pub fn MemoryHost::box_of(Self, Int32) -> VisualBox?
 pub fn MemoryHost::checked_of(Self, Int32) -> Bool?
@@ -504,6 +535,7 @@ pub fn MemoryHost::dump(Self) -> String
 pub fn MemoryHost::dump_window(Self, Int32) -> String
 pub fn MemoryHost::enabled_of(Self, Int32) -> Bool?
 pub fn MemoryHost::fit_of(Self, Int32) -> ImageFit?
+pub fn MemoryHost::focusable_of(Self, Int32) -> Bool?
 pub fn MemoryHost::focused_id(Self) -> Int32
 pub fn MemoryHost::frame_of(Self, Int32) -> Frame?
 pub fn MemoryHost::hover(Self, Int32) -> Unit
@@ -517,6 +549,7 @@ pub fn MemoryHost::node_count(Self) -> Int32
 pub fn MemoryHost::notifications(Self) -> Array[(String, String)]
 pub fn MemoryHost::options_of(Self, Int32) -> Array[String]?
 pub fn MemoryHost::password_of(Self, Int32) -> Bool?
+pub fn MemoryHost::pending_timers(Self) -> Array[(Int32, Int32)]
 pub fn MemoryHost::pick_option(Self, Int32, Int32) -> Unit
 pub fn MemoryHost::placeholder_of(Self, Int32) -> String?
 pub fn MemoryHost::press_down(Self, Int32) -> Unit
@@ -530,6 +563,7 @@ pub fn MemoryHost::push_scale(Self, Int32) -> Unit
 pub fn MemoryHost::push_theme(Self, Theme) -> Unit
 pub fn MemoryHost::push_window_resize(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::push_window_scale(Self, Int32, Int32) -> Unit
+pub fn MemoryHost::raise_count_of(Self, Int32) -> Int32
 pub fn MemoryHost::reject_batch_at(Self, Int32) -> Unit
 pub fn MemoryHost::reject_placement_at(Self, Int32) -> Unit
 pub fn MemoryHost::scroll_of(Self, Int32) -> (Int32, Int32)?
@@ -538,11 +572,13 @@ pub fn MemoryHost::selection_of(Self, Int32) -> (Int32, Int32)?
 pub fn MemoryHost::serial_of(Self, Int32) -> Int32?
 pub fn MemoryHost::set_clipboard_text(Self, String) -> Unit
 pub fn MemoryHost::set_protocol_version(Self, Int32) -> Unit
+pub fn MemoryHost::set_screen_size(Self, Int32, Int32) -> Unit
 pub fn MemoryHost::set_theme(Self, Theme) -> Unit
 pub fn MemoryHost::slide_to(Self, Int32, Double) -> Unit
 pub fn MemoryHost::slider_of(Self, Int32) -> (Double, Double, Double, Double)?
 pub fn MemoryHost::submit(Self, Int32) -> Unit
 pub fn MemoryHost::text_of(Self, Int32) -> String?
+pub fn MemoryHost::timer_requests(Self) -> Array[(Int32, Int32)]
 pub fn MemoryHost::title_of(Self, Int32) -> String?
 pub fn MemoryHost::toggle(Self, Int32) -> Unit
 pub fn MemoryHost::tray(Self) -> TraySpec?
@@ -551,9 +587,11 @@ pub fn MemoryHost::tray_set_count(Self) -> Int32
 pub fn MemoryHost::type_text(Self, Int32, String) -> Unit
 pub fn MemoryHost::unhover(Self, Int32) -> Unit
 pub fn MemoryHost::user_focus(Self, Int32) -> Unit
+pub fn MemoryHost::user_move_window(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::user_scroll(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::user_select(Self, Int32, Int32, Int32) -> Unit
 pub fn MemoryHost::visual_of(Self, Int32) -> VisualStyle?
+pub fn MemoryHost::window_constraints_of(Self, Int32) -> (Int32, Int32, Int32, Int32)?
 pub fn MemoryHost::window_count(Self) -> Int32
 pub impl Host for MemoryHost
 
@@ -621,6 +659,26 @@ pub(all) enum Patch {
   SetTray(TraySpec)
   RemoveTray
   Notify(String, String)
+  SetFocusable(Int32, Bool)
+  Blur
+  SetTimer(Int32, Int32)
+  FocusWindow(Int32)
+  SetWindowConstraints(Int32, Int32, Int32, Int32, Int32)
+  SetWindowPosition(Int32, Int32, Int32)
+  CenterWindow(Int32)
+  SetAlwaysOnTop(Int32, Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Placement {
+  Top
+  Bottom
+  Left
+  Right
+  TopStart
+  TopEnd
+  BottomStart
+  BottomEnd
 }
 
 pub struct Resource[T] {
@@ -656,26 +714,35 @@ pub fn Runtime::bind_children(Self, Int32, () -> Array[Element]) -> Unit
 pub fn Runtime::bind_context_menu(Self, Int32, () -> Array[MenuItem]) -> Unit
 pub fn Runtime::bind_cursor(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_enabled(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_focus_style(Self, Int32, () -> VisualStyle?) -> Unit
+pub fn Runtime::bind_focusable(Self, Int32, () -> Bool) -> Unit
 pub fn Runtime::bind_hover_style(Self, Int32, () -> VisualStyle?) -> Unit
 pub fn Runtime::bind_image(Self, Int32, () -> ImageSource) -> Unit
 pub fn Runtime::bind_image_fit(Self, Int32, () -> ImageFit) -> Unit
 pub fn Runtime::bind_indeterminate(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_modal(Self, Int32, () -> Bool, () -> Array[Element], on_close? : () -> Unit, close_on_backdrop? : Bool, close_on_escape? : Bool, backdrop? : Color, panel_style? : Style) -> Int32
 pub fn Runtime::bind_options(Self, Int32, () -> Array[String]) -> Unit
 pub fn Runtime::bind_password(Self, Int32, () -> Bool) -> Unit
 pub fn Runtime::bind_placeholder(Self, Int32, () -> String) -> Unit
+pub fn Runtime::bind_popover(Self, Int32, Int32, () -> Bool, () -> Array[Element], on_close? : () -> Unit, placement? : Placement, offset? : Int32, close_on_outside? : Bool, close_on_escape? : Bool, autofocus? : Bool, panel_style? : Style) -> Int32
 pub fn Runtime::bind_pressed_style(Self, Int32, () -> VisualStyle?) -> Unit
 pub fn Runtime::bind_range(Self, Int32, () -> (Double, Double, Double)) -> Unit
 pub fn Runtime::bind_selected(Self, Int32, () -> Int32) -> Unit
-pub fn Runtime::bind_split_pane(Self, Int32, Int32, Int32, Int32, horizontal? : Bool, initial_ratio? : Double, ratio? : () -> Double, on_resize? : (Double) -> Unit, min_first? : Double, min_second? : Double) -> Unit
+pub fn Runtime::bind_split_pane(Self, Int32, Int32, Int32, Int32, horizontal? : Bool, initial_ratio? : Double, ratio? : () -> Double, on_resize? : (Double) -> Unit, min_first? : Double, min_second? : Double, key_step? : Int32, key_step_large? : Int32) -> Unit
 pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
 pub fn Runtime::bind_tabs(Self, Array[TabItem], () -> String, (String) -> Unit, Int32, (String) -> Array[Element]) -> Unit
 pub fn Runtime::bind_text(Self, Int32, () -> String) -> Unit
+pub fn Runtime::bind_tooltip(Self, Int32, Int32, () -> String, delay_ms? : Int32, placement? : Placement, offset? : Int32, bubble_style? : Style) -> Int32
 pub fn Runtime::bind_value(Self, Int32, () -> Double) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(Self, Int32, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Element, item_height~ : Double, overscan? : Int32, viewport? : Int32) -> Unit
 pub fn Runtime::bind_visual_style(Self, Int32, () -> VisualStyle) -> Unit
 pub fn Runtime::bind_window_title(Self, Int32, () -> String) -> Unit
+pub fn Runtime::blur(Self) -> Unit
 pub fn Runtime::cancel_close(Self) -> Unit
+pub fn Runtime::center_window(Self, Int32) -> Unit
 pub fn Runtime::clear_reactive_errors(Self) -> Unit
+pub fn Runtime::clear_timeout(Self, Int32) -> Unit
+pub fn Runtime::close_window(Self, Int32) -> Unit
 pub fn Runtime::commit_count(Self) -> Int32
 pub fn Runtime::create_child_scope(Self) -> Owner
 pub fn Runtime::create_effect(Self, () -> Unit) -> Effect
@@ -688,6 +755,7 @@ pub fn[T] Runtime::create_signal(Self, T) -> Signal[T]
 pub fn Runtime::finish_commit(Self) -> Unit
 pub fn Runtime::flush(Self) -> Unit
 pub fn Runtime::focus(Self, Int32) -> Unit
+pub fn Runtime::focus_window(Self, Int32) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::for_each(Self, Int32, () -> Array[T], (T) -> K, (() -> T) -> Element) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_indexed(Self, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Element) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_many(Self, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Array[Element]) -> Unit
@@ -695,9 +763,11 @@ pub fn Runtime::has_pending_effects(Self) -> Bool
 pub fn Runtime::is_dark(Self) -> Bool
 pub fn Runtime::is_dirty(Self) -> Bool
 pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
+pub fn Runtime::move_window(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::new() -> Self
 pub fn Runtime::new_id(Self) -> Int32
 pub fn Runtime::notify(Self, String, String) -> Bool
+pub fn Runtime::observe_node(Self, Int32, hover? : (Bool) -> Unit, press? : (Bool) -> Unit, focus? : (Bool) -> Unit) -> Unit
 pub fn Runtime::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Runtime::on_click(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_double_click(Self, Int32, () -> Unit) -> Unit
@@ -705,12 +775,15 @@ pub fn Runtime::on_drag(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_file_drop(Self, (Int32, Array[String]) -> Unit) -> Unit
 pub fn Runtime::on_frame(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_hover(Self, Int32, (Bool) -> Unit) -> Unit
+pub fn Runtime::on_key(Self, Int32, String, () -> Unit) -> Bool
 pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_scroll(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
 pub fn Runtime::on_tray_activate(Self, () -> Unit) -> Unit
 pub fn Runtime::on_wake(Self, (() -> Unit)?) -> Unit
 pub fn Runtime::on_window_file_drop(Self, Int32, (Array[String]) -> Unit) -> Unit
+pub fn Runtime::on_window_geometry(Self, Int32, (WindowBounds) -> Unit) -> Unit
+pub fn Runtime::on_window_key(Self, Int32, String, () -> Unit) -> Bool
 pub fn Runtime::open_external(Self, String) -> Bool
 pub fn Runtime::open_file_dialog(Self, Int32, String) -> Unit
 pub fn Runtime::owner(Self) -> Owner?
@@ -725,7 +798,9 @@ pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::scroll_to_row(Self, Int32, Int32, Double) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
+pub fn Runtime::set_timeout(Self, Int32, () -> Unit) -> Int32
 pub fn Runtime::set_tray(Self, TraySpec) -> Bool
+pub fn Runtime::set_window_size(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::show(Self, Int32, () -> Bool, () -> Element, else_? : () -> Element) -> Unit
 pub fn Runtime::show_many(Self, Int32, () -> Bool, () -> Array[Element], else_? : () -> Array[Element]) -> Unit
 pub fn Runtime::take_commands(Self) -> Array[Patch]
@@ -944,8 +1019,35 @@ pub(all) struct Window {
   icon : Icon?
   menus : Array[Menu]
   shortcuts : Array[Shortcut]
+  options : WindowOptions
 }
-pub fn Window::new(Int32, String, Element, width? : Int32, height? : Int32, icon? : Icon?, menus? : Array[Menu], shortcuts? : Array[Shortcut]) -> Self
+pub fn Window::new(Int32, String, Element, width? : Int32, height? : Int32, icon? : Icon?, menus? : Array[Menu], shortcuts? : Array[Shortcut], options? : WindowOptions) -> Self
+pub fn Window::with_bounds(Self, WindowBounds) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowBounds {
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+pub fn WindowBounds::clamp(Self, Int32, Int32, min_w? : Int32, min_h? : Int32, margin? : Int32) -> Self
+pub fn WindowBounds::decode(String) -> Self?
+pub fn WindowBounds::encode(Self) -> String
+pub fn WindowBounds::new(Int32, Int32, Int32, Int32) -> Self
+pub fn WindowBounds::restore(String, Int32, Int32) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowOptions {
+  min_width : Int32
+  min_height : Int32
+  max_width : Int32
+  max_height : Int32
+  position : (Int32, Int32)?
+  center : Bool
+  always_on_top : Bool
+}
+pub fn WindowOptions::new(min_width? : Int32, min_height? : Int32, max_width? : Int32, max_height? : Int32, position? : (Int32, Int32)?, center? : Bool, always_on_top? : Bool) -> Self
 
 // Type aliases
 pub using @taffy {type AlignContent}
@@ -1040,5 +1142,7 @@ pub(open) trait Host {
   fn measure_styled(Self, String, String, Int32, FontSpec) -> (Int32, Int32) = _
   fn window_viewport(Self, Int32) -> (Int32, Int32) = _
   fn window_scale_percent(Self, Int32) -> Int32 = _
+  fn window_position(Self, Int32) -> (Int32, Int32) = _
+  fn screen_size(Self) -> (Int32, Int32) = _
   fn theme(Self) -> Theme = _
 }
