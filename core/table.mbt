@@ -216,8 +216,6 @@ fn[T] stable_sort(items : Array[T], cmp : (T, T) -> Int) -> Array[T] {
 ///|
 /// The state and controls of a table bound with `Runtime::bind_table`.
 pub struct TableHandle[K] {
-  priv rt : Runtime
-  priv root_id : Int32
   priv columns : Array[TableColumn]
   priv widths : Array[Signal[Double]]
   priv list : VirtualListHandle[K]
@@ -623,8 +621,6 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
     }),
   )
   {
-    rt: self,
-    root_id: id,
     columns,
     widths,
     list,

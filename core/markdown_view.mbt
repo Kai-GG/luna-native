@@ -144,20 +144,6 @@ fn md_strike_through(s : String) -> String {
   sb.to_string()
 }
 
-///|
-/// The plain text of inline nodes (what a code span or a cell would copy).
-fn md_plain(nodes : Array[MdInline]) -> String {
-  let sb = StringBuilder()
-  for r in md_runs(nodes) {
-    if r.brk {
-      sb.write_char('\n')
-    } else {
-      sb.write_string(r.text)
-    }
-  }
-  sb.to_string()
-}
-
 // ------------------------------------------------------------ rendering
 
 ///|
@@ -173,7 +159,7 @@ priv struct MdCtx {
 
 ///|
 fn md_text_visual(
-  ctx : MdCtx,
+  _ctx : MdCtx,
   size : Double,
   bold : Bool,
   family : String?,

@@ -39,7 +39,7 @@ pub fn TreeNode::leaf(
 
 ///|
 /// A visible row of the flattened tree.
-#derive(Eq, Debug)
+#derive(Eq)
 priv struct TreeRow {
   id : String
   label : String
@@ -195,7 +195,7 @@ fn tree_index(
     parents[n.id] = parent
     let first = !known.contains(n.id)
     if first {
-      known.add(n.id)
+      known.insert(n.id)
     }
     if n.children.length() > 0 {
       branches.push(n.id)
@@ -264,7 +264,7 @@ pub fn Runtime::bind_tree(
     tree_index(all, parents, bs, "", fresh, known)
     branches.val = bs
     for f in fresh {
-      expanded.add(f)
+      expanded.insert(f)
     }
     fresh.length()
   })
@@ -281,7 +281,7 @@ pub fn Runtime::bind_tree(
     let has = branches.val.contains(nid)
     if has && expanded.contains(nid) != on {
       if on {
-        expanded.add(nid)
+        expanded.insert(nid)
       } else {
         expanded.remove(nid)
       }
@@ -521,7 +521,7 @@ pub fn Runtime::bind_tree(
         if expanded.contains(b) != on {
           changed = true
           if on {
-            expanded.add(b)
+            expanded.insert(b)
           } else {
             expanded.remove(b)
           }

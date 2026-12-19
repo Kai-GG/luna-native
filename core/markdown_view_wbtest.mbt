@@ -177,11 +177,11 @@ test "markdown view: code block has a language badge, monospace text and a worki
   // the click hit the chip or its label: either way the code is copied
   assert_eq(host.clipboard_text(), "fn main {\n  println(1)\n}")
   assert_eq(app.copies, ["fn main {\n  println(1)\n}"])
-  assert_eq(find_text(host, 2, "Copied").is_some(), true)
+  assert_true(find_text(host, 2, "Copied") is Some(_))
   // the label returns to "Copy" by itself
   host.advance_time(1600)
   assert_true(session.pump() is Ok(true))
-  assert_true(find_text(host, 2, "Copy").is_some())
+  assert_true(find_text(host, 2, "Copy") is Some(_))
 }
 
 ///|

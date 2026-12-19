@@ -306,7 +306,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list_var(
     if key_h.length() > 2 * all.length() + 64 {
       let live : @hashset.HashSet[K] = @hashset.HashSet([])
       for it in all {
-        live.add(key(it))
+        live.insert(key(it))
       }
       let stale : Array[K] = []
       for k, _ in key_h {

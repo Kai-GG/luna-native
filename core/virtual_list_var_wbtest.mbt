@@ -109,7 +109,6 @@ struct VarList {
   runtime : Runtime
   rows : Signal[Array[VarRow]]
   mut handle : VirtualListHandle[Int]?
-  measure : Bool
   stick : Bool
   mode : Int
 }
@@ -197,7 +196,6 @@ fn start_var(
     runtime,
     rows: Signal::new(runtime, var_rows(n)),
     handle: None,
-    measure,
     stick,
     mode: if measure { 1 } else { 0 },
   }
