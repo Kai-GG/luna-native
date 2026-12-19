@@ -1,4 +1,6 @@
 import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/aqueue",
   "moonbitlang/core/encoding/utf8",
 }
 

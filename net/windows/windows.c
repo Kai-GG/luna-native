@@ -42,9 +42,6 @@ enum { ST_OK = 0, ST_NETWORK = 1, ST_TLS = 2, ST_TIMEOUT = 3, ST_CANCELLED = 4, 
 
 static volatile LONG live_reqs;    /* requests started and not yet fully released */
 static volatile LONG live_handles; /* HINTERNET handles opened and not yet closed */
-static SRWLOCK registry_lock = SRWLOCK_INIT;
-static struct Req *registry[64]; /* test hook: live requests, to describe a stuck one */
-static volatile LONG stage_counts[16]; /* test hook: workers currently in each stage of perform() */
 
 #define STREAM_QUEUE_HIGH ((size_t)256 * 1024) /* backpressure: the worker waits above this */
 
@@ -65,7 +62,6 @@ typedef struct Req {
   int64_t max_bytes; /* < 0: unlimited (streaming only) */
   /* streaming state, all guarded by `lock` */
   int stream, head_ready, head_taken, done, notified;
-  int stage; /* where the worker is (stage_counts), for diagnosing a stuck request */
   Chunk *q_head, *q_tail, *cur; /* `cur` is the chunk handed to the awaiting task */
   size_t q_bytes;
   CONDITION_VARIABLE space;
@@ -78,9 +74,6 @@ typedef struct Req {
 
 static void req_unref(Req *r) {
   if (InterlockedDecrement(&r->refs) != 0) return;
-  AcquireSRWLockExclusive(&registry_lock);
-  for (int i = 0; i < 64; i++) if (registry[i] == r) registry[i] = NULL;
-  ReleaseSRWLockExclusive(&registry_lock);
   if (r->wfd) CloseHandle(r->wfd);
   DeleteCriticalSection(&r->lock);
   while (r->q_head) { Chunk *c = r->q_head; r->q_head = c->next; free(c); }
@@ -192,12 +185,6 @@ static void fail_from_error(Req *r, const char *what) {
   else fail(r, ST_NETWORK, msg);
 }
 
-static void set_stage(Req *r, int n) {
-  if (r->stage) InterlockedDecrement(&stage_counts[r->stage]);
-  r->stage = n;
-  if (n) InterlockedIncrement(&stage_counts[n]);
-}
-
 static int cancelled(Req *r) { return InterlockedCompareExchange(&r->cancel_flag, 0, 0) != 0; }
 
 /* Convert the raw header block ("HTTP/1.1 200 OK\r\nName: value\r\n...") into
@@ -281,7 +268,6 @@ static void perform(Req *r) {
   HINTERNET s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) { fail_from_error(r, "WinHttpOpen"); goto done; }
-  set_stage(r, 1);
   InterlockedIncrement(&live_handles);
   EnterCriticalSection(&r->lock);
   r->session = s;
@@ -291,7 +277,6 @@ static void perform(Req *r) {
   int t = r->timeout_ms > 0 ? r->timeout_ms : 0; /* 0 = no timeout */
   WinHttpSetTimeouts(s, t, t, t, t);
 
-  set_stage(r, 2);
   HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
   if (!c) { fail_from_error(r, "WinHttpConnect"); goto done; }
   InterlockedIncrement(&live_handles);
@@ -315,9 +300,7 @@ static void perform(Req *r) {
   if (wheaders[0] && !WinHttpAddRequestHeaders(q, wheaders, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { fail_from_error(r, "WinHttpAddRequestHeaders"); goto done; }
 
   DWORD blen = (DWORD)r->req_body_len;
-  set_stage(r, 4);
   if (!WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? r->req_body : WINHTTP_NO_REQUEST_DATA, blen, blen, 0)) { fail_from_error(r, "WinHttpSendRequest"); goto done; }
-  set_stage(r, 5);
   if (!WinHttpReceiveResponse(q, NULL)) { fail_from_error(r, "WinHttpReceiveResponse"); goto done; }
 
   DWORD code = 0, sz = sizeof code;
@@ -361,7 +344,6 @@ static void perform(Req *r) {
        * WinHttpReadData try to fill the whole buffer: a streamed piece must
        * reach the caller as soon as it arrives. 0 available = end of body. */
       DWORD avail = 0;
-      set_stage(r, 6);
       if (!WinHttpQueryDataAvailable(q, &avail)) { fail_from_error(r, "WinHttpQueryDataAvailable"); goto done; }
       if (avail == 0) {
         if (expected >= 0 && r->total < expected) { fail(r, ST_NETWORK, "connection closed before the full response body arrived"); goto done; }
@@ -369,7 +351,6 @@ static void perform(Req *r) {
       }
       if (avail < want) want = avail;
     }
-    set_stage(r, 7);
     if (!WinHttpReadData(q, chunk, want, &got)) { fail_from_error(r, "WinHttpReadData"); goto done; }
     if (got == 0) break;
     if (r->stream) {
@@ -378,7 +359,6 @@ static void perform(Req *r) {
       if (!c) { fail(r, ST_NETWORK, "out of memory"); goto done; }
       c->next = NULL; c->len = got;
       memcpy(c->data, chunk, got);
-      set_stage(r, 8);
       EnterCriticalSection(&r->lock);
       while (r->q_bytes >= STREAM_QUEUE_HIGH && !cancelled(r))
         SleepConditionVariableCS(&r->space, &r->lock, INFINITE); /* backpressure: the consumer is behind */
@@ -398,7 +378,6 @@ static void perform(Req *r) {
   r->status = ST_OK;
 
 done:
-  set_stage(r, 9);
   close_handles(r);
   free(wurl); free(wmethod); free(host); free(wagent); free(wheaders);
 }
@@ -406,9 +385,7 @@ done:
 static unsigned __stdcall worker(void *arg) {
   Req *r = (Req *)arg;
   perform(r);
-  set_stage(r, 10);
   complete(r);
-  set_stage(r, 0);
   req_unref(r);
   return 0;
 }
@@ -429,9 +406,6 @@ void *luna_net_windows_start(const uint8_t *method, int mlen, const uint8_t *url
   if (!r) return NULL;
   InterlockedIncrement(&live_reqs);
   HANDLE rd = NULL, wr = NULL;
-  AcquireSRWLockExclusive(&registry_lock);
-  for (int i = 0; i < 64; i++) if (!registry[i]) { registry[i] = r; break; }
-  ReleaseSRWLockExclusive(&registry_lock);
   if (!CreatePipe(&rd, &wr, NULL, 0)) { free(r); InterlockedDecrement(&live_reqs); return NULL; }
   r->rfd = rd; r->wfd = wr;
   r->refs = 2; /* the caller's and the worker's */
@@ -535,27 +509,9 @@ int luna_net_windows_part_copy(void *h, int part, uint8_t *dst, int cap) {
 
 void luna_net_windows_release(void *h) { req_unref((Req *)h); }
 
-/* Test hooks: requests not fully released, and WinHTTP handles still open. */
+/* Test hooks: requests not fully released, and WinHTTP handles still open (both must be 0 when idle). */
 int luna_net_windows_live(void) { return (int)live_reqs; }
 int luna_net_windows_live_handles(void) { return (int)live_handles; }
-/* Test hook: describe the i-th live request ("" if none) into buf. */
-int luna_net_windows_describe(int i, uint8_t *buf, int cap) {
-  int n = 0;
-  AcquireSRWLockShared(&registry_lock);
-  Req *r = (i >= 0 && i < 64) ? registry[i] : NULL;
-  if (r && cap > 0) {
-    char tmp[600];
-    n = snprintf(tmp, sizeof tmp, "[%s %s stage=%d refs=%ld cancel=%ld stream=%d done=%d status=%d err=%s]",
-                 r->method ? r->method : "?", r->url ? r->url : "?", r->stage, (long)r->refs,
-                 (long)r->cancel_flag, r->stream, r->done, r->status, r->err);
-    if (n < 0) n = 0;
-    if (n > cap) n = cap;
-    memcpy(buf, tmp, (size_t)n);
-  }
-  ReleaseSRWLockShared(&registry_lock);
-  return n;
-}
-int luna_net_windows_stage_count(int stage) { return (stage >= 0 && stage < 16) ? (int)stage_counts[stage] : 0; }
 int luna_net_windows_supported(void) { return 1; }
 
 #else /* !_WIN32: the symbols exist so every platform links; they never run */
@@ -578,7 +534,5 @@ int luna_net_windows_part_copy(void *h, int part, uint8_t *dst, int cap) { (void
 void luna_net_windows_release(void *h) { (void)h; }
 int luna_net_windows_live(void) { return 0; }
 int luna_net_windows_live_handles(void) { return 0; }
-int luna_net_windows_stage_count(int stage) { (void)stage; return 0; }
-int luna_net_windows_describe(int i, uint8_t *buf, int cap) { (void)i; (void)buf; (void)cap; return 0; }
 int luna_net_windows_supported(void) { return 0; }
 #endif
