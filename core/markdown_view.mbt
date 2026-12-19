@@ -30,7 +30,11 @@ pub fn MarkdownTheme::from_palette(
     text: p.text,
     muted: p.muted,
     accent: p.accent,
-    code_background: if dark { Color::rgba(255, 255, 255, 22) } else { Color::rgba(0, 0, 0, 14) },
+    code_background: if dark {
+      Color::rgba(255, 255, 255, 22)
+    } else {
+      Color::rgba(0, 0, 0, 14)
+    },
     code_text: p.text,
     border: p.border,
     quote_bar: p.border,
@@ -76,23 +80,52 @@ fn md_flatten(
   for n in nodes {
     match n {
       MdText(s) =>
-        out.push({ text: s, bold, italic, strike, code: false, link, brk: false })
+        out.push({
+          text: s,
+          bold,
+          italic,
+          strike,
+          code: false,
+          link,
+          brk: false,
+        })
       MdCode(s) =>
-        out.push({ text: s, bold, italic, strike, code: true, link, brk: false })
+        out.push({
+          text: s,
+          bold,
+          italic,
+          strike,
+          code: true,
+          link,
+          brk: false,
+        })
       MdBold(c) => md_flatten(c, true, italic, strike, link, out)
       MdItalic(c) => md_flatten(c, bold, true, strike, link, out)
       MdStrike(c) => md_flatten(c, bold, italic, true, link, out)
       MdLink(c, url) => md_flatten(c, bold, italic, strike, Some(url), out)
       MdBreak =>
-        out.push({ text: "", bold, italic, strike, code: false, link, brk: true })
+        out.push({
+          text: "",
+          bold,
+          italic,
+          strike,
+          code: false,
+          link,
+          brk: true,
+        })
     }
   }
 }
 
 ///|
 fn md_same_style(a : MdRun, b : MdRun) -> Bool {
-  !a.brk && !b.brk && a.bold == b.bold && a.italic == b.italic &&
-  a.strike == b.strike && a.code == b.code && a.link == b.link
+  !a.brk &&
+  !b.brk &&
+  a.bold == b.bold &&
+  a.italic == b.italic &&
+  a.strike == b.strike &&
+  a.code == b.code &&
+  a.link == b.link
 }
 
 ///|
@@ -120,11 +153,11 @@ fn md_italicize(s : String) -> String {
   for c in s {
     let v = c.to_int()
     if v >= 65 && v <= 90 {
-      sb.write_char(Int::unsafe_to_char(0x1D434 + (v - 65)))
+      sb.write_char(Int32::unsafe_to_char(0x1D434 + (v - 65)))
     } else if c == 'h' {
       sb.write_char('\u{210E}')
     } else if v >= 97 && v <= 122 {
-      sb.write_char(Int::unsafe_to_char(0x1D44E + (v - 97)))
+      sb.write_char(Int32::unsafe_to_char(0x1D44E + (v - 97)))
     } else {
       sb.write_char(c)
     }
@@ -169,7 +202,11 @@ fn md_text_visual(
     ..VisualStyle::new(),
     color: Some(color),
     font_size: Some(size),
-    font_weight: if bold { Some(Bold) } else { None },
+    font_weight: if bold {
+      Some(Bold)
+    } else {
+      None
+    },
     font_family: family,
   }
 }
@@ -261,7 +298,11 @@ fn md_run_elements(
         top: Length(0.0),
         bottom: Length(0.0),
       },
-      padding: if run.code { edges_xy(3.0, 0.0) } else { edges_zero() },
+      padding: if run.code {
+        edges_xy(3.0, 0.0)
+      } else {
+        edges_zero()
+      },
     }
     match run.link {
       Some(url) => {
@@ -306,33 +347,22 @@ fn md_inline_element(
   }
   if plain {
     let text = if runs.length() == 0 { "" } else { runs[0].text }
-    return label(
-      rt.new_id(),
-      text,
-      style={
-        ..Style::new(),
-        visual: {
-          ..md_text_visual(ctx, size, bold, None, color),
-          text_align,
-        },
-      },
-    )
+    return label(rt.new_id(), text, style={
+      ..Style::new(),
+      visual: { ..md_text_visual(ctx, size, bold, None, color), text_align, },
+    })
   }
   let items : Array[Element] = []
   for r in runs {
     if r.brk {
       // a zero-height item as wide as the row ends the line
       items.push(
-        column(
-          rt.new_id(),
-          [],
-          style={
-            ..Style::new(),
-            flex_basis: pct(1.0),
-            height: Length(0.0),
-            flex_shrink: 0.0,
-          },
-        ),
+        column(rt.new_id(), [], style={
+          ..Style::new(),
+          flex_basis: pct(1.0),
+          height: Length(0.0),
+          flex_shrink: 0.0,
+        }),
       )
     } else {
       md_run_elements(ctx, r, size, bold, color, items)
@@ -343,15 +373,11 @@ fn md_inline_element(
     MdAlignRight => @taffy.AlignContent::flex_end()
     _ => @taffy.AlignContent::normal()
   }
-  row(
-    rt.new_id(),
-    items,
-    style={
-      ..Style::new(),
-      flex_wrap: Wrap,
-      justify_content: justify,
-    },
-  )
+  row(rt.new_id(), items, style={
+    ..Style::new(),
+    flex_wrap: Wrap,
+    justify_content: justify,
+  })
 }
 
 ///|
@@ -365,11 +391,11 @@ fn md_blocks(
 
 ///|
 fn md_gap_column(ctx : MdCtx, kids : Array[Element], gap : Double) -> Element {
-  column(
-    ctx.rt.new_id(),
-    kids,
-    style={ ..Style::new(), gap: gap_all(gap), flex_shrink: 1.0, },
-  )
+  column(ctx.rt.new_id(), kids, style={
+    ..Style::new(),
+    gap: gap_all(gap),
+    flex_shrink: 1.0,
+  })
 }
 
 ///|
@@ -379,50 +405,61 @@ fn md_block(ctx : MdCtx, block : MdBlock, depth : Int32) -> Element {
   match block {
     MdHeading(level, nodes) => {
       let i = if level < 1 { 0 } else if level > 6 { 5 } else { level - 1 }
-      md_inline_element(ctx, nodes, th.base_size * th.heading_scale[i], true, ctx.tone, MdAlignDefault)
+      md_inline_element(
+        ctx,
+        nodes,
+        th.base_size * th.heading_scale[i],
+        true,
+        ctx.tone,
+        MdAlignDefault,
+      )
     }
     MdParagraph(nodes) =>
-      md_inline_element(ctx, nodes, th.base_size, false, ctx.tone, MdAlignDefault)
-    MdRule =>
-      column(
-        rt.new_id(),
-        [],
-        style={
-          ..Style::new(),
-          height: Length(1.0),
-          flex_shrink: 0.0,
-          margin: { top: Length(4.0), bottom: Length(4.0), left: Length(0.0), right: Length(0.0) },
-          visual: { ..VisualStyle::new(), background_color: Some(th.border), },
-        },
+      md_inline_element(
+        ctx,
+        nodes,
+        th.base_size,
+        false,
+        ctx.tone,
+        MdAlignDefault,
       )
+    MdRule =>
+      column(rt.new_id(), [], style={
+        ..Style::new(),
+        height: Length(1.0),
+        flex_shrink: 0.0,
+        margin: {
+          top: Length(4.0),
+          bottom: Length(4.0),
+          left: Length(0.0),
+          right: Length(0.0),
+        },
+        visual: { ..VisualStyle::new(), background_color: Some(th.border), },
+      })
     MdCodeBlock(lang, code, closed) => md_code_block(ctx, lang, code, closed)
     MdQuote(inner) => {
       let quote_ctx = { ..ctx, tone: th.muted, }
       row(
         rt.new_id(),
         [
-          column(
-            rt.new_id(),
-            [],
-            style={
-              ..Style::new(),
-              width: Length(3.0),
-              flex_shrink: 0.0,
-              visual: { ..VisualStyle::new(), background_color: Some(th.quote_bar), border_radius: 1.0, },
+          column(rt.new_id(), [], style={
+            ..Style::new(),
+            width: Length(3.0),
+            flex_shrink: 0.0,
+            visual: {
+              ..VisualStyle::new(),
+              background_color: Some(th.quote_bar),
+              border_radius: 1.0,
             },
-          ),
-          column(
-            rt.new_id(),
-            md_blocks(quote_ctx, inner, depth),
-            style={
-              ..Style::new(),
-              flex_grow: 1.0,
-              flex_shrink: 1.0,
-              flex_basis: px(0.0),
-              gap: gap_all(6.0),
-              padding: edges(left=10.0),
-            },
-          ),
+          }),
+          column(rt.new_id(), md_blocks(quote_ctx, inner, depth), style={
+            ..Style::new(),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: px(0.0),
+            gap: gap_all(6.0),
+            padding: edges(left=10.0),
+          }),
         ],
         style={ ..Style::new(), },
       )
@@ -440,36 +477,31 @@ fn md_block(ctx : MdCtx, block : MdBlock, depth : Int32) -> Element {
           }
         }
         rows.push(
-          row(
-            rt.new_id(),
-            [
-              label(
-                rt.new_id(),
-                marker,
-                style={
-                  ..Style::new(),
-                  width: Length(if ordered { th.base_size * 2.0 } else { th.base_size * 1.4 }),
-                  flex_shrink: 0.0,
-                  visual: {
-                    ..md_text_visual(ctx, th.base_size, false, None, th.muted),
-                    text_align: Some(TextAlignment::End),
-                  },
-                  padding: edges(right=6.0),
+          row(rt.new_id(), [
+            label(rt.new_id(), marker, style={
+              ..Style::new(),
+              width: Length(
+                if ordered {
+                  th.base_size * 2.0
+                } else {
+                  th.base_size * 1.4
                 },
               ),
-              column(
-                rt.new_id(),
-                md_blocks(ctx, items[k], depth + 1),
-                style={
-                  ..Style::new(),
-                  flex_grow: 1.0,
-                  flex_shrink: 1.0,
-                  flex_basis: px(0.0),
-                  gap: gap_all(4.0),
-                },
-              ),
-            ],
-          ),
+              flex_shrink: 0.0,
+              visual: {
+                ..md_text_visual(ctx, th.base_size, false, None, th.muted),
+                text_align: Some(TextAlignment::End),
+              },
+              padding: edges(right=6.0),
+            }),
+            column(rt.new_id(), md_blocks(ctx, items[k], depth + 1), style={
+              ..Style::new(),
+              flex_grow: 1.0,
+              flex_shrink: 1.0,
+              flex_basis: px(0.0),
+              gap: gap_all(4.0),
+            }),
+          ]),
         )
       }
       md_gap_column(ctx, rows, 3.0)
@@ -505,56 +537,63 @@ fn md_table(
         ),
       )
     }
-    row(
-      rt.new_id(),
-      kids,
-      style={
-        ..Style::new(),
-        border: edges(bottom=1.0),
-        visual: {
-          ..VisualStyle::new(),
-          border_color: Some(th.border),
-          background_color: if head { Some(th.code_background) } else { None },
+    row(rt.new_id(), kids, style={
+      ..Style::new(),
+      border: edges(bottom=1.0),
+      visual: {
+        ..VisualStyle::new(),
+        border_color: Some(th.border),
+        background_color: if head {
+          Some(th.code_background)
+        } else {
+          None
         },
       },
-    )
+    })
   }
   let rows : Array[Element] = [make_row(header, true)]
   for r in body {
     rows.push(make_row(r, false))
   }
-  column(
-    rt.new_id(),
-    rows,
-    style={
-      ..Style::new(),
-      border: edges_all(1.0),
-      overflow: { x: Hidden, y: Hidden, },
-      visual: { ..VisualStyle::new(), border_color: Some(th.border), border_radius: 4.0, },
+  column(rt.new_id(), rows, style={
+    ..Style::new(),
+    border: edges_all(1.0),
+    overflow: { x: Hidden, y: Hidden, },
+    visual: {
+      ..VisualStyle::new(),
+      border_color: Some(th.border),
+      border_radius: 4.0,
     },
-  )
+  })
 }
 
 ///|
-fn md_code_block(ctx : MdCtx, lang : String, code : String, closed : Bool) -> Element {
+fn md_code_block(
+  ctx : MdCtx,
+  lang : String,
+  code : String,
+  closed : Bool,
+) -> Element {
   let rt = ctx.rt
   let th = ctx.theme
   let head : Array[Element] = [
-    label(
-      rt.new_id(),
-      if lang == "" { "code" } else { lang },
-      style={
-        ..Style::new(),
-        flex_grow: 1.0,
-        visual: md_text_visual(ctx, th.base_size * 0.8, false, None, th.muted),
-      },
-    ),
+    label(rt.new_id(), if lang == "" { "code" } else { lang }, style={
+      ..Style::new(),
+      flex_grow: 1.0,
+      visual: md_text_visual(ctx, th.base_size * 0.8, false, None, th.muted),
+    }),
   ]
   if ctx.copy_button {
     let button_id = rt.new_id()
     let copied : Signal[Bool] = Signal::new(rt, false)
     let timer : Ref[Int32] = Ref(0)
-    rt.bind_text(button_id, fn() { if copied.get() { "Copied" } else { "Copy" } })
+    rt.bind_text(button_id, fn() {
+      if copied.get() {
+        "Copied"
+      } else {
+        "Copy"
+      }
+    })
     rt.on_click(button_id, fn() {
       rt.set_clipboard(code)
       (ctx.on_copy)(code)
@@ -567,11 +606,7 @@ fn md_code_block(ctx : MdCtx, lang : String, code : String, closed : Bool) -> El
         copied.set(false)
       })
     })
-    rt.on_cleanup(fn() {
-      if timer.val != 0 {
-        rt.clear_timeout(timer.val)
-      }
-    })
+    rt.on_cleanup(fn() { if timer.val != 0 { rt.clear_timeout(timer.val) } })
     head.push(
       label(
         button_id,
@@ -587,7 +622,10 @@ fn md_code_block(ctx : MdCtx, lang : String, code : String, closed : Bool) -> El
         },
         cursor=cursor_pointer,
         interactive=interact_click,
-        hover_style=Some({ ..VisualStyle::new(), background_color: Some(th.code_background), }),
+        hover_style=Some({
+          ..VisualStyle::new(),
+          background_color: Some(th.code_background),
+        }),
       ),
     )
   }
@@ -596,14 +634,16 @@ fn md_code_block(ctx : MdCtx, lang : String, code : String, closed : Bool) -> El
     rt.new_id(),
     [
       row(rt.new_id(), head, style={ ..Style::new(), }),
-      label(
-        rt.new_id(),
-        code,
-        style={
-          ..Style::new(),
-          visual: md_text_visual(ctx, th.base_size * 0.92, false, Some("monospace"), th.code_text),
-        },
-      ),
+      label(rt.new_id(), code, style={
+        ..Style::new(),
+        visual: md_text_visual(
+          ctx,
+          th.base_size * 0.92,
+          false,
+          Some("monospace"),
+          th.code_text,
+        ),
+      }),
     ],
     style={
       ..Style::new(),

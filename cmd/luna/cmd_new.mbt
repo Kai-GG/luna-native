@@ -53,7 +53,9 @@ async fn cmd_new(o : NewOpts) -> Int32 {
     warn("luna new: the template does not compile (this is a bug in luna)")
     return 1
   }
-  say("luna new: created \{target} (\{o.template} template, \{files.length() + 1} files)")
+  say(
+    "luna new: created \{target} (\{o.template} template, \{files.length() + 1} files)",
+  )
   for f in files {
     say("  \{f.0}")
   }

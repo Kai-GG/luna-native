@@ -47,10 +47,7 @@ pub fn split_pane_element(
   } else {
     { ..Style::new(), height: px(divider_size), flex_shrink: 0.0, }
   }
-  let container = {
-    ..style,
-    flex_direction: Some(dir),
-  }
+  let container = { ..style, flex_direction: Some(dir), }
   let make = fn(wid, kids, grow, min) -> Element {
     column(wid, kids, style=pane_style(horizontal, grow, min))
   }
@@ -66,7 +63,11 @@ pub fn split_pane_element(
         hover_style=Some(divider_visual(divider_hover)),
         pressed_style=Some(divider_visual(divider_drag)),
         focusable=keyboard,
-        focus_style=if keyboard { Some(divider_visual(divider_focus)) } else { None },
+        focus_style=if keyboard {
+          Some(divider_visual(divider_focus))
+        } else {
+          None
+        },
       ),
       make(second_id, second, b, min_second),
     ],
@@ -191,11 +192,7 @@ pub fn Runtime::bind_split_pane(
       None => ()
     }
   }
-  self.on_press(divider_id, fn(down) {
-    if down {
-      start_px.val = first_px.val
-    }
-  })
+  self.on_press(divider_id, fn(down) { if down { start_px.val = first_px.val } })
   self.on_drag(divider_id, fn(dx, dy) {
     let avail = (first_px.val + second_px.val).to_double()
     if avail > 0.0 {
@@ -221,8 +218,12 @@ pub fn Runtime::bind_split_pane(
   }
   ignore(self.on_key(divider_id, less, fn() { nudge(-key_step) }))
   ignore(self.on_key(divider_id, more, fn() { nudge(key_step) }))
-  ignore(self.on_key(divider_id, "Shift+\{less}", fn() { nudge(-key_step_large) }))
-  ignore(self.on_key(divider_id, "Shift+\{more}", fn() { nudge(key_step_large) }))
+  ignore(
+    self.on_key(divider_id, "Shift+\{less}", fn() { nudge(-key_step_large) }),
+  )
+  ignore(
+    self.on_key(divider_id, "Shift+\{more}", fn() { nudge(key_step_large) }),
+  )
   ignore(
     self.on_key(divider_id, "Home", fn() {
       let avail = (first_px.val + second_px.val).to_double()
@@ -284,7 +285,10 @@ pub fn tab_bar_element(
         [label(t.label_id, t.label)],
         style=tab_style(),
         cursor=cursor_pointer,
-        hover_style=Some({ ..VisualStyle::new(), background_color: Some(tab_hover), }),
+        hover_style=Some({
+          ..VisualStyle::new(),
+          background_color: Some(tab_hover),
+        }),
       )
     }),
     style~,

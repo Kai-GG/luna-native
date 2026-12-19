@@ -26,10 +26,7 @@ test "validate_windows checks windows, cross-window IDs, icons, menus and cursor
   )
   // Duplicate window id
   assert_eq(
-    validate_windows([
-      Window::new(0, "A", root0),
-      Window::new(0, "B", root1),
-    ]),
+    validate_windows([Window::new(0, "A", root0), Window::new(0, "B", root1)]),
     Err(DuplicateWindow(0)),
   )
   // Duplicate element id across two different windows
@@ -48,7 +45,12 @@ test "validate_windows checks windows, cross-window IDs, icons, menus and cursor
   // Bad RGBA length
   assert_eq(
     validate_windows([
-      Window::new(0, "A", root0, icon=Some(Icon::new(2, 2, Bytes::make(8, b'\x00')))),
+      Window::new(
+        0,
+        "A",
+        root0,
+        icon=Some(Icon::new(2, 2, Bytes::make(8, b'\x00'))),
+      ),
     ]),
     Err(InvalidIcon(0)),
   )
@@ -126,7 +128,11 @@ impl App for DesktopTestApp with fn view(self) {
 
 ///|
 impl App for DesktopTestApp with fn windows(self) {
-  let icon = Icon::new(1, 1, Bytes::from_array([b'\x10', b'\x20', b'\x30', b'\xFF']))
+  let icon = Icon::new(
+    1,
+    1,
+    Bytes::from_array([b'\x10', b'\x20', b'\x30', b'\xFF']),
+  )
   let menus = [
     menu("Actions", [
       menu_item(101, "Copy Status", shortcut="c"),
@@ -139,13 +145,7 @@ impl App for DesktopTestApp with fn windows(self) {
     ]),
   ]
   let out = [
-    Window::new(
-      0,
-      self.title.get(),
-      App::view(self),
-      icon=Some(icon),
-      menus=menus,
-    ),
+    Window::new(0, self.title.get(), App::view(self), icon=Some(icon), menus~),
   ]
   if self.show_inspector.get() {
     out.push(
@@ -264,7 +264,9 @@ test "Runtime::quit exits cleanly and TracingHost formats Protocol v4 lines" {
   host.push_event(MenuSelected(106)) // calls rt.quit()
   assert_eq(run(traced, app), Ok(()))
   assert_true(lines.contains("luna: theme dark"))
-  assert_true(lines.contains("luna: patch set-title window=0 title=\"Main Window\""))
+  assert_true(
+    lines.contains("luna: patch set-title window=0 title=\"Main Window\""),
+  )
   assert_true(lines.contains("luna: patch set-icon window=0 size=1x1"))
   assert_true(lines.contains("luna: patch set-menu window=0 menus=1"))
   assert_true(lines.contains("luna: patch set-cursor id=3 cursor=\"pointer\""))
@@ -292,7 +294,15 @@ impl App for SizedApp with fn view(_self) {
 
 ///|
 impl App for SizedApp with fn windows(self) {
-  [Window::new(0, "Sized", App::view(self), width=self.width, height=self.height)]
+  [
+    Window::new(
+      0,
+      "Sized",
+      App::view(self),
+      width=self.width,
+      height=self.height,
+    ),
+  ]
 }
 
 ///|
@@ -304,7 +314,7 @@ fn start_sized(
   let lines : Array[String] = []
   let traced = TracingHost::new(host, fn(line) { lines.push(line) })
   host.push_event(Closed)
-  let app : SizedApp = { rt: Runtime::new(), width, height }
+  let app : SizedApp = { rt: Runtime::new(), width, height, }
   assert_eq(run(traced, app), Ok(()))
   (host, lines)
 }
@@ -313,10 +323,16 @@ fn start_sized(
 test "primary window declared size is applied before the first layout" {
   let (host, lines) = start_sized(460, 560)
   assert_eq(Host::window_viewport(host, 0), (460, 560))
-  assert_true(lines.contains("luna: patch set-window-size window=0 size=460x560"))
+  assert_true(
+    lines.contains("luna: patch set-window-size window=0 size=460x560"),
+  )
   // Sent before the tree is mounted, so the first layout already uses it.
-  let size_at = lines.search("luna: patch set-window-size window=0 size=460x560")
-  let create_at = lines.search("luna: patch create id=1 parent=0 index=0 kind=column text=\"\"")
+  let size_at = lines.search(
+    "luna: patch set-window-size window=0 size=460x560",
+  )
+  let create_at = lines.search(
+    "luna: patch create id=1 parent=0 index=0 kind=column text=\"\"",
+  )
   assert_true(size_at.unwrap() < create_at.unwrap())
   match host.frame_of(1) {
     Some(f) => assert_eq(f.width, 460)

@@ -6,7 +6,11 @@
 
 ///|
 pub fn dot_glyph(on : Bool) -> String {
-  if on { "on" } else { "off" }
+  if on {
+    "on"
+  } else {
+    "off"
+  }
 }
 
 ///|
@@ -50,7 +54,7 @@ pub struct Multi {
 
 ///|
 pub fn Multi::new() -> Multi {
-  { runtime: @core.Runtime::new(), press: Map([]) }
+  { runtime: @core.Runtime::new(), press: Map([]), }
 }
 
 ///|
@@ -61,50 +65,88 @@ pub impl @core.App for Multi with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for Multi with fn view(_) {
-  @core.column(1, [
-    @core.button(2, "Bump"),
-    @core.column(3, [
-      @core.label(4, "Totals", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-      @core.row(5, [
-        @core.label(6, ""),
-        @core.row(7, [
-          @core.label(8, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-          @core.label(9, "\{multi_badges__badge_title("count")}"),
-        ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-      ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
-    ], style={ ..@core.Style::new(), padding: @core.edges_all(4.0), gap: @core.gap_all(2.0) }),
-    @core.row(10, [
-      @core.label(11, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-      @core.label(12, ""),
-    ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-    @core.column(13, [
-      @core.column(14, []),
-    ]),
-    @core.column(15, [
-      @core.column(16, []),
-    ]),
-    @core.column(17, [
-      @core.column(18, []),
-    ]),
-    @core.column(19, [
-      @core.column(20, []),
-    ]),
-    @core.column(21, [
-      @core.column(22, []),
-    ]),
-    @core.column(23, [
-      @core.column(24, []),
-    ]),
-    @core.column(25, [
-      @core.column(26, []),
-    ]),
-  ], style={ ..@core.Style::new(), padding: @core.edges_all(8.0), gap: @core.gap_all(4.0) })
+  @core.column(
+    1,
+    [
+      @core.button(2, "Bump"),
+      @core.column(
+        3,
+        [
+          @core.label(4, "Totals", style={
+            ..@core.Style::new(),
+            visual: {
+              ..@core.VisualStyle::new(),
+              font_weight: Some(@core.FontWeight::Bold),
+            },
+          }),
+          @core.row(
+            5,
+            [
+              @core.label(6, ""),
+              @core.row(
+                7,
+                [
+                  @core.label(8, "", style={
+                    ..@core.Style::new(),
+                    visual: {
+                      ..@core.VisualStyle::new(),
+                      font_weight: Some(@core.FontWeight::Bold),
+                    },
+                  }),
+                  @core.label(9, "\{multi_badges__badge_title("count")}"),
+                ],
+                style={ ..@core.Style::new(), gap: @core.gap_all(4.0), },
+              ),
+            ],
+            style={ ..@core.Style::new(), gap: @core.gap_all(6.0), },
+          ),
+        ],
+        style={
+          ..@core.Style::new(),
+          padding: @core.edges_all(4.0),
+          gap: @core.gap_all(2.0),
+        },
+      ),
+      @core.row(
+        10,
+        [
+          @core.label(11, "", style={
+            ..@core.Style::new(),
+            visual: {
+              ..@core.VisualStyle::new(),
+              font_weight: Some(@core.FontWeight::Bold),
+            },
+          }),
+          @core.label(12, ""),
+        ],
+        style={ ..@core.Style::new(), gap: @core.gap_all(4.0), },
+      ),
+      @core.column(13, [@core.column(14, [])]),
+      @core.column(15, [@core.column(16, [])]),
+      @core.column(17, [@core.column(18, [])]),
+      @core.column(19, [@core.column(20, [])]),
+      @core.column(21, [@core.column(22, [])]),
+      @core.column(23, [@core.column(24, [])]),
+      @core.column(25, [@core.column(26, [])]),
+    ],
+    style={
+      ..@core.Style::new(),
+      padding: @core.edges_all(8.0),
+      gap: @core.gap_all(4.0),
+    },
+  )
 }
 
 ///|
 pub impl @core.App for Multi with fn windows(self) {
   [
-    @core.Window::new(0, "Multi-file", @core.App::view(self), width=400, height=300),
+    @core.Window::new(
+      0,
+      "Multi-file",
+      @core.App::view(self),
+      width=400,
+      height=300,
+    ),
   ]
 }
 
@@ -130,13 +172,18 @@ pub impl @core.App for Multi with fn setup(self) {
   rt.bind_text(11, fn() { "\{dot_glyph(((n.get() > 2)))}" })
   rt.bind_text(12, fn() { "\{multi_badges__badge_title((label()))}" })
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:21:14
-  rt.show(14, fn() { n.get() > 1 }, fn() {
-    let _id1 = rt.new_id()
-    @core.label(_id1, "big")
-  }, else_=fn() {
+  rt.show(
+    14,
+    fn() { n.get() > 1 },
+    fn() {
+      let _id1 = rt.new_id()
+      @core.label(_id1, "big")
+    },
+    else_=fn() {
       let _id2 = rt.new_id()
       @core.label(_id2, "small")
-  })
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:24:14
   rt.show(16, fn() { n.get() > 2 }, fn() {
     let _id3 = rt.new_id()
@@ -153,64 +200,82 @@ pub impl @core.App for Multi with fn setup(self) {
     @core.label(_id5, "one or less")
   })
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:33:14
-  rt.show(22, fn() { n.get() == 1 }, fn() {
-    let _id6 = rt.new_id()
-    @core.label(_id6, "one")
-  }, else_=fn() {
+  rt.show(
+    22,
+    fn() { n.get() == 1 },
+    fn() {
+      let _id6 = rt.new_id()
+      @core.label(_id6, "one")
+    },
+    else_=fn() {
       // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:33:44
       let _id7 = rt.new_id()
-      rt.show(_id7, fn() { n.get() == 2 }, fn() {
-        let _id8 = rt.new_id()
-        @core.label(_id8, "two")
-      }, else_=fn() {
+      rt.show(
+        _id7,
+        fn() { n.get() == 2 },
+        fn() {
+          let _id8 = rt.new_id()
+          @core.label(_id8, "two")
+        },
+        else_=fn() {
           let _id9 = rt.new_id()
           @core.label(_id9, "many")
-      })
+        },
+      )
       @core.column(_id7, [])
-  })
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:36:14
-  rt.show_many(24, fn() { n.get() > 1 }, fn() {
-    let _id10 = rt.new_id()
-    let _id11 = rt.new_id()
-    [
-      @core.label(_id10, "a"),
-      @core.label(_id11, "b"),
-    ]
-  }, else_=fn() {
+  rt.show_many(
+    24,
+    fn() { n.get() > 1 },
+    fn() {
+      let _id10 = rt.new_id()
+      let _id11 = rt.new_id()
+      [@core.label(_id10, "a"), @core.label(_id11, "b")]
+    },
+    else_=fn() {
       let _id12 = rt.new_id()
-      [
-        @core.label(_id12, "none"),
-      ]
-  })
+      [@core.label(_id12, "none")]
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:39:14
-  rt.show(26, fn() { n.get() > 1 }, fn() {
-    let _id13 = rt.new_id()
-    // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:41:18
-    let _id14 = rt.new_id()
-    rt.show(_id14, fn() { n.get() > 2 }, fn() {
-      let _id15 = rt.new_id()
-      @core.label(_id15, "deep")
-    }, else_=fn() {
-        let _id16 = rt.new_id()
-        @core.label(_id16, "shallow")
-    })
-    @core.column(_id13, [
-      @core.column(_id14, []),
-    ])
-  }, else_=fn() {
+  rt.show(
+    26,
+    fn() { n.get() > 1 },
+    fn() {
+      let _id13 = rt.new_id()
+      // @luna-tsx tests/tsx_fixtures/multi.luna.tsx:41:18
+      let _id14 = rt.new_id()
+      rt.show(
+        _id14,
+        fn() { n.get() > 2 },
+        fn() {
+          let _id15 = rt.new_id()
+          @core.label(_id15, "deep")
+        },
+        else_=fn() {
+          let _id16 = rt.new_id()
+          @core.label(_id16, "shallow")
+        },
+      )
+      @core.column(_id13, [@core.column(_id14, [])])
+    },
+    else_=fn() {
       let _id17 = rt.new_id()
       @core.label(_id17, "flat")
-  })
+    },
+  )
 }
 
 ///|
 pub impl @core.App for Multi with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
+    Pressed(id) =>
+      match self.press.get(id) {
+        Some(f) => f()
+        None => ()
+      }
     _ => ()
   }
 }
-

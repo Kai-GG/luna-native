@@ -109,6 +109,8 @@ priv struct Gen {
   mut next_dyn : Int32
   /// Named static IDs (`id="..."`), in order.
   named : Array[(String, Int32)]
+  /// Named windows (`<Window id="...">`): `win_<name>` constants.
+  wnamed : Array[(String, Int32)]
   /// Components being inlined (recursion guard), with their use sites.
   stack : Array[String]
   /// Handler tables that the generated app needs.
@@ -117,6 +119,12 @@ priv struct Gen {
   mut in_dynamic : Bool
   /// Suffix for the local names of the component instance being generated.
   mut suffix : String
+  /// Source offset of the root element of the window being generated: the
+  /// container that receives the overlay layers (-1: none).
+  mut overlay_root : Int32
+  /// The closed overlay layers (`<Modal>`, `<Popover>`, tooltips) found so far
+  /// in the window being generated, in order.
+  layers : Array[String]
 }
 
 ///|
@@ -132,10 +140,13 @@ fn Gen::new(src : Src, components : Map[String, Component]) -> Gen {
     next_id: 1,
     next_dyn: 0,
     named: [],
+    wnamed: [],
     stack: [],
     uses: Map([]),
     in_dynamic: false,
     suffix: "",
+    overlay_root: -1,
+    layers: [],
   }
 }
 

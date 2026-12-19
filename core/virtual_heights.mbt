@@ -59,7 +59,7 @@ pub fn HeightIndex::reset(
     heights[i] = h
     total += h
     tree[i + 1] = tree[i + 1] + h
-    let parent = (i + 1) + ((i + 1) & (-(i + 1)))
+    let parent = i + 1 + ((i + 1) & -(i + 1))
     if parent <= n {
       tree[parent] = tree[parent] + tree[i + 1]
     }
@@ -118,7 +118,7 @@ pub fn HeightIndex::set_height(
   let mut j = i + 1
   while j <= self.n {
     self.tree[j] = self.tree[j] + delta
-    j = j + (j & (-j))
+    j = j + (j & -j)
   }
   true
 }
@@ -137,7 +137,7 @@ pub fn HeightIndex::offset(self : HeightIndex, i : Int32) -> Int32 {
   let mut j = i
   while j > 0 {
     sum += self.tree[j]
-    j = j - (j & (-j))
+    j = j - (j & -j)
   }
   sum
 }

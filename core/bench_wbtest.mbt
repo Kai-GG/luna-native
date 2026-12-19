@@ -107,7 +107,9 @@ fn build_sample_tree(tick : Int32) -> Element {
           toggle(10, "Lock counter", checked=false),
           textarea(11, "Notes line 1\nNotes line 2"),
           label(12, "Notes length: 25"),
-          label(13, "Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus."),
+          label(
+            13, "Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.",
+          ),
         ],
         style={ ..Style::flex(1), gap: gap_all(8.0), },
       ),
@@ -117,10 +119,7 @@ fn build_sample_tree(tick : Int32) -> Element {
 }
 
 ///|
-fn bench_commit(
-  it : @bench.T,
-  build : (Int32) -> Element,
-) -> Unit {
+fn bench_commit(it : @bench.T, build : (Int32) -> Element) -> Unit {
   let host = MemoryHost::new(width=800, height=600)
   let mut tree = build(0)
   let _ = Host::apply(host, initial(tree))
@@ -139,11 +138,7 @@ fn bench_commit(
 }
 
 ///|
-fn bench_stages(
-  it : @bench.T,
-  rows : Int32,
-  stage : String,
-) -> Unit {
+fn bench_stages(it : @bench.T, rows : Int32, stage : String) -> Unit {
   let old = build_bench_tree(rows, 0)
   let next = build_bench_tree(rows, 1)
   let host = MemoryHost::new(width=800, height=600)
@@ -232,7 +227,7 @@ struct BenchApp {
 ///|
 fn BenchApp::new(rows : Int32, bound : Bool, style_mode : Bool) -> BenchApp {
   let runtime = Runtime::new()
-  { runtime, rows, tick: Signal::new(runtime, 0), bound, style_mode }
+  { runtime, rows, tick: Signal::new(runtime, 0), bound, style_mode, }
 }
 
 ///|
@@ -252,10 +247,11 @@ impl App for BenchApp with fn view(self) {
     tree
   } else if self.style_mode {
     let t = self.tick.get()
-    column(1, [
-      label(2, "Count: 0", style=BenchApp::label_style(t)),
-      tree.children[1],
-    ], style=tree.style)
+    column(
+      1,
+      [label(2, "Count: 0", style=BenchApp::label_style(t)), tree.children[1]],
+      style=tree.style,
+    )
   } else {
     build_bench_tree(self.rows, self.tick.get())
   }
@@ -361,7 +357,7 @@ test "session style update, fine-grained binding: 1003 nodes" (it : @bench.T) {
 ///|
 /// Reactive graph micro-benchmarks: one signal write that reaches a memo and
 /// `n` effects, and a diamond.
-fn bench_fanout(it : @bench.T, n : Int) -> Unit {
+fn bench_fanout(it : @bench.T, n : Int32) -> Unit {
   let rt = Runtime::new()
   let s = Signal::new(rt, 0)
   let m = Memo::new(rt, fn() { s.get() % 1000 })

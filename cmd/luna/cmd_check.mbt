@@ -16,7 +16,9 @@ async fn cmd_check(o : CheckOpts) -> Int32 {
     return 1
   }
   if c.library {
-    say("luna check: \{proj.entry} only exports components (checked, no output)")
+    say(
+      "luna check: \{proj.entry} only exports components (checked, no output)",
+    )
   } else {
     say("luna check: \{proj.entry} compiles; \{c.target} is up to date")
   }

@@ -53,7 +53,7 @@ pub async fn loopback_http(group : @async.TaskGroup, body : String) -> String {
 ///|
 /// The lookup the resource performs for `key`: a slow request that takes
 /// `delay_ms`, so the key changing while it runs cancels it.
-pub async fn lookup_fetch(key : Int32, delay_ms : Int) -> String {
+pub async fn lookup_fetch(key : Int32, delay_ms : Int32) -> String {
   @async.sleep(delay_ms)
   "answer-\{key}"
 }
@@ -66,7 +66,7 @@ pub async fn lookup_fetch(key : Int32, delay_ms : Int) -> String {
 pub fn AsyncApp::start_lookup(
   self : AsyncApp,
   group : @async.TaskGroup,
-  delay_ms~ : Int = 600,
+  delay_ms~ : Int32 = 600,
 ) -> @core.Resource[String]? {
   let rt = self.runtime_of()
   self.in_scope(fn() {

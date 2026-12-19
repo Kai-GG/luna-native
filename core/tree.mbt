@@ -23,7 +23,7 @@ pub fn TreeNode::new(
   badge~ : String = "",
   expanded~ : Bool = false,
 ) -> TreeNode {
-  { id, label, children, icon, badge, expanded }
+  { id, label, children, icon, badge, expanded, }
 }
 
 ///|
@@ -34,7 +34,7 @@ pub fn TreeNode::leaf(
   icon~ : String = "",
   badge~ : String = "",
 ) -> TreeNode {
-  { id, label, children: [], icon, badge, expanded: false }
+  { id, label, children: [], icon, badge, expanded: false, }
 }
 
 ///|
@@ -66,20 +66,28 @@ pub fn tree_element(
   column(
     id,
     [
-      virtual_list_element(
-        body_id,
-        inner_id,
-        style={ ..Style::new(), flex_grow: 1.0, flex_shrink: 1.0, min_height: Length(0.0), },
-      ),
+      virtual_list_element(body_id, inner_id, style={
+        ..Style::new(),
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+        min_height: Length(0.0),
+      }),
     ],
     style={
       ..style,
       border: edges_all(1.0),
-      visual: { ..VisualStyle::new(), border_color: Some(ThemePalette::of(Light).border), border_radius: 4.0, },
+      visual: {
+        ..VisualStyle::new(),
+        border_color: Some(ThemePalette::of(Light).border),
+        border_radius: 4.0,
+      },
     },
     cursor~,
     focusable=true,
-    focus_style=Some({ ..VisualStyle::new(), border_color: Some(ThemePalette::of(Light).accent), }),
+    focus_style=Some({
+      ..VisualStyle::new(),
+      border_color: Some(ThemePalette::of(Light).accent),
+    }),
   )
 }
 
@@ -115,7 +123,11 @@ pub fn TreeHandle::is_expanded(self : TreeHandle, id : String) -> Bool {
 
 ///|
 /// Expand or collapse node `id` (`on_toggle` is called when it changes).
-pub fn TreeHandle::set_expanded(self : TreeHandle, id : String, on : Bool) -> Unit {
+pub fn TreeHandle::set_expanded(
+  self : TreeHandle,
+  id : String,
+  on : Bool,
+) -> Unit {
   (self.set_expanded)(id, on)
 }
 
@@ -149,7 +161,9 @@ pub fn TreeHandle::visible(self : TreeHandle) -> Array[String] {
 
 ///|
 /// The handle of the virtualized body.
-pub fn TreeHandle::list(self : TreeHandle) -> VirtualListHandle[(String, Int32)] {
+pub fn TreeHandle::list(
+  self : TreeHandle,
+) -> VirtualListHandle[(String, Int32)] {
   self.list
 }
 
@@ -322,39 +336,55 @@ pub fn Runtime::bind_tree(
       let kids : Array[Element] = []
       for _ in 0..<r0.depth {
         kids.push(
-          column(
-            self.new_id(),
-            [],
-            style={
-              ..Style::new(),
-              width: Length(indent),
-              height: pct(1.0),
-              flex_shrink: 0.0,
-              border: edges(left=1.0),
-              visual: { ..VisualStyle::new(), border_color: Some(Color::rgba(128, 128, 128, 60)), },
+          column(self.new_id(), [], style={
+            ..Style::new(),
+            width: Length(indent),
+            height: pct(1.0),
+            flex_shrink: 0.0,
+            border: edges(left=1.0),
+            visual: {
+              ..VisualStyle::new(),
+              border_color: Some(Color::rgba(128, 128, 128, 60)),
             },
-          ),
+          }),
         )
       }
       let toggle_id = self.new_id()
       self.bind_text(toggle_id, fn() {
         let r = item()
         if r.has_children {
-          if r.expanded { "\u{25BE}" } else { "\u{25B8}" }
+          if r.expanded {
+            "\u{25BE}"
+          } else {
+            "\u{25B8}"
+          }
         } else {
           ""
         }
       })
-      self.on_click(toggle_id, fn() { set_expanded(item().id, !item().expanded) })
+      self.on_click(toggle_id, fn() {
+        set_expanded(item().id, !item().expanded)
+      })
       kids.push(
         label(
           toggle_id,
-          if r0.has_children { if r0.expanded { "\u{25BE}" } else { "\u{25B8}" } } else { "" },
+          if r0.has_children {
+            if r0.expanded {
+              "\u{25BE}"
+            } else {
+              "\u{25B8}"
+            }
+          } else {
+            ""
+          },
           style={
             ..Style::new(),
             width: Length(16.0),
             flex_shrink: 0.0,
-            visual: { ..VisualStyle::new(), text_align: Some(TextAlignment::Center), },
+            visual: {
+              ..VisualStyle::new(),
+              text_align: Some(TextAlignment::Center),
+            },
           },
           cursor=cursor_pointer,
           interactive=interact_click,
@@ -364,43 +394,56 @@ pub fn Runtime::bind_tree(
         let icon_id = self.new_id()
         self.bind_text(icon_id, fn() { item().icon })
         kids.push(
-          label(
-            icon_id,
-            r0.icon,
-            style={ ..Style::new(), flex_shrink: 0.0, margin: { left: Length(0.0), right: Length(6.0), top: Length(0.0), bottom: Length(0.0) }, },
-          ),
+          label(icon_id, r0.icon, style={
+            ..Style::new(),
+            flex_shrink: 0.0,
+            margin: {
+              left: Length(0.0),
+              right: Length(6.0),
+              top: Length(0.0),
+              bottom: Length(0.0),
+            },
+          }),
         )
       }
       let label_id = self.new_id()
       self.bind_text(label_id, fn() { item().label })
       kids.push(
-        label(
-          label_id,
-          r0.label,
-          style={ ..Style::new(), flex_grow: 1.0, flex_shrink: 1.0, min_width: Length(0.0), },
-        ),
+        label(label_id, r0.label, style={
+          ..Style::new(),
+          flex_grow: 1.0,
+          flex_shrink: 1.0,
+          min_width: Length(0.0),
+        }),
       )
       let badge_id = self.new_id()
       self.bind_text(badge_id, fn() { item().badge })
       kids.push(
-        label(
-          badge_id,
-          r0.badge,
-          style={
-            ..Style::new(),
-            flex_shrink: 0.0,
-            padding: edges(right=8.0, left=8.0),
-            visual: { ..VisualStyle::new(), color: Some(ThemePalette::of(Light).muted), font_size: Some(12.0), },
+        label(badge_id, r0.badge, style={
+          ..Style::new(),
+          flex_shrink: 0.0,
+          padding: edges(right=8.0, left=8.0),
+          visual: {
+            ..VisualStyle::new(),
+            color: Some(ThemePalette::of(Light).muted),
+            font_size: Some(12.0),
           },
-        ),
+        }),
       )
       self.bind_visual_style(badge_id, fn() {
-        { ..VisualStyle::new(), color: Some(self.palette().muted), font_size: Some(12.0), }
+        {
+          ..VisualStyle::new(),
+          color: Some(self.palette().muted),
+          font_size: Some(12.0),
+        }
       })
       self.bind_visual_style(rid, fn() {
         let p = self.palette()
         if current_selected() == Some(item().id) {
-          { ..VisualStyle::new(), background_color: Some(with_alpha(p.accent, 80)), }
+          {
+            ..VisualStyle::new(),
+            background_color: Some(with_alpha(p.accent, 80)),
+          }
         } else {
           VisualStyle::new()
         }
@@ -423,7 +466,10 @@ pub fn Runtime::bind_tree(
         rid,
         kids,
         style={ ..Style::new(), align_items: @taffy.AlignItems::center(), },
-        hover_style=Some({ ..VisualStyle::new(), background_color: Some(Color::rgba(128, 128, 128, 34)), }),
+        hover_style=Some({
+          ..VisualStyle::new(),
+          background_color: Some(Color::rgba(128, 128, 128, 34)),
+        }),
       )
     },
     default_height=row_height,
@@ -431,7 +477,11 @@ pub fn Runtime::bind_tree(
     viewport~,
   )
   self.bind_visual_style(id, fn() {
-    { ..VisualStyle::new(), border_color: Some(self.palette().border), border_radius: 4.0, }
+    {
+      ..VisualStyle::new(),
+      border_color: Some(self.palette().border),
+      border_radius: 4.0,
+    }
   })
   self.bind_focus_style(id, fn() {
     Some({ ..VisualStyle::new(), border_color: Some(self.palette().accent), })
@@ -440,7 +490,13 @@ pub fn Runtime::bind_tree(
   let move_to = fn(i : Int32) {
     let all = rows.peek()
     if all.length() > 0 {
-      let j = if i < 0 { 0 } else if i >= all.length() { all.length() - 1 } else { i }
+      let j = if i < 0 {
+        0
+      } else if i >= all.length() {
+        all.length() - 1
+      } else {
+        i
+      }
       set_selected(all[j].id)
       list.scroll_to_index(j, align=ScrollNearest)
     }

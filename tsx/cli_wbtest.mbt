@@ -164,12 +164,9 @@ test "build_file: write, unchanged skip under --watch, diagnostics keep the old 
   let r3 = build_file("x/app.luna.tsx", bad, Some("old"), opts, false)
   assert_eq(r3.status, 1)
   assert_true(r3.write is None)
-  assert_eq(
-    r3.messages,
-    [
-      "x/app.luna.tsx:2:46: error: closing tag </Lable> does not match <Label> opened at 2:37",
-    ],
-  )
+  assert_eq(r3.messages, [
+    "x/app.luna.tsx:2:46: error: closing tag </Lable> does not match <Label> opened at 2:37",
+  ])
 }
 
 ///|
@@ -194,7 +191,13 @@ test "build_file: --check is deterministic and reports stale or missing output" 
   let ok = build_file("x/app.luna.tsx", watch_src, Some(code), opts, false)
   assert_eq(ok.status, 0)
   assert_true(ok.write is None)
-  let stale = build_file("x/app.luna.tsx", watch_src, Some(code + "\n// x"), opts, false)
+  let stale = build_file(
+    "x/app.luna.tsx",
+    watch_src,
+    Some(code + "\n// x"),
+    opts,
+    false,
+  )
   assert_eq(stale.status, 1)
   assert_true(stale.messages[0].contains("is out of date"))
 }

@@ -1,7 +1,7 @@
 ///|
 /// A fetcher that sleeps `delay` ms, then returns "item-N". `log` records
 /// starts, finishes and cancellations (the `defer`).
-async fn slow_fetch(n : Int, delay : Int, log : Array[String]) -> String {
+async fn slow_fetch(n : Int32, delay : Int32, log : Array[String]) -> String {
   log.push("start \{n}")
   defer log.push("end \{n}")
   @async.sleep(delay)
@@ -107,7 +107,7 @@ async test "async resource updates a bound label in a running session" {
 ///|
 struct ResourceApp {
   runtime : Runtime
-  id : Signal[Int]
+  id : Signal[Int32]
   res : Ref[Resource[String]?]
   group : Ref[@async.TaskGroup?]
 }
@@ -115,7 +115,7 @@ struct ResourceApp {
 ///|
 fn ResourceApp::new() -> ResourceApp {
   let runtime = Runtime::new()
-  { runtime, id: Signal::new(runtime, 1), res: Ref(None), group: Ref(None) }
+  { runtime, id: Signal::new(runtime, 1), res: Ref(None), group: Ref(None), }
 }
 
 ///|

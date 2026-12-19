@@ -1,7 +1,7 @@
 ///|
 #derive(Eq)
 struct Entry {
-  id : Int
+  id : Int32
   name : String
 }
 
@@ -37,16 +37,14 @@ impl App for Ranked with fn view(_) {
 ///|
 impl App for Ranked with fn setup(self) {
   let rt = self.runtime
-  rt.for_each_indexed(
-    2,
-    fn() { self.items.get() },
-    fn(e) { e.id },
-    fn(item, index) {
-      let id = rt.new_id()
-      rt.bind_text(id, fn() { "#\{index() + 1} \{item().name}" })
-      label(id, "")
-    },
-  )
+  rt.for_each_indexed(2, fn() { self.items.get() }, fn(e) { e.id }, fn(
+    item,
+    index,
+  ) {
+    let id = rt.new_id()
+    rt.bind_text(id, fn() { "#\{index() + 1} \{item().name}" })
+    label(id, "")
+  })
   rt.show_many(
     3,
     fn() { self.show_pair.get() },
@@ -57,7 +55,7 @@ impl App for Ranked with fn setup(self) {
 }
 
 ///|
-fn texts_under(host : MemoryHost, id : Int) -> Array[String] {
+fn texts_under(host : MemoryHost, id : Int32) -> Array[String] {
   let out : Array[String] = []
   match host.children_of(id) {
     Some(kids) =>
@@ -73,9 +71,9 @@ fn texts_under(host : MemoryHost, id : Int) -> Array[String] {
 fn start_ranked() -> (Session[MemoryHost, Ranked], Ranked, MemoryHost) {
   let host = MemoryHost::new(width=600, height=400)
   let app = Ranked::new([
-    { id: 1, name: "a" },
-    { id: 2, name: "b" },
-    { id: 3, name: "c" },
+    { id: 1, name: "a", },
+    { id: 2, name: "b", },
+    { id: 3, name: "c", },
   ])
   match Session::start(host, app) {
     Ok(s) => (s, app, host)
@@ -89,9 +87,9 @@ test "for_each_indexed: the index accessor follows reordering without recreating
   assert_eq(texts_under(host, 2), ["#1 a", "#2 b", "#3 c"])
   let before = session.stats()
   app.items.set([
-    { id: 3, name: "c" },
-    { id: 1, name: "a" },
-    { id: 2, name: "b" },
+    { id: 3, name: "c", },
+    { id: 1, name: "a", },
+    { id: 2, name: "b", },
   ])
   assert_eq(session.flush(), Ok(true))
   assert_eq(texts_under(host, 2), ["#1 c", "#2 a", "#3 b"])
@@ -103,7 +101,7 @@ test "for_each_indexed: the index accessor follows reordering without recreating
 ///|
 test "for_each_indexed: removing a row shifts the indexes of the rows behind it" {
   let (session, app, host) = start_ranked()
-  app.items.set([{ id: 1, name: "a" }, { id: 3, name: "c" }])
+  app.items.set([{ id: 1, name: "a", }, { id: 3, name: "c", }])
   assert_eq(session.flush(), Ok(true))
   assert_eq(texts_under(host, 2), ["#1 a", "#2 c"])
 }

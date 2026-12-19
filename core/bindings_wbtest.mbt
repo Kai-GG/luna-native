@@ -4,16 +4,16 @@
 /// poke at is a binding; `view` counts its evaluations.
 struct Dash {
   runtime : Runtime
-  rows : Int
+  rows : Int32
   title : Signal[String]
-  width : Signal[Int]
+  width : Signal[Int32]
   flag : Signal[Bool]
   cursor : Signal[String]
-  views : Ref[Int]
+  views : Ref[Int32]
 }
 
 ///|
-fn Dash::new(rows : Int) -> Dash {
+fn Dash::new(rows : Int32) -> Dash {
   let runtime = Runtime::new()
   {
     runtime,
@@ -71,7 +71,7 @@ impl App for Dash with fn setup(self) {
 }
 
 ///|
-fn start_dash(rows : Int) -> (Session[MemoryHost, Dash], Dash, MemoryHost) {
+fn start_dash(rows : Int32) -> (Session[MemoryHost, Dash], Dash, MemoryHost) {
   let host = MemoryHost::new(width=800, height=600)
   let app = Dash::new(rows)
   match Session::start(host, app) {
@@ -244,7 +244,7 @@ struct ReaderApp {
   runtime : Runtime
   shown : Signal[String]
   bound : Signal[String]
-  unused : Signal[Int]
+  unused : Signal[Int32]
 }
 
 ///|
@@ -324,7 +324,7 @@ struct EchoApp {
 ///|
 fn EchoApp::new() -> EchoApp {
   let runtime = Runtime::new()
-  { runtime, name: Signal::new(runtime, "") }
+  { runtime, name: Signal::new(runtime, ""), }
 }
 
 ///|

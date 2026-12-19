@@ -145,7 +145,18 @@ pub fn estimate_metrics_styled(
     (240, 4 * lh + 12)
   } else if kind == kind_select {
     let (w, h) = estimate_text_styled(text, 0, font)
-    (if w + 48 > 96 { w + 48 } else { 96 }, if h + 12 > 28 { h + 12 } else { 28 })
+    (
+      if w + 48 > 96 {
+        w + 48
+      } else {
+        96
+      },
+      if h + 12 > 28 {
+        h + 12
+      } else {
+        28
+      },
+    )
   } else if kind == kind_progress {
     (160, 16)
   } else if kind == kind_slider {

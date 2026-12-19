@@ -4,7 +4,7 @@
 ///|
 #derive(Eq)
 pub struct Item {
-  id : Int
+  id : Int32
   name : String
 }
 
@@ -101,9 +101,9 @@ pub struct WidgetsApp {
   priv press : Map[Int32, () -> Unit]
   priv toggle : Map[Int32, (Bool) -> Unit]
   priv menu : Map[Int32, () -> Unit]
-  priv option : Map[Int32, (Int) -> Unit]
+  priv option : Map[Int32, (Int32) -> Unit]
   priv slide : Map[Int32, (Double) -> Unit]
-  priv imgload : Map[Int32, (Int, Int) -> Unit]
+  priv imgload : Map[Int32, (Int32, Int32) -> Unit]
   priv imgerr : Map[Int32, () -> Unit]
   priv shortcut : Map[Int32, () -> Unit]
   priv keys : Array[(String, Int32) -> Unit]
@@ -111,7 +111,18 @@ pub struct WidgetsApp {
 
 ///|
 pub fn WidgetsApp::new() -> WidgetsApp {
-  { runtime: @core.Runtime::new(), press: Map([]), toggle: Map([]), menu: Map([]), option: Map([]), slide: Map([]), imgload: Map([]), imgerr: Map([]), shortcut: Map([]), keys: [] }
+  {
+    runtime: @core.Runtime::new(),
+    press: Map([]),
+    toggle: Map([]),
+    menu: Map([]),
+    option: Map([]),
+    slide: Map([]),
+    imgload: Map([]),
+    imgerr: Map([]),
+    shortcut: Map([]),
+    keys: [],
+  }
 }
 
 ///|
@@ -122,61 +133,163 @@ pub impl @core.App for WidgetsApp with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for WidgetsApp with fn view(_) {
-  @core.column(4, [
-    @core.label(5, "Widgets", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold) } }),
-    @core.row(6, [
-      @core.image(7, @core.Encoded(sample_png), style={ ..@core.Style::new(), width: @core.px(96.0), height: @core.px(48.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) } }),
-      @core.image(8, @core.Encoded(sample_jpeg), style={ ..@core.Style::new(), width: @core.px(64.0), height: @core.px(64.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-      @core.image(9, card_rgba(), style={ ..@core.Style::new(), width: @core.px(48.0), height: @core.px(48.0) }, fit=@core.Fill),
-      @core.image(10, @core.Encoded(corrupt_png), style={ ..@core.Style::new(), width: @core.px(32.0), height: @core.px(32.0) }),
-      @core.image(11, @core.Encoded(sample_png)),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-    @core.label(12, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
-    @core.button(13, ""),
-    @core.row(14, [
-      @core.label(15, "Theme"),
-      @core.select(16, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
-      @core.label(17, ""),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-    @core.row(18, [
-      @core.slider(19, style={ ..@core.Style::new(), flex_grow: 1.0 }, min=0.0, max=100.0, step=5.0),
-      @core.label(20, ""),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-    @core.progress(21),
-    @core.checkbox(22, "Busy"),
-    @core.progress(23),
-    @core.label(24, "Right-click this text", style={ ..@core.Style::new(), padding: @core.edges_all(6.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) } }, menu=[
-      @core.menu_item(25, "Copy", shortcut="c"),
-      @core.menu_separator(),
-      @core.menu_item(26, "Paste", shortcut="v"),
-      @core.menu_item(27, "Unavailable", enabled=!(true)),
-    ]),
-    @core.row(28, [
-      @core.label(29, ""),
-      @core.label(30, ""),
-    ], style={ ..@core.Style::new(), gap: @core.gap_all(16.0) }),
-    @core.row(31, [
-      @core.button(32, "Reverse"),
-      @core.button(33, "Rotate"),
-      @core.label(34, ""),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-    @core.column(35, [
-      @core.column(36, []),
-    ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-  ], style={ ..@core.Style::new(), padding: @core.edges_all(10.0), gap: @core.gap_all(8.0) })
+  @core.column(
+    4,
+    [
+      @core.label(5, "Widgets", style={
+        ..@core.Style::new(),
+        visual: {
+          ..@core.VisualStyle::new(),
+          font_size: Some(20.0),
+          font_weight: Some(@core.FontWeight::Bold),
+        },
+      }),
+      @core.row(
+        6,
+        [
+          @core.image(7, @core.Encoded(sample_png), style={
+            ..@core.Style::new(),
+            width: @core.px(96.0),
+            height: @core.px(48.0),
+            border: {
+              left: @core.lp_px(1.0),
+              right: @core.lp_px(1.0),
+              top: @core.lp_px(1.0),
+              bottom: @core.lp_px(1.0),
+            },
+          }),
+          @core.image(8, @core.Encoded(sample_jpeg), style={
+            ..@core.Style::new(),
+            width: @core.px(64.0),
+            height: @core.px(64.0),
+            visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
+          }),
+          @core.image(
+            9,
+            card_rgba(),
+            style={
+              ..@core.Style::new(),
+              width: @core.px(48.0),
+              height: @core.px(48.0),
+            },
+            fit=@core.Fill,
+          ),
+          @core.image(10, @core.Encoded(corrupt_png), style={
+            ..@core.Style::new(),
+            width: @core.px(32.0),
+            height: @core.px(32.0),
+          }),
+          @core.image(11, @core.Encoded(sample_png)),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.label(12, "", style={
+        ..@core.Style::new(),
+        visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
+      }),
+      @core.button(13, ""),
+      @core.row(
+        14,
+        [
+          @core.label(15, "Theme"),
+          @core.select(16, [], style={ ..@core.Style::new(), flex_grow: 1.0, }),
+          @core.label(17, ""),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.row(
+        18,
+        [
+          @core.slider(
+            19,
+            style={ ..@core.Style::new(), flex_grow: 1.0, },
+            min=0.0,
+            max=100.0,
+            step=5.0,
+          ),
+          @core.label(20, ""),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.progress(21),
+      @core.checkbox(22, "Busy"),
+      @core.progress(23),
+      @core.label(
+        24,
+        "Right-click this text",
+        style={
+          ..@core.Style::new(),
+          padding: @core.edges_all(6.0),
+          border: {
+            left: @core.lp_px(1.0),
+            right: @core.lp_px(1.0),
+            top: @core.lp_px(1.0),
+            bottom: @core.lp_px(1.0),
+          },
+        },
+        menu=[
+          @core.menu_item(25, "Copy", shortcut="c"),
+          @core.menu_separator(),
+          @core.menu_item(26, "Paste", shortcut="v"),
+          @core.menu_item(27, "Unavailable", enabled=!true),
+        ],
+      ),
+      @core.row(28, [@core.label(29, ""), @core.label(30, "")], style={
+        ..@core.Style::new(),
+        gap: @core.gap_all(16.0),
+      }),
+      @core.row(
+        31,
+        [
+          @core.button(32, "Reverse"),
+          @core.button(33, "Rotate"),
+          @core.label(34, ""),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.column(35, [@core.column(36, [])], style={
+        ..@core.Style::new(),
+        gap: @core.gap_all(4.0),
+      }),
+    ],
+    style={
+      ..@core.Style::new(),
+      padding: @core.edges_all(10.0),
+      gap: @core.gap_all(8.0),
+    },
+  )
 }
 
 ///|
 pub impl @core.App for WidgetsApp with fn windows(self) {
   [
-    @core.Window::new(0, "Luna Widgets", @core.App::view(self), width=520, height=680, menus=[
-      @core.menu("Demo", [
-        @core.menu_item(1, "Reset volume", shortcut="r"),
-      ]),
-    ], shortcuts=[
-        @core.shortcut(2, "Mod+S"),
-        @core.shortcut(3, "Mod+Shift+Z"),
-    ]),
+    @core.Window::new(
+      0,
+      "Luna Widgets",
+      @core.App::view(self),
+      width=520,
+      height=680,
+      menus=[
+        @core.menu("Demo", [@core.menu_item(1, "Reset volume", shortcut="r")]),
+      ],
+      shortcuts=[@core.shortcut(2, "Mod+S"), @core.shortcut(3, "Mod+Shift+Z")],
+    ),
   ]
 }
 
@@ -206,7 +319,11 @@ pub impl @core.App for WidgetsApp with fn setup(self) {
   // @luna-tsx examples/widgets/app.luna.tsx:26:3
   let saves = rt.create_signal(0)
   // @luna-tsx examples/widgets/app.luna.tsx:27:3
-  let items : @core.Signal[Array[Item]] = rt.create_signal([{ id: 1, name: "alpha" }, { id: 2, name: "beta" }, { id: 3, name: "gamma" }, ])
+  let items : @core.Signal[Array[Item]] = rt.create_signal([
+    { id: 1, name: "alpha", },
+    { id: 2, name: "beta", },
+    { id: 3, name: "gamma", },
+  ])
   // @luna-tsx examples/widgets/app.luna.tsx:33:3
   let order = rt.create_memo(fn() { items.get().map(fn(i) { i.name }) })
   // @luna-tsx examples/widgets/app.luna.tsx:34:3
@@ -217,7 +334,9 @@ pub impl @core.App for WidgetsApp with fn setup(self) {
   }
   // @luna-tsx examples/widgets/app.luna.tsx:40:3
   fn rotate() {
-    items.update(fn(list) { [..list.filter(fn(i) { i.id != list[0].id }), list[0]] })
+    items.update(fn(list) {
+      [..list.filter(fn(i) { i.id != list[0].id }), list[0]]
+    })
   }
   // @luna-tsx examples/widgets/app.luna.tsx:45:6
   self.keys.push(fn(key, _mods) {
@@ -228,98 +347,157 @@ pub impl @core.App for WidgetsApp with fn setup(self) {
   self.menu[1] = fn() { volume.set(40.0) }
   self.shortcut[2] = fn() { saves.update(fn(n) { n + 1 }) }
   self.shortcut[3] = fn() { saves.set(0) }
-  rt.bind_visual_style(4, fn() { { ..@core.VisualStyle::new(), background_color: Some(rt.palette().surface) } })
-  rt.bind_visual_style(5, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
-  rt.bind_visual_style(7, fn() { { ..@core.VisualStyle::new(), border_color: Some(rt.palette().border) } })
+  rt.bind_visual_style(4, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      background_color: Some(rt.palette().surface),
+    }
+  })
+  rt.bind_visual_style(5, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(20.0),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
+  rt.bind_visual_style(7, fn() {
+    { ..@core.VisualStyle::new(), border_color: Some(rt.palette().border), }
+  })
   self.imgload[7] = fn(w, h) { pngNote.set("png \{w}x\{h}") }
   rt.bind_image_fit(8, fn() { @core.image_fit_of(fit.get()) })
   self.imgload[8] = fn(w, h) { jpegNote.set("jpeg \{w}x\{h}") }
   self.imgerr[10] = fn() { badNote.set("corrupt rejected") }
-  rt.bind_visual_style(12, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
-  rt.bind_text(12, fn() { "\{pngNote.get()}, \{jpegNote.get()}, \{badNote.get()}" })
-  self.press[13] = fn() { fit.set(if fit.get() == "cover" { "contain" } else { "cover" }) }
+  rt.bind_visual_style(12, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(12.0),
+      color: Some(rt.palette().muted),
+    }
+  })
+  rt.bind_text(12, fn() {
+    "\{pngNote.get()}, \{jpegNote.get()}, \{badNote.get()}"
+  })
+  self.press[13] = fn() {
+    fit.set(if fit.get() == "cover" { "contain" } else { "cover" })
+  }
   rt.bind_text(13, fn() { "Fit: \{fit.get()}" })
-  rt.bind_visual_style(15, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(15, fn() {
+    { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+  })
   rt.bind_options(16, fn() { themeNames })
   rt.bind_selected(16, fn() { theme.get() })
   self.option[16] = fn(i) { theme.set(i) }
-  rt.bind_visual_style(17, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(17, fn() {
+    { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+  })
   rt.bind_text(17, fn() { "Theme: \{themeNames[theme.get()]}" })
   rt.bind_value(19, fn() { volume.get() })
   self.slide[19] = fn(v) { volume.set(v) }
-  rt.bind_visual_style(20, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(20, fn() {
+    { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+  })
   rt.bind_text(20, fn() { "Volume: \{volume.get()}" })
   rt.bind_value(21, fn() { percent.get() })
   rt.bind_checked(22, fn() { busy.get() })
   self.toggle[22] = fn(v) { busy.set(v) }
   rt.bind_indeterminate(23, fn() { busy.get() })
-  rt.bind_visual_style(24, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), border_color: Some(rt.palette().border) } })
+  rt.bind_visual_style(24, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      color: Some(rt.palette().text),
+      border_color: Some(rt.palette().border),
+    }
+  })
   self.menu[25] = fn() { menuNote.set("menu: copy") }
   self.menu[26] = fn() { menuNote.set("menu: paste") }
-  rt.bind_visual_style(29, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(29, fn() {
+    { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+  })
   rt.bind_text(29, fn() { "\{menuNote.get()}" })
-  rt.bind_visual_style(30, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(30, fn() {
+    { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+  })
   rt.bind_text(30, fn() { "Saved \{saves.get()} times" })
   self.press[32] = reverse
   self.press[33] = rotate
-  rt.bind_visual_style(34, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(34, fn() {
+    { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+  })
   rt.bind_text(34, fn() { "\{"Order: \{order.get().join(",")}"}" })
   // @luna-tsx examples/widgets/app.luna.tsx:126:12
   rt.for_each(36, fn() { items.get() }, fn(i) { i.id }, fn(item) {
     let _id1 = rt.new_id()
     let _id2 = rt.new_id()
     let _id3 = rt.new_id()
-    rt.bind_visual_style(_id3, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text) } })
+    rt.bind_visual_style(_id3, fn() {
+      { ..@core.VisualStyle::new(), color: Some(rt.palette().text), }
+    })
     rt.bind_text(_id3, fn() { "\{item().name}" })
-    @core.row(_id1, [
-      @core.input(_id2, "", style={ ..@core.Style::new(), flex_grow: 1.0 }),
-      @core.label(_id3, ""),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(6.0) })
+    @core.row(
+      _id1,
+      [
+        @core.input(_id2, "", style={ ..@core.Style::new(), flex_grow: 1.0, }),
+        @core.label(_id3, ""),
+      ],
+      style={
+        ..@core.Style::new(),
+        align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+        gap: @core.gap_all(6.0),
+      },
+    )
   })
 }
 
 ///|
 pub impl @core.App for WidgetsApp with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    Toggled(id, checked) => match self.toggle.get(id) {
-      Some(f) => f(checked)
-      None => ()
-    }
-    MenuSelected(id) => match self.menu.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    OptionSelected(id, index) => match self.option.get(id) {
-      Some(f) => f(index)
-      None => ()
-    }
-    ValueChanged(id, value) => match self.slide.get(id) {
-      Some(f) => f(value)
-      None => ()
-    }
-    ImageDecoded(id, w, h) => if w > 0 {
-      match self.imgload.get(id) {
-        Some(f) => f(w, h)
-        None => ()
-      }
-    } else {
-      match self.imgerr.get(id) {
+    Pressed(id) =>
+      match self.press.get(id) {
         Some(f) => f()
         None => ()
       }
-    }
-    ShortcutActivated(id) => match self.shortcut.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    KeyPressed(key, mods) => for f in self.keys {
-      f(key, mods)
-    }
+    Toggled(id, checked) =>
+      match self.toggle.get(id) {
+        Some(f) => f(checked)
+        None => ()
+      }
+    MenuSelected(id) =>
+      match self.menu.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    OptionSelected(id, index) =>
+      match self.option.get(id) {
+        Some(f) => f(index)
+        None => ()
+      }
+    ValueChanged(id, value) =>
+      match self.slide.get(id) {
+        Some(f) => f(value)
+        None => ()
+      }
+    ImageDecoded(id, w, h) =>
+      if w > 0 {
+        match self.imgload.get(id) {
+          Some(f) => f(w, h)
+          None => ()
+        }
+      } else {
+        match self.imgerr.get(id) {
+          Some(f) => f()
+          None => ()
+        }
+      }
+    ShortcutActivated(id) =>
+      match self.shortcut.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    KeyPressed(key, mods) =>
+      for f in self.keys {
+        f(key, mods)
+      }
     _ => ()
   }
 }
-

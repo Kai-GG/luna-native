@@ -177,8 +177,7 @@ pub fn format_patch(patch : Patch) -> String {
     SetContextMenu(id, items) =>
       "set-context-menu id=\{id} items=\{items.length()}"
     SetInteractive(id, flags) => "set-interactive id=\{id} flags=\{flags}"
-    SetPlaceholder(id, text) =>
-      "set-placeholder id=\{id} text=\{quote(text)}"
+    SetPlaceholder(id, text) => "set-placeholder id=\{id} text=\{quote(text)}"
     SetPassword(id, on) => "set-password id=\{id} password=\{on}"
     OpenExternal(target) => "open-external target=\{quote(target)}"
     SetTray(spec) =>

@@ -1,19 +1,24 @@
 ///|
 #derive(Eq)
 struct Person {
-  id : Int
+  id : Int32
   name : String
-  age : Int
+  age : Int32
   city : String
 }
 
 ///|
-fn people(n : Int) -> Array[Person] {
+fn people(n : Int32) -> Array[Person] {
   let cities = ["Oslo", "Lima", "Kyiv", "Pune"]
   let out : Array[Person] = []
   for i in 0..<n {
     // ages are scrambled so that sorting changes the order
-    out.push({ id: i, name: "person \{i}", age: 18 + (i * 37) % 60, city: cities[i % 4] })
+    out.push({
+      id: i,
+      name: "person \{i}",
+      age: 18 + i * 37 % 60,
+      city: cities[i % 4],
+    })
   }
   out
 }
@@ -23,21 +28,39 @@ struct TableApp {
   runtime : Runtime
   rows : Signal[Array[Person]]
   sorts : Array[(String, SortDir)]
-  picks : Array[Int]
-  activations : Array[Int]
+  picks : Array[Int32]
+  activations : Array[Int32]
   resizes : Array[(String, Double)]
   controlled : Bool
   custom : Bool
-  sel : Signal[Int?]
+  sel : Signal[Int32?]
   sort_sig : Signal[(String, SortDir)]
-  mut handle : TableHandle[Int]?
+  mut handle : TableHandle[Int32]?
 }
 
 ///|
 fn people_columns() -> Array[TableColumn] {
   [
-    TableColumn::new("name", "Name", 10, 11, 12, width=160.0, min_width=80.0, sortable=true),
-    TableColumn::new("age", "Age", 13, 14, 15, width=80.0, sortable=true, align=TextAlignment::End),
+    TableColumn::new(
+      "name",
+      "Name",
+      10,
+      11,
+      12,
+      width=160.0,
+      min_width=80.0,
+      sortable=true,
+    ),
+    TableColumn::new(
+      "age",
+      "Age",
+      13,
+      14,
+      15,
+      width=80.0,
+      sortable=true,
+      align=TextAlignment::End,
+    ),
     TableColumn::new("city", "City", 16, 17, 18, width=120.0),
   ]
 }
@@ -50,7 +73,10 @@ impl App for TableApp with fn runtime(self) {
 ///|
 impl App for TableApp with fn view(_) {
   column(1, [
-    table_element(2, 3, 4, 5, people_columns(), style={ ..Style::new(), flex_grow: 1.0, }),
+    table_element(2, 3, 4, 5, people_columns(), style={
+      ..Style::new(),
+      flex_grow: 1.0,
+    }),
   ])
 }
 
@@ -64,7 +90,7 @@ fn cell_text(p : Person, key : String) -> String {
 }
 
 ///|
-fn compare_people(a : Person, b : Person, key : String) -> Int {
+fn compare_people(a : Person, b : Person, key : String) -> Int32 {
   match key {
     "name" => compare(a.name, b.name)
     "age" => compare(a.age, b.age)
@@ -76,8 +102,8 @@ fn compare_people(a : Person, b : Person, key : String) -> Int {
 impl App for TableApp with fn setup(self) {
   let rt = self.runtime
   let on_sort = fn(k : String, d : SortDir) { self.sorts.push((k, d)) }
-  let on_select = fn(k : Int) { self.picks.push(k) }
-  let on_activate = fn(k : Int) { self.activations.push(k) }
+  let on_select = fn(k : Int32) { self.picks.push(k) }
+  let on_activate = fn(k : Int32) { self.activations.push(k) }
   let on_resize = fn(k : String, w : Double) { self.resizes.push((k, w)) }
   let render_cell = fn(item : () -> Person, key : String) -> Element? {
     if key == "city" {
@@ -91,7 +117,11 @@ impl App for TableApp with fn setup(self) {
   self.handle = Some(
     if self.controlled {
       rt.bind_table(
-        2, 3, 4, 5, people_columns(),
+        2,
+        3,
+        4,
+        5,
+        people_columns(),
         fn() { self.rows.get() },
         fn(p) { p.id },
         cell_text,
@@ -106,32 +136,40 @@ impl App for TableApp with fn setup(self) {
           on_select(k)
           self.sel.set(Some(k))
         },
-        on_activate=on_activate,
+        on_activate~,
       )
     } else if self.custom {
       rt.bind_table(
-        2, 3, 4, 5, people_columns(),
+        2,
+        3,
+        4,
+        5,
+        people_columns(),
         fn() { self.rows.get() },
         fn(p) { p.id },
         cell_text,
-        render_cell=render_cell,
+        render_cell~,
         compare=compare_people,
-        on_sort=on_sort,
-        on_select=on_select,
-        on_activate=on_activate,
-        on_resize=on_resize,
+        on_sort~,
+        on_select~,
+        on_activate~,
+        on_resize~,
       )
     } else {
       rt.bind_table(
-        2, 3, 4, 5, people_columns(),
+        2,
+        3,
+        4,
+        5,
+        people_columns(),
         fn() { self.rows.get() },
         fn(p) { p.id },
         cell_text,
         compare=compare_people,
-        on_sort=on_sort,
-        on_select=on_select,
-        on_activate=on_activate,
-        on_resize=on_resize,
+        on_sort~,
+        on_select~,
+        on_activate~,
+        on_resize~,
       )
     },
   )
@@ -139,7 +177,7 @@ impl App for TableApp with fn setup(self) {
 
 ///|
 fn start_table(
-  n : Int,
+  n : Int32,
   controlled~ : Bool = false,
   custom~ : Bool = false,
 ) -> (Session[MemoryHost, TableApp], TableApp, MemoryHost) {
@@ -166,7 +204,7 @@ fn start_table(
 
 ///|
 /// The text of column `col` (0 name, 1 age, 2 city) of every mounted row.
-fn table_column_texts(host : MemoryHost, col : Int) -> Array[String] {
+fn table_column_texts(host : MemoryHost, col : Int32) -> Array[String] {
   let out : Array[String] = []
   match host.children_of(5) {
     Some(rows) =>
@@ -234,7 +272,10 @@ test "table: the header shows the titles, widths and alignment" {
   let cells = host.children_of(mounted_row_ids(host)[0]).unwrap()
   assert_eq(host.frame_of(cells[0]).unwrap().width, 160)
   assert_eq(host.frame_of(cells[1]).unwrap().width, 80)
-  assert_eq(host.visual_of(cells[1]).unwrap().text_align, Some(TextAlignment::End))
+  assert_eq(
+    host.visual_of(cells[1]).unwrap().text_align,
+    Some(TextAlignment::End),
+  )
 }
 
 ///|
@@ -268,10 +309,7 @@ test "table: header clicks cycle ascending, descending, none and sort stably" {
   assert_eq(h.sort_state(), ("", SortNone))
   assert_eq(host.text_of(14), Some("Age"))
   assert_eq(table_column_texts(host, 0), original)
-  assert_eq(
-    app.sorts,
-    [("age", SortAsc), ("age", SortDesc), ("age", SortNone)],
-  )
+  assert_eq(app.sorts, [("age", SortAsc), ("age", SortDesc), ("age", SortNone)])
   // another column starts ascending; the previous indicator is gone
   host.click(10)
   assert_true(session.pump() is Ok(true))
@@ -363,8 +401,13 @@ test "table: click selects, Up and Down move the selection, Enter and double cli
   assert_true(session.pump() is Ok(true))
   assert_eq(h.selected(), Some(3))
   assert_eq(app.picks, [2, 3, 4, 3])
-  assert_true(host.visual_of(mounted_row_ids(host)[3]).unwrap().background_color is Some(_))
-  assert_true(host.visual_of(mounted_row_ids(host)[2]).unwrap().background_color is None)
+  assert_true(
+    host.visual_of(mounted_row_ids(host)[3]).unwrap().background_color
+    is Some(_),
+  )
+  assert_true(
+    host.visual_of(mounted_row_ids(host)[2]).unwrap().background_color is None,
+  )
   host.press_key("Enter", 0)
   assert_true(session.pump() is Ok(true))
   assert_eq(app.activations, [3])
@@ -436,7 +479,7 @@ test "table: a custom cell renderer, and cells follow changed rows" {
   assert_eq(table_column_texts(host, 2)[0], "@Oslo")
   // an edited row updates its cells in place
   let rows = people(100)
-  rows[0] = { ..rows[0], name: "renamed", city: "Rome" }
+  rows[0] = { ..rows[0], name: "renamed", city: "Rome", }
   let node = mounted_row_ids(host)[0]
   app.rows.set(rows)
   assert_true(session.pump() is Ok(true))

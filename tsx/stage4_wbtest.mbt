@@ -86,8 +86,7 @@ test "components: cycles and self use are diagnosed at the use site" {
 ///|
 test "for: the render function takes (item, index) and the index is an accessor" {
   let code = gen(
-    "  const [items, setItems] = createSignal<Array<Item>>([])\n",
-    "<Column><For each={items()} key={i => i.id}>{(item, index) => <Text>{`${index() + 1}. ${item().name}`}</Text>}</For></Column>",
+    "  const [items, setItems] = createSignal<Array<Item>>([])\n", "<Column><For each={items()} key={i => i.id}>{(item, index) => <Text>{`${index() + 1}. ${item().name}`}</Text>}</For></Column>",
   )
   assert_false(has(code, "ERROR"))
   assert_true(has(code, "rt.for_each_indexed("))
@@ -95,16 +94,14 @@ test "for: the render function takes (item, index) and the index is an accessor"
   assert_true(has(code, "index() + 1"))
   // a single parameter keeps the original runtime call
   let one = gen(
-    "  const [items, setItems] = createSignal<Array<Item>>([])\n",
-    "<Column><For each={items()} key={i => i.id}>{item => <Text>{item().name}</Text>}</For></Column>",
+    "  const [items, setItems] = createSignal<Array<Item>>([])\n", "<Column><For each={items()} key={i => i.id}>{item => <Text>{item().name}</Text>}</For></Column>",
   )
   assert_true(has(one, "rt.for_each("))
   assert_false(has(one, "for_each_indexed"))
   assert_true(
     has(
       gen(
-        "  const [items, setItems] = createSignal<Array<Item>>([])\n",
-        "<Column><For each={items()} key={i => i.id}>{(a, a) => <Text>x</Text>}</For></Column>",
+        "  const [items, setItems] = createSignal<Array<Item>>([])\n", "<Column><For each={items()} key={i => i.id}>{(a, a) => <Text>x</Text>}</For></Column>",
       ),
       "need different names",
     ),
@@ -112,8 +109,7 @@ test "for: the render function takes (item, index) and the index is an accessor"
   assert_true(
     has(
       gen(
-        "  const [items, setItems] = createSignal<Array<Item>>([])\n",
-        "<Column><For each={items()} key={i => i.id}>{(a, b, c) => <Text>x</Text>}</For></Column>",
+        "  const [items, setItems] = createSignal<Array<Item>>([])\n", "<Column><For each={items()} key={i => i.id}>{(a, b, c) => <Text>x</Text>}</For></Column>",
       ),
       "optionally the index accessor",
     ),
@@ -124,16 +120,14 @@ test "for: the render function takes (item, index) and the index is an accessor"
 test "fragments: Show branches and For rows may hold several elements" {
   let src = "  const [on, setOn] = createSignal(true)\n  const [items, setItems] = createSignal<Array<Item>>([])\n"
   let code = gen(
-    src,
-    "<Column><Show when={on()} fallback={<><Text>a</Text><Text>b</Text></>}><Text>x</Text><Text>y</Text></Show><For each={items()} key={i => i.id}>{item => <><Text>{item().name}</Text><Text>-</Text></>}</For></Column>",
+    src, "<Column><Show when={on()} fallback={<><Text>a</Text><Text>b</Text></>}><Text>x</Text><Text>y</Text></Show><For each={items()} key={i => i.id}>{item => <><Text>{item().name}</Text><Text>-</Text></>}</For></Column>",
   )
   assert_false(has(code, "ERROR"))
   assert_true(has(code, "rt.show_many("))
   assert_true(has(code, "rt.for_each_many("))
   // a single-element Show with a multi-element fallback switches both branches
   let mixed = gen(
-    src,
-    "<Column><Show when={on()} fallback={<><Text>a</Text><Text>b</Text></>}><Text>x</Text></Show></Column>",
+    src, "<Column><Show when={on()} fallback={<><Text>a</Text><Text>b</Text></>}><Text>x</Text></Show></Column>",
   )
   assert_true(has(mixed, "rt.show_many("))
   // the one-element branch is wrapped in an array like the fragment one
@@ -147,15 +141,16 @@ test "fragments: Show branches and For rows may hold several elements" {
 ///|
 test "window title: a reactive title becomes rt.bind_window_title, a static one stays static" {
   let code = gen(
-    "  const [name, setName] = createSignal(\"a\")\n",
-    "<Column><Label>x</Label></Column>",
+    "  const [name, setName] = createSignal(\"a\")\n", "<Column><Label>x</Label></Column>",
   )
   assert_true(has(code, "@core.Window::new(0, \"t\""))
   assert_false(has(code, "bind_window_title"))
   let text = "export default function App() {\n  const [name, setName] = createSignal(\"a\")\n  return (<Window title={`Repo: ${name()}`}><Column><Label>x</Label></Column></Window>);\n}\n"
   let dynamic = full(text)
   assert_false(has(dynamic, "ERROR"))
-  assert_true(has(dynamic, "rt.bind_window_title(0, fn() { \"Repo: \\{name.get()}\" })"))
+  assert_true(
+    has(dynamic, "rt.bind_window_title(0, fn() { \"Repo: \\{name.get()}\" })"),
+  )
   assert_true(has(dynamic, "@core.Window::new(0, \"Luna Native\""))
 }
 

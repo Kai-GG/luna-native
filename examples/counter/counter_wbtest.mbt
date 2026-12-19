@@ -93,11 +93,12 @@ test "the scroll area keeps the top of the sample at its natural size" {
     None => fail("button frame missing")
   }
   // Action bar id=16 is a 3-column CSS Grid (1fr 1fr 1fr, gap 6) inside scroll#8 (336 wide).
-  match (
-    host.frame_of(id_inspector),
-    host.frame_of(id_clipboard),
-    host.frame_of(id_alert),
-  ) {
+  match
+    (
+      host.frame_of(id_inspector),
+      host.frame_of(id_clipboard),
+      host.frame_of(id_alert),
+    ) {
     (Some(f1), Some(f2), Some(f3)) => {
       assert_eq(f1.y, f2.y)
       assert_eq(f2.y, f3.y)
@@ -163,10 +164,7 @@ test "state changes patch the bound nodes without re-evaluating the view" {
   host.push_event(Pressed(id_inspector))
   assert_eq(session.pump(), Ok(true))
   assert_eq(session.stats().view_evals, 2)
-  assert_eq(
-    host.text_of(id_sub_info),
-    Some("Inspector count: 1 (light)"),
-  )
+  assert_eq(host.text_of(id_sub_info), Some("Inspector count: 1 (light)"))
   host.push_event(Pressed(id_sub_increment))
   assert_eq(session.pump(), Ok(true))
   assert_eq(host.text_of(id_sub_info), Some("Inspector count: 2 (light)"))

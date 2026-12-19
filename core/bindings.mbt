@@ -511,7 +511,8 @@ pub fn Runtime::show(
   else_? : () -> Element,
 ) -> Unit {
   match else_ {
-    Some(e) => self.show_many(id, when, fn() { [then_()] }, else_=fn() { [e()] })
+    Some(e) =>
+      self.show_many(id, when, fn() { [then_()] }, else_=fn() { [e()] })
     None => self.show_many(id, when, fn() { [then_()] })
   }
 }
@@ -591,9 +592,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_indexed(
   key : (T) -> K,
   render : (() -> T, () -> Int32) -> Element,
 ) -> Unit {
-  self.for_each_many(id, items, key, fn(item, index) {
-    [render(item, index)]
-  })
+  self.for_each_many(id, items, key, fn(item, index) { [render(item, index)] })
 }
 
 ///|

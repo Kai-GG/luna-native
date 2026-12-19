@@ -34,13 +34,15 @@ test "markdown: paragraphs, soft and hard line breaks" {
   assert_eq(md("a\nb"), [MdParagraph([t("a b")])])
   assert_eq(md("a  \nb"), [MdParagraph([t("a"), MdBreak, t("b")])])
   assert_eq(md("a\\\nb"), [MdParagraph([t("a"), MdBreak, t("b")])])
-  assert_eq(
-    parse_markdown("a\nb", options=MdOptions::new(breaks=true)),
-    [MdParagraph([t("a"), MdBreak, t("b")])],
-  )
+  assert_eq(parse_markdown("a\nb", options=MdOptions::new(breaks=true)), [
+    MdParagraph([t("a"), MdBreak, t("b")]),
+  ])
   assert_eq(md(""), [])
   assert_eq(md("\n\n  \n"), [])
-  assert_eq(md("a\r\nb\r\n\r\nc"), [MdParagraph([t("a b")]), MdParagraph([t("c")])])
+  assert_eq(md("a\r\nb\r\n\r\nc"), [
+    MdParagraph([t("a b")]),
+    MdParagraph([t("c")]),
+  ])
 }
 
 ///|
@@ -53,7 +55,13 @@ test "markdown: bold, italic, strikethrough, code and escapes" {
   assert_eq(md("`c`"), [MdParagraph([MdCode("c")])])
   assert_eq(md("``a ` b``"), [MdParagraph([MdCode("a ` b")])])
   assert_eq(md("a **b** c *d* e"), [
-    MdParagraph([t("a "), MdBold([t("b")]), t(" c "), MdItalic([t("d")]), t(" e")]),
+    MdParagraph([
+      t("a "),
+      MdBold([t("b")]),
+      t(" c "),
+      MdItalic([t("d")]),
+      t(" e"),
+    ]),
   ])
   assert_eq(md("***both***"), [MdParagraph([MdBold([MdItalic([t("both")])])])])
   assert_eq(md("**bold *and italic***"), [
@@ -104,7 +112,11 @@ test "markdown: links, images and bare addresses" {
     MdParagraph([MdLink([t("\u{1f5bc} logo")], "https://x.dev/l.png")]),
   ])
   assert_eq(md("go to https://x.dev/page, then"), [
-    MdParagraph([t("go to "), MdLink([t("https://x.dev/page")], "https://x.dev/page"), t(", then")]),
+    MdParagraph([
+      t("go to "),
+      MdLink([t("https://x.dev/page")], "https://x.dev/page"),
+      t(", then"),
+    ]),
   ])
   assert_eq(md("[no url]"), [MdParagraph([t("[no url]")])])
   assert_eq(md("[a](b"), [MdParagraph([t("[a](b")])])
@@ -121,7 +133,9 @@ test "markdown: fenced code blocks" {
     MdParagraph([t("after")]),
   ])
   // markdown inside code is not parsed; a longer fence holds shorter ones
-  assert_eq(md("````\n```\n# x\n```\n````"), [MdCodeBlock("", "```\n# x\n```", true)])
+  assert_eq(md("````\n```\n# x\n```\n````"), [
+    MdCodeBlock("", "```\n# x\n```", true),
+  ])
   // a blank line inside stays
   assert_eq(md("```\na\n\nb\n```"), [MdCodeBlock("", "a\n\nb", true)])
   // an unterminated fence is a block that is not closed
@@ -196,25 +210,36 @@ test "markdown: unordered and ordered lists, nesting and tasks" {
     MdList(false, 0, [[MdParagraph([t("a")])]]),
   ])
   // a number in a sentence is not a list; neither is a lone dash word
-  assert_eq(md("2024. a year"), [MdList(true, 2024, [[MdParagraph([t("a year")])]])])
+  assert_eq(md("2024. a year"), [
+    MdList(true, 2024, [[MdParagraph([t("a year")])]]),
+  ])
   assert_eq(md("-no space"), [MdParagraph([t("-no space")])])
 }
 
 ///|
 test "markdown: blockquotes, rules and mixed documents" {
   assert_eq(md("> quote\n> more"), [MdQuote([MdParagraph([t("quote more")])])])
-  assert_eq(md("> a\n>\n> b"), [MdQuote([MdParagraph([t("a")]), MdParagraph([t("b")])])])
+  assert_eq(md("> a\n>\n> b"), [
+    MdQuote([MdParagraph([t("a")]), MdParagraph([t("b")])]),
+  ])
   assert_eq(md("> outer\n> > inner"), [
     MdQuote([MdParagraph([t("outer")]), MdQuote([MdParagraph([t("inner")])])]),
   ])
   assert_eq(md("> # head\n> - item"), [
-    MdQuote([MdHeading(1, [t("head")]), MdList(false, 0, [[MdParagraph([t("item")])]])]),
+    MdQuote([
+      MdHeading(1, [t("head")]),
+      MdList(false, 0, [[MdParagraph([t("item")])]]),
+    ]),
   ])
   assert_eq(md("---"), [MdRule])
   assert_eq(md("***"), [MdRule])
   assert_eq(md("___"), [MdRule])
   assert_eq(md("- - -"), [MdRule])
-  assert_eq(md("a\n\n---\n\nb"), [MdParagraph([t("a")]), MdRule, MdParagraph([t("b")])])
+  assert_eq(md("a\n\n---\n\nb"), [
+    MdParagraph([t("a")]),
+    MdRule,
+    MdParagraph([t("b")]),
+  ])
   let doc = "# T\n\ntext **b**\n\n- x\n- y\n\n```\ncode\n```\n\n> q\n"
   assert_eq(md(doc).length(), 5)
 }
@@ -278,15 +303,18 @@ test "markdown: streaming completes what is cut off, and never drops text" {
     MdParagraph([MdBold([t("c")])]),
   ])
   assert_eq(mds("- a\n- **b"), [
-    MdList(false, 0, [[MdParagraph([t("a")])], [MdParagraph([MdBold([t("b")])])]]),
+    MdList(false, 0, [
+      [MdParagraph([t("a")])],
+      [MdParagraph([MdBold([t("b")])])],
+    ]),
   ])
   // not streaming: the same cut text stays literal
   assert_eq(md("**bol"), [MdParagraph([t("**bol")])])
 }
 
 ///|
-fn block_text_len(b : MdBlock) -> Int {
-  fn inl(xs : Array[MdInline]) -> Int {
+fn block_text_len(b : MdBlock) -> Int32 {
+  fn inl(xs : Array[MdInline]) -> Int32 {
     let mut n = 0
     for x in xs {
       n += match x {
@@ -340,7 +368,7 @@ test "markdown: every prefix of a rich document parses (streaming fuzz)" {
   let doc = "# Title\n\nSome **bold**, *italic*, ~~gone~~ and `code` with a [link](https://example.com/a_b) and https://x.dev.\n\n> quote **here**\n> second\n\n- one\n  - nested *two*\n- three\n\n1. first\n2. second\n\n```moonbit\nfn main {\n  println(\"hi\")\n}\n```\n\n| a | b |\n|:--|--:|\n| 1 | **2** |\n\n---\n\nend"
   let cs = doc.to_array()
   let mut last = 0
-  for n in 0..=cs.length() {
+  for n in 0..<=cs.length() {
     let prefix = md_string(cs, 0, n)
     let blocks = mds(prefix)
     // text only grows: a prefix never shows less than its own prefix did
@@ -361,10 +389,12 @@ test "markdown: every prefix of a rich document parses (streaming fuzz)" {
 ///|
 test "markdown: hostile input does not panic" {
   let inputs = [
-    "", "*", "**", "***", "****", "_", "__", "~", "~~", "`", "``", "```", "[", "]", "[]", "[](", "[]()",
-    "![", "![]", "![](", "![](x", "((", "))", "\\", "\\\\", "\n", "\n\n\n", "> ", ">", "> >", "- ", "-", "1.", "1. ", "|", "||", "|\n|", "|-|\n|-|", "# ", "#\n#",
-    "*a**b*c**", "**a*b**c*", "*_*_*_*", "[a[b[c](d)](e)](f)", "`a`b`c`d`", "~~**~~**", "<<>>", "&amp;", "\u{0}", "\u{feff}x",
-    "- - - - - -", "1. 1. 1. 1.", "> > > > > > > > > >", "```\n```\n```\n```", "***a** b*", "**a *b** c*",
+    "", "*", "**", "***", "****", "_", "__", "~", "~~", "`", "``", "```", "[", "]",
+    "[]", "[](", "[]()", "![", "![]", "![](", "![](x", "((", "))", "\\", "\\\\",
+    "\n", "\n\n\n", "> ", ">", "> >", "- ", "-", "1.", "1. ", "|", "||", "|\n|",
+    "|-|\n|-|", "# ", "#\n#", "*a**b*c**", "**a*b**c*", "*_*_*_*", "[a[b[c](d)](e)](f)",
+    "`a`b`c`d`", "~~**~~**", "<<>>", "&amp;", "\u{0}", "\u{feff}x", "- - - - - -",
+    "1. 1. 1. 1.", "> > > > > > > > > >", "```\n```\n```\n```", "***a** b*", "**a *b** c*",
   ]
   for s in inputs {
     ignore(md(s))

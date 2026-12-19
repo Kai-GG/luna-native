@@ -2,7 +2,7 @@
 // Source: tests/tsx_fixtures/gallery.luna.tsx
 
 ///|
-pub fn fmt(n : Int) -> String {
+pub fn fmt(n : Int32) -> String {
   "#\{n}"
 }
 
@@ -79,7 +79,12 @@ pub struct Gallery {
 
 ///|
 pub fn Gallery::new() -> Gallery {
-  { runtime: @core.Runtime::new(), press: Map([]), text: Map([]), toggle: Map([]) }
+  {
+    runtime: @core.Runtime::new(),
+    press: Map([]),
+    text: Map([]),
+    toggle: Map([]),
+  }
 }
 
 ///|
@@ -90,40 +95,135 @@ pub impl @core.App for Gallery with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for Gallery with fn view(_) {
-  @core.scroll(1, [
-    @core.label(2, ""),
-    @core.label(3, ""),
-    @core.label(4, "Static text, no bindings"),
-    @core.label(5, ""),
-    @core.input(6, ""),
-    @core.textarea(7, ""),
-    @core.checkbox(8, "I agree"),
-    @core.toggle(9, "Wide"),
-    @core.button(10, "Add item"),
-    @core.button(11, "Pop"),
-    @core.button(12, "Flip", cursor=@core.cursor_pointer),
-    @core.button(13, "Grow"),
-    @core.block(14, [], style={ ..@core.Style::new(), height: @core.px(4.0), margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } }),
-    @core.label(15, "Swatch", style={ ..@core.Style::new(), border: { left: @core.lp_px(2.0), right: @core.lp_px(2.0), top: @core.lp_px(2.0), bottom: @core.lp_px(2.0) }, visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgba(255, 0, 0, 128)), border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center) } }),
-    @core.block(16, [], style={ ..@core.Style::new(), height: @core.px(4.0), display: @core.Display::Block }),
-    @core.label(17, "Static visual", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(37, 99, 235)), font_weight: Some(@core.FontWeight::Semibold) } }),
-    @core.column(18, []),
-    @core.column(19, []),
-    @core.grid(20, [
-      @core.label(21, "wide cell", style={ ..@core.Style::new(), grid_column: { start: @core.GridPlacement::Line(1), end: @core.GridPlacement::Span(2) } }),
-      @core.label(22, "tall", style={ ..@core.Style::new(), grid_column: { start: @core.GridPlacement::Line(3), end: @core.GridPlacement::Auto }, grid_row: { start: @core.GridPlacement::Span(2), end: @core.GridPlacement::Auto } }),
-      @core.column(23, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
-    ], style={ ..@core.Style::new(), grid_template_columns: [@core.track_repeat(@core.RepetitionCount::Count(2), [@core.TrackSizingFunction::fr(1.0)]), @core.track_px(40.0)], grid_template_rows: [@core.track_auto(), @core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Length(10.0), @core.MaxTrackSizingFunction::Fr(1.0)))], gap: { width: @core.lp_px(8.0), height: @core.lp_px(4.0) } }),
-  ], style={ ..@core.Style::new(), padding: @core.edges_all(8.0), gap: @core.gap_all(6.0) })
+  @core.scroll(
+    1,
+    [
+      @core.label(2, ""),
+      @core.label(3, ""),
+      @core.label(4, "Static text, no bindings"),
+      @core.label(5, ""),
+      @core.input(6, ""),
+      @core.textarea(7, ""),
+      @core.checkbox(8, "I agree"),
+      @core.toggle(9, "Wide"),
+      @core.button(10, "Add item"),
+      @core.button(11, "Pop"),
+      @core.button(12, "Flip", cursor=@core.cursor_pointer),
+      @core.button(13, "Grow"),
+      @core.block(14, [], style={
+        ..@core.Style::new(),
+        height: @core.px(4.0),
+        margin: {
+          left: @core.lpa_auto(),
+          right: @core.lpa_auto(),
+          top: @core.lpa_auto(),
+          bottom: @core.lpa_auto(),
+        },
+      }),
+      @core.label(15, "Swatch", style={
+        ..@core.Style::new(),
+        border: {
+          left: @core.lp_px(2.0),
+          right: @core.lp_px(2.0),
+          top: @core.lp_px(2.0),
+          bottom: @core.lp_px(2.0),
+        },
+        visual: {
+          ..@core.VisualStyle::new(),
+          color: Some(@core.Color::rgba(255, 0, 0, 128)),
+          border_color: Some(@core.Color::rgb(170, 187, 204)),
+          border_radius: 4.0,
+          font_family: Some("monospace"),
+          text_align: Some(@core.TextAlignment::Center),
+        },
+      }),
+      @core.block(16, [], style={
+        ..@core.Style::new(),
+        height: @core.px(4.0),
+        display: @core.Display::Block,
+      }),
+      @core.label(17, "Static visual", style={
+        ..@core.Style::new(),
+        visual: {
+          ..@core.VisualStyle::new(),
+          color: Some(@core.Color::rgb(37, 99, 235)),
+          font_weight: Some(@core.FontWeight::Semibold),
+        },
+      }),
+      @core.column(18, []),
+      @core.column(19, []),
+      @core.grid(
+        20,
+        [
+          @core.label(21, "wide cell", style={
+            ..@core.Style::new(),
+            grid_column: {
+              start: @core.GridPlacement::Line(1),
+              end: @core.GridPlacement::Span(2),
+            },
+          }),
+          @core.label(22, "tall", style={
+            ..@core.Style::new(),
+            grid_column: {
+              start: @core.GridPlacement::Line(3),
+              end: @core.GridPlacement::Auto,
+            },
+            grid_row: {
+              start: @core.GridPlacement::Span(2),
+              end: @core.GridPlacement::Auto,
+            },
+          }),
+          @core.column(23, [], style={ ..@core.Style::new(), flex_grow: 1.0, }),
+        ],
+        style={
+          ..@core.Style::new(),
+          grid_template_columns: [
+            @core.track_repeat(@core.RepetitionCount::Count(2), [
+              @core.TrackSizingFunction::fr(1.0),
+            ]),
+            @core.track_px(40.0),
+          ],
+          grid_template_rows: [
+            @core.track_auto(),
+            @core.GridTemplateComponent::Single(
+              @core.TrackSizingFunction::new(
+                @core.MinTrackSizingFunction::Length(10.0),
+                @core.MaxTrackSizingFunction::Fr(1.0),
+              ),
+            ),
+          ],
+          gap: { width: @core.lp_px(8.0), height: @core.lp_px(4.0), },
+        },
+      ),
+    ],
+    style={
+      ..@core.Style::new(),
+      padding: @core.edges_all(8.0),
+      gap: @core.gap_all(6.0),
+    },
+  )
 }
 
 ///|
 pub impl @core.App for Gallery with fn windows(self) {
   [
-    @core.Window::new(0, "Gallery", @core.App::view(self), width=500, height=400),
-    @core.Window::new(1, "Inspector", @core.column(24, [
-      @core.label(25, ""),
-    ], style={ ..@core.Style::new(), padding: @core.edges_all(4.0) }), width=200, height=120),
+    @core.Window::new(
+      0,
+      "Gallery",
+      @core.App::view(self),
+      width=500,
+      height=400,
+    ),
+    @core.Window::new(
+      1,
+      "Inspector",
+      @core.column(24, [@core.label(25, "")], style={
+        ..@core.Style::new(),
+        padding: @core.edges_all(4.0),
+      }),
+      width=200,
+      height=120,
+    ),
   ]
 }
 
@@ -135,7 +235,7 @@ pub impl @core.App for Gallery with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:31:3
   let open = rt.create_signal(true)
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:32:3
-  let items : @core.Signal[Array[Int]] = rt.create_signal([1, 2, 3])
+  let items : @core.Signal[Array[Int32]] = rt.create_signal([1, 2, 3])
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:33:3
   let wide = rt.create_signal(false)
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:34:3
@@ -149,18 +249,23 @@ pub impl @core.App for Gallery with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:38:3
   let count = rt.create_memo(fn() { items.get().length() })
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:39:3
-  let lookup : @core.Resource[String] = rt.create_resource(fn() { count.get() }, fn(n, completer) {
-    completer.resolve("\{n} items")
-    return fn() {
-
-    }
-  }, )
+  let lookup : @core.Resource[String] = rt.create_resource(
+    fn() { count.get() },
+    fn(n, completer) {
+      completer.resolve("\{n} items")
+      return fn() {  }
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:46:3
-  let status = fn() { (if lookup.loading() { "loading" } else { "ready" }) }
+  let status = fn() { if lookup.loading() { "loading" } else { "ready" } }
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:50:8
   rt.bind_text(2, fn() { "\{status()} \{count.get()}" })
-  rt.bind_text(3, fn() { "\{if lookup.value() == None { "no data" } else { "has data" }}" })
-  rt.bind_text(5, fn() { "Hello, \{text.get()}! You have \{count.get()} items." })
+  rt.bind_text(3, fn() {
+    "\{if lookup.value() == None { "no data" } else { "has data" }}"
+  })
+  rt.bind_text(5, fn() {
+    "Hello, \{text.get()}! You have \{count.get()} items."
+  })
   self.text[6] = fn(t) { text.set(t) }
   rt.bind_text(6, fn() { text.get() })
   self.text[7] = fn(t) { notes.set(t) }
@@ -171,59 +276,146 @@ pub impl @core.App for Gallery with fn setup(self) {
   self.toggle[9] = fn(_) { wide.set(!wide.get()) }
   self.press[10] = fn() { items.update(fn(l) { [..l, l.length() + 1] }) }
   rt.bind_enabled(11, fn() { !(count.get() == 0) })
-  self.press[11] = fn() { items.update(fn(l) { l.filter(fn(i) { i != l.length() }) }) }
+  self.press[11] = fn() {
+    items.update(fn(l) { l.filter(fn(i) { i != l.length() }) })
+  }
   self.press[12] = fn() { open.set(!open.get()) }
   self.press[13] = fn() { ratio.set(ratio.get() + 10.0) }
-  rt.bind_style(14, fn() { { ..@core.Style::new(), width: @core.pct(ratio.get()), height: @core.px(4.0), display: if open.get() { @core.Display::Flex } else { @core.Display::None }, min_width: if wide.get() { @core.lpa_px(120.0) } else { @core.lpa_pct(0.5) }, margin: { left: @core.lpa_auto(), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } } })
-  rt.bind_visual_style(15, fn() { { color: Some(@core.Color::rgba(255, 0, 0, 128)), background_color: if wide.get() { Some(@core.Color::rgb(34, 51, 68)) } else { Some(rt.palette().card) }, border_color: Some(@core.Color::rgb(170, 187, 204)), border_radius: 4.0, font_size: if wide.get() { Some(18.0) } else { Some(12.0) }, font_weight: if wide.get() { Some(@core.FontWeight::Bold) } else { Some(@core.FontWeight::Normal) }, font_family: Some("monospace"), text_align: Some(@core.TextAlignment::Center), opacity: if open.get() { 1.0 } else { 0.5 } } })
-  rt.bind_style(16, fn() { { ..@core.Style::new(), height: @core.px(4.0), width: @core.pct(ratio.get()), display: @core.Display::Block, visual: { ..@core.VisualStyle::new(), background_color: if rt.is_dark() { Some(@core.Color::rgb(255, 255, 255)) } else { Some(@core.Color::rgb(0, 0, 0)) } } } })
+  rt.bind_style(14, fn() {
+    {
+      ..@core.Style::new(),
+      width: @core.pct(ratio.get()),
+      height: @core.px(4.0),
+      display: if open.get() {
+        @core.Display::Flex
+      } else {
+        @core.Display::None
+      },
+      min_width: if wide.get() {
+        @core.lpa_px(120.0)
+      } else {
+        @core.lpa_pct(0.5)
+      },
+      margin: {
+        left: @core.lpa_auto(),
+        right: @core.lpa_auto(),
+        top: @core.lpa_auto(),
+        bottom: @core.lpa_auto(),
+      },
+    }
+  })
+  rt.bind_visual_style(15, fn() {
+    {
+      color: Some(@core.Color::rgba(255, 0, 0, 128)),
+      background_color: if wide.get() {
+        Some(@core.Color::rgb(34, 51, 68))
+      } else {
+        Some(rt.palette().card)
+      },
+      border_color: Some(@core.Color::rgb(170, 187, 204)),
+      border_radius: 4.0,
+      font_size: if wide.get() {
+        Some(18.0)
+      } else {
+        Some(12.0)
+      },
+      font_weight: if wide.get() {
+        Some(@core.FontWeight::Bold)
+      } else {
+        Some(@core.FontWeight::Normal)
+      },
+      font_family: Some("monospace"),
+      text_align: Some(@core.TextAlignment::Center),
+      opacity: if open.get() {
+        1.0
+      } else {
+        0.5
+      },
+    }
+  })
+  rt.bind_style(16, fn() {
+    {
+      ..@core.Style::new(),
+      height: @core.px(4.0),
+      width: @core.pct(ratio.get()),
+      display: @core.Display::Block,
+      visual: {
+        ..@core.VisualStyle::new(),
+        background_color: if rt.is_dark() {
+          Some(@core.Color::rgb(255, 255, 255))
+        } else {
+          Some(@core.Color::rgb(0, 0, 0))
+        },
+      },
+    }
+  })
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:93:12
-  rt.show(18, fn() { open.get() }, fn() {
-    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:94:14 <Card>
-    let _id1 = rt.new_id()
-    let _id2 = rt.new_id()
-    rt.bind_text(_id2, fn() { "\{"\{"Panel"} (\{(if wide.get() { "wide" } else { "narrow" })})"}" })
-    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:95:16 <Clicker>
-    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:21:3
-    let n_2 = rt.create_signal(0)
-    let _id3 = rt.new_id()
-    let _id4 = rt.new_id()
-    self.press[_id4] = fn() { n_2.set(n_2.get() + 1) }
-    rt.on_cleanup(fn() { self.press.remove(_id4) })
-    let _id5 = rt.new_id()
-    rt.bind_text(_id5, fn() { "\{"\{"First"}: \{n_2.get()}"}" })
-    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:96:16 <Clicker>
-    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:21:3
-    let n_3 = rt.create_signal(0)
-    let _id6 = rt.new_id()
-    let _id7 = rt.new_id()
-    self.press[_id7] = fn() { n_3.set(n_3.get() + 1) }
-    rt.on_cleanup(fn() { self.press.remove(_id7) })
-    let _id8 = rt.new_id()
-    rt.bind_text(_id8, fn() { "\{"\{"Second"}: \{n_3.get()}"}" })
-    // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:97:16
-    let _id9 = rt.new_id()
-    rt.show(_id9, fn() { count.get() > 2 }, fn() {
-      let _id10 = rt.new_id()
-      rt.bind_text(_id10, fn() { "many: \{fmt(count.get())}" })
-      @core.label(_id10, "")
-    })
-    @core.column(_id1, [
-      @core.label(_id2, ""),
-      @core.row(_id3, [
-        @core.button(_id4, "+1"),
-        @core.label(_id5, ""),
-      ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-      @core.row(_id6, [
-        @core.button(_id7, "+1"),
-        @core.label(_id8, ""),
-      ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-      @core.column(_id9, []),
-    ], style={ ..@core.Style::new(), padding: { left: @core.lp_px(8.0), right: @core.lp_px(8.0), top: @core.lp_px(4.0), bottom: @core.lp_px(4.0) }, gap: @core.gap_all(4.0) })
-  }, else_=fn() {
+  rt.show(
+    18,
+    fn() { open.get() },
+    fn() {
+      // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:94:14 <Card>
+      let _id1 = rt.new_id()
+      let _id2 = rt.new_id()
+      rt.bind_text(_id2, fn() {
+        "\{"\{"Panel"} (\{(if wide.get() { "wide" } else { "narrow" })})"}"
+      })
+      // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:95:16 <Clicker>
+      // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:21:3
+      let n_2 = rt.create_signal(0)
+      let _id3 = rt.new_id()
+      let _id4 = rt.new_id()
+      self.press[_id4] = fn() { n_2.set(n_2.get() + 1) }
+      rt.on_cleanup(fn() { self.press.remove(_id4) })
+      let _id5 = rt.new_id()
+      rt.bind_text(_id5, fn() { "\{"\{"First"}: \{n_2.get()}"}" })
+      // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:96:16 <Clicker>
+      // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:21:3
+      let n_3 = rt.create_signal(0)
+      let _id6 = rt.new_id()
+      let _id7 = rt.new_id()
+      self.press[_id7] = fn() { n_3.set(n_3.get() + 1) }
+      rt.on_cleanup(fn() { self.press.remove(_id7) })
+      let _id8 = rt.new_id()
+      rt.bind_text(_id8, fn() { "\{"\{"Second"}: \{n_3.get()}"}" })
+      // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:97:16
+      let _id9 = rt.new_id()
+      rt.show(_id9, fn() { count.get() > 2 }, fn() {
+        let _id10 = rt.new_id()
+        rt.bind_text(_id10, fn() { "many: \{fmt(count.get())}" })
+        @core.label(_id10, "")
+      })
+      @core.column(
+        _id1,
+        [
+          @core.label(_id2, ""),
+          @core.row(_id3, [@core.button(_id4, "+1"), @core.label(_id5, "")], style={
+            ..@core.Style::new(),
+            gap: @core.gap_all(4.0),
+          }),
+          @core.row(_id6, [@core.button(_id7, "+1"), @core.label(_id8, "")], style={
+            ..@core.Style::new(),
+            gap: @core.gap_all(4.0),
+          }),
+          @core.column(_id9, []),
+        ],
+        style={
+          ..@core.Style::new(),
+          padding: {
+            left: @core.lp_px(8.0),
+            right: @core.lp_px(8.0),
+            top: @core.lp_px(4.0),
+            bottom: @core.lp_px(4.0),
+          },
+          gap: @core.gap_all(4.0),
+        },
+      )
+    },
+    else_=fn() {
       let _id11 = rt.new_id()
       @core.label(_id11, "closed")
-  })
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:102:12
   rt.for_each(19, fn() { items.get() }, fn(i) { i }, fn(item) {
     let _id12 = rt.new_id()
@@ -235,10 +427,7 @@ pub impl @core.App for Gallery with fn setup(self) {
       let _id15 = rt.new_id()
       @core.label(_id15, "even")
     })
-    @core.row(_id12, [
-      @core.label(_id13, ""),
-      @core.column(_id14, []),
-    ])
+    @core.row(_id12, [@core.label(_id13, ""), @core.column(_id14, [])])
   })
   // @luna-tsx tests/tsx_fixtures/gallery.luna.tsx:119:8
   rt.bind_text(25, fn() { "count \{count.get()}" })
@@ -247,19 +436,21 @@ pub impl @core.App for Gallery with fn setup(self) {
 ///|
 pub impl @core.App for Gallery with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    TextChanged(id, text) => match self.text.get(id) {
-      Some(f) => f(text)
-      None => ()
-    }
-    Toggled(id, checked) => match self.toggle.get(id) {
-      Some(f) => f(checked)
-      None => ()
-    }
+    Pressed(id) =>
+      match self.press.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    TextChanged(id, text) =>
+      match self.text.get(id) {
+        Some(f) => f(text)
+        None => ()
+      }
+    Toggled(id, checked) =>
+      match self.toggle.get(id) {
+        Some(f) => f(checked)
+        None => ()
+      }
     _ => ()
   }
 }
-

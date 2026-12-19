@@ -63,8 +63,11 @@ pub(all) struct MdOptions {
 }
 
 ///|
-pub fn MdOptions::new(streaming~ : Bool = false, breaks~ : Bool = false) -> MdOptions {
-  { streaming, breaks }
+pub fn MdOptions::new(
+  streaming~ : Bool = false,
+  breaks~ : Bool = false,
+) -> MdOptions {
+  { streaming, breaks, }
 }
 
 // ---------------------------------------------------------------- chars
@@ -78,7 +81,10 @@ fn md_is_digit(c : Char) -> Bool {
 ///|
 fn md_is_alnum(c : Char) -> Bool {
   let v = c.to_int()
-  (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v > 127
+  (v >= 48 && v <= 57) ||
+  (v >= 65 && v <= 90) ||
+  (v >= 97 && v <= 122) ||
+  v > 127
 }
 
 ///|
@@ -89,7 +95,10 @@ fn md_is_space(c : Char) -> Bool {
 ///|
 fn md_is_punct(c : Char) -> Bool {
   let v = c.to_int()
-  (v >= 33 && v <= 47) || (v >= 58 && v <= 64) || (v >= 91 && v <= 96) || (v >= 123 && v <= 126)
+  (v >= 33 && v <= 47) ||
+  (v >= 58 && v <= 64) ||
+  (v >= 91 && v <= 96) ||
+  (v >= 123 && v <= 126)
 }
 
 ///|
@@ -371,7 +380,12 @@ fn md_find_paren(cs : Array[Char], at : Int32, to : Int32) -> Int32 {
 }
 
 ///|
-fn md_starts_with_at(cs : Array[Char], at : Int32, to : Int32, word : String) -> Bool {
+fn md_starts_with_at(
+  cs : Array[Char],
+  at : Int32,
+  to : Int32,
+  word : String,
+) -> Bool {
   let w = word.to_array()
   if at + w.length() > to {
     return false
@@ -448,7 +462,10 @@ fn md_inline_range(
         md_flush(out, buf)
         let mut code = md_string(cs, i + r, e).replace_all(old="\n", new=" ")
         let cc = code.to_array()
-        if cc.length() >= 2 && cc[0] == ' ' && cc[cc.length() - 1] == ' ' && !md_blank(code) {
+        if cc.length() >= 2 &&
+          cc[0] == ' ' &&
+          cc[cc.length() - 1] == ' ' &&
+          !md_blank(code) {
           code = md_string(cc, 1, cc.length() - 1)
         }
         out.push(MdCode(code))
@@ -456,7 +473,9 @@ fn md_inline_range(
       } else if ctx.auto_close && i + r < to {
         // a code span that is still being typed
         md_flush(out, buf)
-        out.push(MdCode(md_string(cs, i + r, to).replace_all(old="\n", new=" ")))
+        out.push(
+          MdCode(md_string(cs, i + r, to).replace_all(old="\n", new=" ")),
+        )
         i = to
       } else {
         for _ in 0..<r {
@@ -466,7 +485,9 @@ fn md_inline_range(
       }
       continue
     }
-    if (c == '[' || (c == '!' && i + 1 < to && cs[i + 1] == '[')) && allow_link && depth < 6 {
+    if (c == '[' || (c == '!' && i + 1 < to && cs[i + 1] == '[')) &&
+      allow_link &&
+      depth < 6 {
       let image = c == '!'
       let open = if image { i + 1 } else { i }
       let close = md_find_bracket(cs, open, to)
@@ -510,14 +531,33 @@ fn md_inline_range(
       i += 1
       continue
     }
-    if allow_link && (c == 'h') && (i == lo || !md_is_alnum(cs[i - 1])) &&
-      (md_starts_with_at(cs, i, to, "https://") || md_starts_with_at(cs, i, to, "http://")) {
+    if allow_link &&
+      c == 'h' &&
+      (i == lo || !md_is_alnum(cs[i - 1])) &&
+      (
+        md_starts_with_at(cs, i, to, "https://") ||
+        md_starts_with_at(cs, i, to, "http://")
+      ) {
       let mut e = i
       while e < to && !md_is_space(cs[e]) && cs[e] != '<' && cs[e] != '>' {
         e += 1
       }
       // trailing punctuation belongs to the sentence
-      while e > i + 8 && (cs[e - 1] == '.' || cs[e - 1] == ',' || cs[e - 1] == ';' || cs[e - 1] == ':' || cs[e - 1] == '!' || cs[e - 1] == '?' || cs[e - 1] == ')' || cs[e - 1] == '"' || cs[e - 1] == '\'' || cs[e - 1] == '*' || cs[e - 1] == '_' || cs[e - 1] == '~') {
+      while e > i + 8 &&
+            (
+              cs[e - 1] == '.' ||
+              cs[e - 1] == ',' ||
+              cs[e - 1] == ';' ||
+              cs[e - 1] == ':' ||
+              cs[e - 1] == '!' ||
+              cs[e - 1] == '?' ||
+              cs[e - 1] == ')' ||
+              cs[e - 1] == '"' ||
+              cs[e - 1] == '\'' ||
+              cs[e - 1] == '*' ||
+              cs[e - 1] == '_' ||
+              cs[e - 1] == '~'
+            ) {
         e -= 1
       }
       if e > i + 8 {
@@ -551,7 +591,16 @@ fn md_inline_range(
             let mut found = -1
             let mut probe = i + 3
             while found < 0 {
-              let e = md_find_closer(ctx.fuel, cs, lo, probe, to, c, 1, depth + 1)
+              let e = md_find_closer(
+                ctx.fuel,
+                cs,
+                lo,
+                probe,
+                to,
+                c,
+                1,
+                depth + 1,
+              )
               if e < 0 {
                 break
               }
@@ -589,11 +638,13 @@ fn md_inline_range(
           let d = if c == '~' { 2 } else if r >= 2 { 2 } else { 1 }
           md_flush(out, buf)
           let inner = md_inline_range(ctx, i + d, to, allow_link, depth + 1)
-          out.push(match (c, d) {
-            ('~', _) => MdStrike(inner)
-            (_, 1) => MdItalic(inner)
-            _ => MdBold(inner)
-          })
+          out.push(
+            match (c, d) {
+              ('~', _) => MdStrike(inner)
+              (_, 1) => MdItalic(inner)
+              _ => MdBold(inner)
+            },
+          )
           i = to
           continue
         }
@@ -621,11 +672,16 @@ fn md_inline_range(
 /// list item or table cell).
 pub fn parse_markdown_inline(
   text : String,
-  options? : MdOptions = MdOptions::new(),
+  options~ : MdOptions = MdOptions::new(),
 ) -> Array[MdInline] {
   let cs = text.to_array()
   md_inline_range(
-    { cs, auto_close: options.streaming, breaks: options.breaks, fuel: Ref(64 * cs.length() + 1000) },
+    {
+      cs,
+      auto_close: options.streaming,
+      breaks: options.breaks,
+      fuel: Ref(64 * cs.length() + 1000),
+    },
     0,
     cs.length(),
     true,
@@ -634,10 +690,19 @@ pub fn parse_markdown_inline(
 }
 
 ///|
-fn md_inline_of(text : String, opts : MdOptions, at_end : Bool) -> Array[MdInline] {
+fn md_inline_of(
+  text : String,
+  opts : MdOptions,
+  at_end : Bool,
+) -> Array[MdInline] {
   let cs = text.to_array()
   md_inline_range(
-    { cs, auto_close: opts.streaming && at_end, breaks: opts.breaks, fuel: Ref(64 * cs.length() + 1000) },
+    {
+      cs,
+      auto_close: opts.streaming && at_end,
+      breaks: opts.breaks,
+      fuel: Ref(64 * cs.length() + 1000),
+    },
     0,
     cs.length(),
     true,
@@ -743,7 +808,11 @@ fn md_quote_rest(line : String) -> String? {
   }
   let cs = line.to_array()
   if ind < cs.length() && cs[ind] == '>' {
-    let from = if ind + 1 < cs.length() && cs[ind + 1] == ' ' { ind + 2 } else { ind + 1 }
+    let from = if ind + 1 < cs.length() && cs[ind + 1] == ' ' {
+      ind + 2
+    } else {
+      ind + 1
+    }
     Some(md_string(cs, from, cs.length()))
   } else {
     None
@@ -803,7 +872,7 @@ fn md_list_marker(line : String) -> ListMarker? {
   }
   let has_text = p + sp < cs.length()
   let gap = if !has_text || sp > 4 { 1 } else { sp }
-  Some({ indent: ind, ordered, number, content: p + gap, has_text })
+  Some({ indent: ind, ordered, number, content: p + gap, has_text, })
 }
 
 ///|
@@ -897,7 +966,9 @@ fn md_interrupts(line : String) -> Bool {
   if md_blank(line) {
     return true
   }
-  if md_fence(line) is Some(_) || md_heading(line) is Some(_) || md_is_rule(line) {
+  if md_fence(line) is Some(_) ||
+    md_heading(line) is Some(_) ||
+    md_is_rule(line) {
     return true
   }
   if md_quote_rest(line) is Some(_) {
@@ -945,10 +1016,14 @@ fn md_parse_blocks(
         }
         let lang_cs = info.to_array()
         let mut e = 0
-        while e < lang_cs.length() && !md_is_space(lang_cs[e]) && lang_cs[e] != '{' {
+        while e < lang_cs.length() &&
+              !md_is_space(lang_cs[e]) &&
+              lang_cs[e] != '{' {
           e += 1
         }
-        blocks.push(MdCodeBlock(md_string(lang_cs, 0, e), code.join("\n"), closed))
+        blocks.push(
+          MdCodeBlock(md_string(lang_cs, 0, e), code.join("\n"), closed),
+        )
         i = j
         continue
       }
@@ -956,7 +1031,9 @@ fn md_parse_blocks(
     }
     match md_heading(line) {
       Some((level, body)) => {
-        blocks.push(MdHeading(level, md_inline_of(body, opts, at_end && i == n - 1)))
+        blocks.push(
+          MdHeading(level, md_inline_of(body, opts, at_end && i == n - 1)),
+        )
         i += 1
         continue
       }
@@ -979,8 +1056,10 @@ fn md_parse_blocks(
               j += 1
             }
             None =>
-              if !md_blank(lines[j]) && !md_interrupts(lines[j]) &&
-                inner.length() > 0 && !md_blank(inner[inner.length() - 1]) {
+              if !md_blank(lines[j]) &&
+                !md_interrupts(lines[j]) &&
+                inner.length() > 0 &&
+                !md_blank(inner[inner.length() - 1]) {
                 inner.push(lines[j])
                 j += 1
               } else {
@@ -1024,8 +1103,10 @@ fn md_parse_blocks(
             } else if md_indent(l) >= cur.content {
               body.push(md_drop(l, cur.content))
               k += 1
-            } else if body.length() > 0 && !md_blank(body[body.length() - 1]) &&
-              !md_interrupts(l) && md_list_marker(l) is None {
+            } else if body.length() > 0 &&
+              !md_blank(body[body.length() - 1]) &&
+              !md_interrupts(l) &&
+              md_list_marker(l) is None {
               // lazy continuation of the item's paragraph
               body.push(md_trim(l))
               k += 1
@@ -1045,7 +1126,8 @@ fn md_parse_blocks(
           if m < n {
             match md_list_marker(lines[m]) {
               Some(next) =>
-                if next.ordered == first.ordered && next.indent < cur.content &&
+                if next.ordered == first.ordered &&
+                  next.indent < cur.content &&
                   next.indent >= first.indent - 1 {
                   cur = next
                   j = m
@@ -1075,15 +1157,22 @@ fn md_parse_blocks(
             let header = head.map(fn(c) { md_inline_of(c, opts, false) })
             let rows : Array[Array[Array[MdInline]]] = []
             let mut j = i + 2
-            while j < n && !md_blank(lines[j]) && lines[j].contains("|") &&
-              md_fence(lines[j]) is None && md_heading(lines[j]) is None {
+            while j < n &&
+                  !md_blank(lines[j]) &&
+                  lines[j].contains("|") &&
+                  md_fence(lines[j]) is None &&
+                  md_heading(lines[j]) is None {
               let cells = md_table_cells(lines[j])
               let last = at_end && j == n - 1
               let row : Array[Array[MdInline]] = []
               for c in 0..<ncols {
                 row.push(
                   if c < cells.length() {
-                    md_inline_of(cells[c], opts, last && c == cells.length() - 1)
+                    md_inline_of(
+                      cells[c],
+                      opts,
+                      last && c == cells.length() - 1,
+                    )
                   } else {
                     []
                   },
@@ -1169,7 +1258,7 @@ fn md_task_marker(item : Array[MdBlock]) -> Unit {
 /// of the whole.
 pub fn parse_markdown(
   text : String,
-  options? : MdOptions = MdOptions::new(),
+  options~ : MdOptions = MdOptions::new(),
 ) -> Array[MdBlock] {
   md_parse_blocks(md_split_lines(text), options, true)
 }

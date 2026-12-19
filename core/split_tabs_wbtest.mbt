@@ -61,7 +61,10 @@ impl App for Split with fn setup(self) {
   }
   if self.controlled {
     self.runtime.bind_split_pane(
-      2, 3, 4, 5,
+      2,
+      3,
+      4,
+      5,
       horizontal=self.horizontal,
       initial_ratio=0.35,
       ratio=fn() { self.ratio.get() },
@@ -71,7 +74,10 @@ impl App for Split with fn setup(self) {
     )
   } else {
     self.runtime.bind_split_pane(
-      2, 3, 4, 5,
+      2,
+      3,
+      4,
+      5,
       horizontal=self.horizontal,
       initial_ratio=0.35,
       on_resize~,
@@ -99,7 +105,11 @@ fn start_split(
 ///|
 fn size_of(host : MemoryHost, id : Int32, horizontal : Bool) -> Int32 {
   let f = host.frame_of(id).unwrap()
-  if horizontal { f.width } else { f.height }
+  if horizontal {
+    f.width
+  } else {
+    f.height
+  }
 }
 
 ///|
@@ -221,9 +231,9 @@ struct TabsApp {
 ///|
 fn tab_items() -> Array[TabItem] {
   [
-    { key: "one", label: "One", tab_id: 11, label_id: 12 },
-    { key: "two", label: "Two", tab_id: 13, label_id: 14 },
-    { key: "three", label: "Three", tab_id: 15, label_id: 16 },
+    { key: "one", label: "One", tab_id: 11, label_id: 12, },
+    { key: "two", label: "Two", tab_id: 13, label_id: 14, },
+    { key: "three", label: "Three", tab_id: 15, label_id: 16, },
   ]
 }
 

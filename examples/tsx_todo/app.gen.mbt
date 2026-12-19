@@ -4,14 +4,14 @@
 ///|
 #derive(Eq)
 pub struct Todo {
-  id : Int
+  id : Int32
   title : String
   done : Bool
 }
 
 ///|
 /// A ten-cell text progress bar.
-pub fn progress_bar(done : Int, total : Int) -> String {
+pub fn progress_bar(done : Int32, total : Int32) -> String {
   let cells = if total == 0 { 0 } else { done * 10 / total }
   let sb = StringBuilder()
   sb.write_string("[")
@@ -79,7 +79,14 @@ pub struct TodoApp {
 
 ///|
 pub fn TodoApp::new() -> TodoApp {
-  { runtime: @core.Runtime::new(), press: Map([]), text: Map([]), toggle: Map([]), menu: Map([]), keys: [] }
+  {
+    runtime: @core.Runtime::new(),
+    press: Map([]),
+    text: Map([]),
+    toggle: Map([]),
+    menu: Map([]),
+    keys: [],
+  }
 }
 
 ///|
@@ -90,53 +97,259 @@ pub impl @core.App for TodoApp with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for TodoApp with fn view(_) {
-  @core.column(3, [
-    @core.label(4, "Todos", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(24.0), font_weight: Some(@core.FontWeight::Bold) } }),
-    @core.grid(5, [
-      @core.column(6, [
-        @core.label(7, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold) } }),
-        @core.label(8, "Total", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
-      ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: { left: @core.lp_px(4.0), right: @core.lp_px(4.0), top: @core.lp_px(8.0), bottom: @core.lp_px(8.0) }, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-      @core.column(9, [
-        @core.label(10, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold) } }),
-        @core.label(11, "Open", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
-      ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: { left: @core.lp_px(4.0), right: @core.lp_px(4.0), top: @core.lp_px(8.0), bottom: @core.lp_px(8.0) }, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-      @core.column(12, [
-        @core.label(13, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold) } }),
-        @core.label(14, "Done", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
-      ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: { left: @core.lp_px(4.0), right: @core.lp_px(4.0), top: @core.lp_px(8.0), bottom: @core.lp_px(8.0) }, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-    ], style={ ..@core.Style::new(), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0), @core.track_fr(1.0)], gap: @core.gap_all(8.0) }),
-    @core.label(15, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_family: Some("monospace") } }),
-    @core.row(16, [
-      @core.input(17, "", style={ ..@core.Style::new(), flex_grow: 1.0, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
-      @core.button(18, "Add", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-    @core.row(19, [
-      @core.button(20, "", style={ ..@core.Style::new(), flex_grow: 1.0, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
-      @core.button(21, "", style={ ..@core.Style::new(), flex_grow: 1.0, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
-      @core.button(22, "", style={ ..@core.Style::new(), flex_grow: 1.0, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
-    ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
-    @core.column(23, []),
-    @core.scroll(24, [
-      @core.column(25, []),
-    ], style={ ..@core.Style::new(), flex_grow: 1.0, min_height: @core.lpa_px(120.0), gap: @core.gap_all(2.0) }),
-    @core.row(26, [
-      @core.label(27, "", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
-      @core.column(28, []),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-  ], style={ ..@core.Style::new(), padding: @core.edges_all(12.0), gap: @core.gap_all(10.0) })
+  @core.column(
+    3,
+    [
+      @core.label(4, "Todos", style={
+        ..@core.Style::new(),
+        visual: {
+          ..@core.VisualStyle::new(),
+          font_size: Some(24.0),
+          font_weight: Some(@core.FontWeight::Bold),
+        },
+      }),
+      @core.grid(
+        5,
+        [
+          @core.column(
+            6,
+            [
+              @core.label(7, "", style={
+                ..@core.Style::new(),
+                visual: {
+                  ..@core.VisualStyle::new(),
+                  font_size: Some(20.0),
+                  font_weight: Some(@core.FontWeight::Bold),
+                },
+              }),
+              @core.label(8, "Total", style={
+                ..@core.Style::new(),
+                visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
+              }),
+            ],
+            style={
+              ..@core.Style::new(),
+              align_items: @core.AlignItems::new(
+                @core.AlignItemsKeyword::Center,
+              ),
+              padding: {
+                left: @core.lp_px(4.0),
+                right: @core.lp_px(4.0),
+                top: @core.lp_px(8.0),
+                bottom: @core.lp_px(8.0),
+              },
+              border: {
+                left: @core.lp_px(1.0),
+                right: @core.lp_px(1.0),
+                top: @core.lp_px(1.0),
+                bottom: @core.lp_px(1.0),
+              },
+              gap: @core.gap_all(2.0),
+              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
+            },
+          ),
+          @core.column(
+            9,
+            [
+              @core.label(10, "", style={
+                ..@core.Style::new(),
+                visual: {
+                  ..@core.VisualStyle::new(),
+                  font_size: Some(20.0),
+                  font_weight: Some(@core.FontWeight::Bold),
+                },
+              }),
+              @core.label(11, "Open", style={
+                ..@core.Style::new(),
+                visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
+              }),
+            ],
+            style={
+              ..@core.Style::new(),
+              align_items: @core.AlignItems::new(
+                @core.AlignItemsKeyword::Center,
+              ),
+              padding: {
+                left: @core.lp_px(4.0),
+                right: @core.lp_px(4.0),
+                top: @core.lp_px(8.0),
+                bottom: @core.lp_px(8.0),
+              },
+              border: {
+                left: @core.lp_px(1.0),
+                right: @core.lp_px(1.0),
+                top: @core.lp_px(1.0),
+                bottom: @core.lp_px(1.0),
+              },
+              gap: @core.gap_all(2.0),
+              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
+            },
+          ),
+          @core.column(
+            12,
+            [
+              @core.label(13, "", style={
+                ..@core.Style::new(),
+                visual: {
+                  ..@core.VisualStyle::new(),
+                  font_size: Some(20.0),
+                  font_weight: Some(@core.FontWeight::Bold),
+                },
+              }),
+              @core.label(14, "Done", style={
+                ..@core.Style::new(),
+                visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
+              }),
+            ],
+            style={
+              ..@core.Style::new(),
+              align_items: @core.AlignItems::new(
+                @core.AlignItemsKeyword::Center,
+              ),
+              padding: {
+                left: @core.lp_px(4.0),
+                right: @core.lp_px(4.0),
+                top: @core.lp_px(8.0),
+                bottom: @core.lp_px(8.0),
+              },
+              border: {
+                left: @core.lp_px(1.0),
+                right: @core.lp_px(1.0),
+                top: @core.lp_px(1.0),
+                bottom: @core.lp_px(1.0),
+              },
+              gap: @core.gap_all(2.0),
+              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
+            },
+          ),
+        ],
+        style={
+          ..@core.Style::new(),
+          grid_template_columns: [
+            @core.track_fr(1.0),
+            @core.track_fr(1.0),
+            @core.track_fr(1.0),
+          ],
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.label(15, "", style={
+        ..@core.Style::new(),
+        visual: { ..@core.VisualStyle::new(), font_family: Some("monospace"), },
+      }),
+      @core.row(
+        16,
+        [
+          @core.input(17, "", style={
+            ..@core.Style::new(),
+            flex_grow: 1.0,
+            border: {
+              left: @core.lp_px(1.0),
+              right: @core.lp_px(1.0),
+              top: @core.lp_px(1.0),
+              bottom: @core.lp_px(1.0),
+            },
+            visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+          }),
+          @core.button(18, "Add", style={
+            ..@core.Style::new(),
+            visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+          }),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.row(
+        19,
+        [
+          @core.button(20, "", style={
+            ..@core.Style::new(),
+            flex_grow: 1.0,
+            border: {
+              left: @core.lp_px(1.0),
+              right: @core.lp_px(1.0),
+              top: @core.lp_px(1.0),
+              bottom: @core.lp_px(1.0),
+            },
+            visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+          }),
+          @core.button(21, "", style={
+            ..@core.Style::new(),
+            flex_grow: 1.0,
+            border: {
+              left: @core.lp_px(1.0),
+              right: @core.lp_px(1.0),
+              top: @core.lp_px(1.0),
+              bottom: @core.lp_px(1.0),
+            },
+            visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+          }),
+          @core.button(22, "", style={
+            ..@core.Style::new(),
+            flex_grow: 1.0,
+            border: {
+              left: @core.lp_px(1.0),
+              right: @core.lp_px(1.0),
+              top: @core.lp_px(1.0),
+              bottom: @core.lp_px(1.0),
+            },
+            visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+          }),
+        ],
+        style={ ..@core.Style::new(), gap: @core.gap_all(6.0), },
+      ),
+      @core.column(23, []),
+      @core.scroll(24, [@core.column(25, [])], style={
+        ..@core.Style::new(),
+        flex_grow: 1.0,
+        min_height: @core.lpa_px(120.0),
+        gap: @core.gap_all(2.0),
+      }),
+      @core.row(
+        26,
+        [
+          @core.label(27, "", style={
+            ..@core.Style::new(),
+            flex_grow: 1.0,
+            visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
+          }),
+          @core.column(28, []),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+    ],
+    style={
+      ..@core.Style::new(),
+      padding: @core.edges_all(12.0),
+      gap: @core.gap_all(10.0),
+    },
+  )
 }
 
 ///|
 pub impl @core.App for TodoApp with fn windows(self) {
   [
-    @core.Window::new(0, "Luna TSX Todos", @core.App::view(self), width=460, height=560, menus=[
-      @core.menu("Tasks", [
-        @core.menu_item(1, "Clear completed", shortcut="d"),
-        @core.menu_separator(),
-        @core.menu_item(2, "Quit", shortcut="q"),
-      ]),
-    ]),
+    @core.Window::new(
+      0,
+      "Luna TSX Todos",
+      @core.App::view(self),
+      width=460,
+      height=560,
+      menus=[
+        @core.menu("Tasks", [
+          @core.menu_item(1, "Clear completed", shortcut="d"),
+          @core.menu_separator(),
+          @core.menu_item(2, "Quit", shortcut="q"),
+        ]),
+      ],
+    ),
   ]
 }
 
@@ -146,7 +359,11 @@ pub impl @core.App for TodoApp with fn windows(self) {
 pub impl @core.App for TodoApp with fn setup(self) {
   let rt = self.runtime
   // @luna-tsx examples/tsx_todo/app.luna.tsx:119:3
-  let todos : @core.Signal[Array[Todo]] = rt.create_signal([{ id: 1, title: "Write the TSX compiler", done: true }, { id: 2, title: "Compile it to MoonBit", done: false }, { id: 3, title: "Ship fine-grained bindings", done: false }, ])
+  let todos : @core.Signal[Array[Todo]] = rt.create_signal([
+    { id: 1, title: "Write the TSX compiler", done: true, },
+    { id: 2, title: "Compile it to MoonBit", done: false, },
+    { id: 3, title: "Ship fine-grained bindings", done: false, },
+  ])
   // @luna-tsx examples/tsx_todo/app.luna.tsx:124:3
   let nextId = rt.create_signal(4)
   // @luna-tsx examples/tsx_todo/app.luna.tsx:125:3
@@ -158,30 +375,50 @@ pub impl @core.App for TodoApp with fn setup(self) {
   // @luna-tsx examples/tsx_todo/app.luna.tsx:130:3
   let total = rt.create_memo(fn() { todos.get().length() })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:131:3
-  let doneCount = rt.create_memo(fn() { todos.get().filter(fn(t) { t.done }).length() })
+  let doneCount = rt.create_memo(fn() {
+    todos.get().filter(fn(t) { t.done }).length()
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:132:3
   let openCount = rt.create_memo(fn() { total.get() - doneCount.get() })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:133:3
-  let visible = rt.create_memo(fn() { todos.get().filter(fn(t) { filter.get() == 0 || (filter.get() == 1 && !t.done) || (filter.get() == 2 && t.done) }) })
+  let visible = rt.create_memo(fn() {
+    todos
+    .get()
+    .filter(fn(t) {
+      filter.get() == 0 ||
+      (filter.get() == 1 && !t.done) ||
+      (filter.get() == 2 && t.done)
+    })
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:138:3
-  ignore(rt.create_effect(fn() { println("todos: total=\{total.get()} open=\{openCount.get()} done=\{doneCount.get()}") }))
+  ignore(
+    rt.create_effect(fn() {
+      println(
+        "todos: total=\{total.get()} open=\{openCount.get()} done=\{doneCount.get()}",
+      )
+    }),
+  )
   // @luna-tsx examples/tsx_todo/app.luna.tsx:142:3
   fn addTodo() {
     let title = clean(draft.get())
     if title != "" {
       rt.batch(fn() {
-        todos.update(fn(list) { [..list, { id: nextId.get(), title, done: false }] })
+        todos.update(fn(list) {
+          [..list, { id: nextId.get(), title, done: false, }]
+        })
         nextId.update(fn(n) { n + 1 })
         draft.set("")
       })
     }
   }
   // @luna-tsx examples/tsx_todo/app.luna.tsx:153:3
-  fn toggle(id : Int, done : Bool) {
-    todos.update(fn(list) { list.map(fn(t) { (if t.id == id { { ..t, done } } else { t }) }) })
+  fn toggle(id : Int32, done : Bool) {
+    todos.update(fn(list) {
+      list.map(fn(t) { if t.id == id { { ..t, done, } } else { t } })
+    })
   }
   // @luna-tsx examples/tsx_todo/app.luna.tsx:157:3
-  fn remove(id : Int) {
+  fn remove(id : Int32) {
     todos.update(fn(list) { list.filter(fn(t) { t.id != id }) })
   }
   // @luna-tsx examples/tsx_todo/app.luna.tsx:161:3
@@ -189,121 +426,368 @@ pub impl @core.App for TodoApp with fn setup(self) {
     todos.update(fn(list) { list.filter(fn(t) { !t.done }) })
   }
   // @luna-tsx examples/tsx_todo/app.luna.tsx:166:6
-  self.keys.push(fn(key, _mods) {
-    if key == "Escape" {
-      draft.set("")
-    }
-  })
+  self.keys.push(fn(key, _mods) { if key == "Escape" { draft.set("") } })
   self.menu[1] = clearDone
   self.menu[2] = fn() { rt.quit() }
-  rt.bind_visual_style(3, fn() { { ..@core.VisualStyle::new(), background_color: Some(rt.palette().surface) } })
-  rt.bind_visual_style(4, fn() { { ..@core.VisualStyle::new(), font_size: Some(24.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(3, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      background_color: Some(rt.palette().surface),
+    }
+  })
+  rt.bind_visual_style(4, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(24.0),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:180:12 <StatCard>
-  rt.bind_visual_style(6, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, background_color: Some(rt.palette().card), border_color: Some(rt.palette().border) } })
-  rt.bind_visual_style(7, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(6, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      background_color: Some(rt.palette().card),
+      border_color: Some(rt.palette().border),
+    }
+  })
+  rt.bind_visual_style(7, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(20.0),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(7, fn() { "\{total.get()}" })
-  rt.bind_visual_style(8, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(8, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(12.0),
+      color: Some(rt.palette().muted),
+    }
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:181:12 <StatCard>
-  rt.bind_visual_style(9, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, background_color: Some(rt.palette().card), border_color: Some(rt.palette().border) } })
-  rt.bind_visual_style(10, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(9, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      background_color: Some(rt.palette().card),
+      border_color: Some(rt.palette().border),
+    }
+  })
+  rt.bind_visual_style(10, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(20.0),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(10, fn() { "\{openCount.get()}" })
-  rt.bind_visual_style(11, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(11, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(12.0),
+      color: Some(rt.palette().muted),
+    }
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:182:12 <StatCard>
-  rt.bind_visual_style(12, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, background_color: Some(rt.palette().card), border_color: Some(rt.palette().border) } })
-  rt.bind_visual_style(13, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(12, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      background_color: Some(rt.palette().card),
+      border_color: Some(rt.palette().border),
+    }
+  })
+  rt.bind_visual_style(13, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(20.0),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(13, fn() { "\{doneCount.get()}" })
-  rt.bind_visual_style(14, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
-  rt.bind_visual_style(15, fn() { { ..@core.VisualStyle::new(), font_family: Some("monospace"), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(14, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(12.0),
+      color: Some(rt.palette().muted),
+    }
+  })
+  rt.bind_visual_style(15, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_family: Some("monospace"),
+      color: Some(rt.palette().muted),
+    }
+  })
   rt.bind_text(15, fn() { "\{progress_bar(doneCount.get(), total.get())}" })
-  rt.bind_visual_style(17, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().input), color: Some(rt.palette().text), border_color: Some(rt.palette().border) } })
+  rt.bind_visual_style(17, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 6.0,
+      background_color: Some(rt.palette().input),
+      color: Some(rt.palette().text),
+      border_color: Some(rt.palette().border),
+    }
+  })
   self.text[17] = fn(text) { draft.set(text) }
   rt.bind_text(17, fn() { draft.get() })
-  rt.bind_visual_style(18, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().accent), color: Some(rt.palette().on_accent) } })
+  rt.bind_visual_style(18, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 6.0,
+      background_color: Some(rt.palette().accent),
+      color: Some(rt.palette().on_accent),
+    }
+  })
   rt.bind_enabled(18, fn() { !(clean(draft.get()) == "") })
   self.press[18] = addTodo
   // @luna-tsx examples/tsx_todo/app.luna.tsx:213:12 <FilterButton>
-  rt.bind_visual_style(20, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: if (filter.get() == 0) { Some(rt.palette().accent) } else { Some(rt.palette().card) }, color: if (filter.get() == 0) { Some(rt.palette().on_accent) } else { Some(rt.palette().text) }, border_color: if (filter.get() == 0) { Some(rt.palette().accent) } else { Some(rt.palette().border) } } })
-  rt.bind_enabled(20, fn() { !((filter.get() == 0)) })
-  self.press[20] = (fn() { filter.set(0) })
-  rt.bind_text(20, fn() { "\{if (filter.get() == 0) { "* " + "All" } else { "All" }}" })
+  rt.bind_visual_style(20, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 6.0,
+      background_color: if filter.get() == 0 {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().card)
+      },
+      color: if filter.get() == 0 {
+        Some(rt.palette().on_accent)
+      } else {
+        Some(rt.palette().text)
+      },
+      border_color: if filter.get() == 0 {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().border)
+      },
+    }
+  })
+  rt.bind_enabled(20, fn() { !(filter.get() == 0) })
+  self.press[20] = fn() { filter.set(0) }
+  rt.bind_text(20, fn() {
+    "\{if (filter.get() == 0) { "* " + "All" } else { "All" }}"
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:214:12 <FilterButton>
-  rt.bind_visual_style(21, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: if (filter.get() == 1) { Some(rt.palette().accent) } else { Some(rt.palette().card) }, color: if (filter.get() == 1) { Some(rt.palette().on_accent) } else { Some(rt.palette().text) }, border_color: if (filter.get() == 1) { Some(rt.palette().accent) } else { Some(rt.palette().border) } } })
-  rt.bind_enabled(21, fn() { !((filter.get() == 1)) })
-  self.press[21] = (fn() { filter.set(1) })
-  rt.bind_text(21, fn() { "\{if (filter.get() == 1) { "* " + "Open" } else { "Open" }}" })
+  rt.bind_visual_style(21, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 6.0,
+      background_color: if filter.get() == 1 {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().card)
+      },
+      color: if filter.get() == 1 {
+        Some(rt.palette().on_accent)
+      } else {
+        Some(rt.palette().text)
+      },
+      border_color: if filter.get() == 1 {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().border)
+      },
+    }
+  })
+  rt.bind_enabled(21, fn() { !(filter.get() == 1) })
+  self.press[21] = fn() { filter.set(1) }
+  rt.bind_text(21, fn() {
+    "\{if (filter.get() == 1) { "* " + "Open" } else { "Open" }}"
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:215:12 <FilterButton>
-  rt.bind_visual_style(22, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: if (filter.get() == 2) { Some(rt.palette().accent) } else { Some(rt.palette().card) }, color: if (filter.get() == 2) { Some(rt.palette().on_accent) } else { Some(rt.palette().text) }, border_color: if (filter.get() == 2) { Some(rt.palette().accent) } else { Some(rt.palette().border) } } })
-  rt.bind_enabled(22, fn() { !((filter.get() == 2)) })
-  self.press[22] = (fn() { filter.set(2) })
-  rt.bind_text(22, fn() { "\{if (filter.get() == 2) { "* " + "Done" } else { "Done" }}" })
+  rt.bind_visual_style(22, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 6.0,
+      background_color: if filter.get() == 2 {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().card)
+      },
+      color: if filter.get() == 2 {
+        Some(rt.palette().on_accent)
+      } else {
+        Some(rt.palette().text)
+      },
+      border_color: if filter.get() == 2 {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().border)
+      },
+    }
+  })
+  rt.bind_enabled(22, fn() { !(filter.get() == 2) })
+  self.press[22] = fn() { filter.set(2) }
+  rt.bind_text(22, fn() {
+    "\{if (filter.get() == 2) { "* " + "Done" } else { "Done" }}"
+  })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:218:10
   rt.show(23, fn() { total.get() == 0 }, fn() {
     let _id1 = rt.new_id()
-    rt.bind_visual_style(_id1, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().muted) } })
+    rt.bind_visual_style(_id1, fn() {
+      { ..@core.VisualStyle::new(), color: Some(rt.palette().muted), }
+    })
     @core.label(_id1, "Nothing to do yet. Add your first task above.")
   })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:223:12
   rt.for_each(25, fn() { visible.get() }, fn(t) { t.id }, fn(item) {
     // @luna-tsx examples/tsx_todo/app.luna.tsx:225:16 <TodoRow>
     // @luna-tsx examples/tsx_todo/app.luna.tsx:88:3
-    rt.on_cleanup((fn() { gone.update(fn(n) { n + 1 }) }))
+    rt.on_cleanup(fn() { gone.update(fn(n) { n + 1 }) })
     let _id2 = rt.new_id()
-    rt.bind_style(_id2, fn() { { ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: { left: if (item()).done { @core.lp_px(24.0) } else { @core.lp_px(8.0) }, right: @core.lp_px(6.0), top: @core.lp_px(4.0), bottom: @core.lp_px(4.0) }, gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().card) } } })
+    rt.bind_style(_id2, fn() {
+      {
+        ..@core.Style::new(),
+        align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+        padding: {
+          left: if item().done {
+            @core.lp_px(24.0)
+          } else {
+            @core.lp_px(8.0)
+          },
+          right: @core.lp_px(6.0),
+          top: @core.lp_px(4.0),
+          bottom: @core.lp_px(4.0),
+        },
+        gap: @core.gap_all(8.0),
+        visual: {
+          ..@core.VisualStyle::new(),
+          border_radius: 6.0,
+          background_color: Some(rt.palette().card),
+        },
+      }
+    })
     let _id3 = rt.new_id()
-    rt.bind_visual_style(_id3, fn() { { ..@core.VisualStyle::new(), color: if (item()).done { Some(rt.palette().muted) } else { Some(rt.palette().text) } } })
-    rt.bind_checked(_id3, fn() { (item()).done })
-    self.toggle[_id3] = (fn(done) { toggle(item().id, done) })
+    rt.bind_visual_style(_id3, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        color: if item().done {
+          Some(rt.palette().muted)
+        } else {
+          Some(rt.palette().text)
+        },
+      }
+    })
+    rt.bind_checked(_id3, fn() { item().done })
+    self.toggle[_id3] = fn(done) { toggle(item().id, done) }
     rt.on_cleanup(fn() { self.toggle.remove(_id3) })
     rt.bind_text(_id3, fn() { "\{(item()).title}" })
     let _id4 = rt.new_id()
-    rt.bind_visual_style(_id4, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().danger), color: Some(rt.palette().on_danger) } })
-    self.press[_id4] = (fn() { remove(item().id) })
+    rt.bind_visual_style(_id4, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        border_radius: 6.0,
+        background_color: Some(rt.palette().danger),
+        color: Some(rt.palette().on_danger),
+      }
+    })
+    self.press[_id4] = fn() { remove(item().id) }
     rt.on_cleanup(fn() { self.press.remove(_id4) })
-    @core.row(_id2, [
-      @core.checkbox(_id3, "", style={ ..@core.Style::new(), flex_grow: 1.0 }),
-      @core.button(_id4, "Delete", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } })
+    @core.row(
+      _id2,
+      [
+        @core.checkbox(_id3, "", style={ ..@core.Style::new(), flex_grow: 1.0, }),
+        @core.button(_id4, "Delete", style={
+          ..@core.Style::new(),
+          visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+        }),
+      ],
+      style={
+        ..@core.Style::new(),
+        align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+        gap: @core.gap_all(8.0),
+        visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+      },
+    )
   })
-  rt.bind_visual_style(27, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(27, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(12.0),
+      color: Some(rt.palette().muted),
+    }
+  })
   rt.bind_text(27, fn() { "Rows disposed: \{gone.get()}" })
   // @luna-tsx examples/tsx_todo/app.luna.tsx:237:12
-  rt.show(28, fn() { doneCount.get() > 0 }, fn() {
-    let _id5 = rt.new_id()
-    rt.bind_visual_style(_id5, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().card), color: Some(rt.palette().text), border_color: Some(rt.palette().border) } })
-    self.press[_id5] = clearDone
-    rt.on_cleanup(fn() { self.press.remove(_id5) })
-    rt.bind_text(_id5, fn() { "Clear \{doneCount.get()} done" })
-    @core.button(_id5, "", style={ ..@core.Style::new(), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } })
-  }, else_=fn() {
+  rt.show(
+    28,
+    fn() { doneCount.get() > 0 },
+    fn() {
+      let _id5 = rt.new_id()
+      rt.bind_visual_style(_id5, fn() {
+        {
+          ..@core.VisualStyle::new(),
+          border_radius: 6.0,
+          background_color: Some(rt.palette().card),
+          color: Some(rt.palette().text),
+          border_color: Some(rt.palette().border),
+        }
+      })
+      self.press[_id5] = clearDone
+      rt.on_cleanup(fn() { self.press.remove(_id5) })
+      rt.bind_text(_id5, fn() { "Clear \{doneCount.get()} done" })
+      @core.button(_id5, "", style={
+        ..@core.Style::new(),
+        border: {
+          left: @core.lp_px(1.0),
+          right: @core.lp_px(1.0),
+          top: @core.lp_px(1.0),
+          bottom: @core.lp_px(1.0),
+        },
+        visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+      })
+    },
+    else_=fn() {
       let _id6 = rt.new_id()
-      rt.bind_visual_style(_id6, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
-      @core.label(_id6, "Tick a task to complete it.", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } })
-  })
+      rt.bind_visual_style(_id6, fn() {
+        {
+          ..@core.VisualStyle::new(),
+          font_size: Some(12.0),
+          color: Some(rt.palette().muted),
+        }
+      })
+      @core.label(_id6, "Tick a task to complete it.", style={
+        ..@core.Style::new(),
+        visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
+      })
+    },
+  )
 }
 
 ///|
 pub impl @core.App for TodoApp with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    TextChanged(id, text) => match self.text.get(id) {
-      Some(f) => f(text)
-      None => ()
-    }
-    Toggled(id, checked) => match self.toggle.get(id) {
-      Some(f) => f(checked)
-      None => ()
-    }
-    MenuSelected(id) => match self.menu.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    KeyPressed(key, mods) => for f in self.keys {
-      f(key, mods)
-    }
+    Pressed(id) =>
+      match self.press.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    TextChanged(id, text) =>
+      match self.text.get(id) {
+        Some(f) => f(text)
+        None => ()
+      }
+    Toggled(id, checked) =>
+      match self.toggle.get(id) {
+        Some(f) => f(checked)
+        None => ()
+      }
+    MenuSelected(id) =>
+      match self.menu.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    KeyPressed(key, mods) =>
+      for f in self.keys {
+        f(key, mods)
+      }
     _ => ()
   }
 }
-

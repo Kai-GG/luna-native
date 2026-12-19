@@ -10,13 +10,13 @@ pub let ctxmenu_lib__SAVE_KEY = "Mod+S"
 
 ///|
 // @luna-tsx tests/tsx_fixtures/ctxmenu_lib.luna.tsx:5:10
-fn ctxmenu_lib__join(a : String, b : Int) -> String {
+fn ctxmenu_lib__join(a : String, b : Int32) -> String {
   return "\{ctxmenu_lib__PREFIX}:\{a}:\{b}"
 }
 
 ///|
 // @luna-tsx tests/tsx_fixtures/ctxmenu_lib.luna.tsx:8:17
-pub fn ctxmenu_lib__menuLabel(a : String, b : Int) -> String {
+pub fn ctxmenu_lib__menuLabel(a : String, b : Int32) -> String {
   return ctxmenu_lib__join(a, b)
 }
 
@@ -62,7 +62,7 @@ pub struct CtxMenu {
 
 ///|
 pub fn CtxMenu::new() -> CtxMenu {
-  { runtime: @core.Runtime::new(), press: Map([]), menu: Map([]) }
+  { runtime: @core.Runtime::new(), press: Map([]), menu: Map([]), }
 }
 
 ///|
@@ -75,9 +75,7 @@ pub impl @core.App for CtxMenu with fn runtime(self) {
 pub impl @core.App for CtxMenu with fn view(_) {
   @core.column(1, [
     @core.label(2, ""),
-    @core.label(8, "fixed", menu=[
-      @core.menu_item(9, "Static"),
-    ]),
+    @core.label(8, "fixed", menu=[@core.menu_item(9, "Static")]),
     @core.label(10, ""),
     @core.button(11, "Lock"),
     @core.button(12, "Next"),
@@ -86,9 +84,7 @@ pub impl @core.App for CtxMenu with fn view(_) {
 
 ///|
 pub impl @core.App for CtxMenu with fn windows(self) {
-  [
-    @core.Window::new(0, "ctx", @core.App::view(self), width=320, height=240),
-  ]
+  [@core.Window::new(0, "ctx", @core.App::view(self), width=320, height=240)]
 }
 
 ///|
@@ -115,7 +111,14 @@ pub impl @core.App for CtxMenu with fn setup(self) {
   self.menu[7] = fn() { log.set("m1") }
   rt.bind_context_menu(2, fn() {
     let items : Array[@core.MenuItem] = []
-    items.push(@core.menu_item(3, "\{ctxmenu_lib__menuLabel("Save", count.get())}", shortcut=ctxmenu_lib__SAVE_KEY, enabled=!(locked.get())))
+    items.push(
+      @core.menu_item(
+        3,
+        "\{ctxmenu_lib__menuLabel("Save", count.get())}",
+        shortcut=ctxmenu_lib__SAVE_KEY,
+        enabled=!locked.get(),
+      ),
+    )
     items.push(@core.menu_item(4, "Clear \{count.get()}"))
     if hasItems.get() {
       items.push(@core.menu_separator())
@@ -123,10 +126,8 @@ pub impl @core.App for CtxMenu with fn setup(self) {
     }
     if mode.get() == 0 {
       items.push(@core.menu_item(6, "Mode zero"))
-    } else {
-      if mode.get() == 1 {
-        items.push(@core.menu_item(7, "Mode one"))
-      }
+    } else if mode.get() == 1 {
+      items.push(@core.menu_item(7, "Mode one"))
     }
     items
   })
@@ -140,15 +141,16 @@ pub impl @core.App for CtxMenu with fn setup(self) {
 ///|
 pub impl @core.App for CtxMenu with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    MenuSelected(id) => match self.menu.get(id) {
-      Some(f) => f()
-      None => ()
-    }
+    Pressed(id) =>
+      match self.press.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    MenuSelected(id) =>
+      match self.menu.get(id) {
+        Some(f) => f()
+        None => ()
+      }
     _ => ()
   }
 }
-

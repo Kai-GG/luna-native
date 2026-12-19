@@ -68,13 +68,20 @@ fn start_md(
 
 ///|
 /// All the label texts under node `id`, in order.
-fn md_collect_texts_into(host : MemoryHost, id : Int32, out : Array[String]) -> Unit {
+fn md_collect_texts_into(
+  host : MemoryHost,
+  id : Int32,
+  out : Array[String],
+) -> Unit {
   match host.text_of(id) {
     Some(t) => if t != "" { out.push(t) }
     None => ()
   }
   match host.children_of(id) {
-    Some(kids) => for k in kids { md_collect_texts_into(host, k, out) }
+    Some(kids) =>
+      for k in kids {
+        md_collect_texts_into(host, k, out)
+      }
     None => ()
   }
 }
@@ -107,7 +114,9 @@ fn find_text(host : MemoryHost, id : Int32, text : String) -> Int32? {
 
 ///|
 test "markdown view: headings, paragraphs and the theme scale" {
-  let (session, _, host) = start_md("# Big\n\n## Medium\n\nplain text here\n\n###### tiny")
+  let (session, _, host) = start_md(
+    "# Big\n\n## Medium\n\nplain text here\n\n###### tiny",
+  )
   let texts = md_texts(host)
   assert_eq(texts, ["Big", "Medium", "plain text here", "tiny"])
   let big = find_text(host, 2, "Big").unwrap()
@@ -115,7 +124,9 @@ test "markdown view: headings, paragraphs and the theme scale" {
   let body = find_text(host, 2, "plain text here").unwrap()
   let tiny = find_text(host, 2, "tiny").unwrap()
   let size = fn(id) { host.visual_of(id).unwrap().font_size.unwrap() }
-  assert_true(size(big) > size(med) && size(med) > size(body) && size(body) > size(tiny))
+  assert_true(
+    size(big) > size(med) && size(med) > size(body) && size(body) > size(tiny),
+  )
   assert_eq(size(body), 14.0)
   assert_eq(host.visual_of(big).unwrap().font_weight, Some(Bold))
   assert_eq(host.visual_of(body).unwrap().font_weight, None)
@@ -125,7 +136,9 @@ test "markdown view: headings, paragraphs and the theme scale" {
 
 ///|
 test "markdown view: inline styles become labels with the right look" {
-  let (_, _, host) = start_md("a **bold** and *italic* and ~~gone~~ and `code` end")
+  let (_, _, host) = start_md(
+    "a **bold** and *italic* and ~~gone~~ and `code` end",
+  )
   let texts = md_texts(host)
   let joined = texts.join("")
   assert_true(joined.contains("bold"))
@@ -147,7 +160,9 @@ test "markdown view: inline styles become labels with the right look" {
 
 ///|
 test "markdown view: a link click goes to on_link_click, not anywhere else" {
-  let (session, app, host) = start_md("see [the docs](https://example.com/docs) now")
+  let (session, app, host) = start_md(
+    "see [the docs](https://example.com/docs) now",
+  )
   let link = find_text(host, 2, "the docs").unwrap()
   assert_eq(host.cursor_of(link), Some(cursor_pointer))
   host.click(link)
@@ -158,7 +173,10 @@ test "markdown view: a link click goes to on_link_click, not anywhere else" {
 
 ///|
 test "markdown view: without on_link_click a link is opened by the system" {
-  let (session, _, host) = start_md("[x](https://example.com/a)", custom_link=false)
+  let (session, _, host) = start_md(
+    "[x](https://example.com/a)",
+    custom_link=false,
+  )
   let link = find_text(host, 2, "x").unwrap()
   host.click(link)
   assert_true(session.pump() is Ok(true))
@@ -167,8 +185,12 @@ test "markdown view: without on_link_click a link is opened by the system" {
 
 ///|
 test "markdown view: code block has a language badge, monospace text and a working Copy button" {
-  let (session, app, host) = start_md("before\n\n```moonbit\nfn main {\n  println(1)\n}\n```\n\nafter")
-  assert_eq(md_texts(host), ["before", "moonbit", "Copy", "fn main {\n  println(1)\n}", "after"])
+  let (session, app, host) = start_md(
+    "before\n\n```moonbit\nfn main {\n  println(1)\n}\n```\n\nafter",
+  )
+  assert_eq(md_texts(host), [
+    "before", "moonbit", "Copy", "fn main {\n  println(1)\n}", "after",
+  ])
   let code = find_text(host, 2, "fn main {\n  println(1)\n}").unwrap()
   assert_eq(host.visual_of(code).unwrap().font_family, Some("monospace"))
   let copy_label = find_text(host, 2, "Copy").unwrap()
@@ -192,14 +214,18 @@ test "markdown view: the copy button can be turned off" {
 
 ///|
 test "markdown view: lists, quotes, rules and tables render their structure" {
-  let (_, _, host) = start_md("- one\n  - nested\n- two\n\n1. first\n2. second\n\n> quoted words\n\n---\n\n| Name | Qty |\n|:--|--:|\n| apple | 3 |\n| pear | 12 |")
+  let (_, _, host) = start_md(
+    "- one\n  - nested\n- two\n\n1. first\n2. second\n\n> quoted words\n\n---\n\n| Name | Qty |\n|:--|--:|\n| apple | 3 |\n| pear | 12 |",
+  )
   let texts = md_texts(host)
   // bullets differ by depth, numbers count
   assert_true(texts.contains("\u{2022}"))
   assert_true(texts.contains("\u{25E6}"))
   assert_true(texts.contains("1."))
   assert_true(texts.contains("2."))
-  assert_true(texts.contains("one") && texts.contains("nested") && texts.contains("two"))
+  assert_true(
+    texts.contains("one") && texts.contains("nested") && texts.contains("two"),
+  )
   assert_true(texts.contains("quoted words"))
   for cell in ["Name", "Qty", "apple", "3", "pear", "12"] {
     assert_true(texts.contains(cell))
@@ -211,18 +237,27 @@ test "markdown view: lists, quotes, rules and tables render their structure" {
   assert_eq(host.visual_of(qty).unwrap().text_align, Some(TextAlignment::End))
   // the quote text is dimmed
   let quote = find_text(host, 2, "quoted words").unwrap()
-  assert_eq(host.visual_of(quote).unwrap().color, Some(ThemePalette::of(Light).muted))
+  assert_eq(
+    host.visual_of(quote).unwrap().color,
+    Some(ThemePalette::of(Light).muted),
+  )
 }
 
 ///|
 test "markdown view: a streamed answer updates only the changed blocks" {
-  let (session, app, host) = start_md("# Title\n\nfirst paragraph done.\n\nsecond", streaming=true)
+  let (session, app, host) = start_md(
+    "# Title\n\nfirst paragraph done.\n\nsecond",
+    streaming=true,
+  )
   let first = find_text(host, 2, "first paragraph done.").unwrap()
   let title = find_text(host, 2, "Title").unwrap()
   let st0 = session.stats()
   // chunk after chunk arrives in the last paragraph
   let mut text = "# Title\n\nfirst paragraph done.\n\nsecond"
-  for chunk in [" para", "graph is **gro", "wing** and `cod", "e`, with a [lin", "k](https://x.dev"] {
+  for
+    chunk in [
+      " para", "graph is **gro", "wing** and `cod", "e`, with a [lin", "k](https://x.dev",
+    ] {
     text = text + chunk
     app.text.set(text)
     assert_true(session.pump() is Ok(true))
@@ -283,10 +318,16 @@ test "markdown view: every prefix of a document renders (streaming fuzz)" {
 test "markdown view: the theme change restyles the document" {
   let (session, _, host) = start_md("plain words")
   let id = find_text(host, 2, "plain words").unwrap()
-  assert_eq(host.visual_of(id).unwrap().color, Some(ThemePalette::of(Light).text))
+  assert_eq(
+    host.visual_of(id).unwrap().color,
+    Some(ThemePalette::of(Light).text),
+  )
   host.push_theme(Dark)
   assert_true(session.pump() is Ok(true))
   let id2 = find_text(host, 2, "plain words").unwrap()
-  assert_eq(host.visual_of(id2).unwrap().color, Some(ThemePalette::of(Dark).text))
+  assert_eq(
+    host.visual_of(id2).unwrap().color,
+    Some(ThemePalette::of(Dark).text),
+  )
   assert_eq(session.stats().full_commits, 0)
 }

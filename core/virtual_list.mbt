@@ -11,7 +11,12 @@ pub fn virtual_list_element(
   style~ : Style = Style::new(),
   cursor~ : String = "",
 ) -> Element {
-  scroll(id, [column(inner_id, [], style=virtual_inner_style(0.0, 0.0))], style~, cursor~)
+  scroll(
+    id,
+    [column(inner_id, [], style=virtual_inner_style(0.0, 0.0))],
+    style~,
+    cursor~,
+  )
 }
 
 ///|
@@ -19,7 +24,12 @@ fn virtual_inner_style(top : Double, bottom : Double) -> Style {
   {
     ..Style::new(),
     flex_shrink: 0.0,
-    padding: { top: Length(top), bottom: Length(bottom), left: Length(0.0), right: Length(0.0) },
+    padding: {
+      top: Length(top),
+      bottom: Length(bottom),
+      left: Length(0.0),
+      right: Length(0.0),
+    },
   }
 }
 
@@ -96,7 +106,13 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(
   let view_h : Signal[Int32] = Signal::new(self, viewport)
   let total : Memo[Int32] = Memo::new(self, fn() { items().length() })
   let window : Memo[(Int32, Int32)] = Memo::new(self, fn() {
-    virtual_window(total.get(), item_height, scroll_y.get(), view_h.get(), overscan)
+    virtual_window(
+      total.get(),
+      item_height,
+      scroll_y.get(),
+      view_h.get(),
+      overscan,
+    )
   })
   let row_h = if item_height < 1.0 { 1.0 } else { item_height }
   self.on_scroll(id, fn(_, y) { scroll_y.set(y) })
@@ -107,7 +123,8 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(
     let n = total.peek()
     if n > 0 {
       let r = if i < 0 { 0 } else if i >= n { n - 1 } else { i }
-      match scroll_target(align, r * row_px, row_px, scroll_y.peek(), view_h.peek()) {
+      match
+        scroll_target(align, r * row_px, row_px, scroll_y.peek(), view_h.peek()) {
         Some(y) => self.scroll_to(id, 0, y)
         None => ()
       }
@@ -135,11 +152,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(
       }
     },
     key,
-    fn(item, index) {
-      [
-        fixed_height(render(item, index), row_h),
-      ]
-    },
+    fn(item, index) { [fixed_height(render(item, index), row_h)] },
     fn() { window.peek().0 },
   )
 }
@@ -148,10 +161,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(
 /// `row` with a fixed height and no shrinking (the list's rows are exactly
 /// `item_height` tall).
 fn fixed_height(row : Element, height : Double) -> Element {
-  {
-    ..row,
-    style: { ..row.style, height: Length(height), flex_shrink: 0.0, },
-  }
+  { ..row, style: { ..row.style, height: Length(height), flex_shrink: 0.0, }, }
 }
 
 ///|

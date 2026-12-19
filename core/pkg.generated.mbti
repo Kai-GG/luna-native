@@ -226,6 +226,8 @@ pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
 
 pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
+pub fn scroll_align_of(String) -> ScrollAlign
+
 pub fn select(Int32, Array[String], selected? : Int32, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
 pub fn shortcut(Int32, String) -> Shortcut
@@ -240,6 +242,10 @@ pub fn slider_value_at(Int32, Double, Double, Double) -> Double
 
 pub fn snap_slider_value(Double, Double, Double, Double) -> Double
 
+pub fn sort_dir_name(SortDir) -> String
+
+pub fn sort_dir_of(String) -> SortDir
+
 pub fn split_clamp(Double, Double, Double, Double) -> Double
 
 pub fn split_pane_element(Int32, Int32, Int32, Int32, Array[Element], Array[Element], horizontal? : Bool, divider_size? : Double, initial_ratio? : Double, min_first? : Double, min_second? : Double, style? : Style, cursor? : String, keyboard? : Bool) -> Element
@@ -249,6 +255,8 @@ pub fn tab_bar_element(Int32, Array[TabItem], style? : Style) -> Element
 pub fn table_element(Int32, Int32, Int32, Int32, Array[TableColumn], header_height? : Double, style? : Style, cursor? : String) -> Element
 
 pub fn textarea(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
+
+pub fn to_px(Int32) -> Double
 
 pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -267,6 +275,12 @@ pub fn track_repeat(@taffy.RepetitionCount, Array[@taffy.TrackSizingFunction], l
 pub fn tray_spec_valid(TraySpec) -> Bool
 
 pub fn tree_element(Int32, Int32, Int32, style? : Style, cursor? : String) -> Element
+
+pub fn tree_leaf(String, String) -> TreeNode
+
+pub fn tree_node(String, String, Array[TreeNode]) -> TreeNode
+
+pub fn tree_node_with(String, String, Array[TreeNode], String, String, Bool) -> TreeNode
 
 pub fn update(Element, Element) -> Array[Patch]
 
@@ -856,6 +870,7 @@ pub fn Runtime::on_file_drop(Self, (Int32, Array[String]) -> Unit) -> Unit
 pub fn Runtime::on_frame(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_hover(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_key(Self, Int32, String, () -> Unit) -> Bool
+pub fn Runtime::on_key_down(Self, Int32, (String, Int32) -> Unit) -> Unit
 pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_scroll(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
@@ -874,8 +889,10 @@ pub fn Runtime::read_clipboard(Self, Int32) -> Unit
 pub fn Runtime::remove_tray(Self) -> Unit
 pub fn Runtime::request_commit(Self) -> Unit
 pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
+pub fn Runtime::scroll_list_to_end(Self, Int32) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::scroll_to_index(Self, Int32, Int32, align? : ScrollAlign) -> Unit
+pub fn Runtime::scroll_to_index_at(Self, Int32, Int32, String) -> Unit
 pub fn Runtime::scroll_to_row(Self, Int32, Int32, Double) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit

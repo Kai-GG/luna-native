@@ -8,7 +8,7 @@
 extern "C" fn v10_focus(id : Int32, what : Int32) -> Int32 = "luna_gtk_test_focus"
 
 ///|
-extern "C" fn v10_key(win : Int32, keyval : UInt, state : UInt) -> Int32 = "luna_gtk_test_key"
+extern "C" fn v10_key(win : Int32, keyval : UInt32, state : UInt32) -> Int32 = "luna_gtk_test_key"
 
 ///|
 extern "C" fn v10_window(win : Int32, what : Int32) -> Int32 = "luna_gtk_test_window"
@@ -47,10 +47,7 @@ fn v10_drain(host : @common.NativeHost[GtkShim]) -> Array[@core.Event] {
 }
 
 ///|
-fn v10_frames(
-  host : @common.NativeHost[GtkShim],
-  count : Int,
-) -> Unit raise {
+fn v10_frames(host : @common.NativeHost[GtkShim], count : Int32) -> Unit raise {
   let all = [
     @core.Frame::new(1, 0, 0, 300, 200),
     @core.Frame::new(2, 10, 10, 200, 80),
@@ -135,14 +132,15 @@ test "GTK reports navigation keys and only a focused container swallows them" {
   assert_eq(v10_key(0, 0xff09, 0), 1)
   assert_eq(v10_key(0, 0xfe20, 1), 1)
   assert_eq(v10_key(0, 0xff1b, 0), 0)
-  assert_eq(
-    v10_drain(host),
-    [KeyPressed("Tab", 0), KeyPressed("Tab", 1), KeyPressed("Escape", 0)],
-  )
+  assert_eq(v10_drain(host), [
+    KeyPressed("Tab", 0),
+    KeyPressed("Tab", 1),
+    KeyPressed("Escape", 0),
+  ])
   // A focused container owns every navigation key.
   assert_eq(v10_focus(2, 5), 0)
   ignore(v10_drain(host))
-  let keys : Array[(UInt, String)] = [
+  let keys : Array[(UInt32, String)] = [
     (0xff52, "ArrowUp"),
     (0xff54, "ArrowDown"),
     (0xff51, "ArrowLeft"),

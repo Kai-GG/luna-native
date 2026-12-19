@@ -76,7 +76,11 @@ extern "C" fn shim_stage_count(stage : Int32) -> Int32 = "luna_net_windows_stage
 
 ///|
 #borrow(dst)
-extern "C" fn shim_describe(i : Int32, dst : FixedArray[Byte], cap : Int32) -> Int32 = "luna_net_windows_describe"
+extern "C" fn shim_describe(
+  i : Int32,
+  dst : FixedArray[Byte],
+  cap : Int32,
+) -> Int32 = "luna_net_windows_describe"
 
 ///|
 extern "C" fn shim_supported() -> Int32 = "luna_net_windows_supported"

@@ -12,7 +12,11 @@ fn overlay_root(app : Scene, extra : Array[Element]) -> Array[Window] {
     Window::new(
       0,
       "Main",
-      column(1, kids, style={ ..Style::new(), width: pct(1.0), height: pct(1.0), }),
+      column(1, kids, style={
+        ..Style::new(),
+        width: pct(1.0),
+        height: pct(1.0),
+      }),
       shortcuts=[shortcut(1, "Mod+S")],
     ),
   ]
@@ -28,9 +32,7 @@ fn modal_scene(
       app.runtime.bind_modal(
         90,
         fn() { app.flag.get() },
-        fn() {
-          [label(11, "Title"), button(12, "OK"), button(13, "Cancel")]
-        },
+        fn() { [label(11, "Title"), button(12, "OK"), button(13, "Cancel")] },
         on_close=fn() {
           app.log.push("close")
           app.flag.set(false)
@@ -39,7 +41,9 @@ fn modal_scene(
         close_on_escape=escape_close,
       ),
     )
-    ignore(app.runtime.on_window_key(0, "Mod+K", fn() { app.log.push("win-k") }))
+    ignore(
+      app.runtime.on_window_key(0, "Mod+K", fn() { app.log.push("win-k") }),
+    )
   })
 }
 
@@ -66,12 +70,18 @@ test "modal: opening and closing touch only the layer, never the view" {
   let layer = host.frame_of(90).unwrap()
   assert_eq((layer.width, layer.height), (400, 300))
   let backdrop = host.frame_of(kids[0]).unwrap()
-  assert_eq((backdrop.x, backdrop.y, backdrop.width, backdrop.height), (0, 0, 400, 300))
+  assert_eq(
+    (backdrop.x, backdrop.y, backdrop.width, backdrop.height),
+    (0, 0, 400, 300),
+  )
   let panel = host.frame_of(kids[1]).unwrap()
   assert_eq(panel.x + panel.width / 2, 200)
   assert_eq(panel.y + panel.height / 2, 150)
   // The backdrop dims (translucent) and takes the pointer.
-  assert_eq(host.visual_of(kids[0]).unwrap().background_color, Some(Color::rgba(0, 0, 0, 120)))
+  assert_eq(
+    host.visual_of(kids[0]).unwrap().background_color,
+    Some(Color::rgba(0, 0, 0, 120)),
+  )
   assert_true((host.interactive_of(kids[0]).unwrap() & interact_click) != 0)
   assert_eq(host.text_of(11), Some("Title"))
   app.flag.set(false)
@@ -185,7 +195,9 @@ test "modal: suspends window shortcuts and window-scoped keys while open" {
 test "modal: a modal without focusable content blurs the page" {
   let app = Scene::new(fn(app) { overlay_root(app, []) }, init=fn(app) {
     ignore(
-      app.runtime.bind_modal(90, fn() { app.flag.get() }, fn() { [label(11, "Just text")] }),
+      app.runtime.bind_modal(90, fn() { app.flag.get() }, fn() {
+        [label(11, "Just text")]
+      }),
     )
   })
   let (session, host) = start_scene(app)
@@ -208,20 +220,29 @@ test "place_floating: sides, flip and clamp" {
   let view = (400, 300)
   // Below, centred on the anchor.
   assert_eq(place_floating(anchor, size, view, Bottom), (90, 126, Bottom))
-  assert_eq(place_floating(anchor, size, view, BottomStart), (100, 126, BottomStart))
+  assert_eq(
+    place_floating(anchor, size, view, BottomStart),
+    (100, 126, BottomStart),
+  )
   assert_eq(place_floating(anchor, size, view, BottomEnd), (80, 126, BottomEnd))
   assert_eq(place_floating(anchor, size, view, Top), (90, 64, Top))
   assert_eq(place_floating(anchor, size, view, Right), (166, 95, Right))
   assert_eq(place_floating(anchor, size, view, Left), (14, 95, Left))
   // Not enough room below: flips above.
-  assert_eq(place_floating((100, 270, 60, 20), size, view, Bottom), (90, 234, Top))
+  assert_eq(
+    place_floating((100, 270, 60, 20), size, view, Bottom),
+    (90, 234, Top),
+  )
   // Not enough room either way: stays, clamped inside.
   let (_, y, used) = place_floating((100, 10, 60, 280), (80, 200), view, Bottom)
   assert_eq(used, Bottom)
   assert_eq(y, 300 - 200 - 4)
   // Clamped horizontally on both edges.
   assert_eq(place_floating((0, 100, 20, 20), size, view, Bottom).0, 4)
-  assert_eq(place_floating((390, 100, 20, 20), size, view, Bottom).0, 400 - 80 - 4)
+  assert_eq(
+    place_floating((390, 100, 20, 20), size, view, Bottom).0,
+    400 - 80 - 4,
+  )
   // Right flips to the left at the edge.
   let (x, _, used2) = place_floating((380, 100, 20, 20), size, view, Right)
   assert_eq(used2, Left)
@@ -239,12 +260,15 @@ fn popover_scene(
   Scene::new(
     fn(app) {
       overlay_root(app, [
-        column(
-          20,
-          [],
-          style={ ..Style::new(), height: px(app.count.get().to_double()), flex_shrink: 0.0, },
-        ),
-        row(21, [label(22, "anchor")], style={ ..Style::new(), margin: margin_xy(30.0, 0.0), }),
+        column(20, [], style={
+          ..Style::new(),
+          height: px(app.count.get().to_double()),
+          flex_shrink: 0.0,
+        }),
+        row(21, [label(22, "anchor")], style={
+          ..Style::new(),
+          margin: margin_xy(30.0, 0.0),
+        }),
       ])
     },
     init=fn(app) {
@@ -253,7 +277,9 @@ fn popover_scene(
           90,
           21,
           fn() { app.flag.get() },
-          fn() { [label(31, "menu"), button(32, "Item 1"), button(33, "Item 2")] },
+          fn() {
+            [label(31, "menu"), button(32, "Item 1"), button(33, "Item 2")]
+          },
           on_close=fn() {
             app.log.push("close")
             app.flag.set(false)
@@ -362,22 +388,38 @@ test "popover: autofocus moves focus in and gives it back" {
 test "overlays stack: Escape closes the topmost first" {
   let app = Scene::new(
     fn(app) {
-      let kids = [button(2, "x"), row(21, [label(22, "anchor")]), overlay_layer(90), overlay_layer(91)]
+      let kids = [
+        button(2, "x"),
+        row(21, [label(22, "anchor")]),
+        overlay_layer(90),
+        overlay_layer(91),
+      ]
       ignore(app)
       [Window::new(0, "Main", column(1, kids))]
     },
     init=fn(app) {
       ignore(
-        app.runtime.bind_modal(90, fn() { app.flag.get() }, fn() { [button(12, "ok")] }, on_close=fn() {
-          app.log.push("modal")
-          app.flag.set(false)
-        }),
+        app.runtime.bind_modal(
+          90,
+          fn() { app.flag.get() },
+          fn() { [button(12, "ok")] },
+          on_close=fn() {
+            app.log.push("modal")
+            app.flag.set(false)
+          },
+        ),
       )
       ignore(
-        app.runtime.bind_popover(91, 21, fn() { app.count.get() > 0 }, fn() { [label(32, "pop")] }, on_close=fn() {
-          app.log.push("popover")
-          app.count.set(0)
-        }),
+        app.runtime.bind_popover(
+          91,
+          21,
+          fn() { app.count.get() > 0 },
+          fn() { [label(32, "pop")] },
+          on_close=fn() {
+            app.log.push("popover")
+            app.count.set(0)
+          },
+        ),
       )
     },
   )
@@ -395,16 +437,27 @@ test "overlays stack: Escape closes the topmost first" {
 }
 
 ///|
-fn tooltip_scene(text~ : String = "Save the file", delay~ : Int32 = 500) -> Scene {
+fn tooltip_scene(
+  text~ : String = "Save the file",
+  delay~ : Int32 = 500,
+) -> Scene {
   Scene::new(
     fn(app) {
       overlay_root(app, [
-        row(21, [label(22, "hover me")], focusable=true, style={ ..Style::new(), margin: margin_xy(20.0, 0.0), }),
+        row(21, [label(22, "hover me")], focusable=true, style={
+          ..Style::new(),
+          margin: margin_xy(20.0, 0.0),
+        }),
       ])
     },
     init=fn(app) {
       ignore(
-        app.runtime.bind_tooltip(90, 21, fn() { if app.count.get() == 0 { text } else { "" } }, delay_ms=delay),
+        app.runtime.bind_tooltip(
+          90,
+          21,
+          fn() { if app.count.get() == 0 { text } else { "" } },
+          delay_ms=delay,
+        ),
       )
     },
   )
@@ -432,7 +485,10 @@ test "tooltip: appears after the delay, positioned under the target, dismissed o
   assert_true(session.pump() is Ok(true))
   assert_true(tip_visible(host))
   let bubble = host.children_of(90).unwrap()[0]
-  assert_eq(host.text_of(host.children_of(bubble).unwrap()[0]), Some("Save the file"))
+  assert_eq(
+    host.text_of(host.children_of(bubble).unwrap()[0]),
+    Some("Save the file"),
+  )
   let target = host.frame_of(21).unwrap()
   let f = host.frame_of(bubble).unwrap()
   assert_true(f.y >= target.y + target.height + 6)
@@ -520,7 +576,9 @@ test "tooltip: empty text shows nothing and the text follows its binding" {
 test "tooltip does not displace the node's own on_hover handler" {
   let app = tooltip_scene(delay=0)
   let (session, host) = start_scene(app)
-  app.runtime.on_hover(21, fn(on) { app.log.push(if on { "in" } else { "out" }) })
+  app.runtime.on_hover(21, fn(on) {
+    app.log.push(if on { "in" } else { "out" })
+  })
   assert_true(session.flush() is Ok(true))
   host.hover(21)
   host.unhover(21)

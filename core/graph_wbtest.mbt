@@ -3,7 +3,7 @@ test "signal get/set/update/peek and equality short-circuit" {
   let rt = Runtime::new()
   let s = Signal::new(rt, 1)
   let runs = Ref(0)
-  let seen : Array[Int] = []
+  let seen : Array[Int32] = []
   let _ = Effect::new(rt, fn() {
     runs.val += 1
     seen.push(s.get())
@@ -83,7 +83,7 @@ test "diamond dependency evaluates the join once and never glitches" {
     d_evals.val += 1
     (b.get(), c.get())
   })
-  let observed : Array[(Int, Int)] = []
+  let observed : Array[(Int32, Int32)] = []
   let _ = Effect::new(rt, fn() { observed.push(d.get()) })
   assert_eq(d_evals.val, 1)
   a.set(2)
@@ -306,7 +306,7 @@ test "batch coalesces writes into one flush" {
     runs.val += 1
     sum.val = a.get() + b.get()
   })
-  let inside : Array[Int] = []
+  let inside : Array[Int32] = []
   rt.batch(fn() {
     a.set(10)
     b.set(20)
@@ -328,7 +328,7 @@ test "memos read inside a batch are never stale" {
   let rt = Runtime::new()
   let a = Signal::new(rt, 1)
   let doubled = Memo::new(rt, fn() { a.get() * 2 })
-  let reads : Array[Int] = []
+  let reads : Array[Int32] = []
   rt.batch(fn() {
     a.set(5)
     reads.push(doubled.get())
@@ -356,7 +356,7 @@ test "effects that write signals converge and are ordered" {
   let rt = Runtime::new()
   let a = Signal::new(rt, 1)
   let b = Signal::new(rt, 0)
-  let seen : Array[Int] = []
+  let seen : Array[Int32] = []
   let _ = Effect::new(rt, fn() { b.set(a.get() * 2) })
   let _ = Effect::new(rt, fn() { seen.push(b.get()) })
   a.set(2)
@@ -392,7 +392,7 @@ test "mutually dependent memos report the cycle and keep their last value" {
   let rt = Runtime::new()
   let seed = Signal::new(rt, 1)
   let toggle = Signal::new(rt, false)
-  let other : Ref[Memo[Int]?] = Ref(None)
+  let other : Ref[Memo[Int32]?] = Ref(None)
   let a = Memo::new(rt, fn() {
     let s = seed.get()
     if toggle.get() {
@@ -462,7 +462,7 @@ test "stress: wide fan-out, deep chain, and a clean teardown" {
   assert_eq(total.val, 1000)
   // A 500-deep memo chain evaluates each link once per change.
   let evals = Ref(0)
-  let mut prev : Memo[Int] = Memo::new(rt, fn() {
+  let mut prev : Memo[Int32] = Memo::new(rt, fn() {
     evals.val += 1
     root.get()
   })

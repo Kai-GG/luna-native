@@ -24,23 +24,23 @@ fn issue_list(state : String, limit : Int32) -> Array[Issue] {
 ///|
 fn Fake::install(self : Fake) -> Unit {
   self.install_loading(fn(repo_ref, state, limit, sink) {
-      self.calls.push("load \{repo_ref} \{state} \{limit}")
-      if repo_ref.has_prefix("missing/") {
-        sink(Failed(NotFound))
-      } else if repo_ref.has_prefix("limited/") {
-        sink(Failed(RateLimited("")))
-      } else {
-        match parse_repo(fixture_repo_json("http://fixture.test", repo_ref)) {
-          Ok(info) => {
-            sink(Repo(info))
-            sink(Avatar(fixture_avatar_png))
-            sink(Issues(issue_list(state, limit)))
-            sink(Finished)
-          }
-          Err(e) => abort(e)
+    self.calls.push("load \{repo_ref} \{state} \{limit}")
+    if repo_ref.has_prefix("missing/") {
+      sink(Failed(NotFound))
+    } else if repo_ref.has_prefix("limited/") {
+      sink(Failed(RateLimited("")))
+    } else {
+      match parse_repo(fixture_repo_json("http://fixture.test", repo_ref)) {
+        Ok(info) => {
+          sink(Repo(info))
+          sink(Avatar(fixture_avatar_png))
+          sink(Issues(issue_list(state, limit)))
+          sink(Finished)
         }
+        Err(e) => abort(e)
       }
-    })
+    }
+  })
 }
 
 ///|
@@ -438,10 +438,8 @@ test "the window title is reactive across repositories" {
 /// intrinsic width, the summary gives way (and wraps), and the badge's padding
 /// is part of both its frame and the protocol (`SetVisualStyle`'s box).
 fn long_title_issues() -> Array[Issue] {
-  let a =
-    "Allow the compiler to infer the type of every closure parameter even when the surrounding generic function is declared in a different package and only re-exported through three layers of aliases"
-  let b =
-    "Feature request: stable ordering for map iteration across backends, documented in the language reference and checked by the test runner on every supported target"
+  let a = "Allow the compiler to infer the type of every closure parameter even when the surrounding generic function is declared in a different package and only re-exported through three layers of aliases"
+  let b = "Feature request: stable ordering for map iteration across backends, documented in the language reference and checked by the test runner on every supported target"
   [
     {
       number: 6511,

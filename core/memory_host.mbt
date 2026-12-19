@@ -55,7 +55,11 @@ struct MemoryWindow {
 }
 
 ///|
-fn MemoryWindow::fresh(title : String, width : Int32, height : Int32) -> MemoryWindow {
+fn MemoryWindow::fresh(
+  title : String,
+  width : Int32,
+  height : Int32,
+) -> MemoryWindow {
   {
     title,
     width,
@@ -354,9 +358,9 @@ pub fn MemoryHost::window_constraints_of(
   self : MemoryHost,
   win : Int32,
 ) -> (Int32, Int32, Int32, Int32)? {
-  self.windows.get(win).map(fn(w) {
-    (w.min_width, w.min_height, w.max_width, w.max_height)
-  })
+  self.windows
+  .get(win)
+  .map(fn(w) { (w.min_width, w.min_height, w.max_width, w.max_height) })
 }
 
 ///|
@@ -978,7 +982,8 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
       }
     Focus(id) =>
       match self.nodes.get(id) {
-        Some(n) if is_focusable(n.kind) || (n.focusable && is_interactive_kind(n.kind)) => {
+        Some(n) if is_focusable(n.kind) ||
+          (n.focusable && is_interactive_kind(n.kind)) => {
           if n.enabled && self.focused != id {
             let old = self.focused
             self.focused = id

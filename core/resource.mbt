@@ -15,15 +15,15 @@ pub struct Resource[T] {
   priv value_sig : Signal[T?]
   priv loading_sig : Signal[Bool]
   priv error_sig : Signal[String?]
-  priv trigger : Signal[Int]
+  priv trigger : Signal[Int32]
   priv core : ResourceCore
 }
 
 ///|
 priv struct ResourceCore {
-  mut generation : Int
-  started : Signal[Int]
-  cancelled : Signal[Int]
+  mut generation : Int32
+  started : Signal[Int32]
+  cancelled : Signal[Int32]
 }
 
 ///|
@@ -32,7 +32,7 @@ priv struct ResourceCore {
 /// its `resolve` and `reject` do nothing.
 pub struct Completer[T] {
   priv resource : Resource[T]
-  priv generation : Int
+  priv generation : Int32
 }
 
 ///|
@@ -99,13 +99,13 @@ pub fn[T] Resource::refetch(self : Resource[T]) -> Unit {
 ///|
 /// How many requests were started (reactive: subscribes the running
 /// computation).
-pub fn[T] Resource::started_count(self : Resource[T]) -> Int {
+pub fn[T] Resource::started_count(self : Resource[T]) -> Int32 {
   self.core.started.get()
 }
 
 ///|
 /// How many requests were cancelled before they finished (reactive).
-pub fn[T] Resource::cancelled_count(self : Resource[T]) -> Int {
+pub fn[T] Resource::cancelled_count(self : Resource[T]) -> Int32 {
   self.core.cancelled.get()
 }
 
@@ -143,7 +143,7 @@ pub fn[S : Eq, T] Runtime::create_resource(
     let core = resource.core
     core.generation = core.generation + 1
     core.started.update(fn(n) { n + 1 })
-    let completer : Completer[T] = { resource, generation: core.generation }
+    let completer : Completer[T] = { resource, generation: core.generation, }
     let cancel = self.untrack(fn() {
       resource.error_sig.set(None)
       resource.loading_sig.set(true)

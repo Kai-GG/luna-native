@@ -115,7 +115,9 @@ pub fn[K] VirtualListHandle::mounted_range(
 ///|
 /// The scroll offset the list was last told about (the host's report, or the
 /// offset the app asked for).
-pub fn[K] VirtualListHandle::scroll_offset(self : VirtualListHandle[K]) -> Int32 {
+pub fn[K] VirtualListHandle::scroll_offset(
+  self : VirtualListHandle[K],
+) -> Int32 {
   self.scroll_y.peek()
 }
 
@@ -152,7 +154,8 @@ pub fn[K] VirtualListHandle::scroll_to_index(
     Some(y) => {
       self.echo.val = Some(y)
       self.rt.scroll_to(self.id, 0, y)
-      self.follow.val = y + self.view_h.peek() >= self.heights.total() - follow_slack
+      self.follow.val = y + self.view_h.peek() >=
+        self.heights.total() - follow_slack
     }
     None => ()
   }
@@ -163,7 +166,9 @@ pub fn[K] VirtualListHandle::scroll_to_index(
 /// is in follow mode (and `stick_to_bottom` is on), content that is appended
 /// or grows keeps the end in view; the user scrolling away stops following,
 /// scrolling back to the end resumes it.
-pub fn[K] VirtualListHandle::scroll_to_bottom(self : VirtualListHandle[K]) -> Unit {
+pub fn[K] VirtualListHandle::scroll_to_bottom(
+  self : VirtualListHandle[K],
+) -> Unit {
   self.follow.val = true
   let y = self.heights.total() - self.view_h.peek()
   let y = if y < 0 { 0 } else { y }
@@ -289,7 +294,11 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list_var(
     }
     latest.val = all
     heights.reset(all.length(), fn(i) {
-      let own : Int32? = if key_h.is_empty() { None } else { key_h.get(key(all[i])) }
+      let own : Int32? = if key_h.is_empty() {
+        None
+      } else {
+        key_h.get(key(all[i]))
+      }
       match own {
         Some(h) => h.to_double()
         None =>
@@ -390,7 +399,11 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list_var(
   }
   let bottom_offset = fn() {
     let y = heights.total() - view_h.peek()
-    if y < 0 { 0 } else { y }
+    if y < 0 {
+      0
+    } else {
+      y
+    }
   }
   let stick_on = fn() {
     let by_reader = match stick_to_bottom {
@@ -440,7 +453,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list_var(
             apply(i, h.to_double())
           }
         })
-        [{ ..row, style: { ..row.style, flex_shrink: 0.0, } }]
+        [{ ..row, style: { ..row.style, flex_shrink: 0.0, }, }]
       } else {
         let h = Memo::new(self, fn() {
           ignore(synced.get())

@@ -26,7 +26,9 @@ impl App for TreeApp with fn setup(self) {
   self.handle = Some(
     if self.controlled {
       rt.bind_tree(
-        2, 3, 4,
+        2,
+        3,
+        4,
         fn() { self.nodes.get() },
         selected=fn() { self.sel.get() },
         on_select=fn(i) {
@@ -38,7 +40,9 @@ impl App for TreeApp with fn setup(self) {
       )
     } else {
       rt.bind_tree(
-        2, 3, 4,
+        2,
+        3,
+        4,
         fn() { self.nodes.get() },
         on_select=fn(i) { self.picks.push(i) },
         on_activate=fn(i) { self.activations.push(i) },
@@ -159,7 +163,9 @@ test "tree: clicking the triangle toggles, a click on the row selects" {
   let toggle = host.children_of(docs_row).unwrap()[0]
   host.click(toggle)
   assert_true(session.pump() is Ok(true))
-  assert_eq(h.visible(), ["src", "src/core", "src/main.mbt", "docs", "docs/x.md", "README"])
+  assert_eq(h.visible(), [
+    "src", "src/core", "src/main.mbt", "docs", "docs/x.md", "README",
+  ])
   assert_eq(app.toggles, [("docs", true)])
   // the glyph changed in place
   assert_eq(host.text_of(toggle), Some("\u{25BE}"))
@@ -173,8 +179,12 @@ test "tree: clicking the triangle toggles, a click on the row selects" {
   assert_eq(h.selected(), Some("src/main.mbt"))
   assert_eq(app.picks, ["src/main.mbt"])
   assert_eq(host.focused_id(), 2)
-  assert_true(host.visual_of(tree_rows(host)[2]).unwrap().background_color is Some(_))
-  assert_true(host.visual_of(tree_rows(host)[0]).unwrap().background_color is None)
+  assert_true(
+    host.visual_of(tree_rows(host)[2]).unwrap().background_color is Some(_),
+  )
+  assert_true(
+    host.visual_of(tree_rows(host)[0]).unwrap().background_color is None,
+  )
   // double click on a row with children activates and toggles it
   host.double_click(tree_rows(host)[3])
   assert_true(session.pump() is Ok(true))
@@ -311,7 +321,9 @@ test "tree: data changes keep the expansion and selection by id" {
   // a new tree value with the same ids (a label changed, a node was added)
   let next = small_tree()
   next.push(TreeNode::leaf("NEW", "new file"))
-  next[1] = TreeNode::new("docs", "documentation", children=[TreeNode::leaf("docs/x.md", "x.md")])
+  next[1] = TreeNode::new("docs", "documentation", children=[
+    TreeNode::leaf("docs/x.md", "x.md"),
+  ])
   app.nodes.set(next)
   assert_true(session.pump() is Ok(true))
   assert_true(h.is_expanded("docs"))
@@ -321,7 +333,9 @@ test "tree: data changes keep the expansion and selection by id" {
   assert_true(tree_row_labels(host).contains("new file"))
   // an id that starts expanded in later data is seeded only the first time
   let later = small_tree()
-  later[1] = TreeNode::new("docs", "docs", expanded=true, children=[TreeNode::leaf("docs/x.md", "x.md")])
+  later[1] = TreeNode::new("docs", "docs", expanded=true, children=[
+    TreeNode::leaf("docs/x.md", "x.md"),
+  ])
   h.set_expanded("docs", false)
   app.nodes.set(later)
   assert_true(session.pump() is Ok(true))
@@ -344,5 +358,7 @@ test "tree: a controlled selection" {
   app.sel.set(Some("src"))
   assert_true(session.pump() is Ok(true))
   assert_eq(h.selected(), Some("src"))
-  assert_true(host.visual_of(tree_rows(host)[0]).unwrap().background_color is Some(_))
+  assert_true(
+    host.visual_of(tree_rows(host)[0]).unwrap().background_color is Some(_),
+  )
 }

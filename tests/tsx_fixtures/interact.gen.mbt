@@ -4,14 +4,15 @@
 ///|
 #derive(Eq)
 pub struct Row {
-  id : Int
+  id : Int32
   name : String
 }
 
-pub fn make_rows(n : Int) -> Array[Row] {
+///|
+pub fn make_rows(n : Int32) -> Array[Row] {
   let out : Array[Row] = []
   for i in 0..<n {
-    out.push({ id: i, name: "row \{i}" })
+    out.push({ id: i, name: "row \{i}", })
   }
   out
 }
@@ -73,7 +74,7 @@ pub struct Interact {
 
 ///|
 pub fn Interact::new() -> Interact {
-  { runtime: @core.Runtime::new(), press: Map([]), text: Map([]) }
+  { runtime: @core.Runtime::new(), press: Map([]), text: Map([]), }
 }
 
 ///|
@@ -84,52 +85,100 @@ pub impl @core.App for Interact with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for Interact with fn view(_) {
-  @core.column(1, [
-    @core.row(2, [
-      @core.label(3, ""),
-    ], style={ ..@core.Style::new(), height: @core.px(30.0), padding: @core.edges_all(6.0) }, hover_style=Some({ ..@core.VisualStyle::new(), background_color: Some(@core.Color::rgb(221, 232, 255)) })),
-    @core.label(4, "Open", hover_style=Some({ ..@core.VisualStyle::new(), color: Some(@core.Color::rgb(0, 102, 204)) })),
-    @core.label(5, "pair"),
-    @core.label(6, ""),
-    @core.input(7, ""),
-    @core.input(8, "", placeholder="Type here", password=true),
-    @core.button(9, "Reveal"),
-    @core.split_pane_element(10, 11, 12, 13, [
-      @core.column(14, [
-        @core.label(15, "left"),
-      ]),
-    ], [
-        @core.column(16, [
-          @core.label(17, "right"),
+  @core.column(
+    1,
+    [
+      @core.row(
+        2,
+        [@core.label(3, "")],
+        style={
+          ..@core.Style::new(),
+          height: @core.px(30.0),
+          padding: @core.edges_all(6.0),
+        },
+        hover_style=Some({
+          ..@core.VisualStyle::new(),
+          background_color: Some(@core.Color::rgb(221, 232, 255)),
+        }),
+      ),
+      @core.label(
+        4,
+        "Open",
+        hover_style=Some({
+          ..@core.VisualStyle::new(),
+          color: Some(@core.Color::rgb(0, 102, 204)),
+        }),
+      ),
+      @core.label(5, "pair"),
+      @core.label(6, ""),
+      @core.input(7, ""),
+      @core.input(8, "", placeholder="Type here", password=true),
+      @core.button(9, "Reveal"),
+      @core.split_pane_element(
+        10,
+        11,
+        12,
+        13,
+        [@core.column(14, [@core.label(15, "left")])],
+        [@core.column(16, [@core.label(17, "right")])],
+        horizontal=true,
+        min_first=120.0,
+        min_second=120.0,
+        style={ ..@core.Style::new(), height: @core.px(80.0), },
+      ),
+      @core.split_pane_element(
+        18,
+        19,
+        20,
+        21,
+        [@core.label(22, "top")],
+        [@core.label(23, "bottom")],
+        horizontal=false,
+        initial_ratio=0.25,
+        style={ ..@core.Style::new(), height: @core.px(80.0), },
+      ),
+      @core.column(
+        24,
+        [
+          @core.tab_bar_element(25, [
+            { key: "a", label: "Alpha", tab_id: 27, label_id: 28, },
+            { key: "b", label: "Beta", tab_id: 29, label_id: 30, },
+          ]),
+          @core.column(26, [], style={ ..@core.Style::new(), flex_grow: 1.0, }),
+        ],
+        style={ ..@core.Style::new(), height: @core.px(60.0), },
+      ),
+      @core.column(31, [
+        @core.tab_bar_element(32, [
+          { key: "x", label: "X", tab_id: 34, label_id: 35, },
+          { key: "y", label: "Y", tab_id: 36, label_id: 37, },
         ]),
-      ], horizontal=true, min_first=120.0, min_second=120.0, style={ ..@core.Style::new(), height: @core.px(80.0) }),
-    @core.split_pane_element(18, 19, 20, 21, [
-      @core.label(22, "top"),
-    ], [
-        @core.label(23, "bottom"),
-      ], horizontal=false, initial_ratio=0.25, style={ ..@core.Style::new(), height: @core.px(80.0) }),
-    @core.column(24, [
-      @core.tab_bar_element(25, [
-        { key: "a", label: "Alpha", tab_id: 27, label_id: 28 },
-        { key: "b", label: "Beta", tab_id: 29, label_id: 30 },
+        @core.column(33, [], style={ ..@core.Style::new(), flex_grow: 1.0, }),
       ]),
-      @core.column(26, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
-    ], style={ ..@core.Style::new(), height: @core.px(60.0) }),
-    @core.column(31, [
-      @core.tab_bar_element(32, [
-        { key: "x", label: "X", tab_id: 34, label_id: 35 },
-        { key: "y", label: "Y", tab_id: 36, label_id: 37 },
-      ]),
-      @core.column(33, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
-    ]),
-    @core.virtual_list_element(38, 39, style={ ..@core.Style::new(), flex_grow: 1.0 }),
-  ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), gap: @core.gap_all(6.0) })
+      @core.virtual_list_element(38, 39, style={
+        ..@core.Style::new(),
+        flex_grow: 1.0,
+      }),
+    ],
+    style={
+      ..@core.Style::new(),
+      flex_grow: 1.0,
+      padding: @core.edges_all(8.0),
+      gap: @core.gap_all(6.0),
+    },
+  )
 }
 
 ///|
 pub impl @core.App for Interact with fn windows(self) {
   [
-    @core.Window::new(0, "Interact", @core.App::view(self), width=640, height=560),
+    @core.Window::new(
+      0,
+      "Interact",
+      @core.App::view(self),
+      width=640,
+      height=560,
+    ),
   ]
 }
 
@@ -167,15 +216,36 @@ pub impl @core.App for Interact with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:34:3
   let entered = rt.create_signal(0)
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:37:6
-  rt.on_window_file_drop(0, fn(paths) { drops.set(drops.get() + paths.length()) })
+  rt.on_window_file_drop(0, fn(paths) {
+    drops.set(drops.get() + paths.length())
+  })
   rt.on_click(2, fn() { clicks.set(clicks.get() + 1) })
   rt.on_double_click(2, fn() { doubles.set(doubles.get() + 1) })
   rt.on_hover(2, fn(hovered) { hot.set(hovered) })
-  rt.bind_pressed_style(2, fn() { Some({ ..@core.VisualStyle::new(), background_color: if tone.get() == 0 { Some(@core.Color::rgb(170, 170, 204)) } else { Some(@core.Color::rgb(204, 170, 170)) } }) })
-  rt.bind_text(3, fn() { "clicks \{clicks.get()} doubles \{doubles.get()} hot \{if hot.get() { "yes" } else { "no" }}" })
+  rt.bind_pressed_style(2, fn() {
+    Some({
+      ..@core.VisualStyle::new(),
+      background_color: if tone.get() == 0 {
+        Some(@core.Color::rgb(170, 170, 204))
+      } else {
+        Some(@core.Color::rgb(204, 170, 170))
+      },
+    })
+  })
+  rt.bind_text(3, fn() {
+    "clicks \{clicks.get()} doubles \{doubles.get()} hot \{if hot.get() { "yes" } else { "no" }}"
+  })
   rt.on_click(4, fn() { ignore(rt.open_external("https://example.com")) })
-  rt.on_hover(5, fn(h) { if h { (fn() { entered.set(entered.get() + 1) })() } else { (fn() { entered.set(entered.get() + 10) })() } })
-  rt.bind_text(6, fn() { "submits \{submits.get()} drops \{drops.get()} opened \{opened.get()} entered \{entered.get()} q=\{query.get()}" })
+  rt.on_hover(5, fn(h) {
+    if h {
+      (fn() { entered.set(entered.get() + 1) })()
+    } else {
+      (fn() { entered.set(entered.get() + 10) })()
+    }
+  })
+  rt.bind_text(6, fn() {
+    "submits \{submits.get()} drops \{drops.get()} opened \{opened.get()} entered \{entered.get()} q=\{query.get()}"
+  })
   self.text[7] = fn(t) { query.set(t) }
   rt.bind_placeholder(7, fn() { hint.get() })
   rt.bind_password(7, fn() { secret.get() })
@@ -187,73 +257,99 @@ pub impl @core.App for Interact with fn setup(self) {
     tone.set(1)
   }
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:56:10
-  rt.bind_split_pane(10, 11, 12, 13, horizontal=true, min_first=120.0, min_second=120.0, ratio=fn() { ratio.get() }, on_resize=fn(r) { ratio.set(r) })
+  rt.bind_split_pane(
+    10,
+    11,
+    12,
+    13,
+    horizontal=true,
+    min_first=120.0,
+    min_second=120.0,
+    ratio=fn() { ratio.get() },
+    on_resize=fn(r) { ratio.set(r) },
+  )
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:60:10
   rt.bind_split_pane(18, 19, 20, 21, horizontal=false, initial_ratio=0.25)
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:64:10
-  rt.bind_tabs([
-    { key: "a", label: "Alpha", tab_id: 27, label_id: 28 },
-    { key: "b", label: "Beta", tab_id: 29, label_id: 30 },
-  ], fn() { tab.get() }, fn(k) { tab.set(k) }, 26, fn(k) {
+  rt.bind_tabs(
+    [
+      { key: "a", label: "Alpha", tab_id: 27, label_id: 28, },
+      { key: "b", label: "Beta", tab_id: 29, label_id: 30, },
+    ],
+    fn() { tab.get() },
+    fn(k) { tab.set(k) },
+    26,
+    fn(k) {
       match k {
         "a" => {
           let _id1 = rt.new_id()
-          [
-            @core.label(_id1, "alpha panel"),
-          ]
+          [@core.label(_id1, "alpha panel")]
         }
         "b" => {
           let _id2 = rt.new_id()
           rt.bind_text(_id2, fn() { "beta panel \{clicks.get()}" })
-          [
-            @core.label(_id2, ""),
-          ]
+          [@core.label(_id2, "")]
         }
         _ => []
       }
-  })
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:68:10
   let _tabs5 = @core.Signal::new(rt, "x")
-  rt.bind_tabs([
-    { key: "x", label: "X", tab_id: 34, label_id: 35 },
-    { key: "y", label: "Y", tab_id: 36, label_id: 37 },
-  ], fn() { _tabs5.get() }, fn(k) { _tabs5.set(k) }, 33, fn(k) {
+  rt.bind_tabs(
+    [
+      { key: "x", label: "X", tab_id: 34, label_id: 35, },
+      { key: "y", label: "Y", tab_id: 36, label_id: 37, },
+    ],
+    fn() { _tabs5.get() },
+    fn(k) { _tabs5.set(k) },
+    33,
+    fn(k) {
       match k {
         "x" => {
           let _id3 = rt.new_id()
-          [
-            @core.label(_id3, "x panel"),
-          ]
+          [@core.label(_id3, "x panel")]
         }
         "y" => {
           let _id4 = rt.new_id()
-          [
-            @core.label(_id4, "y panel"),
-          ]
+          [@core.label(_id4, "y panel")]
         }
         _ => []
       }
-  })
+    },
+  )
   // @luna-tsx tests/tsx_fixtures/interact.luna.tsx:72:10
-  rt.bind_virtual_list(38, 39, fn() { rows.get() }, fn(r) { r.id }, fn(r, i) {
-    let _id6 = rt.new_id()
-    rt.bind_text(_id6, fn() { "\{i()}: \{r().name}" })
-    @core.label(_id6, "", style={ ..@core.Style::new(), height: @core.px(24.0) })
-  }, item_height=24.0, overscan=2)
+  rt.bind_virtual_list(
+    38,
+    39,
+    fn() { rows.get() },
+    fn(r) { r.id },
+    fn(r, i) {
+      let _id6 = rt.new_id()
+      rt.bind_text(_id6, fn() { "\{i()}: \{r().name}" })
+      @core.label(_id6, "", style={
+        ..@core.Style::new(),
+        height: @core.px(24.0),
+      })
+    },
+    item_height=24.0,
+    overscan=2,
+  )
 }
 
 ///|
 pub impl @core.App for Interact with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    TextChanged(id, text) => match self.text.get(id) {
-      Some(f) => f(text)
-      None => ()
-    }
+    Pressed(id) =>
+      match self.press.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    TextChanged(id, text) =>
+      match self.text.get(id) {
+        Some(f) => f(text)
+        None => ()
+      }
     _ => ()
   }
 }
-

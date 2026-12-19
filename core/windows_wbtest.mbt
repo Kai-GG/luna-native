@@ -1,13 +1,7 @@
 ///|
 fn two_windows(app : Scene) -> Array[Window] {
   let wins = [
-    Window::new(
-      0,
-      "Main",
-      column(1, [label(2, "main")]),
-      width=500,
-      height=400,
-    ),
+    Window::new(0, "Main", column(1, [label(2, "main")]), width=500, height=400),
   ]
   if app.flag.get() {
     wins.push(
@@ -57,7 +51,7 @@ test "window options: open, update and unchanged sends nothing" {
 
 ///|
 test "window options: a changed option is the matching command only" {
-    let app = Scene::new(fn(app) {
+  let app = Scene::new(fn(app) {
     [
       Window::new(
         0,
@@ -108,7 +102,8 @@ test "validate_windows rejects inverted or negative size limits" {
   }
   assert_true(bad(WindowOptions::new(min_width=-1)) is Err(InvalidWindow(0, _)))
   assert_true(
-    bad(WindowOptions::new(min_width=300, max_width=200)) is Err(InvalidWindow(0, _)),
+    bad(WindowOptions::new(min_width=300, max_width=200))
+    is Err(InvalidWindow(0, _)),
   )
   assert_true(bad(WindowOptions::new(max_height=100)) is Ok(_))
 }
@@ -165,7 +160,9 @@ impl App for Guard with fn windows(self) {
       Window::new(
         5,
         "Doc",
-        column(20, [label(21, if self.ask.get() { "Save changes?" } else { "doc" })]),
+        column(20, [
+          label(21, if self.ask.get() { "Save changes?" } else { "doc" }),
+        ]),
       ),
     )
   }
@@ -269,7 +266,10 @@ test "runtime window commands: size, move, centre" {
   assert_eq(Host::window_position(host, 7), (5, 6))
   app.runtime.center_window(7)
   assert_true(session.flush() is Ok(true))
-  assert_eq(Host::window_position(host, 7), ((1920 - 333) / 2, (1080 - 222) / 2))
+  assert_eq(
+    Host::window_position(host, 7),
+    ((1920 - 333) / 2, (1080 - 222) / 2),
+  )
 }
 
 ///|
@@ -277,7 +277,10 @@ test "WindowBounds: encode, decode, clamp and restore" {
   let b = WindowBounds::new(120, 80, 900, 640)
   assert_eq(b.encode(), "120,80,900,640")
   assert_eq(WindowBounds::decode("120,80,900,640"), Some(b))
-  assert_eq(WindowBounds::decode(" -20 , 5, 300,200 "), Some(WindowBounds::new(-20, 5, 300, 200)))
+  assert_eq(
+    WindowBounds::decode(" -20 , 5, 300,200 "),
+    Some(WindowBounds::new(-20, 5, 300, 200)),
+  )
   assert_eq(WindowBounds::decode("1,2,3"), None)
   assert_eq(WindowBounds::decode("a,2,3,4"), None)
   assert_eq(WindowBounds::decode("1,2,0,4"), None)
@@ -298,14 +301,25 @@ test "WindowBounds: encode, decode, clamp and restore" {
   let tiny = WindowBounds::new(10, 10, 5, 5).clamp(1920, 1080)
   assert_eq((tiny.width, tiny.height), (100, 80))
   // Unknown screen: only the minimum applies.
-  assert_eq(WindowBounds::new(9000, 9000, 800, 600).clamp(0, 0), WindowBounds::new(9000, 9000, 800, 600))
-  assert_eq(WindowBounds::restore("9000,9000,800,600", 1920, 1080), Some(WindowBounds::new(1840, 1000, 800, 600)))
+  assert_eq(
+    WindowBounds::new(9000, 9000, 800, 600).clamp(0, 0),
+    WindowBounds::new(9000, 9000, 800, 600),
+  )
+  assert_eq(
+    WindowBounds::restore("9000,9000,800,600", 1920, 1080),
+    Some(WindowBounds::new(1840, 1000, 800, 600)),
+  )
   assert_eq(WindowBounds::restore("junk", 1920, 1080), None)
 }
 
 ///|
 test "Window::with_bounds restores a stored geometry onto the window" {
-  let w = Window::new(3, "W", column(1, []), options=WindowOptions::new(center=true))
+  let w = Window::new(
+    3,
+    "W",
+    column(1, []),
+    options=WindowOptions::new(center=true),
+  )
   let r = w.with_bounds(WindowBounds::new(10, 20, 700, 500))
   assert_eq((r.width, r.height), (700, 500))
   assert_eq(r.options.position, Some((10, 20)))
@@ -325,5 +339,8 @@ test "geometry round trip: a moved window is saved, restored and clamped" {
   assert_true(session.pump() is Ok(true))
   assert_eq(saved.val, "300,200,640,480")
   let (sw, sh) = Host::screen_size(host)
-  assert_eq(WindowBounds::restore(saved.val, sw, sh), Some(WindowBounds::new(300, 200, 640, 480)))
+  assert_eq(
+    WindowBounds::restore(saved.val, sw, sh),
+    Some(WindowBounds::new(300, 200, 640, 480)),
+  )
 }

@@ -97,22 +97,16 @@ fn usage_text() -> String {
 ///|
 fn new_help() -> String {
   [
-    "luna new - scaffold a Luna Native TSX project",
-    "",
-    "Usage: luna new <project-name> [options]",
-    "",
-    "Creates <dir>/<project-name> with moon.mod, a multi-file TSX app (app/app.luna.tsx,",
+    "luna new - scaffold a Luna Native TSX project", "", "Usage: luna new <project-name> [options]",
+    "", "Creates <dir>/<project-name> with moon.mod, a multi-file TSX app (app/app.luna.tsx,",
     "app/components.luna.tsx, ...), the generated MoonBit, launchers for GTK 3, AppKit and",
     "Win32 (cmd/main, cmd/main_macos, cmd/main_windows), luna.json, .gitignore and a README.",
-    "",
-    "Options:",
-    "  --template <name>   basic (default): a counter with a shared component and helpers",
+    "", "Options:", "  --template <name>   basic (default): a counter with a shared component and helpers",
     "                      workbench: SplitPane, Tabs, VirtualList and a reactive context menu",
     "  --dir <path>        The directory to create the project in (default: .)",
     "  --luna-path <path>  Depend on a local luna-native checkout (a moon.work workspace)",
     "                      instead of the published module; lets the project build offline",
-    "  --force             Write into an existing, non-empty directory",
-    "  -h, --help          Show this help",
+    "  --force             Write into an existing, non-empty directory", "  -h, --help          Show this help",
     "",
   ].join("\n")
 }
@@ -120,47 +114,31 @@ fn new_help() -> String {
 ///|
 fn dev_help() -> String {
   [
-    "luna dev - the edit/rebuild/restart loop",
-    "",
-    "Usage: luna dev [entry.luna.tsx] [options]",
-    "",
-    "Compiles the entry and the .luna.tsx files it imports (transitively) to MoonBit,",
+    "luna dev - the edit/rebuild/restart loop", "", "Usage: luna dev [entry.luna.tsx] [options]",
+    "", "Compiles the entry and the .luna.tsx files it imports (transitively) to MoonBit,",
     "builds the launcher package with moon, starts the app, and then polls those files",
     "(mtime and size). When one changes, it regenerates the .gen.mbt, rebuilds, stops the",
     "running app (SIGTERM, then kill) and starts the new build. Compile errors are printed",
     "as file:line:col and the previous app keeps running; the next save tries again.",
-    "",
-    "Options:",
-    "  --dir <path>        Project directory (default: .)",
-    "  --package <pkg>     moon package to build and run (default: luna.json, else cmd/main",
+    "", "Options:", "  --dir <path>        Project directory (default: .)", "  --package <pkg>     moon package to build and run (default: luna.json, else cmd/main",
     "                      with the _macos / _windows suffix on those systems)",
     "  --once              Compile and build once, run the app until it exits, do not watch",
     "  --no-run            Compile and build but never start the app (headless / CI)",
-    "  --dry-run           Print the steps; write, build and start nothing",
-    "  --run-with <prog>   Start '<prog> <built binary>' instead of the binary (for example",
-    "                      xvfb-run on a machine without a display)",
-    "  --interval <ms>     Poll period (default 300)",
+    "  --dry-run           Print the steps; write, build and start nothing", "  --run-with <prog>   Start '<prog> <built binary>' instead of the binary (for example",
+    "                      xvfb-run on a machine without a display)", "  --interval <ms>     Poll period (default 300)",
     "  --polls <n>         Stop after n polls (0 = until Ctrl+C); used by tests and CI",
-    "  -h, --help          Show this help",
-    "",
+    "  -h, --help          Show this help", "",
   ].join("\n")
 }
 
 ///|
 fn check_help() -> String {
   [
-    "luna check - luna-tsx --check and moon check",
-    "",
-    "Usage: luna check [entry.luna.tsx] [options]",
-    "",
-    "Fails (exit 1) when a .luna.tsx has errors, when its generated .gen.mbt is missing or",
-    "out of date, or when moon check fails. Nothing is written.",
-    "",
-    "Options:",
-    "  --dir <path>        Project directory (default: .)",
-    "  --package <pkg>     moon package to check (default: the whole module)",
-    "  --tsx-only          Only verify the generated files; skip moon check",
-    "  -h, --help          Show this help",
+    "luna check - luna-tsx --check and moon check", "", "Usage: luna check [entry.luna.tsx] [options]",
+    "", "Fails (exit 1) when a .luna.tsx has errors, when its generated .gen.mbt is missing or",
+    "out of date, or when moon check fails. Nothing is written.", "", "Options:",
+    "  --dir <path>        Project directory (default: .)", "  --package <pkg>     moon package to check (default: the whole module)",
+    "  --tsx-only          Only verify the generated files; skip moon check", "  -h, --help          Show this help",
     "",
   ].join("\n")
 }
@@ -168,26 +146,16 @@ fn check_help() -> String {
 ///|
 fn bundle_help() -> String {
   [
-    "luna bundle - package a release build for this platform",
-    "",
-    "Usage: luna bundle [options]",
-    "",
-    "Builds the launcher package with moon --release and packages it:",
-    "  linux    <name>-<version>-linux-x64.tar.gz  (binary, README.txt, LICENSE, NOTICE, taffy/LICENSE-MIT)",
+    "luna bundle - package a release build for this platform", "", "Usage: luna bundle [options]",
+    "", "Builds the launcher package with moon --release and packages it:", "  linux    <name>-<version>-linux-x64.tar.gz  (binary, README.txt, LICENSE, NOTICE, taffy/LICENSE-MIT)",
     "  macos    <name>-<version>-macos-arm64.zip   (a signed .app via scripts/package-macos.sh)",
     "  windows  <name>-<version>-windows-x64.zip   (name.exe, README.txt, LICENSE, NOTICE, taffy/LICENSE-MIT)",
     "LICENSE and NOTICE of Luna Native travel with every archive (Apache-2.0 section 4(d)).",
-    "",
-    "Options:",
-    "  --dir <path>        Project directory (default: .)",
-    "  --package <pkg>     moon package to build (default: luna.json / cmd/main...)",
-    "  --out <dir>         Output directory (default: dist)",
-    "  --name <name>       Bundle name (default: the project name)",
-    "  --version <v>       Bundle version (default: version in moon.mod)",
-    "  --platform <os>     linux, macos or windows (default: the running system)",
+    "", "Options:", "  --dir <path>        Project directory (default: .)", "  --package <pkg>     moon package to build (default: luna.json / cmd/main...)",
+    "  --out <dir>         Output directory (default: dist)", "  --name <name>       Bundle name (default: the project name)",
+    "  --version <v>       Bundle version (default: version in moon.mod)", "  --platform <os>     linux, macos or windows (default: the running system)",
     "  --dry-run           Verify the inputs and print every step; build and write nothing",
-    "  -h, --help          Show this help",
-    "",
+    "  -h, --help          Show this help", "",
   ].join("\n")
 }
 
@@ -293,14 +261,16 @@ fn parse_new(args : Array[String]) -> Command raise UsageError {
     }
   }
   if names.length() != 1 {
-    raise UsageError("luna new needs exactly one project name; try luna new --help")
+    raise UsageError(
+      "luna new needs exactly one project name; try luna new --help",
+    )
   }
   if template != "basic" && template != "workbench" {
     raise UsageError("unknown template \"\{template}\"; use basic or workbench")
   }
   match check_project_name(names[0]) {
     Some(msg) => raise UsageError(msg)
-    None => New({ name: names[0], template, dir, luna_path, force })
+    None => New({ name: names[0], template, dir, luna_path, force, })
   }
 }
 
@@ -313,10 +283,8 @@ fn check_project_name(name : String) -> String? {
   }
   let cs = name.to_array()
   let first = cs[0]
-  if !(is_alnum(first)) {
-    return Some(
-      "project name \"\{name}\" must start with a letter or digit",
-    )
+  if !is_alnum(first) {
+    return Some("project name \"\{name}\" must start with a letter or digit")
   }
   for c in cs {
     if !(is_alnum(c) || c == '-' || c == '_' || c == '.') {
@@ -393,17 +361,7 @@ fn parse_dev(args : Array[String]) -> Command raise UsageError {
   if once && polls > 0 {
     raise UsageError("--once and --polls cannot be combined")
   }
-  Dev({
-      entry,
-      pkg,
-      dir,
-      once,
-      no_run,
-      dry_run,
-      interval_ms,
-      polls,
-      run_with,
-    })
+  Dev({ entry, pkg, dir, once, no_run, dry_run, interval_ms, polls, run_with, })
 }
 
 ///|
@@ -437,7 +395,7 @@ fn parse_check(args : Array[String]) -> Command raise UsageError {
       raise UsageError("luna check takes at most one entry file")
     }
   }
-  Check({ entry, pkg, dir, tsx_only })
+  Check({ entry, pkg, dir, tsx_only, })
 }
 
 ///|
@@ -485,15 +443,19 @@ fn parse_bundle(args : Array[String]) -> Command raise UsageError {
     } else if is_option(a, "--platform") {
       let (v, n) = take_value(args, i, "--platform")
       if v != "linux" && v != "macos" && v != "windows" {
-        raise UsageError("--platform must be linux, macos or windows, got \"\{v}\"")
+        raise UsageError(
+          "--platform must be linux, macos or windows, got \"\{v}\"",
+        )
       }
       platform = Some(v)
       i = n
     } else if a.has_prefix("-") {
       raise UsageError("unknown option \{a} for luna bundle")
     } else {
-      raise UsageError("luna bundle takes no positional arguments, got \"\{a}\"")
+      raise UsageError(
+        "luna bundle takes no positional arguments, got \"\{a}\"",
+      )
     }
   }
-  Bundle({ pkg, entry, dir, out, dry_run, platform, name, version })
+  Bundle({ pkg, entry, dir, out, dry_run, platform, name, version, })
 }

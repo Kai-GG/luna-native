@@ -110,7 +110,11 @@ async fn dev_cycle(
     return true
   }
   say("luna dev: building \{st.pkg}")
-  let code = run_cmd("moon", ["build", st.pkg, "--target", "native"], st.proj.root)
+  let code = run_cmd(
+    "moon",
+    ["build", st.pkg, "--target", "native"],
+    st.proj.root,
+  )
   if code != 0 {
     st.build_pending = true
     st.failing = true
@@ -160,7 +164,11 @@ async fn dev_plan(st : DevState, platform : String) -> Int32 {
   say("  project:  \{st.proj.root} (\{st.proj.name})")
   say("  platform: \{platform}")
   say("  entry:    \{st.proj.entry}")
-  let out_note = if c.changed { " (would be rewritten)" } else { " (up to date)" }
+  let out_note = if c.changed {
+    " (would be rewritten)"
+  } else {
+    " (up to date)"
+  }
   say("  output:   \{c.target}\{out_note}")
   let imports = if c.deps.length() == 0 { "(none)" } else { c.deps.join(", ") }
   say("  imports:  \{imports}")
@@ -234,9 +242,7 @@ async fn cmd_dev(o : DevOpts) -> Int32 {
     for p in now {
       seen[p.0] = p.1
     }
-    say(
-      "luna dev: watching \{now.length()} file(s); press Ctrl+C to stop",
-    )
+    say("luna dev: watching \{now.length()} file(s); press Ctrl+C to stop")
     let mut polls = 0
     while true {
       @async.sleep(o.interval_ms)

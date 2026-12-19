@@ -142,16 +142,26 @@ pub struct RepoExplorer {
   priv press : Map[Int32, () -> Unit]
   priv text : Map[Int32, (String) -> Unit]
   priv menu : Map[Int32, () -> Unit]
-  priv option : Map[Int32, (Int) -> Unit]
+  priv option : Map[Int32, (Int32) -> Unit]
   priv slide : Map[Int32, (Double) -> Unit]
-  priv imgload : Map[Int32, (Int, Int) -> Unit]
+  priv imgload : Map[Int32, (Int32, Int32) -> Unit]
   priv imgerr : Map[Int32, () -> Unit]
   priv shortcut : Map[Int32, () -> Unit]
 }
 
 ///|
 pub fn RepoExplorer::new() -> RepoExplorer {
-  { runtime: @core.Runtime::new(), press: Map([]), text: Map([]), menu: Map([]), option: Map([]), slide: Map([]), imgload: Map([]), imgerr: Map([]), shortcut: Map([]) }
+  {
+    runtime: @core.Runtime::new(),
+    press: Map([]),
+    text: Map([]),
+    menu: Map([]),
+    option: Map([]),
+    slide: Map([]),
+    imgload: Map([]),
+    imgerr: Map([]),
+    shortcut: Map([]),
+  }
 }
 
 ///|
@@ -162,108 +172,412 @@ pub impl @core.App for RepoExplorer with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for RepoExplorer with fn view(_) {
-  @core.column(8, [
-    @core.row(9, [
-      @core.label(10, "GitHub Repo Explorer", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-      @core.label(11, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-      @core.label(12, ""),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(10.0) }),
-    @core.row(13, [
-      @core.input(14, "", style={ ..@core.Style::new(), flex_grow: 1.0 }),
-      @core.select(15, []),
-      @core.button(16, "Refresh"),
-      @core.button(17, "Cancel"),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-    @core.progress(18),
-    @core.column(19, []),
-    @core.row(20, [
-      @core.column(21, [
-        @core.row(22, [
-          @core.image(23, @core.Empty, style={ ..@core.Style::new(), width: @core.px(72.0), height: @core.px(72.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }, fit=@core.Cover),
-          @core.column(24, [
-            @core.label(25, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }, menu=[
-              @core.menu_item(26, "Bookmark this repository"),
-              @core.menu_item(27, "Remove bookmark"),
-              @core.menu_separator(),
-              @core.menu_item(28, "Reset notes"),
-            ]),
-            @core.label(29, ""),
-          ], style={ ..@core.Style::new(), flex_grow: 1.0, gap: @core.gap_all(2.0) }),
-        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(10.0) }),
-        @core.row(30, [
-          @core.column(31, [
-            @core.label(32, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-            @core.label(33, "Stars"),
-          ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-          @core.column(34, [
-            @core.label(35, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-            @core.label(36, "Forks"),
-          ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-          @core.column(37, [
-            @core.label(38, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-            @core.label(39, "Open issues"),
-          ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
-        ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
-        @core.row(40, [
-          @core.label(41, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-          @core.label(42, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-          @core.label(43, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), flex_wrap: @core.FlexWrap::Wrap, gap: @core.gap_all(6.0) }),
-        @core.row(44, [
-          @core.button(45, ""),
-        ], style={ ..@core.Style::new(), gap: @core.gap_all(6.0) }),
-        @core.label(46, "BOOKMARKS", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-        @core.column(47, [
-          @core.column(48, []),
-        ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-        @core.column(49, []),
-      ], style={ ..@core.Style::new(), width: @core.px(320.0), gap: @core.gap_all(8.0) }),
-      @core.column(50, [
-        @core.row(51, [
-          @core.label(52, "ISSUES", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-          @core.select(53, state_names),
-          @core.select(54, sort_names),
-          @core.slider(55, style={ ..@core.Style::new(), flex_grow: 1.0 }, min=5.0, max=30.0, step=5.0),
-          @core.label(56, ""),
-        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-        @core.label(57, ""),
-        @core.scroll(58, [
-          @core.column(59, [
-            @core.column(60, []),
-          ], style={ ..@core.Style::new(), gap: @core.gap_all(4.0) }),
-        ], style={ ..@core.Style::new(), flex_grow: 1.0 }),
-        @core.column(61, []),
-        @core.label(62, "NOTES (saved per repository in the data file)", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-        @core.textarea(63, "", style={ ..@core.Style::new(), height: @core.px(110.0) }),
-        @core.row(64, [
-          @core.button(65, "Save"),
-          @core.button(66, "Reload"),
-          @core.button(67, "Export notes"),
-          @core.label(68, "", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold) } }),
-          @core.label(69, ""),
-          @core.slider(70, style={ ..@core.Style::new(), width: @core.px(140.0) }, min=80.0, max=160.0, step=10.0),
-        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
-      ], style={ ..@core.Style::new(), flex_grow: 1.0, gap: @core.gap_all(8.0) }),
-    ], style={ ..@core.Style::new(), flex_grow: 1.0, gap: @core.gap_all(12.0) }),
-    @core.label(71, ""),
-  ], style={ ..@core.Style::new(), padding: @core.edges_all(12.0), gap: @core.gap_all(10.0) })
+  @core.column(
+    8,
+    [
+      @core.row(
+        9,
+        [
+          @core.label(10, "GitHub Repo Explorer", style={
+            ..@core.Style::new(),
+            flex_grow: 1.0,
+            visual: {
+              ..@core.VisualStyle::new(),
+              font_weight: Some(@core.FontWeight::Bold),
+            },
+          }),
+          @core.label(11, "", style={
+            ..@core.Style::new(),
+            flex_shrink: 0.0,
+            padding: @core.edges_all(4.0),
+            visual: {
+              ..@core.VisualStyle::new(),
+              font_weight: Some(@core.FontWeight::Semibold),
+              border_radius: 10.0,
+            },
+          }),
+          @core.label(12, ""),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(10.0),
+        },
+      ),
+      @core.row(
+        13,
+        [
+          @core.input(14, "", style={ ..@core.Style::new(), flex_grow: 1.0, }),
+          @core.select(15, []),
+          @core.button(16, "Refresh"),
+          @core.button(17, "Cancel"),
+        ],
+        style={
+          ..@core.Style::new(),
+          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+          gap: @core.gap_all(8.0),
+        },
+      ),
+      @core.progress(18),
+      @core.column(19, []),
+      @core.row(
+        20,
+        [
+          @core.column(
+            21,
+            [
+              @core.row(
+                22,
+                [
+                  @core.image(
+                    23,
+                    @core.Empty,
+                    style={
+                      ..@core.Style::new(),
+                      width: @core.px(72.0),
+                      height: @core.px(72.0),
+                      border: {
+                        left: @core.lp_px(1.0),
+                        right: @core.lp_px(1.0),
+                        top: @core.lp_px(1.0),
+                        bottom: @core.lp_px(1.0),
+                      },
+                      visual: {
+                        ..@core.VisualStyle::new(),
+                        border_radius: 8.0,
+                      },
+                    },
+                    fit=@core.Cover,
+                  ),
+                  @core.column(
+                    24,
+                    [
+                      @core.label(
+                        25,
+                        "",
+                        style={
+                          ..@core.Style::new(),
+                          visual: {
+                            ..@core.VisualStyle::new(),
+                            font_weight: Some(@core.FontWeight::Bold),
+                          },
+                        },
+                        menu=[
+                          @core.menu_item(26, "Bookmark this repository"),
+                          @core.menu_item(27, "Remove bookmark"),
+                          @core.menu_separator(),
+                          @core.menu_item(28, "Reset notes"),
+                        ],
+                      ),
+                      @core.label(29, ""),
+                    ],
+                    style={
+                      ..@core.Style::new(),
+                      flex_grow: 1.0,
+                      gap: @core.gap_all(2.0),
+                    },
+                  ),
+                ],
+                style={
+                  ..@core.Style::new(),
+                  align_items: @core.AlignItems::new(
+                    @core.AlignItemsKeyword::Center,
+                  ),
+                  gap: @core.gap_all(10.0),
+                },
+              ),
+              @core.row(
+                30,
+                [
+                  @core.column(
+                    31,
+                    [
+                      @core.label(32, "", style={
+                        ..@core.Style::new(),
+                        visual: {
+                          ..@core.VisualStyle::new(),
+                          font_weight: Some(@core.FontWeight::Bold),
+                        },
+                      }),
+                      @core.label(33, "Stars"),
+                    ],
+                    style={
+                      ..@core.Style::new(),
+                      flex_grow: 1.0,
+                      padding: @core.edges_all(8.0),
+                      border: {
+                        left: @core.lp_px(1.0),
+                        right: @core.lp_px(1.0),
+                        top: @core.lp_px(1.0),
+                        bottom: @core.lp_px(1.0),
+                      },
+                      gap: @core.gap_all(2.0),
+                      visual: {
+                        ..@core.VisualStyle::new(),
+                        border_radius: 8.0,
+                      },
+                    },
+                  ),
+                  @core.column(
+                    34,
+                    [
+                      @core.label(35, "", style={
+                        ..@core.Style::new(),
+                        visual: {
+                          ..@core.VisualStyle::new(),
+                          font_weight: Some(@core.FontWeight::Bold),
+                        },
+                      }),
+                      @core.label(36, "Forks"),
+                    ],
+                    style={
+                      ..@core.Style::new(),
+                      flex_grow: 1.0,
+                      padding: @core.edges_all(8.0),
+                      border: {
+                        left: @core.lp_px(1.0),
+                        right: @core.lp_px(1.0),
+                        top: @core.lp_px(1.0),
+                        bottom: @core.lp_px(1.0),
+                      },
+                      gap: @core.gap_all(2.0),
+                      visual: {
+                        ..@core.VisualStyle::new(),
+                        border_radius: 8.0,
+                      },
+                    },
+                  ),
+                  @core.column(
+                    37,
+                    [
+                      @core.label(38, "", style={
+                        ..@core.Style::new(),
+                        visual: {
+                          ..@core.VisualStyle::new(),
+                          font_weight: Some(@core.FontWeight::Bold),
+                        },
+                      }),
+                      @core.label(39, "Open issues"),
+                    ],
+                    style={
+                      ..@core.Style::new(),
+                      flex_grow: 1.0,
+                      padding: @core.edges_all(8.0),
+                      border: {
+                        left: @core.lp_px(1.0),
+                        right: @core.lp_px(1.0),
+                        top: @core.lp_px(1.0),
+                        bottom: @core.lp_px(1.0),
+                      },
+                      gap: @core.gap_all(2.0),
+                      visual: {
+                        ..@core.VisualStyle::new(),
+                        border_radius: 8.0,
+                      },
+                    },
+                  ),
+                ],
+                style={ ..@core.Style::new(), gap: @core.gap_all(6.0), },
+              ),
+              @core.row(
+                40,
+                [
+                  @core.label(41, "", style={
+                    ..@core.Style::new(),
+                    flex_shrink: 0.0,
+                    padding: @core.edges_all(4.0),
+                    visual: {
+                      ..@core.VisualStyle::new(),
+                      font_weight: Some(@core.FontWeight::Semibold),
+                      border_radius: 10.0,
+                    },
+                  }),
+                  @core.label(42, "", style={
+                    ..@core.Style::new(),
+                    flex_shrink: 0.0,
+                    padding: @core.edges_all(4.0),
+                    visual: {
+                      ..@core.VisualStyle::new(),
+                      font_weight: Some(@core.FontWeight::Semibold),
+                      border_radius: 10.0,
+                    },
+                  }),
+                  @core.label(43, "", style={
+                    ..@core.Style::new(),
+                    flex_shrink: 0.0,
+                    padding: @core.edges_all(4.0),
+                    visual: {
+                      ..@core.VisualStyle::new(),
+                      font_weight: Some(@core.FontWeight::Semibold),
+                      border_radius: 10.0,
+                    },
+                  }),
+                ],
+                style={
+                  ..@core.Style::new(),
+                  align_items: @core.AlignItems::new(
+                    @core.AlignItemsKeyword::Center,
+                  ),
+                  flex_wrap: @core.FlexWrap::Wrap,
+                  gap: @core.gap_all(6.0),
+                },
+              ),
+              @core.row(44, [@core.button(45, "")], style={
+                ..@core.Style::new(),
+                gap: @core.gap_all(6.0),
+              }),
+              @core.label(46, "BOOKMARKS", style={
+                ..@core.Style::new(),
+                visual: {
+                  ..@core.VisualStyle::new(),
+                  font_weight: Some(@core.FontWeight::Bold),
+                },
+              }),
+              @core.column(47, [@core.column(48, [])], style={
+                ..@core.Style::new(),
+                gap: @core.gap_all(4.0),
+              }),
+              @core.column(49, []),
+            ],
+            style={
+              ..@core.Style::new(),
+              width: @core.px(320.0),
+              gap: @core.gap_all(8.0),
+            },
+          ),
+          @core.column(
+            50,
+            [
+              @core.row(
+                51,
+                [
+                  @core.label(52, "ISSUES", style={
+                    ..@core.Style::new(),
+                    visual: {
+                      ..@core.VisualStyle::new(),
+                      font_weight: Some(@core.FontWeight::Bold),
+                    },
+                  }),
+                  @core.select(53, state_names),
+                  @core.select(54, sort_names),
+                  @core.slider(
+                    55,
+                    style={ ..@core.Style::new(), flex_grow: 1.0, },
+                    min=5.0,
+                    max=30.0,
+                    step=5.0,
+                  ),
+                  @core.label(56, ""),
+                ],
+                style={
+                  ..@core.Style::new(),
+                  align_items: @core.AlignItems::new(
+                    @core.AlignItemsKeyword::Center,
+                  ),
+                  gap: @core.gap_all(8.0),
+                },
+              ),
+              @core.label(57, ""),
+              @core.scroll(
+                58,
+                [
+                  @core.column(59, [@core.column(60, [])], style={
+                    ..@core.Style::new(),
+                    gap: @core.gap_all(4.0),
+                  }),
+                ],
+                style={ ..@core.Style::new(), flex_grow: 1.0, },
+              ),
+              @core.column(61, []),
+              @core.label(62, "NOTES (saved per repository in the data file)", style={
+                ..@core.Style::new(),
+                visual: {
+                  ..@core.VisualStyle::new(),
+                  font_weight: Some(@core.FontWeight::Bold),
+                },
+              }),
+              @core.textarea(63, "", style={
+                ..@core.Style::new(),
+                height: @core.px(110.0),
+              }),
+              @core.row(
+                64,
+                [
+                  @core.button(65, "Save"),
+                  @core.button(66, "Reload"),
+                  @core.button(67, "Export notes"),
+                  @core.label(68, "", style={
+                    ..@core.Style::new(),
+                    flex_grow: 1.0,
+                    visual: {
+                      ..@core.VisualStyle::new(),
+                      font_weight: Some(@core.FontWeight::Semibold),
+                    },
+                  }),
+                  @core.label(69, ""),
+                  @core.slider(
+                    70,
+                    style={ ..@core.Style::new(), width: @core.px(140.0), },
+                    min=80.0,
+                    max=160.0,
+                    step=10.0,
+                  ),
+                ],
+                style={
+                  ..@core.Style::new(),
+                  align_items: @core.AlignItems::new(
+                    @core.AlignItemsKeyword::Center,
+                  ),
+                  gap: @core.gap_all(8.0),
+                },
+              ),
+            ],
+            style={
+              ..@core.Style::new(),
+              flex_grow: 1.0,
+              gap: @core.gap_all(8.0),
+            },
+          ),
+        ],
+        style={
+          ..@core.Style::new(),
+          flex_grow: 1.0,
+          gap: @core.gap_all(12.0),
+        },
+      ),
+      @core.label(71, ""),
+    ],
+    style={
+      ..@core.Style::new(),
+      padding: @core.edges_all(12.0),
+      gap: @core.gap_all(10.0),
+    },
+  )
 }
 
 ///|
 pub impl @core.App for RepoExplorer with fn windows(self) {
   [
-    @core.Window::new(0, "Luna Native", @core.App::view(self), width=980, height=720, menus=[
-      @core.menu("File", [
-        @core.menu_item(1, "Refresh"),
-        @core.menu_item(2, "Save"),
-        @core.menu_item(3, "Reload from file"),
-        @core.menu_item(4, "Export notes"),
-      ]),
-    ], shortcuts=[
+    @core.Window::new(
+      0,
+      "Luna Native",
+      @core.App::view(self),
+      width=980,
+      height=720,
+      menus=[
+        @core.menu("File", [
+          @core.menu_item(1, "Refresh"),
+          @core.menu_item(2, "Save"),
+          @core.menu_item(3, "Reload from file"),
+          @core.menu_item(4, "Export notes"),
+        ]),
+      ],
+      shortcuts=[
         @core.shortcut(5, "Mod+R"),
         @core.shortcut(6, "Mod+S"),
         @core.shortcut(7, "Mod+L"),
-    ]),
+      ],
+    ),
   ]
 }
 
@@ -297,25 +611,41 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   // @luna-tsx examples/repo_explorer/app.luna.tsx:86:3
   let bannerText = rt.create_memo(fn() { model.get().error })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:87:3
-  let issues = rt.create_memo(fn() { visible_issues(model.get().issues, store.get().prefs.sort, store.get().prefs.limit) })
+  let issues = rt.create_memo(fn() {
+    visible_issues(
+      model.get().issues,
+      store.get().prefs.sort,
+      store.get().prefs.limit,
+    )
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:88:3
   let note = rt.create_memo(fn() { store_note(store.get(), model.get().target) })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:89:3
-  let bookmarked = rt.create_memo(fn() { store_is_bookmarked(store.get(), model.get().target) })
+  let bookmarked = rt.create_memo(fn() {
+    store_is_bookmarked(store.get(), model.get().target)
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:90:3
-  let windowTitle = rt.create_memo(fn() { "Repo Explorer - \{model_title(model.get())}\{if dirty.get() { " *" } else { "" }}" })
+  let windowTitle = rt.create_memo(fn() {
+    "Repo Explorer - \{model_title(model.get())}\{if dirty.get() { " *" } else { "" }}"
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:93:3
   fn refresh() {
     let target = repo_ref_or_empty(input.get())
     if target == "" {
-      model.update(fn(m) { model_failed(m, "Enter a repository as owner/name, for example moonbitlang/core") })
+      model.update(fn(m) {
+        model_failed(
+          m, "Enter a repository as owner/name, for example moonbitlang/core",
+        )
+      })
     } else {
       rt.batch(fn() {
         model.update(fn(m) { model_begin(m, target) })
         store.update(fn(s) { store_set_last_repo(s, target) })
         saved.update(fn(s) { store_set_last_repo(s, target) })
       })
-      start_load(target, store.get().prefs.issue_state, limit_max, fn(ev) { model.update(fn(m) { model_apply(m, ev) }) })
+      start_load(target, store.get().prefs.issue_state, limit_max, fn(ev) {
+        model.update(fn(m) { model_apply(m, ev) })
+      })
     }
   }
   // @luna-tsx examples/repo_explorer/app.luna.tsx:108:3
@@ -355,13 +685,27 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
     if target == "" {
       flash.set("Open a repository first")
     } else {
-      export_notes_async(target, store_note(store.get(), target), fn(r) { flash.set(if r.has_prefix("error: ") { "Export failed: \{r}" } else { "Exported to \{r}" }) })
+      export_notes_async(target, store_note(store.get(), target), fn(r) {
+        flash.set(
+          if r.has_prefix("error: ") {
+            "Export failed: \{r}"
+          } else {
+            "Exported to \{r}"
+          },
+        )
+      })
     }
   }
   // @luna-tsx examples/repo_explorer/app.luna.tsx:150:3
   fn toggleBookmark() {
     let target = model.get().target
-    store.update(fn(s) { if store_is_bookmarked(s, target) { store_without_bookmark(s, target) } else { store_with_bookmark(s, target) } })
+    store.update(fn(s) {
+      if store_is_bookmarked(s, target) {
+        store_without_bookmark(s, target)
+      } else {
+        store_with_bookmark(s, target)
+      }
+    })
   }
   // @luna-tsx examples/repo_explorer/app.luna.tsx:155:3
   fn openRepo(name : String) {
@@ -388,14 +732,49 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   self.shortcut[5] = fn() { refresh() }
   self.shortcut[6] = fn() { save() }
   self.shortcut[7] = fn() { rt.focus(id_repo_input) }
-  rt.bind_visual_style(8, fn() { { ..@core.VisualStyle::new(), background_color: Some(rt.palette().surface) } })
-  rt.bind_visual_style(10, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(20.0, pct.get())), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(8, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      background_color: Some(rt.palette().surface),
+    }
+  })
+  rt.bind_visual_style(10, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(20.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:189:12 <StatusBadge>
-  rt.bind_visual_style(11, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((status_tone(model.get())), rt.is_dark())), color: Some(tone_fg((status_tone(model.get())), rt.is_dark())) } })
+  rt.bind_visual_style(11, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Semibold),
+      border_radius: 10.0,
+      background_color: Some(tone_bg(status_tone(model.get()), rt.is_dark())),
+      color: Some(tone_fg(status_tone(model.get()), rt.is_dark())),
+    }
+  })
   rt.bind_text(11, fn() { "\{(status_label(model.get()))}" })
-  rt.bind_visual_style(12, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
-  rt.bind_text(12, fn() { "\{if rt.is_dark() { "Dark theme" } else { "Light theme" }}" })
-  rt.bind_visual_style(14, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
+  rt.bind_visual_style(12, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
+  rt.bind_text(12, fn() {
+    "\{if rt.is_dark() { "Dark theme" } else { "Light theme" }}"
+  })
+  rt.bind_visual_style(14, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      color: Some(rt.palette().text),
+      background_color: Some(rt.palette().input),
+    }
+  })
   self.text[14] = fn(t) { input.set(t) }
   rt.bind_text(14, fn() { input.get() })
   rt.bind_options(15, fn() { presets })
@@ -411,78 +790,245 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   // @luna-tsx examples/repo_explorer/app.luna.tsx:206:10
   rt.show(19, fn() { bannerText.get() != "" }, fn() {
     let _id1 = rt.new_id()
-    rt.bind_visual_style(_id1, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().danger) } })
+    rt.bind_visual_style(_id1, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        border_radius: 6.0,
+        background_color: Some(rt.palette().danger),
+      }
+    })
     let _id2 = rt.new_id()
-    rt.bind_visual_style(_id2, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().on_danger), font_size: Some(scaled(13.0, pct.get())) } })
+    rt.bind_visual_style(_id2, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        color: Some(rt.palette().on_danger),
+        font_size: Some(scaled(13.0, pct.get())),
+      }
+    })
     rt.bind_text(_id2, fn() { "\{bannerText.get()}" })
     let _id3 = rt.new_id()
     self.press[_id3] = fn() { model.update(fn(m) { model_dismiss_error(m) }) }
     rt.on_cleanup(fn() { self.press.remove(_id3) })
-    @core.row(_id1, [
-      @core.label(_id2, "", style={ ..@core.Style::new(), flex_grow: 1.0 }),
-      @core.button(_id3, "Dismiss"),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: @core.edges_all(8.0), gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } })
+    @core.row(
+      _id1,
+      [
+        @core.label(_id2, "", style={ ..@core.Style::new(), flex_grow: 1.0, }),
+        @core.button(_id3, "Dismiss"),
+      ],
+      style={
+        ..@core.Style::new(),
+        align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+        padding: @core.edges_all(8.0),
+        gap: @core.gap_all(8.0),
+        visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+      },
+    )
   })
-  rt.bind_visual_style(23, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border) } })
+  rt.bind_visual_style(23, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      border_color: Some(rt.palette().border),
+    }
+  })
   rt.bind_image(23, fn() { avatar_source(avatar.get()) })
-  self.imgerr[23] = fn() { flash.set("The avatar could not be decoded; showing a placeholder") }
-  rt.bind_visual_style(25, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(16.0, pct.get())), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
-  self.menu[26] = fn() { store.update(fn(s) { store_with_bookmark(s, model.get().target) }) }
-  self.menu[27] = fn() { store.update(fn(s) { store_without_bookmark(s, model.get().target) }) }
-  self.menu[28] = fn() { store.update(fn(s) { store_with_note(s, model.get().target, "") }) }
+  self.imgerr[23] = fn() {
+    flash.set("The avatar could not be decoded; showing a placeholder")
+  }
+  rt.bind_visual_style(25, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(16.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
+  self.menu[26] = fn() {
+    store.update(fn(s) { store_with_bookmark(s, model.get().target) })
+  }
+  self.menu[27] = fn() {
+    store.update(fn(s) { store_without_bookmark(s, model.get().target) })
+  }
+  self.menu[28] = fn() {
+    store.update(fn(s) { store_with_note(s, model.get().target, "") })
+  }
   rt.bind_text(25, fn() { "\{model_title(model.get())}" })
-  rt.bind_visual_style(29, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(29, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
   rt.bind_text(29, fn() { "\{repo_description(repo.get())}" })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:243:16 <StatCard>
-  rt.bind_visual_style(31, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
-  rt.bind_visual_style(32, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(18.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(31, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      border_color: Some(rt.palette().border),
+      background_color: Some(rt.palette().card),
+    }
+  })
+  rt.bind_visual_style(32, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(18.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(32, fn() { "\{(repo_stars(repo.get()))}" })
-  rt.bind_visual_style(33, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(11.0, (pct.get()))), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(33, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(11.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:244:16 <StatCard>
-  rt.bind_visual_style(34, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
-  rt.bind_visual_style(35, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(18.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(34, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      border_color: Some(rt.palette().border),
+      background_color: Some(rt.palette().card),
+    }
+  })
+  rt.bind_visual_style(35, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(18.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(35, fn() { "\{(repo_forks(repo.get()))}" })
-  rt.bind_visual_style(36, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(11.0, (pct.get()))), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(36, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(11.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:245:16 <StatCard>
-  rt.bind_visual_style(37, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
-  rt.bind_visual_style(38, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(18.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(37, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      border_radius: 8.0,
+      border_color: Some(rt.palette().border),
+      background_color: Some(rt.palette().card),
+    }
+  })
+  rt.bind_visual_style(38, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(18.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(38, fn() { "\{(repo_open_issues(repo.get()))}" })
-  rt.bind_visual_style(39, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(11.0, (pct.get()))), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(39, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(11.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:248:16 <StatusBadge>
-  rt.bind_visual_style(41, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg("info", rt.is_dark())), color: Some(tone_fg("info", rt.is_dark())) } })
+  rt.bind_visual_style(41, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Semibold),
+      border_radius: 10.0,
+      background_color: Some(tone_bg("info", rt.is_dark())),
+      color: Some(tone_fg("info", rt.is_dark())),
+    }
+  })
   rt.bind_text(41, fn() { "\{(repo_language(repo.get()))}" })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:249:16 <StatusBadge>
-  rt.bind_visual_style(42, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg("done", rt.is_dark())), color: Some(tone_fg("done", rt.is_dark())) } })
+  rt.bind_visual_style(42, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Semibold),
+      border_radius: 10.0,
+      background_color: Some(tone_bg("done", rt.is_dark())),
+      color: Some(tone_fg("done", rt.is_dark())),
+    }
+  })
   rt.bind_text(42, fn() { "\{(repo_license(repo.get()))}" })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:250:16 <StatusBadge>
-  rt.bind_visual_style(43, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((if bookmarked.get() { "ok" } else { "neutral" }), rt.is_dark())), color: Some(tone_fg((if bookmarked.get() { "ok" } else { "neutral" }), rt.is_dark())) } })
-  rt.bind_text(43, fn() { "\{(if bookmarked.get() { "Bookmarked" } else { "Not bookmarked" })}" })
+  rt.bind_visual_style(43, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Semibold),
+      border_radius: 10.0,
+      background_color: Some(
+        tone_bg(if bookmarked.get() { "ok" } else { "neutral" }, rt.is_dark()),
+      ),
+      color: Some(
+        tone_fg(if bookmarked.get() { "ok" } else { "neutral" }, rt.is_dark()),
+      ),
+    }
+  })
+  rt.bind_text(43, fn() {
+    "\{(if bookmarked.get() { "Bookmarked" } else { "Not bookmarked" })}"
+  })
   rt.bind_enabled(45, fn() { model.get().target != "" })
   self.press[45] = fn() { toggleBookmark() }
-  rt.bind_text(45, fn() { "\{if bookmarked.get() { "Remove bookmark" } else { "Bookmark" }}" })
+  rt.bind_text(45, fn() {
+    "\{if bookmarked.get() { "Remove bookmark" } else { "Bookmark" }}"
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:257:14 <SectionHeader>
-  rt.bind_visual_style(46, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(46, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(13.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().muted),
+    }
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:259:16
-  rt.for_each_indexed(48, fn() { store.get().bookmarks }, fn(b) { b }, fn(name, index) {
+  rt.for_each_indexed(48, fn() { store.get().bookmarks }, fn(b) { b }, fn(
+    name,
+    index,
+  ) {
     let _id4 = rt.new_id()
     self.press[_id4] = fn() { openRepo(name()) }
     rt.on_cleanup(fn() { self.press.remove(_id4) })
     let _id5 = rt.new_id()
-    self.menu[_id5] = fn() { store.update(fn(s) { store_without_bookmark(s, name()) }) }
+    self.menu[_id5] = fn() {
+      store.update(fn(s) { store_without_bookmark(s, name()) })
+    }
     rt.on_cleanup(fn() { self.menu.remove(_id5) })
     rt.bind_text(_id4, fn() { "\{index() + 1}. \{name()}" })
-    @core.button(_id4, "", menu=[
-      @core.menu_item(_id5, "Remove bookmark"),
-    ])
+    @core.button(_id4, "", menu=[@core.menu_item(_id5, "Remove bookmark")])
   })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:270:14
   rt.show(49, fn() { store.get().bookmarks.length() == 0 }, fn() {
     let _id6 = rt.new_id()
-    rt.bind_visual_style(_id6, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
+    rt.bind_visual_style(_id6, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        font_size: Some(scaled(12.0, pct.get())),
+        color: Some(rt.palette().muted),
+      }
+    })
     @core.label(_id6, "No bookmarks yet. Right-click the repository name.")
   })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:277:16 <SectionHeader>
-  rt.bind_visual_style(52, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
+  rt.bind_visual_style(52, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(13.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().muted),
+    }
+  })
   rt.bind_selected(53, fn() { store.get().prefs.issue_state })
   self.option[53] = fn(i) {
     store.update(fn(s) { store_set_issue_state(s, i) })
@@ -491,59 +1037,217 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
   rt.bind_selected(54, fn() { store.get().prefs.sort })
   self.option[54] = fn(i) { store.update(fn(s) { store_set_sort(s, i) }) }
   rt.bind_value(55, fn() { store.get().prefs.limit.to_double() })
-  self.slide[55] = fn(v) { store.update(fn(s) { store_set_limit(s, v.to_int()) }) }
-  rt.bind_visual_style(56, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().text) } })
+  self.slide[55] = fn(v) {
+    store.update(fn(s) { store_set_limit(s, v.to_int()) })
+  }
+  rt.bind_visual_style(56, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(56, fn() { "Show \{store.get().prefs.limit}" })
-  rt.bind_visual_style(57, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
-  rt.bind_text(57, fn() { "\{issues.get().length()} of \{model.get().issues.length()} issues" })
+  rt.bind_visual_style(57, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
+  rt.bind_text(57, fn() {
+    "\{issues.get().length()} of \{model.get().issues.length()} issues"
+  })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:304:18
-  rt.for_each_indexed(60, fn() { issues.get() }, fn(i) { i.number }, fn(issue, index) {
+  rt.for_each_indexed(60, fn() { issues.get() }, fn(i) { i.number }, fn(
+    issue,
+    index,
+  ) {
     // @luna-tsx examples/repo_explorer/app.luna.tsx:305:39 <IssueRow>
     let _id7 = rt.new_id()
-    rt.bind_visual_style(_id7, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
+    rt.bind_visual_style(_id7, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        border_radius: 6.0,
+        border_color: Some(rt.palette().border),
+        background_color: Some(rt.palette().card),
+      }
+    })
     let _id8 = rt.new_id()
-    rt.bind_visual_style(_id8, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
+    rt.bind_visual_style(_id8, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        font_size: Some(scaled(12.0, pct.get())),
+        font_weight: Some(@core.FontWeight::Bold),
+        color: Some(rt.palette().muted),
+      }
+    })
     rt.bind_text(_id8, fn() { "\{(index() + 1)}." })
     let _id9 = rt.new_id()
-    rt.bind_visual_style(_id9, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(14.0, (pct.get()))), color: Some(rt.palette().text) } })
+    rt.bind_visual_style(_id9, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        font_size: Some(scaled(14.0, pct.get())),
+        color: Some(rt.palette().text),
+      }
+    })
     rt.bind_text(_id9, fn() { "\{issue_summary((issue()))}" })
     // @luna-tsx examples/repo_explorer/app.luna.tsx:65:8 <StatusBadge>
     let _id10 = rt.new_id()
-    rt.bind_visual_style(_id10, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, ((pct.get())))), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((if (issue()).state == "closed" { "done" } else { "ok" }), rt.is_dark())), color: Some(tone_fg((if (issue()).state == "closed" { "done" } else { "ok" }), rt.is_dark())) } })
+    rt.bind_visual_style(_id10, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        font_size: Some(scaled(12.0, pct.get())),
+        font_weight: Some(@core.FontWeight::Semibold),
+        border_radius: 10.0,
+        background_color: Some(
+          tone_bg(
+            if issue().state == "closed" {
+              "done"
+            } else {
+              "ok"
+            },
+            rt.is_dark(),
+          ),
+        ),
+        color: Some(
+          tone_fg(
+            if issue().state == "closed" {
+              "done"
+            } else {
+              "ok"
+            },
+            rt.is_dark(),
+          ),
+        ),
+      }
+    })
     rt.bind_text(_id10, fn() { "\{((issue()).state)}" })
     let _id11 = rt.new_id()
-    rt.bind_visual_style(_id11, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, (pct.get()))), color: Some(rt.palette().muted) } })
+    rt.bind_visual_style(_id11, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        font_size: Some(scaled(12.0, pct.get())),
+        color: Some(rt.palette().muted),
+      }
+    })
     rt.bind_text(_id11, fn() { "\{issue_meta((issue()))}" })
-    @core.row(_id7, [
-      @core.label(_id8, "", style={ ..@core.Style::new(), flex_shrink: 0.0, visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Bold) } }),
-      @core.label(_id9, "", style={ ..@core.Style::new(), flex_grow: 1.0, min_width: @core.lpa_px(0.0) }),
-      @core.label(_id10, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
-      @core.label(_id11, "", style={ ..@core.Style::new(), flex_shrink: 0.0 }),
-    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: @core.edges_all(6.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } })
+    @core.row(
+      _id7,
+      [
+        @core.label(_id8, "", style={
+          ..@core.Style::new(),
+          flex_shrink: 0.0,
+          visual: {
+            ..@core.VisualStyle::new(),
+            font_weight: Some(@core.FontWeight::Bold),
+          },
+        }),
+        @core.label(_id9, "", style={
+          ..@core.Style::new(),
+          flex_grow: 1.0,
+          min_width: @core.lpa_px(0.0),
+        }),
+        @core.label(_id10, "", style={
+          ..@core.Style::new(),
+          flex_shrink: 0.0,
+          padding: @core.edges_all(4.0),
+          visual: {
+            ..@core.VisualStyle::new(),
+            font_weight: Some(@core.FontWeight::Semibold),
+            border_radius: 10.0,
+          },
+        }),
+        @core.label(_id11, "", style={ ..@core.Style::new(), flex_shrink: 0.0, }),
+      ],
+      style={
+        ..@core.Style::new(),
+        align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
+        padding: @core.edges_all(6.0),
+        border: {
+          left: @core.lp_px(1.0),
+          right: @core.lp_px(1.0),
+          top: @core.lp_px(1.0),
+          bottom: @core.lp_px(1.0),
+        },
+        gap: @core.gap_all(8.0),
+        visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
+      },
+    )
   })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:309:14
   rt.show(61, fn() { issues.get().length() == 0 }, fn() {
     let _id12 = rt.new_id()
-    rt.bind_visual_style(_id12, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, pct.get())), color: Some(rt.palette().muted) } })
-    rt.bind_text(_id12, fn() { "\{if loading.get() { "Loading issues..." } else { "No issues to show" }}" })
+    rt.bind_visual_style(_id12, fn() {
+      {
+        ..@core.VisualStyle::new(),
+        font_size: Some(scaled(13.0, pct.get())),
+        color: Some(rt.palette().muted),
+      }
+    })
+    rt.bind_text(_id12, fn() {
+      "\{if loading.get() { "Loading issues..." } else { "No issues to show" }}"
+    })
     @core.label(_id12, "")
   })
   // @luna-tsx examples/repo_explorer/app.luna.tsx:313:14 <SectionHeader>
-  rt.bind_visual_style(62, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(13.0, (pct.get()))), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
-  rt.bind_visual_style(63, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
+  rt.bind_visual_style(62, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(13.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Bold),
+      color: Some(rt.palette().muted),
+    }
+  })
+  rt.bind_visual_style(63, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      color: Some(rt.palette().text),
+      background_color: Some(rt.palette().input),
+    }
+  })
   rt.bind_enabled(63, fn() { model.get().target != "" })
-  self.text[63] = fn(t) { store.update(fn(s) { store_with_note(s, model.get().target, t) }) }
+  self.text[63] = fn(t) {
+    store.update(fn(s) { store_with_note(s, model.get().target, t) })
+  }
   rt.bind_text(63, fn() { note.get() })
   self.press[65] = fn() { save() }
   self.press[66] = fn() { reload() }
   self.press[67] = fn() { exportNotes() }
-  rt.bind_visual_style(68, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), font_weight: Some(@core.FontWeight::Semibold), color: if dirty.get() { Some(rt.palette().accent) } else { Some(rt.palette().muted) } } })
-  rt.bind_text(68, fn() { "\{if dirty.get() { "Unsaved changes" } else { "All changes saved" }}" })
-  rt.bind_visual_style(69, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().text) } })
+  rt.bind_visual_style(68, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      font_weight: Some(@core.FontWeight::Semibold),
+      color: if dirty.get() {
+        Some(rt.palette().accent)
+      } else {
+        Some(rt.palette().muted)
+      },
+    }
+  })
+  rt.bind_text(68, fn() {
+    "\{if dirty.get() { "Unsaved changes" } else { "All changes saved" }}"
+  })
+  rt.bind_visual_style(69, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      color: Some(rt.palette().text),
+    }
+  })
   rt.bind_text(69, fn() { "Font \{pct.get()}%" })
   rt.bind_value(70, fn() { pct.get().to_double() })
-  self.slide[70] = fn(v) { store.update(fn(s) { store_set_font_pct(s, v.to_int()) }) }
-  rt.bind_visual_style(71, fn() { { ..@core.VisualStyle::new(), font_size: Some(scaled(12.0, pct.get())), color: Some(rt.palette().muted) } })
+  self.slide[70] = fn(v) {
+    store.update(fn(s) { store_set_font_pct(s, v.to_int()) })
+  }
+  rt.bind_visual_style(71, fn() {
+    {
+      ..@core.VisualStyle::new(),
+      font_size: Some(scaled(12.0, pct.get())),
+      color: Some(rt.palette().muted),
+    }
+  })
   rt.bind_text(71, fn() { "\{flash.get()}" })
   rt.bind_window_title(0, fn() { windowTitle.get() })
 }
@@ -551,42 +1255,48 @@ pub impl @core.App for RepoExplorer with fn setup(self) {
 ///|
 pub impl @core.App for RepoExplorer with fn on_event(self, event) {
   match event {
-    Pressed(id) => match self.press.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    TextChanged(id, text) => match self.text.get(id) {
-      Some(f) => f(text)
-      None => ()
-    }
-    MenuSelected(id) => match self.menu.get(id) {
-      Some(f) => f()
-      None => ()
-    }
-    OptionSelected(id, index) => match self.option.get(id) {
-      Some(f) => f(index)
-      None => ()
-    }
-    ValueChanged(id, value) => match self.slide.get(id) {
-      Some(f) => f(value)
-      None => ()
-    }
-    ImageDecoded(id, w, h) => if w > 0 {
-      match self.imgload.get(id) {
-        Some(f) => f(w, h)
-        None => ()
-      }
-    } else {
-      match self.imgerr.get(id) {
+    Pressed(id) =>
+      match self.press.get(id) {
         Some(f) => f()
         None => ()
       }
-    }
-    ShortcutActivated(id) => match self.shortcut.get(id) {
-      Some(f) => f()
-      None => ()
-    }
+    TextChanged(id, text) =>
+      match self.text.get(id) {
+        Some(f) => f(text)
+        None => ()
+      }
+    MenuSelected(id) =>
+      match self.menu.get(id) {
+        Some(f) => f()
+        None => ()
+      }
+    OptionSelected(id, index) =>
+      match self.option.get(id) {
+        Some(f) => f(index)
+        None => ()
+      }
+    ValueChanged(id, value) =>
+      match self.slide.get(id) {
+        Some(f) => f(value)
+        None => ()
+      }
+    ImageDecoded(id, w, h) =>
+      if w > 0 {
+        match self.imgload.get(id) {
+          Some(f) => f(w, h)
+          None => ()
+        }
+      } else {
+        match self.imgerr.get(id) {
+          Some(f) => f()
+          None => ()
+        }
+      }
+    ShortcutActivated(id) =>
+      match self.shortcut.get(id) {
+        Some(f) => f()
+        None => ()
+      }
     _ => ()
   }
 }
-

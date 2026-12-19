@@ -281,24 +281,43 @@ fn validate_shortcuts(
       return Some(InvalidShortcut(win_id, "shortcut \{sc.id} has no valid key"))
     }
     if sc.mods < 0 || sc.mods > 31 {
-      return Some(InvalidShortcut(win_id, "shortcut \{sc.id} has unknown modifiers"))
+      return Some(
+        InvalidShortcut(win_id, "shortcut \{sc.id} has unknown modifiers"),
+      )
     }
     if !(is_named_key(sc.key) || sc.key.to_array().length() == 1) {
       return Some(
-        InvalidShortcut(win_id, "shortcut \{sc.id}: key must be one character, Escape, Enter, F1..F12, an arrow key, Home, End, PageUp or PageDown"),
+        InvalidShortcut(
+          win_id,
+          "shortcut \{sc.id}: key must be one character, Escape, Enter, F1..F12, an arrow key, Home, End, PageUp or PageDown",
+        ),
       )
     }
     if sc.key.contains("\u{0}") || has_menu_control_char(sc.key) {
-      return Some(InvalidShortcut(win_id, "shortcut \{sc.id} has a control character in its key"))
-    }
-    if !is_named_key(sc.key) && (sc.mods & (mod_ctrl | mod_alt | mod_meta | mod_primary)) == 0 {
       return Some(
-        InvalidShortcut(win_id, "shortcut \{sc.id} needs Ctrl, Alt, Meta or Mod: hosts do not report a plain character key"),
+        InvalidShortcut(
+          win_id,
+          "shortcut \{sc.id} has a control character in its key",
+        ),
+      )
+    }
+    if !is_named_key(sc.key) &&
+      (sc.mods & (mod_ctrl | mod_alt | mod_meta | mod_primary)) == 0 {
+      return Some(
+        InvalidShortcut(
+          win_id,
+          "shortcut \{sc.id} needs Ctrl, Alt, Meta or Mod: hosts do not report a plain character key",
+        ),
       )
     }
     for j = 0; j < i; j = j + 1 {
       if shortcuts[j].key == sc.key && shortcuts[j].mods == sc.mods {
-        return Some(InvalidShortcut(win_id, "shortcuts \{shortcuts[j].id} and \{sc.id} use the same chord"))
+        return Some(
+          InvalidShortcut(
+            win_id,
+            "shortcuts \{shortcuts[j].id} and \{sc.id} use the same chord",
+          ),
+        )
       }
     }
   }
@@ -501,7 +520,7 @@ fn parse_i32(text : String) -> Int32? {
   let neg = chars[0] == '-'
   let mut acc : Int64 = 0
   let mut digits = 0
-  for i = if neg { 1 } else { 0 }; i < chars.length(); i = i + 1 {
+  for i = (if neg { 1 } else { 0 }); i < chars.length(); i = i + 1 {
     let d = chars[i].to_int() - '0'.to_int()
     if d < 0 || d > 9 {
       return None
@@ -673,7 +692,9 @@ pub fn validate_windows(windows : Array[Window]) -> Result[Unit, TreeError] {
     }
     if (o.max_width != 0 && o.max_width < o.min_width) ||
       (o.max_height != 0 && o.max_height < o.min_height) {
-      return Err(InvalidWindow(w.id, "window maximum size is below its minimum"))
+      return Err(
+        InvalidWindow(w.id, "window maximum size is below its minimum"),
+      )
     }
     match w.icon {
       Some(ic) =>

@@ -46,7 +46,7 @@ pub fn TableColumn::new(
   sortable~ : Bool = false,
   align~ : TextAlignment = TextAlignment::Start,
 ) -> TableColumn {
-  { key, title, width, min_width, sortable, align, head_id, label_id, grip_id }
+  { key, title, width, min_width, sortable, align, head_id, label_id, grip_id, }
 }
 
 ///|
@@ -60,7 +60,11 @@ fn table_cell_style(col : TableColumn, width : Double, last : Bool) -> Style {
     ..Style::new(),
     width: px(width),
     flex_shrink: 0.0,
-    flex_grow: if last { 1.0 } else { 0.0 },
+    flex_grow: if last {
+      1.0
+    } else {
+      0.0
+    },
     align_items: @taffy.AlignItems::center(),
     overflow: { x: Hidden, y: Hidden, },
     visual: { ..VisualStyle::new(), text_align: Some(col.align), },
@@ -80,7 +84,10 @@ fn table_header_row_style(header_height : Double, gutter : Double) -> Style {
     flex_shrink: 0.0,
     border: edges(bottom=1.0),
     padding: edges(right=gutter),
-    visual: { ..VisualStyle::new(), border_color: Some(ThemePalette::of(Light).border), },
+    visual: {
+      ..VisualStyle::new(),
+      border_color: Some(ThemePalette::of(Light).border),
+    },
   }
 }
 
@@ -109,21 +116,17 @@ pub fn table_element(
       row(
         c.head_id,
         [
-          label(
-            c.label_id,
-            c.title,
-            style={
-              ..Style::new(),
-              flex_grow: 1.0,
-              flex_shrink: 1.0,
-              min_width: Length(0.0),
-              visual: {
-                ..VisualStyle::new(),
-                font_weight: Some(Bold),
-                text_align: Some(c.align),
-              },
+          label(c.label_id, c.title, style={
+            ..Style::new(),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_width: Length(0.0),
+            visual: {
+              ..VisualStyle::new(),
+              font_weight: Some(Bold),
+              text_align: Some(c.align),
             },
-          ),
+          }),
           column(
             c.grip_id,
             [],
@@ -139,7 +142,10 @@ pub fn table_element(
         style=table_head_style(c, c.width, i == columns.length() - 1),
         cursor=if c.sortable { cursor_pointer } else { "" },
         hover_style=if c.sortable {
-          Some({ ..VisualStyle::new(), background_color: Some(Color::rgba(128, 128, 128, 36)), })
+          Some({
+            ..VisualStyle::new(),
+            background_color: Some(Color::rgba(128, 128, 128, 36)),
+          })
         } else {
           None
         },
@@ -150,27 +156,35 @@ pub fn table_element(
     id,
     [
       row(header_id, heads, style=table_header_row_style(header_height, 0.0)),
-      virtual_list_element(
-        body_id,
-        inner_id,
-        style={ ..Style::new(), flex_grow: 1.0, flex_shrink: 1.0, min_height: Length(0.0), },
-      ),
+      virtual_list_element(body_id, inner_id, style={
+        ..Style::new(),
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+        min_height: Length(0.0),
+      }),
     ],
     style={
       ..style,
       border: edges_all(1.0),
-      visual: { ..VisualStyle::new(), border_color: Some(ThemePalette::of(Light).border), border_radius: 4.0, },
+      visual: {
+        ..VisualStyle::new(),
+        border_color: Some(ThemePalette::of(Light).border),
+        border_radius: 4.0,
+      },
     },
     cursor~,
     focusable=true,
-    focus_style=Some({ ..VisualStyle::new(), border_color: Some(ThemePalette::of(Light).accent), }),
+    focus_style=Some({
+      ..VisualStyle::new(),
+      border_color: Some(ThemePalette::of(Light).accent),
+    }),
   )
 }
 
 ///|
 /// A stable merge sort: equal elements keep their order (sorting by a column
 /// and then by another keeps the first order among ties).
-fn[T] stable_sort(items : Array[T], cmp : (T, T) -> Int) -> Array[T] {
+fn[T] stable_sort(items : Array[T], cmp : (T, T) -> Int32) -> Array[T] {
   let n = items.length()
   let mut src = items.copy()
   let mut dst = items.copy()
@@ -276,7 +290,10 @@ pub fn[K] TableHandle::set_sort(
 
 ///|
 /// The width of column `key` in pixels (`0.0` for an unknown column).
-pub fn[K] TableHandle::column_width(self : TableHandle[K], key : String) -> Double {
+pub fn[K] TableHandle::column_width(
+  self : TableHandle[K],
+  key : String,
+) -> Double {
   for i in 0..<self.columns.length() {
     if self.columns[i].key == key {
       return self.widths[i].peek()
@@ -354,7 +371,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
   row_key : (T) -> K,
   cell : (T, String) -> String,
   render_cell? : (() -> T, String) -> Element?,
-  compare? : (T, T, String) -> Int,
+  compare? : (T, T, String) -> Int32,
   sort? : () -> (String, SortDir),
   on_sort? : (String, SortDir) -> Unit,
   selected? : () -> K?,
@@ -366,7 +383,9 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
   viewport~ : Int32 = 600,
 ) -> TableHandle[K] {
   let ncols = columns.length()
-  let widths : Array[Signal[Double]] = columns.map(fn(c) { Signal::new(self, c.width) })
+  let widths : Array[Signal[Double]] = columns.map(fn(c) {
+    Signal::new(self, c.width)
+  })
   let own_sort : Signal[(String, SortDir)] = Signal::new(self, ("", SortNone))
   let own_selected : Signal[K?] = Signal::new(self, None)
   let current_sort = fn() {
@@ -391,7 +410,11 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
         Some(cmp) if dir != SortNone && key != "" =>
           stable_sort(all, fn(a, b) {
             let c = cmp(a, b, key)
-            if dir == SortDesc { -c } else { c }
+            if dir == SortDesc {
+              -c
+            } else {
+              c
+            }
           })
         _ => all
       }
@@ -433,7 +456,9 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
   for i in 0..<ncols {
     let c = columns[i]
     let last = i == ncols - 1
-    self.bind_style(c.head_id, fn() { table_head_style(c, widths[i].get(), last) })
+    self.bind_style(c.head_id, fn() {
+      table_head_style(c, widths[i].get(), last)
+    })
     self.bind_text(c.label_id, fn() {
       let (k, d) = current_sort()
       if k == c.key {
@@ -452,7 +477,8 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
         let next = if k == c.key { d.next() } else { SortAsc }
         match sort {
           Some(_) => ()
-          None => own_sort.set((if next == SortNone { "" } else { c.key }, next))
+          None =>
+            own_sort.set((if next == SortNone { "" } else { c.key }, next))
         }
         match on_sort {
           Some(f) => f(c.key, next)
@@ -482,12 +508,20 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
     let gutter = head_w.get() - inner_w.get()
     table_header_row_style(
       30.0,
-      if inner_w.get() > 0 && gutter > 0 { gutter.to_double() } else { 0.0 },
+      if inner_w.get() > 0 && gutter > 0 {
+        gutter.to_double()
+      } else {
+        0.0
+      },
     )
   })
   self.bind_visual_style(header_id, fn() {
     let p = self.palette()
-    { ..VisualStyle::new(), background_color: Some(with_alpha(p.text, 14)), border_color: Some(p.border), }
+    {
+      ..VisualStyle::new(),
+      background_color: Some(with_alpha(p.text, 14)),
+      border_color: Some(p.border),
+    }
   })
   self.bind_visual_style(id, fn() {
     let p = self.palette()
@@ -516,7 +550,9 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
           Some(el) => {
             // a custom cell sits in a box of the column's width
             let wid = self.new_id()
-            self.bind_style(wid, fn() { table_cell_style(c, widths[i].get(), last) })
+            self.bind_style(wid, fn() {
+              table_cell_style(c, widths[i].get(), last)
+            })
             cells.push(
               row(wid, [el], style=table_cell_style(c, widths[i].peek(), last)),
             )
@@ -526,14 +562,16 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
             let lid = self.new_id()
             self.bind_text(lid, fn() { cell(item(), c.key) })
             self.bind_style(lid, fn() {
-              { ..table_cell_style(c, widths[i].get(), last), padding: edges_xy(8.0, 0.0), }
+              {
+                ..table_cell_style(c, widths[i].get(), last),
+                padding: edges_xy(8.0, 0.0),
+              }
             })
             cells.push(
-              label(
-                lid,
-                cell(item(), c.key),
-                style={ ..table_cell_style(c, widths[i].peek(), last), padding: edges_xy(8.0, 0.0), },
-              ),
+              label(lid, cell(item(), c.key), style={
+                ..table_cell_style(c, widths[i].peek(), last),
+                padding: edges_xy(8.0, 0.0),
+              }),
             )
             lid
           }
@@ -544,7 +582,10 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
         let p = self.palette()
         let k = row_key(item())
         if current_selected() == Some(k) {
-          { ..VisualStyle::new(), background_color: Some(with_alpha(p.accent, 80)), }
+          {
+            ..VisualStyle::new(),
+            background_color: Some(with_alpha(p.accent, 80)),
+          }
         } else {
           VisualStyle::new()
         }
@@ -563,7 +604,10 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
         rid,
         cells,
         style={ ..Style::new(), align_items: @taffy.AlignItems::center(), },
-        hover_style=Some({ ..VisualStyle::new(), background_color: Some(Color::rgba(128, 128, 128, 34)), }),
+        hover_style=Some({
+          ..VisualStyle::new(),
+          background_color: Some(Color::rgba(128, 128, 128, 34)),
+        }),
       )
     },
     default_height=row_height,
@@ -591,8 +635,13 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(
     }
   }
   let page = fn() -> Int32 {
-    let p = list.viewport_height() / (if row_height < 1.0 { 1 } else { row_height.to_int() })
-    if p < 1 { 1 } else { p }
+    let p = list.viewport_height() /
+      (if row_height < 1.0 { 1 } else { row_height.to_int() })
+    if p < 1 {
+      1
+    } else {
+      p
+    }
   }
   let step = fn(delta : Int32) {
     let cur = current_index()

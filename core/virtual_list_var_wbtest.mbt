@@ -1,5 +1,5 @@
 ///|
-fn naive_offset(hs : Array[Int], i : Int) -> Int {
+fn naive_offset(hs : Array[Int32], i : Int32) -> Int32 {
   let mut s = 0
   for j in 0..<i {
     s += hs[j]
@@ -44,7 +44,7 @@ test "height index: offsets, rows above and the row at an offset" {
 ///|
 test "height index: agrees with a naive prefix sum over many changes" {
   let n = 777
-  let naive : Array[Int] = Array::make(n, 0)
+  let naive : Array[Int32] = Array::make(n, 0)
   let idx = HeightIndex::new(n, 1.0)
   let mut seed = 12345
   let next = fn() {
@@ -100,30 +100,30 @@ test "virtual_window_var: matches the fixed rule for equal heights" {
 ///|
 #derive(Eq)
 struct VarRow {
-  key : Int
-  lines : Int
+  key : Int32
+  lines : Int32
 }
 
 ///|
 struct VarList {
   runtime : Runtime
   rows : Signal[Array[VarRow]]
-  mut handle : VirtualListHandle[Int]?
+  mut handle : VirtualListHandle[Int32]?
   stick : Bool
-  mode : Int
+  mode : Int32
 }
 
 ///|
-fn var_rows(n : Int) -> Array[VarRow] {
+fn var_rows(n : Int32) -> Array[VarRow] {
   let out : Array[VarRow] = []
   for i in 0..<n {
-    out.push({ key: i, lines: 1 + i % 5 })
+    out.push({ key: i, lines: 1 + i % 5, })
   }
   out
 }
 
 ///|
-fn var_height(lines : Int) -> Double {
+fn var_height(lines : Int32) -> Double {
   (10 + lines * 12).to_double()
 }
 
@@ -136,7 +136,7 @@ impl App for VarList with fn runtime(self) {
 impl App for VarList with fn view(_) {
   column(1, [
     label(10, "header"),
-    virtual_list_element(2, 3, style={ ..Style::new(), flex_grow: 1.0 }),
+    virtual_list_element(2, 3, style={ ..Style::new(), flex_grow: 1.0, }),
   ])
 }
 
@@ -144,12 +144,12 @@ impl App for VarList with fn view(_) {
 impl App for VarList with fn setup(self) {
   let rt = self.runtime
   let stick = self.stick
-  let render = fn(item : () -> VarRow, index : () -> Int) -> Element {
+  let render = fn(item : () -> VarRow, index : () -> Int32) -> Element {
     let rid = rt.new_id()
     rt.bind_text(rid, fn() { "\{index()}: \{item().key}" })
     label(rid, "")
   }
-  let render_lines = fn(item : () -> VarRow, _ : () -> Int) -> Element {
+  let render_lines = fn(item : () -> VarRow, _ : () -> Int32) -> Element {
     // as tall as its content: one label per line
     let rid = rt.new_id()
     let lid = rt.new_id()
@@ -186,7 +186,7 @@ impl App for VarList with fn setup(self) {
 
 ///|
 fn start_var(
-  n : Int,
+  n : Int32,
   measure~ : Bool = false,
   stick~ : Bool = false,
 ) -> (Session[MemoryHost, VarList], VarList, MemoryHost) {
@@ -197,7 +197,11 @@ fn start_var(
     rows: Signal::new(runtime, var_rows(n)),
     handle: None,
     stick,
-    mode: if measure { 1 } else { 0 },
+    mode: if measure {
+      1
+    } else {
+      0
+    },
   }
   match Session::start(host, app) {
     Ok(s) => (s, app, host)
@@ -206,7 +210,7 @@ fn start_var(
 }
 
 ///|
-fn mounted_keys(host : MemoryHost) -> Array[Int] {
+fn mounted_keys(host : MemoryHost) -> Array[Int32] {
   match host.children_of(3) {
     Some(kids) =>
       kids.map(fn(k) {
@@ -305,10 +309,13 @@ test "virtual_list_var: set_row_height changes one row, the extent and the rows 
   h.set_row_height_of(7000, 500.0)
   assert_true(session.pump() is Ok(true))
   assert_eq(host.children_of(3).unwrap(), before)
-  assert_eq(h.total_height(), total0 - h2 + 200 - var_height(1 + 7000 % 5).to_int() + 500)
+  assert_eq(
+    h.total_height(),
+    total0 - h2 + 200 - var_height(1 + 7000 % 5).to_int() + 500,
+  )
   // the height follows the key when rows are inserted before it
   let more = var_rows(10000)
-  more.insert(0, { key: 20000, lines: 1 })
+  more.insert(0, { key: 20000, lines: 1, })
   app.rows.set(more)
   assert_true(session.pump() is Ok(true))
   assert_eq(h.row_height(7001), 500)
@@ -333,7 +340,10 @@ test "virtual_list_var: scroll_to_index is exact for variable heights, every ali
   h.scroll_to_index(100, align=ScrollEnd)
   assert_true(session.flush() is Ok(true))
   let vh = h.viewport_height()
-  assert_eq(host.scroll_of(2), Some((0, h.row_offset(100) + h.row_height(100) - vh)))
+  assert_eq(
+    host.scroll_of(2),
+    Some((0, h.row_offset(100) + h.row_height(100) - vh)),
+  )
   h.scroll_to_index(200, align=ScrollCenter)
   assert_true(session.flush() is Ok(true))
   assert_eq(
@@ -387,12 +397,18 @@ test "virtual_list_var: stick to bottom follows appended and growing rows until 
   let rows = var_rows(260)
   app.rows.set(rows)
   assert_true(session.pump() is Ok(true))
-  assert_eq(host.scroll_of(2).unwrap().1, h.total_height() - h.viewport_height())
+  assert_eq(
+    host.scroll_of(2).unwrap().1,
+    h.total_height() - h.viewport_height(),
+  )
   assert_true(mounted_keys(host).contains(259))
   // the last row grows (a streaming message): still at the end
   h.set_row_height(259, 300.0)
   assert_true(session.pump() is Ok(true))
-  assert_eq(host.scroll_of(2).unwrap().1, h.total_height() - h.viewport_height())
+  assert_eq(
+    host.scroll_of(2).unwrap().1,
+    h.total_height() - h.viewport_height(),
+  )
   assert_true(h.is_following())
   assert_true(host.node_count() <= 50)
   // the user scrolls up: appending no longer drags the view down
@@ -408,7 +424,10 @@ test "virtual_list_var: stick to bottom follows appended and growing rows until 
   assert_true(h.is_following())
   app.rows.set(var_rows(320))
   assert_true(session.pump() is Ok(true))
-  assert_eq(host.scroll_of(2).unwrap().1, h.total_height() - h.viewport_height())
+  assert_eq(
+    host.scroll_of(2).unwrap().1,
+    h.total_height() - h.viewport_height(),
+  )
   // scroll_to_bottom jumps and follows again
   host.user_scroll(2, 0, 0)
   assert_true(session.pump() is Ok(true))
@@ -430,7 +449,10 @@ test "virtual_list_var: set_stick_to_bottom switches the behaviour at runtime" {
   assert_eq(host.scroll_of(2), Some((0, 0)))
   h.set_stick_to_bottom(true)
   assert_true(session.pump() is Ok(true))
-  assert_eq(host.scroll_of(2).unwrap().1, h.total_height() - h.viewport_height())
+  assert_eq(
+    host.scroll_of(2).unwrap().1,
+    h.total_height() - h.viewport_height(),
+  )
 }
 
 ///|
@@ -453,7 +475,7 @@ test "virtual_list_var: measured rows feed their placed heights back" {
   assert_eq(host.frame_of(2).unwrap().content_height, h.total_height())
   // growth of a measured row (its item changes: one more line)
   let rows = var_rows(5000)
-  rows[start] = { key: start, lines: 9 }
+  rows[start] = { key: start, lines: 9, }
   app.rows.set(rows)
   assert_true(session.pump() is Ok(true))
   assert_eq(h.row_height(start), 108)
@@ -477,7 +499,7 @@ test "virtual_list_var: item_heights array and an empty list" {
   let runtime = Runtime::new()
   let rows : Signal[Array[VarRow]] = Signal::new(runtime, var_rows(50))
   let hs : Signal[Array[Double]] = Signal::new(runtime, Array::make(50, 30.0))
-  let holder : Ref[VirtualListHandle[Int]?] = Ref(None)
+  let holder : Ref[VirtualListHandle[Int32]?] = Ref(None)
   let app : GenericVarApp = {
     runtime,
     setup_fn: fn() {
@@ -533,7 +555,7 @@ impl App for GenericVarApp with fn runtime(self) {
 impl App for GenericVarApp with fn view(_) {
   column(1, [
     label(10, "header"),
-    virtual_list_element(2, 3, style={ ..Style::new(), flex_grow: 1.0 }),
+    virtual_list_element(2, 3, style={ ..Style::new(), flex_grow: 1.0, }),
   ])
 }
 
@@ -543,7 +565,9 @@ impl App for GenericVarApp with fn setup(self) {
 }
 
 ///|
-test "bench: virtual_list_var scroll step over 10,000 variable rows" (it : @bench.T) {
+test "bench: virtual_list_var scroll step over 10,000 variable rows" (
+  it : @bench.T,
+) {
   let (session, app, host) = start_var(10000)
   let h = app.handle.unwrap()
   let total = h.total_height()
