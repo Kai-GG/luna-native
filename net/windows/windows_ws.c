@@ -538,7 +538,7 @@ static unsigned __stdcall writer_thread(void *arg) {
         WINHTTP_WEB_SOCKET_BUFFER_TYPE t = o->kind == 1
           ? (last ? WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE)
           : (last ? WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE);
-        err = WinHttpWebSocketSend(wsh, t, o->data ? o->data + off : (void *)"", (DWORD)n);
+        err = WinHttpWebSocketSend(wsh, t, (o->data && n) ? o->data + off : NULL, (DWORD)n);
         if (err != ERROR_SUCCESS) TRACE("send kind=%d type=%d off=%zu n=%zu total=%zu err=%lu", o->kind, (int)t, off, n, o->len, (unsigned long)err);
         off += n;
       } while (err == ERROR_SUCCESS && off < o->len);
