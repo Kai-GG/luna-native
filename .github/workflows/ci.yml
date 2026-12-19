@@ -71,7 +71,7 @@ jobs:
           moon build cmd/widgets cmd/widgets_windows cmd/widgets_macos --target native
           moon build cmd/repo_explorer cmd/repo_explorer_windows cmd/repo_explorer_macos --target native
           moon build cmd/stream_workbench cmd/stream_workbench_windows cmd/stream_workbench_macos --target native
-          moon build tests/gtk_input tests/gtk_interact tests/gtk_text tests/gtk_wave2 tests/macos_hardening tests/windows_hardening --target native
+          moon build tests/gtk_input tests/gtk_interact tests/gtk_text tests/gtk_wave2 tests/gtk_wave1a tests/macos_hardening tests/windows_hardening --target native
           moon build tests/net_fetch_linux tests/net_fetch_macos tests/net_fetch_windows --target native
       - name: Package layering
         run: sh tests/layering.sh
@@ -83,6 +83,8 @@ jobs:
         run: timeout 120s xvfb-run -a sh tests/gtk-interact.sh
       - name: Wave 2A end-to-end (xdotool, 1,500-row VirtualList by wheel and ScrollTo, SplitPane drag, Tabs, TSX v8 props)
         run: timeout 150s xvfb-run -a sh tests/gtk-wave2.sh
+      - name: Wave 1A end-to-end (xdotool, keyboard focus, modal / popover / tooltip overlays, SplitPane keys, second window)
+        run: timeout 150s xvfb-run -a sh tests/gtk-wave1a.sh
       - name: TSX todo end-to-end (xdotool, incremental patches from a compiled TSX app)
         run: LUNA_REQUIRE_PIXELS=1 timeout 120s xvfb-run -a sh tests/gtk-tsx.sh
       - name: Widgets gallery end-to-end (images decoded by GdkPixbuf and painted, select, slider, progress, context menu, shortcuts, keyed reorder)

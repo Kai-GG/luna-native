@@ -1,0 +1,11 @@
+import {
+  "luna-native/luna/core",
+  "luna-native/luna/desktop/gtk",
+}
+
+pkgtype(kind: "executable")
+
+options(
+  supported_targets: "native",
+  link: { "native": { "cc-link-flags": "-ldl" } },
+)

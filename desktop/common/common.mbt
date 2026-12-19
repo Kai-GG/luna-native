@@ -39,7 +39,17 @@ pub(open) trait Shim {
   /// 35 remove-tray (a no-op while none is shown),
   /// 36 notify (`id`: byte length of the title; payload: title and body
   /// concatenated; best effort, a host without a notification service
-  /// returns 0 and shows nothing).
+  /// returns 0 and shows nothing),
+  /// 37 set-focusable (protocol v10; `a`: 1 = the container, label or image
+  /// takes keyboard focus by click and `Focus`, reporting event kind 5),
+  /// 38 blur (no node keeps keyboard focus; the window does),
+  /// 39 set-timer (`id`: the tag, `a`: the delay in ms; a one-shot timer that
+  /// reports event kind 30),
+  /// 40 focus-window (`id`: the window; raise and activate it),
+  /// 41 set-window-min-size (`id`: the window, `a` x `b`: content size in
+  /// logical px, `0` = no limit), 42 set-window-max-size (same),
+  /// 43 set-window-position (`id`: the window, `a`, `b`: the top-left corner
+  /// in logical screen px), 44 center-window, 45 set-always-on-top (`a`: 1/0).
   fn set(Self, Int32, Int32, Int32, Int32, Bytes, Int32) -> Int32
   fn remove(Self, Int32) -> Int32
   /// Block for the next event and return its kind (see `next_typed_event`).
@@ -53,7 +63,9 @@ pub(open) trait Shim {
   fn height(Self) -> Int32
   fn scale(Self) -> Int32
   /// Per-window and system metrics: `kind` 0 = width, 1 = height, 2 = scale
-  /// percent, 3 = theme (0 light, 1 dark).
+  /// percent, 3 = theme (0 light, 1 dark), 4 = window x, 5 = window y (the
+  /// top-left corner in logical screen px), 6 = screen width, 7 = screen
+  /// height (the primary work area; protocol v10).
   fn metric(Self, Int32, Int32) -> Int32
   fn frame(Self, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Int32
   fn measure(Self, Int32, Bytes, Int32, Int32) -> Int32
@@ -357,6 +369,21 @@ pub fn[S : Shim] NativeHost::apply_one(
       }
     }
     RemoveTray => self.shim.set(35, 0, 0, 0, none, 0)
+    SetFocusable(id, on) => self.shim.set(37, id, b2i(on), 0, none, 0)
+    Blur => self.shim.set(38, 0, 0, 0, none, 0)
+    SetTimer(tag, delay) => self.shim.set(39, tag, delay, 0, none, 0)
+    FocusWindow(win) => self.shim.set(40, win, 0, 0, none, 0)
+    SetWindowConstraints(win, min_w, min_h, max_w, max_h) => {
+      let rc = self.shim.set(41, win, min_w, min_h, none, 0)
+      if rc < 0 {
+        rc
+      } else {
+        self.shim.set(42, win, max_w, max_h, none, 0)
+      }
+    }
+    SetWindowPosition(win, x, y) => self.shim.set(43, win, x, y, none, 0)
+    CenterWindow(win) => self.shim.set(44, win, 0, 0, none, 0)
+    SetAlwaysOnTop(win, on) => self.shim.set(45, win, b2i(on), 0, none, 0)
     Notify(title, body) => {
       let t = @utf8.encode(title)
       let all = concat_bytes(t, @utf8.encode(body))
@@ -515,6 +542,8 @@ fn[S : Shim] NativeHost::decode_event(
     26 => FilesDropped(id, split_paths(self.event_text()))
     27 => PointerDragged(id, a, b)
     28 => TrayActivated
+    29 => WindowMoved(id, a, b)
+    30 => TimerFired(id)
     _ => Closed
   }
 }
@@ -618,6 +647,19 @@ pub impl[S : Shim] @core.Host for NativeHost[S] with fn window_scale_percent(
   win_id,
 ) {
   self.shim.metric(win_id, 2)
+}
+
+///|
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn window_position(
+  self,
+  win_id,
+) {
+  (self.shim.metric(win_id, 4), self.shim.metric(win_id, 5))
+}
+
+///|
+pub impl[S : Shim] @core.Host for NativeHost[S] with fn screen_size(self) {
+  (self.shim.metric(0, 6), self.shim.metric(0, 7))
 }
 
 ///|

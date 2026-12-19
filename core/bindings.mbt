@@ -20,10 +20,15 @@ priv struct NodeOverride {
   mut menu : Array[MenuItem]?
   /// `interact_*` bits added by `on_click` & co (OR-ed into the element's own).
   mut interactive : Int32
+  /// The pointer bits `observe_node` listeners ask for (dropped on a kind that
+  /// cannot report the pointer).
+  mut observed : Int32
   mut hover : VisualStyle??
   mut pressed : VisualStyle??
   mut placeholder : String?
   mut password : Bool?
+  mut focusable : Bool?
+  mut focus : VisualStyle??
   /// What the pointer is doing on the node (`pointer_hover`, `pointer_down`);
   /// the session maintains it from `PointerEntered`/`PointerDown`/... events.
   mut pointer : Int32
@@ -54,10 +59,13 @@ fn NodeOverride::new() -> NodeOverride {
     fit: None,
     menu: None,
     interactive: 0,
+    observed: 0,
     hover: None,
     pressed: None,
     placeholder: None,
     password: None,
+    focusable: None,
+    focus: None,
     pointer: 0,
     base_style: None,
     children: None,
@@ -766,6 +774,15 @@ fn Runtime::overlay_windows(
 }
 
 ///|
+fn listen_bits(kind : String, o : NodeOverride) -> Int32 {
+  if is_interactive_kind(kind) {
+    o.interactive | o.observed
+  } else {
+    o.interactive
+  }
+}
+
+///|
 /// The widget state `ext` with a node's bound values applied (the very same
 /// `ext` when none of them is set). Bound values are normalized the way the
 /// constructors do: a progress fraction is clamped, a slider value clamped and
@@ -779,11 +796,13 @@ fn ext_with_override(kind : String, ext : Ext, o : NodeOverride) -> Ext {
     o.image is None &&
     o.fit is None &&
     o.menu is None &&
-    o.interactive == ext.listen &&
+    listen_bits(kind, o) == ext.listen &&
     o.hover is None &&
     o.pressed is None &&
     o.placeholder is None &&
-    o.password is None {
+    o.password is None &&
+    o.focusable is None &&
+    o.focus is None {
     return ext
   }
   let options = o.options.unwrap_or(ext.options)
@@ -814,7 +833,7 @@ fn ext_with_override(kind : String, ext : Ext, o : NodeOverride) -> Ext {
     step,
     menu: o.menu.unwrap_or(ext.menu),
     interactive: ext.interactive,
-    listen: o.interactive,
+    listen: listen_bits(kind, o),
     hover_style: match o.hover {
       Some(h) => h
       None => ext.hover_style
@@ -825,5 +844,10 @@ fn ext_with_override(kind : String, ext : Ext, o : NodeOverride) -> Ext {
     },
     placeholder: o.placeholder.unwrap_or(ext.placeholder),
     password: o.password.unwrap_or(ext.password),
+    focusable: o.focusable.unwrap_or(ext.focusable),
+    focus_style: match o.focus {
+      Some(f) => f
+      None => ext.focus_style
+    },
   }
 }

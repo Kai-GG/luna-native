@@ -334,10 +334,20 @@ let pointer_hover : Int32 = 1
 let pointer_down : Int32 = 2
 
 ///|
+/// The node has keyboard focus (its `focus_style` applies).
+let pointer_focus : Int32 = 4
+
+///|
 /// `base` with the hover look (and, while the button is down, the pressed look)
 /// of `ext` merged over its visual part.
 fn with_pointer_look(base : Style, ext : Ext, pointer : Int32) -> Style {
   let mut v = base.visual
+  if (pointer & pointer_focus) != 0 {
+    match ext.focus_style {
+      Some(f) => v = v.overlay(f)
+      None => ()
+    }
+  }
   if (pointer & pointer_hover) != 0 {
     match ext.hover_style {
       Some(h) => v = v.overlay(h)

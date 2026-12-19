@@ -31,6 +31,7 @@ struct MemoryNode {
   mut interactive : Int32
   mut placeholder : String
   mut password : Bool
+  mut focusable : Bool
 }
 
 ///|
@@ -42,6 +43,36 @@ struct MemoryWindow {
   mut root : Int32
   mut icon : Icon?
   mut menus : Array[Menu]
+  mut x : Int32
+  mut y : Int32
+  mut min_width : Int32
+  mut min_height : Int32
+  mut max_width : Int32
+  mut max_height : Int32
+  mut on_top : Bool
+  /// `FocusWindow` requests accepted for this window.
+  mut raised : Int32
+}
+
+///|
+fn MemoryWindow::fresh(title : String, width : Int32, height : Int32) -> MemoryWindow {
+  {
+    title,
+    width,
+    height,
+    scale: 100,
+    root: 0,
+    icon: None,
+    menus: [],
+    x: 0,
+    y: 0,
+    min_width: 0,
+    min_height: 0,
+    max_width: 0,
+    max_height: 0,
+    on_top: false,
+    raised: 0,
+  }
 }
 
 ///|
@@ -70,6 +101,10 @@ enum Step {
   /// The user chooses item `id` of the tray's menu; dropped if the tray has
   /// no such enabled item when it is due.
   TrayChoose(Int32)
+  /// Move window `win` to `(x, y)` as the user would, reporting `WindowMoved`.
+  MoveWindow(Int32, Int32, Int32)
+  /// Let `ms` milliseconds of virtual time pass: due timers fire in order.
+  Advance(Int32)
 }
 
 ///|
@@ -119,6 +154,15 @@ pub struct MemoryHost {
   mut tray_removes : Int32
   /// Every notification `Notify` accepted, `(title, body)`, in order.
   notifications : Array[(String, String)]
+  /// Armed `SetTimer` timers as `(due_ms, tag)`.
+  timers : Array[(Int32, Int32)]
+  /// The virtual clock (`Advance`), in milliseconds.
+  mut now : Int32
+  /// Every timer the host accepted, `(tag, delay)`, in order.
+  timer_log : Array[(Int32, Int32)]
+  mut active_window : Int32
+  mut screen_width : Int32
+  mut screen_height : Int32
 }
 
 ///|
@@ -127,15 +171,7 @@ pub fn MemoryHost::new(
   height~ : Int32 = 240,
 ) -> MemoryHost {
   let windows : @hashmap.HashMap[Int32, MemoryWindow] = @hashmap.HashMap([])
-  windows[0] = {
-    title: "Luna Native",
-    width,
-    height,
-    scale: 100,
-    root: 0,
-    icon: None,
-    menus: [],
-  }
+  windows[0] = MemoryWindow::fresh("Luna Native", width, height)
   {
     nodes: @hashmap.HashMap([]),
     windows,
@@ -160,6 +196,12 @@ pub fn MemoryHost::new(
     tray_sets: 0,
     tray_removes: 0,
     notifications: [],
+    timers: [],
+    now: 0,
+    timer_log: [],
+    active_window: 0,
+    screen_width: 1920,
+    screen_height: 1080,
   }
 }
 
@@ -262,6 +304,86 @@ pub fn MemoryHost::user_select(
   end : Int32,
 ) -> Unit {
   self.script.push(UserSelect(id, start, end))
+}
+
+///|
+/// Simulate the user moving window `win` to `(x, y)` (`WindowMoved`).
+pub fn MemoryHost::user_move_window(
+  self : MemoryHost,
+  win : Int32,
+  x : Int32,
+  y : Int32,
+) -> Unit {
+  self.script.push(MoveWindow(win, x, y))
+}
+
+///|
+/// Let `ms` milliseconds of virtual time pass at this point of the script:
+/// every `SetTimer` timer that comes due fires (`TimerFired`) in order.
+pub fn MemoryHost::advance_time(self : MemoryHost, ms : Int32) -> Unit {
+  self.script.push(Advance(ms))
+}
+
+///|
+/// The timers armed and not yet fired, as `(due_ms, tag)`.
+pub fn MemoryHost::pending_timers(self : MemoryHost) -> Array[(Int32, Int32)] {
+  self.timers.copy()
+}
+
+///|
+/// Every accepted `SetTimer` as `(tag, delay_ms)`, in order.
+pub fn MemoryHost::timer_requests(self : MemoryHost) -> Array[(Int32, Int32)] {
+  self.timer_log.copy()
+}
+
+///|
+/// Set the screen work area `center_window` and `screen_size` report.
+pub fn MemoryHost::set_screen_size(
+  self : MemoryHost,
+  width : Int32,
+  height : Int32,
+) -> Unit {
+  self.screen_width = width
+  self.screen_height = height
+}
+
+///|
+/// `(min_width, min_height, max_width, max_height)` of window `win` (`0` =
+/// no limit), as set by `SetWindowConstraints`.
+pub fn MemoryHost::window_constraints_of(
+  self : MemoryHost,
+  win : Int32,
+) -> (Int32, Int32, Int32, Int32)? {
+  self.windows.get(win).map(fn(w) {
+    (w.min_width, w.min_height, w.max_width, w.max_height)
+  })
+}
+
+///|
+/// Whether window `win` is always on top.
+pub fn MemoryHost::always_on_top_of(self : MemoryHost, win : Int32) -> Bool? {
+  self.windows.get(win).map(fn(w) { w.on_top })
+}
+
+///|
+/// How many `FocusWindow` requests window `win` received.
+pub fn MemoryHost::raise_count_of(self : MemoryHost, win : Int32) -> Int32 {
+  match self.windows.get(win) {
+    Some(w) => w.raised
+    None => 0
+  }
+}
+
+///|
+/// The window that was last activated by `FocusWindow` (0 = the primary).
+pub fn MemoryHost::active_window_id(self : MemoryHost) -> Int32 {
+  self.active_window
+}
+
+///|
+/// Whether node `id` was made focusable with `SetFocusable`.
+pub fn MemoryHost::focusable_of(self : MemoryHost, id : Int32) -> Bool? {
+  self.nodes.get(id).map(fn(n) { n.focusable })
 }
 
 ///|
@@ -823,6 +945,7 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         interactive: 0,
         placeholder: "",
         password: false,
+        focusable: false,
       }
       true
     }
@@ -855,7 +978,7 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
       }
     Focus(id) =>
       match self.nodes.get(id) {
-        Some(n) if is_focusable(n.kind) => {
+        Some(n) if is_focusable(n.kind) || (n.focusable && is_interactive_kind(n.kind)) => {
           if n.enabled && self.focused != id {
             let old = self.focused
             self.focused = id
@@ -1112,25 +1235,119 @@ fn MemoryHost::apply_one(self : MemoryHost, patch : Patch) -> Bool {
         h < 0 {
         return false
       }
-      self.windows[win_id] = {
+      self.windows[win_id] = MemoryWindow::fresh(
         title,
-        width: if w > 0 {
+        if w > 0 {
           w
         } else {
           360
         },
-        height: if h > 0 {
+        if h > 0 {
           h
         } else {
           240
         },
-        scale: 100,
-        root: 0,
-        icon: None,
-        menus: [],
+      )
+      true
+    }
+    FocusWindow(win_id) =>
+      match self.windows.get(win_id) {
+        Some(w) => {
+          w.raised = w.raised + 1
+          if self.active_window != win_id {
+            let old = self.active_window
+            self.active_window = win_id
+            self.script.insert(0, Deliver(Activated(win_id, true)))
+            if self.windows.contains(old) {
+              self.script.insert(0, Deliver(Activated(old, false)))
+            }
+          }
+          true
+        }
+        None => false
+      }
+    SetWindowConstraints(win_id, min_w, min_h, max_w, max_h) =>
+      match self.windows.get(win_id) {
+        Some(w) if min_w >= 0 &&
+          min_h >= 0 &&
+          max_w >= 0 &&
+          max_h >= 0 &&
+          (max_w == 0 || max_w >= min_w) &&
+          (max_h == 0 || max_h >= min_h) => {
+          w.min_width = min_w
+          w.min_height = min_h
+          w.max_width = max_w
+          w.max_height = max_h
+          // A window is kept inside its limits, like a native one.
+          if w.min_width > 0 && w.width < w.min_width {
+            w.width = w.min_width
+          }
+          if w.min_height > 0 && w.height < w.min_height {
+            w.height = w.min_height
+          }
+          if w.max_width > 0 && w.width > w.max_width {
+            w.width = w.max_width
+          }
+          if w.max_height > 0 && w.height > w.max_height {
+            w.height = w.max_height
+          }
+          true
+        }
+        _ => false
+      }
+    SetWindowPosition(win_id, x, y) =>
+      match self.windows.get(win_id) {
+        Some(w) => {
+          w.x = x
+          w.y = y
+          true
+        }
+        None => false
+      }
+    CenterWindow(win_id) =>
+      match self.windows.get(win_id) {
+        Some(w) => {
+          w.x = (self.screen_width - w.width) / 2
+          w.y = (self.screen_height - w.height) / 2
+          true
+        }
+        None => false
+      }
+    SetAlwaysOnTop(win_id, on) =>
+      match self.windows.get(win_id) {
+        Some(w) => {
+          w.on_top = on
+          true
+        }
+        None => false
+      }
+    SetFocusable(id, on) =>
+      match self.nodes.get(id) {
+        Some(n) if is_interactive_kind(n.kind) => {
+          n.focusable = on
+          if !on && self.focused == id {
+            self.focused = 0
+          }
+          true
+        }
+        _ => false
+      }
+    Blur => {
+      if self.focused != 0 {
+        let old = self.focused
+        self.focused = 0
+        self.script.insert(0, Deliver(FocusChanged(old, false)))
       }
       true
     }
+    SetTimer(tag, delay) =>
+      if tag > 0 && delay >= 0 {
+        self.timers.push((self.now + delay, tag))
+        self.timer_log.push((tag, delay))
+        true
+      } else {
+        false
+      }
     SetWindowSize(win_id, w, h) =>
       match self.windows.get(win_id) {
         Some(win) if w > 0 && h > 0 => {
@@ -1269,6 +1486,16 @@ pub impl Host for MemoryHost with fn apply(self, patches) {
 /// not an enabled single-line input.
 fn MemoryHost::skip_dead_steps(self : MemoryHost) -> Unit {
   while self.script.length() > 0 {
+    // An `Advance` is consumed here: it moves the clock and inserts the due
+    // timers ahead of what follows.
+    match self.script[0] {
+      Advance(ms) => {
+        ignore(self.script.remove(0))
+        self.advance_clock(ms)
+        continue
+      }
+      _ => ()
+    }
     let dead = match self.script[0] {
       Pointer(id, code) => self.pointer_event(id, code) is None
       Drag(id, _, _) =>
@@ -1294,6 +1521,32 @@ fn MemoryHost::skip_dead_steps(self : MemoryHost) -> Unit {
     } else {
       break
     }
+  }
+}
+
+///|
+/// Move the virtual clock forward: the timers that came due are delivered, in
+/// order of their due time, before whatever the script holds next.
+fn MemoryHost::advance_clock(self : MemoryHost, ms : Int32) -> Unit {
+  self.now = self.now + ms
+  let due : Array[(Int32, Int32)] = []
+  let rest : Array[(Int32, Int32)] = []
+  for t in self.timers {
+    if t.0 <= self.now {
+      due.push(t)
+    } else {
+      rest.push(t)
+    }
+  }
+  self.timers.clear()
+  for t in rest {
+    self.timers.push(t)
+  }
+  due.sort_by(fn(a, b) { a.0.compare(b.0) })
+  let mut at = 0
+  for t in due {
+    self.script.insert(at, Deliver(TimerFired(t.1)))
+    at = at + 1
   }
 }
 
@@ -1357,6 +1610,17 @@ pub impl Host for MemoryHost with fn next_event(self) {
     Submit(id) => Submitted(id)
     TrayClick => TrayActivated
     TrayChoose(id) => MenuSelected(id)
+    Advance(_) => Closed
+    MoveWindow(win, x, y) => {
+      match self.windows.get(win) {
+        Some(w) => {
+          w.x = x
+          w.y = y
+        }
+        None => ()
+      }
+      WindowMoved(win, x, y)
+    }
     Deliver(event) => event
     Resize(win_id, w, h) => {
       match self.windows.get(win_id) {
@@ -1515,6 +1779,19 @@ pub impl Host for MemoryHost with fn window_scale_percent(self, win_id) {
     Some(w) => w.scale
     None => 100
   }
+}
+
+///|
+pub impl Host for MemoryHost with fn window_position(self, win_id) {
+  match self.windows.get(win_id) {
+    Some(w) => (w.x, w.y)
+    None => (0, 0)
+  }
+}
+
+///|
+pub impl Host for MemoryHost with fn screen_size(self) {
+  (self.screen_width, self.screen_height)
 }
 
 ///|

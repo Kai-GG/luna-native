@@ -23,8 +23,8 @@ fn sample_tray() -> TraySpec {
 }
 
 ///|
-test "protocol version is 9" {
-  assert_eq(protocol_version, 9)
+test "protocol version is 10" {
+  assert_eq(protocol_version, 10)
 }
 
 ///|

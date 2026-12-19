@@ -285,6 +285,7 @@ fn commit_windows(
         if nw.menus.length() > 0 {
           creates.push(SetMenu(nw.id, nw.menus))
         }
+        nw.options.open_patches(nw.id, creates)
         creates.append(initial_window(nw.id, nw.root))
         mounted[nw.id] = MountedWindow::new(nw)
         relayout_ids.push(nw.id)
@@ -303,6 +304,9 @@ fn commit_windows(
         let menus_changed = mw.win.menus != nw.menus
         if menus_changed {
           creates.push(SetMenu(nw.id, nw.menus))
+        }
+        if mw.win.options != nw.options {
+          nw.options.diff_patches(mw.win.options, nw.id, creates)
         }
         let diff = update_window(nw.id, mw.win.root, nw.root)
         // A purely visual patch never moves anything, so it does not by
@@ -363,6 +367,11 @@ pub struct Session[H, A] {
   /// Controlled widgets the user just edited: their mounted state is checked
   /// against the bound values at the next commit (see `reconcile_edited`).
   priv recheck : Array[Int32]
+  /// The last reported (or requested) offset of each `scroll` container, to
+  /// turn a frame in its content space into window space (see `window_rect`).
+  priv scroll_offsets : @hashmap.HashMap[Int32, (Int32, Int32)]
+  /// Secondary windows `Runtime::close_window` closed since the app was told.
+  priv closed_by_command : Array[Int32]
 }
 
 ///|
@@ -421,6 +430,7 @@ pub fn[H : Host, A : App] Session::start(
     if w.id == 0 && w.width > 0 && w.height > 0 {
       init_patches.push(SetWindowSize(0, w.width, w.height))
     }
+    w.options.open_patches(w.id, init_patches)
     init_patches.append(initial_window(w.id, w.root))
     mounted[w.id] = MountedWindow::new(w)
   }
@@ -455,6 +465,8 @@ pub fn[H : Host, A : App] Session::start(
     binding_commits: 0,
     binding_patches: 0,
     recheck: [],
+    scroll_offsets: @hashmap.HashMap([]),
+    closed_by_command: [],
   }
   let (startup, startup_scrolls) = session.take_runtime_commands()
   startup.append(startup_scrolls)
@@ -654,15 +666,76 @@ fn[H, A] Session::take_runtime_commands(
   let scrolls : Array[Patch] = []
   for cmd in self.runtime.take_commands() {
     match cmd {
-      ScrollTo(_, _, _) => scrolls.push(cmd)
+      ScrollTo(id, x, y) => {
+        self.scroll_offsets[id] = (
+          if x < 0 { 0 } else { x },
+          if y < 0 { 0 } else { y },
+        )
+        scrolls.push(cmd)
+      }
       SetTitle(win_id, _) =>
         if win_id == 0 || self.mounted.contains(win_id) {
           now.push(cmd)
+        }
+      FocusWindow(win_id) |
+      SetWindowSize(win_id, _, _) |
+      SetWindowPosition(win_id, _, _) |
+      CenterWindow(win_id) |
+      SetAlwaysOnTop(win_id, _) |
+      SetWindowConstraints(win_id, _, _, _, _) =>
+        if win_id == 0 || self.mounted.contains(win_id) {
+          now.push(cmd)
+        }
+      CloseWindow(win_id) =>
+        // The primary window closing ends the app; a secondary one is
+        // dropped from the session here and the app hears `WindowClosed`
+        // once the host did it. A window already gone (the view stopped
+        // listing it) needs nothing.
+        if win_id == 0 {
+          self.runtime.quit()
+        } else if self.mounted.contains(win_id) {
+          now.push(cmd)
+          self.forget_window(win_id)
+          self.closed_by_command.push(win_id)
         }
       _ => now.push(cmd)
     }
   }
   (now, scrolls)
+}
+
+///|
+/// Drop window `win_id` from the session after it was closed: its focus and
+/// active-window state are reset.
+fn[H, A] Session::forget_window(self : Session[H, A], win_id : Int32) -> Unit {
+  match self.mounted.get(win_id) {
+    Some(mw) =>
+      if self.focused != 0 && tree_contains(mw.win.root, self.focused) {
+        self.focused = 0
+      }
+    None => ()
+  }
+  self.mounted.remove(win_id)
+  if self.active_window == win_id {
+    self.active_window = 0
+  }
+}
+
+///|
+/// Tell the app about the secondary windows `Runtime::close_window` closed.
+fn[H : Host, A : App] Session::announce_closed(
+  self : Session[H, A],
+) -> Result[Bool, RunError] {
+  if self.closed_by_command.length() == 0 {
+    return Ok(true)
+  }
+  let ids = self.closed_by_command.copy()
+  self.closed_by_command.clear()
+  for id in ids {
+    self.runtime.dispatch_handlers(WindowClosed(id))
+    self.app.on_event(WindowClosed(id))
+  }
+  self.flush()
 }
 
 ///|
@@ -801,12 +874,26 @@ fn[H, A] Session::notify_frames(self : Session[H, A]) -> Bool {
 fn[H : Host, A : App] Session::settle_frames(
   self : Session[H, A],
 ) -> Result[Bool, RunError] {
+  match self.sync_overlays() {
+    Ok(_) => ()
+    Err(e) => return Err(e)
+  }
   let mut rounds = 0
-  while rounds < 8 && !self.finished && self.notify_frames() {
+  while rounds < 8 && !self.finished {
+    // Both must run: the watchers see the sizes, the floats follow them.
+    let watched = self.notify_frames()
+    let floated = self.place_floats()
+    if !(watched || floated) {
+      break
+    }
     rounds = rounds + 1
     match self.flush_once() {
       Ok(true) => ()
       other => return other
+    }
+    match self.sync_overlays() {
+      Ok(_) => ()
+      Err(e) => return Err(e)
     }
   }
   Ok(!self.finished)
@@ -841,6 +928,9 @@ fn[H : Host, A : App] Session::flush_once(
   }
   if scrolls.length() > 0 && !host.apply(scrolls) {
     return self.fail(BatchRejected)
+  }
+  if self.closed_by_command.length() > 0 {
+    return self.announce_closed()
   }
   Ok(true)
 }
@@ -903,6 +993,125 @@ fn[H, A] Session::find_shortcut(
 }
 
 ///|
+/// Whether node `id` shows a different look while it has keyboard focus.
+fn[H, A] Session::has_focus_look(self : Session[H, A], id : Int32) -> Bool {
+  match find_mounted(self.mounted, id) {
+    Some((_, mw, path)) =>
+      match find_in_path(mw.win.root, path) {
+        Some(n) => n.ext.focus_style is Some(_)
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
+/// Hide the tooltips (the window was deactivated).
+fn[H, A] Session::dismiss_tooltips(self : Session[H, A]) -> Unit {
+  for r in self.runtime.reactive.overlays.copy() {
+    if r.kind == overlay_tooltip && r.open {
+      (r.on_close)()
+    }
+  }
+}
+
+///|
+/// Route a key the host reported: `KeyDown` to the app for the focused node,
+/// the node-scoped bindings of the focused node and its ancestors (the
+/// innermost wins and consumes the key), Escape to the topmost overlay that
+/// closes on it, and, unless a modal owns the keyboard, the window-scoped
+/// bindings and declared shortcuts of the active window.
+fn[H, A : App] Session::route_key(
+  self : Session[H, A],
+  key : String,
+  mods : Int32,
+) -> Unit {
+  let rt = self.runtime
+  let mut consumed = false
+  if self.focused != 0 {
+    let ev = KeyDown(self.focused, key, mods)
+    rt.dispatch_handlers(ev)
+    self.app.on_event(ev)
+    match find_mounted(self.mounted, self.focused) {
+      Some((_, _, path)) => {
+        let mut i = path.length() - 1
+        while i >= 0 && !consumed {
+          match find_key_binding(rt.reactive.key_scopes, path[i], key, mods) {
+            Some(f) => {
+              consumed = true
+              f()
+            }
+            None => ()
+          }
+          i = i - 1
+        }
+      }
+      None => ()
+    }
+  }
+  if !consumed && key == "Escape" && mods == 0 {
+    match rt.top_overlay(fn(r) { r.close_on_escape }) {
+      Some(r) => {
+        consumed = true
+        (r.on_close)()
+      }
+      None => ()
+    }
+  }
+  if !consumed && self.trap_panel() == 0 {
+    let win = if self.mounted.contains(self.active_window) {
+      self.active_window
+    } else {
+      0
+    }
+    match find_key_binding(rt.reactive.window_keys, win, key, mods) {
+      Some(f) => {
+        consumed = true
+        f()
+      }
+      None => ()
+    }
+    if !consumed {
+      match self.find_shortcut(key, mods) {
+        Some(id) => self.app.on_event(ShortcutActivated(id))
+        None => ()
+      }
+    }
+  }
+}
+
+///|
+/// After a window moved or resized: tell the app (`WindowMoved`, then the
+/// synthesized `WindowGeometry` with the position and content size the host
+/// reports now) and commit what it changed.
+fn[H : Host, A : App] Session::after_geometry(
+  self : Session[H, A],
+  win_id : Int32,
+  moved : Event?,
+) -> Result[Bool, RunError] {
+  match moved {
+    Some(ev) => {
+      self.runtime.dispatch_handlers(ev)
+      self.app.on_event(ev)
+    }
+    None => ()
+  }
+  let (x, y) = self.host.window_position(win_id)
+  let (w, h) = if win_id == 0 {
+    self.host.viewport()
+  } else {
+    self.host.window_viewport(win_id)
+  }
+  let ev = WindowGeometry(win_id, x, y, w, h)
+  self.runtime.dispatch_handlers(ev)
+  self.app.on_event(ev)
+  match self.flush() {
+    Ok(true) => Ok(true)
+    other => other
+  }
+}
+
+///|
 /// Handle one host event exactly as `run` does: record host-side state,
 /// call `App::on_event`, commit if the runtime is dirty, apply commands and
 /// resolve close requests.
@@ -922,7 +1131,7 @@ pub fn[H : Host, A : App] Session::handle_event(
       self.finish()
       return Ok(false)
     }
-    Resized =>
+    Resized => {
       match mounted.get(0) {
         Some(mw) =>
           if !mw.placer.relayout_window(host, 0, mw.win.root) {
@@ -930,13 +1139,21 @@ pub fn[H : Host, A : App] Session::handle_event(
           }
         None => ()
       }
-    WindowResized(win_id) =>
+      return self.after_geometry(0, None)
+    }
+    WindowResized(win_id) => {
       match mounted.get(win_id) {
         Some(mw) =>
           if !mw.placer.relayout_window(host, win_id, mw.win.root) {
             return self.fail(PlacementRejected)
           }
         None => ()
+      }
+      return self.after_geometry(win_id, None)
+    }
+    WindowMoved(win_id, _, _) =>
+      if win_id == 0 || mounted.contains(win_id) {
+        return self.after_geometry(win_id, Some(event))
       }
     _ => {
       // The host already shows what the user did; record it so it is not
@@ -991,7 +1208,7 @@ pub fn[H : Host, A : App] Session::handle_event(
               }
             None => ()
           }
-        FocusChanged(id, gained) =>
+        FocusChanged(id, gained) => {
           if gained {
             self.focused = id
             match window_of_element(mounted, id) {
@@ -1001,7 +1218,22 @@ pub fn[H : Host, A : App] Session::handle_event(
           } else if self.focused == id {
             self.focused = 0
           }
-        Activated(win_id, active) => if active { self.active_window = win_id }
+          if self.has_focus_look(id) {
+            if gained {
+              runtime.track_pointer(id, pointer_focus, 0)
+            } else {
+              runtime.track_pointer(id, 0, pointer_focus)
+            }
+          }
+        }
+        Scrolled(id, x, y) => self.scroll_offsets[id] = (x, y)
+        Activated(win_id, active) => {
+          if active {
+            self.active_window = win_id
+          } else {
+            self.dismiss_tooltips()
+          }
+        }
         ThemeChanged(theme) => runtime.set_theme_value(theme)
         PointerEntered(id) =>
           if self.has_pointer_look(id) {
@@ -1021,11 +1253,12 @@ pub fn[H : Host, A : App] Session::handle_event(
       runtime.dispatch_handlers(event)
       app.on_event(event)
       match event {
-        KeyPressed(key, mods) =>
-          match self.find_shortcut(key, mods) {
-            Some(id) => app.on_event(ShortcutActivated(id))
-            None => ()
-          }
+        KeyPressed(key, mods) => self.route_key(key, mods)
+        FocusChanged(id, gained) => {
+          let ev = if gained { Focused(id) } else { Blurred(id) }
+          runtime.dispatch_handlers(ev)
+          app.on_event(ev)
+        }
         _ => ()
       }
       let close_cancelled = runtime.take_cancel_close()
@@ -1039,22 +1272,47 @@ pub fn[H : Host, A : App] Session::handle_event(
       // Tab and Shift+Tab move focus in tree order within the active window.
       match event {
         KeyPressed("Tab", mods) => {
-          let target_win = match mounted.get(self.active_window) {
-            Some(mw) => Some(mw)
-            None => mounted.get(0)
+          let trap = self.trap_panel()
+          let target_win = if trap != 0 {
+            match find_mounted(mounted, trap) {
+              Some((_, mw, _)) => Some(mw)
+              None => None
+            }
+          } else {
+            match mounted.get(self.active_window) {
+              Some(mw) => Some(mw)
+              None => mounted.get(0)
+            }
           }
           match target_win {
             Some(mw) => {
-              let id = next_focus(
-                mw.win.root,
-                self.focused,
-                (mods & mod_shift) != 0,
-              )
+              let back = (mods & mod_shift) != 0
+              let id = if trap != 0 {
+                next_focus_within(mw.win.root, trap, self.focused, back)
+              } else {
+                next_focus(mw.win.root, self.focused, back)
+              }
               if id != 0 {
                 patches.push(Focus(id))
               }
             }
             None => ()
+          }
+        }
+        FocusChanged(id, true) => {
+          // A modal traps focus: bring back what left the panel.
+          let trap = self.trap_panel()
+          if trap != 0 {
+            match find_mounted(mounted, trap) {
+              Some((_, mw, _)) =>
+                if !node_inside(mw, trap, id) {
+                  let t = first_focus_within(mw.win.root, trap)
+                  if t != 0 && t != id {
+                    patches.push(Focus(t))
+                  }
+                }
+              None => ()
+            }
           }
         }
         _ => ()
@@ -1100,8 +1358,12 @@ pub fn[H : Host, A : App] Session::handle_event(
         return self.fail(BatchRejected)
       }
       if closed_secondary != 0 {
+        runtime.dispatch_handlers(WindowClosed(closed_secondary))
         app.on_event(WindowClosed(closed_secondary))
         return self.flush()
+      }
+      if self.closed_by_command.length() > 0 {
+        return self.announce_closed()
       }
     }
   }

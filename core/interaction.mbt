@@ -8,6 +8,18 @@ priv struct NodeHandlers {
   mut submit : (() -> Unit)?
   mut drag : ((Int32, Int32) -> Unit)?
   mut scroll : ((Int32, Int32) -> Unit)?
+  /// Additional listeners (`Runtime::observe_node`) that coexist with the
+  /// single handler slots above: a tooltip must not displace `on_hover`.
+  observers : Array[NodeObserver]
+}
+
+///|
+/// A listener on a node that never replaces another (see `observe_node`).
+priv struct NodeObserver {
+  hover : ((Bool) -> Unit)?
+  press : ((Bool) -> Unit)?
+  focus : ((Bool) -> Unit)?
+  active : Ref[Bool]
 }
 
 ///|
@@ -32,6 +44,25 @@ fn NodeHandlers::interactive_bits(self : NodeHandlers) -> Int32 {
 }
 
 ///|
+/// The pointer bits the `observe_node` listeners of a node ask for. They are
+/// best effort: only containers, labels and images report the pointer, so
+/// on any other kind they are dropped instead of making the tree invalid.
+fn NodeHandlers::observer_bits(self : NodeHandlers) -> Int32 {
+  let mut m = 0
+  for o in self.observers {
+    if o.active.val {
+      if o.hover is Some(_) {
+        m = m | interact_hover
+      }
+      if o.press is Some(_) {
+        m = m | interact_press
+      }
+    }
+  }
+  m
+}
+
+///|
 fn Runtime::handlers_of(self : Runtime, id : Int32) -> NodeHandlers {
   match self.reactive.handlers.get(id) {
     Some(h) => h
@@ -44,6 +75,7 @@ fn Runtime::handlers_of(self : Runtime, id : Int32) -> NodeHandlers {
         submit: None,
         drag: None,
         scroll: None,
+        observers: [],
       }
       self.reactive.handlers[id] = h
       h
@@ -55,13 +87,14 @@ fn Runtime::handlers_of(self : Runtime, id : Int32) -> NodeHandlers {
 /// Recompute the interactive bits the registered handlers of `id` ask for and
 /// tell the session if they changed (a `SetInteractive` follows).
 fn Runtime::sync_handler_bits(self : Runtime, id : Int32) -> Unit {
-  let bits = match self.reactive.handlers.get(id) {
-    Some(h) => h.interactive_bits()
-    None => 0
+  let (bits, observed) = match self.reactive.handlers.get(id) {
+    Some(h) => (h.interactive_bits(), h.observer_bits())
+    None => (0, 0)
   }
   let ov = self.override_of(id)
-  if ov.interactive != bits {
+  if ov.interactive != bits || ov.observed != observed {
     ov.interactive = bits
+    ov.observed = observed
     self.touch_ui(id)
   }
 }
@@ -334,6 +367,23 @@ pub fn Runtime::on_tray_activate(self : Runtime, f : () -> Unit) -> Unit {
 }
 
 ///|
+fn NodeHandlers::notify_observers(
+  self : NodeHandlers,
+  pick : (NodeObserver) -> ((Bool) -> Unit)?,
+  value : Bool,
+) -> Unit {
+  // A snapshot: a callback may add or drop observers.
+  for o in self.observers.copy() {
+    if o.active.val {
+      match pick(o) {
+        Some(f) => f(value)
+        None => ()
+      }
+    }
+  }
+}
+
+///|
 /// Call the handlers registered for `event`.
 fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
   match event {
@@ -364,23 +414,70 @@ fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
       }
     PointerEntered(id) =>
       match self.reactive.handlers.get(id) {
-        Some({ hover: Some(f), .. }) => f(true)
-        _ => ()
+        Some(h) => {
+          match h.hover {
+            Some(f) => f(true)
+            None => ()
+          }
+          h.notify_observers(fn(o) { o.hover }, true)
+        }
+        None => ()
       }
     PointerExited(id) =>
       match self.reactive.handlers.get(id) {
-        Some({ hover: Some(f), .. }) => f(false)
-        _ => ()
+        Some(h) => {
+          match h.hover {
+            Some(f) => f(false)
+            None => ()
+          }
+          h.notify_observers(fn(o) { o.hover }, false)
+        }
+        None => ()
       }
     PointerDown(id) =>
       match self.reactive.handlers.get(id) {
-        Some({ press: Some(f), .. }) => f(true)
-        _ => ()
+        Some(h) => {
+          match h.press {
+            Some(f) => f(true)
+            None => ()
+          }
+          h.notify_observers(fn(o) { o.press }, true)
+        }
+        None => ()
       }
     PointerUp(id) =>
       match self.reactive.handlers.get(id) {
-        Some({ press: Some(f), .. }) => f(false)
-        _ => ()
+        Some(h) => {
+          match h.press {
+            Some(f) => f(false)
+            None => ()
+          }
+          h.notify_observers(fn(o) { o.press }, false)
+        }
+        None => ()
+      }
+    Focused(id) =>
+      match self.reactive.handlers.get(id) {
+        Some(h) => h.notify_observers(fn(o) { o.focus }, true)
+        None => ()
+      }
+    Blurred(id) =>
+      match self.reactive.handlers.get(id) {
+        Some(h) => h.notify_observers(fn(o) { o.focus }, false)
+        None => ()
+      }
+    TimerFired(tag) =>
+      match self.reactive.timers.get(tag) {
+        Some(f) => {
+          self.reactive.timers.remove(tag)
+          f()
+        }
+        None => ()
+      }
+    WindowGeometry(win, x, y, w, h) =>
+      match self.reactive.geometry.get(win) {
+        Some(f) => f({ x, y, width: w, height: h, })
+        None => ()
       }
     Submitted(id) =>
       match self.reactive.handlers.get(id) {

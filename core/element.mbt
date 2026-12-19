@@ -64,6 +64,8 @@ pub fn column(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -74,7 +76,9 @@ pub fn column(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
+    ext: ext_of_pointer(
+      menu, interactive, hover_style, pressed_style, focusable, focus_style,
+    ),
   }
 }
 
@@ -89,6 +93,8 @@ pub fn row(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -99,7 +105,9 @@ pub fn row(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
+    ext: ext_of_pointer(
+      menu, interactive, hover_style, pressed_style, focusable, focus_style,
+    ),
   }
 }
 
@@ -115,6 +123,8 @@ pub fn scroll(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -125,7 +135,9 @@ pub fn scroll(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
+    ext: ext_of_pointer(
+      menu, interactive, hover_style, pressed_style, focusable, focus_style,
+    ),
   }
 }
 
@@ -141,6 +153,8 @@ pub fn grid(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   let effective_style = if style.display == Flex {
     { ..style, display: Grid, }
@@ -156,7 +170,9 @@ pub fn grid(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
+    ext: ext_of_pointer(
+      menu, interactive, hover_style, pressed_style, focusable, focus_style,
+    ),
   }
 }
 
@@ -172,6 +188,8 @@ pub fn block(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   let effective_style = if style.display == Flex {
     { ..style, display: Block, }
@@ -187,7 +205,9 @@ pub fn block(
     checked: false,
     enabled: true,
     cursor,
-    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
+    ext: ext_of_pointer(
+      menu, interactive, hover_style, pressed_style, focusable, focus_style,
+    ),
   }
 }
 
@@ -203,6 +223,8 @@ pub fn label(
   interactive~ : Int32 = 0,
   hover_style~ : VisualStyle? = None,
   pressed_style~ : VisualStyle? = None,
+  focusable~ : Bool = false,
+  focus_style~ : VisualStyle? = None,
 ) -> Element {
   {
     id,
@@ -213,7 +235,9 @@ pub fn label(
     checked: false,
     enabled,
     cursor,
-    ext: ext_of_pointer(menu, interactive, hover_style, pressed_style),
+    ext: ext_of_pointer(
+      menu, interactive, hover_style, pressed_style, focusable, focus_style,
+    ),
   }
 }
 
@@ -552,7 +576,7 @@ fn collect_focusable(node : Element, out : Array[Int32]) -> Unit {
   if node.style.display == None {
     return
   }
-  if is_focusable(node.kind) && node.enabled {
+  if is_tab_stop(node) {
     out.push(node.id)
   }
   for c in node.children {

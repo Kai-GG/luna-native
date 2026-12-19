@@ -1,4 +1,4 @@
-/* Win32 backend: exports the luna_windows_* shim ABI v9 described in
+/* Win32 backend: exports the luna_windows_* shim ABI v10 described in
  * docs/host-protocol.md. Element kinds: 1 column, 2 label, 3 button, 4 row,
  * 5 input, 6 scroll, 7 checkbox, 8 toggle, 9 textarea, 10 image, 11 select,
  * 12 progress, 13 slider.
@@ -8,7 +8,9 @@
  * 16 option-selected, 17 value-changed, 18 image-decoded, 19 clicked,
  * 20 double-clicked, 21 pointer-entered, 22 pointer-exited, 23 pointer-down,
  * 24 pointer-up, 25 submitted, 26 files-dropped, 27 pointer-dragged (a, b = the
- * offset from the press in logical pixels), 28 tray-activated (protocol v9).
+ * offset from the press in logical pixels), 28 tray-activated (protocol v9),
+ * 29 window-moved (id=win, a, b = x, y of the window's top-left corner in logical pixels), 30 timer-fired (id=tag)
+ * (protocol v10).
  * (9, composition, is not produced on Windows: EDIT keeps IME composition
  * internal.) */
 #include <stdlib.h>
@@ -44,6 +46,8 @@ typedef struct Win {
   int width, height; /* physical client pixels */
   int scale;         /* display scale in percent */
   int resized;
+  int px, py, pos_known;      /* the last position reported (logical px) */
+  int minw, minh, maxw, maxh; /* content size limits in logical px (0 = none), protocol v10 */
   HFONT font;        /* owned: this window's default font at its own scale (windows other than 0; window 0 uses `font`) */
   struct Win *next;
 } Win;
@@ -76,6 +80,7 @@ typedef struct Node {
   HMENU ctx_menu;      /* the context menu (owned) */
   WNDPROC oldproc;     /* an EDIT subclassed to show the context menu */
   int ticks, last_pos; /* slider: highest position, last reported position */
+  int focusable;       /* protocol v10: a container, label or image that takes keyboard focus (virtual: see vfocus) */
   int interact, hover, pressed, dbl; /* protocol v8: SetInteractive bits (1 click, 2 double, 4 hover, 8 press, 16 drag) and the pointer state */
   POINT press_pt;      /* where the primary button went down (screen pixels): a drag is reported relative to it */
   int ldx, ldy;        /* the last drag offset reported (logical px) */
@@ -92,6 +97,10 @@ static Node *nodes;
 static Event *head, *tail;
 static Event cur;
 static int closed, suppress_change, focused_id, last_dark;
+/* Protocol v10: the node that holds keyboard focus when it is a container, label or image. They have no focusable
+ * window of their own (a column is painted, a STATIC cannot take focus), so the top-level window holds the real
+ * focus and this is the virtual one; a native control that takes focus clears it. */
+static int vfocus;
 static int base_scale=100, forced_scale, measured_height;
 static HFONT font;
 static int class_registered;
@@ -107,6 +116,13 @@ static HFONT mfont_h;                  /* lazily built for the current op 19 sta
 static Win *find_win(int id) { for (Win *w=wins;w;w=w->next) if(w->id==id) return w; return NULL; }
 static Win *win_for_hwnd(HWND h) { for (Win *w=wins;w;w=w->next) if(w->window==h) return w; return NULL; }
 static int win_scale(int win_id) { Win *w=find_win(win_id); return w ? w->scale : base_scale; }
+/* The top-left corner of a window's frame in logical pixels (virtual screen coordinates). */
+static void win_pos(Win *w,int *x,int *y) {
+  RECT r; *x=0; *y=0;
+  if(!w || !w->window || !GetWindowRect(w->window,&r)) return;
+  int s=w->scale>0 ? w->scale : 100;
+  *x=MulDiv(r.left,100,s); *y=MulDiv(r.top,100,s);
+}
 /* The default font of a window: its own at its DPI, window 0 (and unknown windows) use the shared one. */
 static HFONT win_font(int win_id) { Win *w=find_win(win_id); return (w && w->id!=0 && w->font) ? w->font : font; }
 #define PXS(v,s) MulDiv((v),(s),100)
@@ -119,6 +135,7 @@ static Node *by_widget(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && 
 static Node *by_panel(HWND w) { for (Node *n=nodes;n;n=n->next) if(!n->dead && n->panel==w) return n; return NULL; }
 /* protocol v8 (defined below, used by the window procedures and the set dispatcher) */
 static int set_interactive(Node *n,int mask);
+static void set_vfocus(Node *n);
 static int set_placeholder(Node *n,const unsigned char *text,int len);
 static int set_password(Node *n,int on);
 static int open_external(const char *target);
@@ -881,7 +898,13 @@ static int logical_from_wide_sel(Node *n,int px) {
 static void poll_state(void) {
   HWND f=GetFocus();
   Node *fn=f ? by_widget(f) : NULL;
+  if(fn) vfocus=0; /* a native control took the real focus */
   int id=fn ? fn->id : 0;
+  if(!fn && vfocus) {
+    Node *vn=find(vfocus); Win *vw=vn ? find_win(vn->win_id) : NULL;
+    if(!vn) vfocus=0;
+    else if(f && vw && vw->window && GetAncestor(f,GA_ROOT)==vw->window) id=vfocus; /* its window holds the focus */
+  }
   if(id!=focused_id) {
     if(focused_id) enqueue(5,focused_id,0,0,NULL);
     if(id) enqueue(5,id,1,0,NULL);
@@ -967,7 +990,21 @@ static int key_event(const MSG *m) {
   if(GetKeyState(VK_CONTROL)&0x8000) mods|=2|16;
   if(GetKeyState(VK_MENU)&0x8000) mods|=4;
   if((GetKeyState(VK_LWIN)|GetKeyState(VK_RWIN))&0x8000) mods|=8;
-  if(vk==VK_TAB) { strcpy(name,"Tab"); swallow=1; }
+  const char *nav=NULL;
+  switch(vk) {
+  case VK_UP: nav="ArrowUp"; break; case VK_DOWN: nav="ArrowDown"; break;
+  case VK_LEFT: nav="ArrowLeft"; break; case VK_RIGHT: nav="ArrowRight"; break;
+  case VK_HOME: nav="Home"; break; case VK_END: nav="End"; break;
+  case VK_PRIOR: nav="PageUp"; break; case VK_NEXT: nav="PageDown"; break;
+  }
+  if(nav) {
+    strcpy(name,nav);
+    /* protocol v10: a focused container owns the navigation keys (the dialog manager would move focus with them);
+     * an input keeps them for its caret and the core still hears them */
+    Node *fnode=focused_id ? find(focused_id) : NULL;
+    swallow=fnode && (fnode->kind==1 || fnode->kind==2 || fnode->kind==4 || fnode->kind==6 || fnode->kind==10);
+  }
+  else if(vk==VK_TAB) { strcpy(name,"Tab"); swallow=1; }
   else if(vk==VK_RETURN) {
     strcpy(name,"Enter");
     /* Enter in a single-line <Input> also submits it (not on auto-repeat) */
@@ -1272,6 +1309,33 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
       Win *win=win_for_hwnd(w);
       if(win) { win->width=LOWORD(lp); win->height=HIWORD(lp); win->resized=1; }
       PostMessageW(w,WM_APP,0,0); return 0; }
+    case WM_GETMINMAXINFO: {
+      Win *win=win_for_hwnd(w);
+      if(win && (win->minw>0 || win->minh>0 || win->maxw>0 || win->maxh>0)) {
+        MINMAXINFO *mm=(MINMAXINFO *)lp;
+        int sc=win->scale>0 ? win->scale : 100;
+        if(win->minw>0 || win->minh>0) {
+          RECT r={0,0,PXS(win->minw,sc),PXS(win->minh,sc)};
+          adjust_for_scale_menu(&r,WS_OVERLAPPEDWINDOW,sc,win->menu!=NULL);
+          if(win->minw>0) mm->ptMinTrackSize.x=r.right-r.left;
+          if(win->minh>0) mm->ptMinTrackSize.y=r.bottom-r.top;
+        }
+        if(win->maxw>0 || win->maxh>0) {
+          RECT r={0,0,PXS(win->maxw,sc),PXS(win->maxh,sc)};
+          adjust_for_scale_menu(&r,WS_OVERLAPPEDWINDOW,sc,win->menu!=NULL);
+          if(win->maxw>0) mm->ptMaxTrackSize.x=r.right-r.left;
+          if(win->maxh>0) mm->ptMaxTrackSize.y=r.bottom-r.top;
+        }
+        return 0;
+      }
+      break; }
+    case WM_MOVE: {
+      Win *win=win_for_hwnd(w);
+      if(win && win->pos_known && !IsIconic(w)) { /* a minimized window sits at -32000,-32000: not a move */
+        int x,y; win_pos(win,&x,&y);
+        if(x!=win->px || y!=win->py) { win->px=x; win->py=y; enqueue(29,win->id,x,y,NULL); }
+      }
+      return 0; }
     case WM_DPICHANGED:
       if(!forced_scale) {
         Win *win=win_for_hwnd(w);
@@ -1365,6 +1429,7 @@ static Win *open_win(int id,const wchar_t *title,int lw,int lh) {
   DragAcceptFiles(hwnd,TRUE);
   { RECT c; GetClientRect(hwnd,&c); entry->width=c.right; entry->height=c.bottom; }
   ShowWindow(hwnd,SW_SHOW); UpdateWindow(hwnd);
+  win_pos(entry,&entry->px,&entry->py); entry->pos_known=1;
   return entry;
 }
 
@@ -1635,7 +1700,64 @@ static int apply_visual(Node *n,const Vis *v) {
  * 20 set-image, 21 set-image-fit, 22 set-options, 23 set-selected,
  * 24 set-progress, 25 set-slider-ticks, 26 set-slider-position,
  * 27 set-context-menu, 28 move */
+/* ---- Protocol v10 ops 37..45 ---- */
+static int set_tag_timer(int tag,int delay);
+static int work_area(RECT *r) { return SystemParametersInfoW(SPI_GETWORKAREA,0,r,0) ? 1 : 0; }
+/* After a size limit changed: bring a window that is outside it back inside. */
+static void clamp_to_limits(Win *w) {
+  int sc=w->scale>0 ? w->scale : 100;
+  RECT c; if(!GetClientRect(w->window,&c)) return;
+  int cw=MulDiv(c.right,100,sc), ch=MulDiv(c.bottom,100,sc), nw=cw, nh=ch;
+  if(w->minw>0 && nw<w->minw) nw=w->minw;
+  if(w->maxw>0 && nw>w->maxw) nw=w->maxw;
+  if(w->minh>0 && nh<w->minh) nh=w->minh;
+  if(w->maxh>0 && nh>w->maxh) nh=w->maxh;
+  if(nw==cw && nh==ch) return;
+  RECT f={0,0,PXS(nw,sc),PXS(nh,sc)};
+  adjust_for_scale_menu(&f,WS_OVERLAPPEDWINDOW,sc,w->menu!=NULL);
+  SetWindowPos(w->window,NULL,0,0,f.right-f.left,f.bottom-f.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+  if(GetClientRect(w->window,&c)) { w->width=c.right; w->height=c.bottom; }
+}
+static int v10_set(int op,int id,int a,int b) {
+  if(op==38) { /* blur: no node keeps keyboard focus, the windows keep it */
+    vfocus=0;
+    HWND f=GetFocus();
+    if(f) for(Win *w=wins;w;w=w->next) if(w->window && f!=w->window && GetAncestor(f,GA_ROOT)==w->window) SetFocus(w->window);
+    poll_state(); return 0; }
+  if(op==39) return set_tag_timer(id,a); /* id = tag, a = delay in ms */
+  if(op==37) { /* set-focusable */
+    Node *n=find(id); if(!n) return -1;
+    if(!(n->kind==1 || n->kind==2 || n->kind==4 || n->kind==6 || n->kind==10)) return 0; /* native controls always take focus */
+    n->focusable=a!=0;
+    if(!n->focusable && vfocus==id) { vfocus=0; poll_state(); }
+    return 0; }
+  Win *w=find_win(id); if(!w || !w->window) return -1;
+  int sc=w->scale>0 ? w->scale : 100;
+  switch(op) {
+  case 40: /* focus-window */
+    if(IsIconic(w->window)) ShowWindow(w->window,SW_RESTORE);
+    BringWindowToTop(w->window);
+    SetForegroundWindow(w->window); /* best effort: the system may refuse to take the foreground from another process */
+    return 0;
+  case 41: if(a<0 || b<0) return -1; w->minw=a; w->minh=b; clamp_to_limits(w); return 0;
+  case 42: if(a<0 || b<0) return -1; w->maxw=a; w->maxh=b; clamp_to_limits(w); return 0;
+  case 43: /* set-window-position: the top-left corner of the frame in logical pixels */
+    return SetWindowPos(w->window,NULL,PXS(a,sc),PXS(b,sc),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ? 0 : -1;
+  case 44: { /* center-window: the middle of the primary monitor's work area */
+    RECT wa, r;
+    if(!work_area(&wa) || !GetWindowRect(w->window,&r)) return -1;
+    int ww=r.right-r.left, wh=r.bottom-r.top;
+    int x=wa.left+((wa.right-wa.left)-ww)/2, y=wa.top+((wa.bottom-wa.top)-wh)/2;
+    if(x<wa.left) x=wa.left;
+    if(y<wa.top) y=wa.top;
+    return SetWindowPos(w->window,NULL,x,y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ? 0 : -1; }
+  case 45: /* set-always-on-top */
+    return SetWindowPos(w->window,a ? HWND_TOPMOST : HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE) ? 0 : -1;
+  }
+  return -1;
+}
 int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len) {
+  if(op>=37 && op<=45) return v10_set(op,id,a,b);
   if(op>=1 && op<=6) {
     Node *n=find(id); if(!n) return -1;
     switch(op) {
@@ -1646,7 +1768,11 @@ int luna_windows_set(int op,int id,int a,int b,const unsigned char *text,int len
       if(!n->widget || n->kind==6) return -1;
       EnableWindow(n->widget,a?TRUE:FALSE); return 0;
     case 3:
-      if(!n->widget || n->kind==2 || n->kind==6) return -1;
+      if(n->kind==1 || n->kind==2 || n->kind==4 || n->kind==6 || (n->kind==10 && n->focusable)) {
+        if(!n->focusable) return -1; /* protocol v10: only what SetFocusable made focusable */
+        set_vfocus(n); return 0;
+      }
+      if(!n->widget) return -1;
       SetFocus(n->widget); poll_state(); return 0;
     case 4: {
       if(!n->widget || (n->kind!=5 && n->kind!=9)) return -1;
@@ -1908,7 +2034,19 @@ static Win *next_resized_win(void) {
 #define WM_LUNA_WAKE (WM_APP+1)
 static HWND wake_hwnd;
 static volatile LONG wake_pending;
-static LRESULT CALLBACK wake_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) { return DefWindowProcW(w,msg,wp,lp); }
+/* Protocol v10 timers: one WM_TIMER per SetTimer tag on the loop's hidden window, one-shot. */
+#define LIVE_TIMERS 256
+static int live_timer[LIVE_TIMERS];
+static void drop_timer(int tag) { for(int i=0;i<LIVE_TIMERS;i++) if(live_timer[i]==tag) live_timer[i]=0; }
+static LRESULT CALLBACK wake_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
+  if(msg==WM_TIMER) {
+    int tag=(int)wp;
+    KillTimer(w,wp); drop_timer(tag);
+    enqueue(30,tag,0,0,NULL);
+    return 0;
+  }
+  return DefWindowProcW(w,msg,wp,lp);
+}
 static int ensure_wake_window(void) {
   if(wake_hwnd) return 0;
   HINSTANCE instance=GetModuleHandleW(NULL);
@@ -1918,6 +2056,18 @@ static int ensure_wake_window(void) {
   if(!h) return -1;
   wake_hwnd=h;
   return 0;
+}
+static int set_tag_timer(int tag,int delay) {
+  if(tag<=0 || delay<0 || ensure_wake_window()!=0) return -1;
+  int slot=-1;
+  for(int i=0;i<LIVE_TIMERS;i++) { if(live_timer[i]==tag) { slot=i; break; } if(slot<0 && !live_timer[i]) slot=i; }
+  if(slot<0) return -1;
+  if(!SetTimer(wake_hwnd,(UINT_PTR)tag,(UINT)(delay>0 ? delay : 1),NULL)) return -1;
+  live_timer[slot]=tag;
+  return 0;
+}
+static void kill_timers(void) {
+  for(int i=0;i<LIVE_TIMERS;i++) if(live_timer[i]) { if(wake_hwnd) KillTimer(wake_hwnd,(UINT_PTR)live_timer[i]); live_timer[i]=0; }
 }
 int luna_windows_loop_init(void) { return ensure_wake_window(); }
 void luna_windows_loop_terminate(void) {
@@ -1965,26 +2115,52 @@ static int node_screen_rect(Node *n,RECT *out) {
   return 1;
 }
 static int rect_has(const RECT *r,POINT p) { return p.x>=r->left && p.x<r->right && p.y>=r->top && p.y<r->bottom; }
-/* The innermost interactive node of window `win_id` (with one of `mask`'s bits) under the screen point. */
+/* The topmost interactive node of window `win_id` (with one of `mask`'s bits) under the screen point: the last in
+ * paint order (tree pre-order), so a node inside another wins over it, and an overlay that comes after the page (a
+ * modal's backdrop) wins over whatever lies below it, however deep that is. */
 static Node *pick_target(int win_id,POINT p,int mask) {
-  Node *best=NULL; int best_depth=-1;
+  Node *best=NULL;
   for(Node *n=nodes;n;n=n->next) {
     if(n->dead || n->win_id!=win_id || !(n->interact&mask)) continue;
     RECT r; if(!node_screen_rect(n,&r) || !rect_has(&r,p)) continue;
-    int d=z_depth(n);
-    if(d>best_depth || (d==best_depth && best && z_cmp_nodes(n,best)>0)) { best=n; best_depth=d; }
+    if(!best || z_cmp_nodes(n,best)>0) best=n;
   }
   return best;
 }
+#define IA_TAKES (IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG)
+/* Is `n` hidden from the pointer by `top`, a pointer-taking node painted after it that is not inside it? */
+static int covered_by(Node *n,Node *top) { return top && top!=n && z_cmp_nodes(top,n)>0 && !descendant(top,n->id); }
 /* Hover is whatever the geometry says; `outside` means the pointer left the window. */
 static void hover_update(int win_id,POINT p,int outside) {
+  Node *top=outside ? NULL : pick_target(win_id,p,IA_TAKES);
   for(Node *n=nodes;n;n=n->next) {
     if(n->dead || n->win_id!=win_id || !(n->interact&IA_HOVER)) continue;
-    RECT r; int inside=!outside && node_screen_rect(n,&r) && rect_has(&r,p);
+    RECT r; int inside=!outside && node_screen_rect(n,&r) && rect_has(&r,p) && !covered_by(n,top);
     if(inside && !n->hover) { n->hover=1; enqueue(21,n->id,0,0,NULL); }
     else if(!inside && n->hover) { n->hover=0; enqueue(22,n->id,0,0,NULL); }
   }
 }
+/* Protocol v10: give a node virtual keyboard focus (see vfocus). The top-level window takes the real focus, so a native
+ * control that had it reports losing it. */
+static void set_vfocus(Node *n) {
+  Win *w=find_win(n->win_id); if(!w || !w->window) return;
+  vfocus=n->id;
+  if(GetFocus()!=w->window) SetFocus(w->window);
+  poll_state();
+}
+/* A press on a focusable container, label or image (the innermost one under the pointer, unless an overlay painted
+ * after it takes the pointer) gives it keyboard focus. */
+static void focus_click(Win *w,POINT pt) {
+  Node *best=NULL;
+  for(Node *n=nodes;n;n=n->next) {
+    if(n->dead || n->win_id!=w->id || !n->focusable) continue;
+    RECT r; if(!node_screen_rect(n,&r) || !rect_has(&r,pt)) continue;
+    if(!best || z_cmp_nodes(n,best)>0) best=n;
+  }
+  if(!best || covered_by(best,pick_target(w->id,pt,IA_TAKES))) return;
+  set_vfocus(best);
+}
+static int consume_release; /* the press was taken from a native control under an overlay: its release is too */
 /* A window that is a plain surface for clicks: a window, a scroll panel, a label or an image. */
 static int is_surface(HWND h) {
   if(win_for_hwnd(h) || by_panel(h)) return 1;
@@ -2024,19 +2200,31 @@ static int mouse_msg(const MSG *m) {
     hover_update(w->id,pt,outside);
     return 0; }
   case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
-    if(!is_surface(m->hwnd)) return 0;
-    Node *n=pick_target(w->id,pt,IA_CLICK|IA_DOUBLE|IA_PRESS|IA_DRAG);
+    int surface=is_surface(m->hwnd);
+    Node *n=NULL; int taken=0;
+    if(surface) {
+      focus_click(w,pt);
+      n=pick_target(w->id,pt,IA_TAKES);
+    } else {
+      /* a native control: it keeps its click, unless an overlay painted after it (a modal's backdrop) covers the point */
+      Node *own=NULL;
+      for(HWND h=m->hwnd;h && h!=w->window && !own;h=GetParent(h)) own=by_widget(h);
+      Node *top=pick_target(w->id,pt,IA_TAKES);
+      if(own && covered_by(own,top)) { n=top; taken=1; }
+    }
     if(!n) return 0;
     for(Node *x=nodes;x;x=x->next) x->pressed=0; /* a lost release must not leave a stale press behind */
     n->pressed=1;
     n->press_pt=pt; n->ldx=0; n->ldy=0;
     n->dbl=t==WM_LBUTTONDBLCLK;
     if(n->interact&IA_PRESS) enqueue(23,n->id,0,0,NULL);
-    return 1; }
+    if(taken) consume_release=1;
+    return taken ? 2 : 1; }
   case WM_LBUTTONUP: {
+    int eat=consume_release; consume_release=0; /* 2: not for the control the press was taken from */
     if(our_capture) { if(GetCapture()==our_capture) ReleaseCapture(); our_capture=NULL; }
     Node *n=NULL; for(Node *x=nodes;x;x=x->next) if(!x->dead && x->pressed && x->win_id==w->id) { n=x; break; }
-    if(!n) return 0;
+    if(!n) return eat ? 2 : 0;
     n->pressed=0;
     RECT r; int inside=node_screen_rect(n,&r) && rect_has(&r,pt);
     if(n->interact&IA_PRESS) enqueue(24,n->id,0,0,NULL);
@@ -2046,7 +2234,7 @@ static int mouse_msg(const MSG *m) {
     }
     n->dbl=0;
     hover_update(w->id,pt,0); /* the pointer may have been dragged off the node while the button was down */
-    return 0; }
+    return eat ? 2 : 0; }
   }
   return 0;
 }
@@ -2182,9 +2370,9 @@ static void pump_message(MSG *msg) {
   if(msg->hwnd && msg->hwnd==wake_hwnd) { DispatchMessageW(msg); return; }
   int swallow=0;
   if(msg->message==WM_KEYDOWN || msg->message==WM_SYSKEYDOWN) swallow=key_event(msg);
-  int claimed=mouse_msg(msg); /* protocol v8: pointer interaction by geometry, before the control sees the message */
+  int claimed=mouse_msg(msg); /* protocol v8: pointer interaction by geometry, before the control sees the message (2: it never does) */
   HWND dlg=msg->hwnd ? GetAncestor(msg->hwnd,GA_ROOT) : NULL;
-  if(!swallow && (!dlg || !IsDialogMessageW(dlg,msg))) { TranslateMessage(msg); DispatchMessageW(msg); }
+  if(!swallow && claimed!=2 && (!dlg || !IsDialogMessageW(dlg,msg))) { TranslateMessage(msg); DispatchMessageW(msg); }
   if(claimed && IsWindow(msg->hwnd)) { SetCapture(msg->hwnd); our_capture=msg->hwnd; }
   poll_state();
 }
@@ -2237,11 +2425,13 @@ int luna_windows_event_text_len(void) { return cur.text ? (int)strlen(cur.text) 
 int luna_windows_event_text_byte(int index) { return (unsigned char)cur.text[index]; }
 int luna_windows_metric(int win_id,int kind) {
   if(kind==3) return detect_dark_theme();
+  if(kind==6 || kind==7) { RECT wa; if(!work_area(&wa)) return 0; return MulDiv(kind==6 ? wa.right-wa.left : wa.bottom-wa.top,100,base_scale>0 ? base_scale : 100); }
   Win *w=find_win(win_id);
   if(!w) return kind==2 ? 100 : 0;
   if(kind==0) return MulDiv(w->width,100,w->scale);
   if(kind==1) return MulDiv(w->height,100,w->scale);
   if(kind==2) return w->scale;
+  if(kind==4 || kind==5) { int x,y; win_pos(w,&x,&y); return kind==4 ? x : y; }
   return 0;
 }
 int luna_windows_width(void) { return luna_windows_metric(0,0); }
@@ -2340,6 +2530,40 @@ int luna_windows_debug(int id,int what) {
   case 5: return n->kind==5 && n->oldproc ? 1 : 0;
   }
   return -999999;
+}
+/* Protocol v10 probes. what: 0 the node is focusable, 1 it holds the virtual focus, 2 it is the node the core is told
+ * has focus. */
+int luna_windows_debug_focus(int id,int what) {
+  Node *n=find(id); if(!n) return -999999;
+  switch(what) {
+  case 0: return n->focusable;
+  case 1: return vfocus==id;
+  case 2: return focused_id==id;
+  }
+  return -999999;
+}
+/* Window probes. what: 0..3 min width / min height / max width / max height, 4 topmost, 5 visible. */
+int luna_windows_debug_window(int win_id,int what) {
+  Win *w=find_win(win_id); if(!w || !w->window) return -1;
+  switch(what) {
+  case 0: return w->minw;
+  case 1: return w->minh;
+  case 2: return w->maxw;
+  case 3: return w->maxh;
+  case 4: return (GetWindowLongPtrW(w->window,GWL_EXSTYLE)&WS_EX_TOPMOST) ? 1 : 0;
+  case 5: return IsWindowVisible(w->window) ? 1 : 0;
+  }
+  return -1;
+}
+/* Run key_event with a synthetic key-down of virtual key `vk` as if node `focused` had keyboard focus: 1 when the key
+ * was swallowed, 0 when it is left to the controls. */
+int luna_windows_debug_key(int vk,int focused) {
+  MSG m; memset(&m,0,sizeof m);
+  m.message=WM_KEYDOWN; m.wParam=(WPARAM)vk; m.lParam=1;
+  int saved=focused_id; focused_id=focused;
+  int r=key_event(&m);
+  focused_id=saved;
+  return r;
 }
 int luna_windows_debug_mouse(int win_id,int kind,int x,int y) {
   Win *w=find_win(win_id); if(!w || !w->window) return -1;
@@ -2450,7 +2674,8 @@ void luna_windows_close(void) {
   while(nodes) { Node *n=nodes; nodes=n->next; free_node(n); }
   while(head) { Event *e=head; head=e->next; free(e->text); free(e); } tail=NULL;
   free(cur.text); memset(&cur,0,sizeof cur);
-  focused_id=0;
+  focused_id=0; vfocus=0; consume_release=0;
+  kill_timers();
   if(font) { DeleteObject(font); font=NULL; }
   drop_measure_font(); free_brushes();
   if(sweep_timer) { KillTimer(NULL,sweep_timer); sweep_timer=0; }
@@ -2489,6 +2714,9 @@ int luna_windows_debug_return(int id) { (void)id;return -1; }
 int luna_windows_debug_drop(int win_id,const unsigned char *text,int len) { (void)win_id;(void)text;(void)len;return -1; }
 int luna_windows_debug_drop_registered(int win_id) { (void)win_id;return -1; }
 int luna_windows_debug_tray(int what,int k) { (void)what;(void)k;return -1; }
+int luna_windows_debug_focus(int id,int what) { (void)id;(void)what;return -999999; }
+int luna_windows_debug_window(int win_id,int what) { (void)win_id;(void)what;return -1; }
+int luna_windows_debug_key(int vk,int focused) { (void)vk;(void)focused;return -1; }
 int luna_windows_debug_tray_title_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_windows_debug_last_notify_is(const unsigned char *text,int len) { (void)text;(void)len;return 0; }
 int luna_windows_debug_disable_external_open(void) { return -1; }

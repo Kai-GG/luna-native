@@ -32,6 +32,8 @@
 /// - `Submitted(id)` (v8): Enter in a single-line `input`.
 /// - `FilesDropped(win_id, paths)` (v8): files dropped from the file manager.
 /// - `TrayActivated` (v9): the tray icon was clicked (see `SetTray`).
+/// - `WindowMoved`, `TimerFired` (v10, host events) and `WindowGeometry`,
+///   `Focused`, `Blurred`, `KeyDown` (v10, synthesized by the runner).
 /// - `ShortcutActivated(id)`: synthesized by the runner (see `Shortcut`)
 ///   right after the `KeyPressed` event of a declared shortcut.
 #derive(Eq, Debug)
@@ -95,6 +97,25 @@ pub(all) enum Event {
   /// (v9) The user clicked / activated the tray icon set with `SetTray`. A
   /// click on an item of the tray's menu is a `MenuSelected(id)`.
   TrayActivated
+  /// (v10) Window `win_id` moved: its top-left corner is now at `(x, y)` in
+  /// logical screen pixels (coalesced while dragging).
+  WindowMoved(Int32, Int32, Int32)
+  /// (v10) The one-shot timer `tag` started with `SetTimer` expired.
+  TimerFired(Int32)
+  /// (v10, synthesized by the runner) The window geometry after a move or a
+  /// resize: `(win_id, x, y, width, height)`, the content size in logical
+  /// pixels and the position in logical screen pixels. This is the event an
+  /// app persists with `WindowBounds` (see `WindowBounds::encode`).
+  WindowGeometry(Int32, Int32, Int32, Int32, Int32)
+  /// (v10, synthesized by the runner from `FocusChanged`) Node `id` gained /
+  /// lost keyboard focus.
+  Focused(Int32)
+  Blurred(Int32)
+  /// (v10, synthesized by the runner from `KeyPressed`) A key went down while
+  /// node `id` had keyboard focus: `(id, key, mods)`. `key` is `KeyPressed`'s
+  /// key, which since v10 also names `ArrowUp`, `ArrowDown`, `ArrowLeft`,
+  /// `ArrowRight`, `Home`, `End`, `PageUp` and `PageDown`.
+  KeyDown(Int32, String, Int32)
 }
 
 ///|

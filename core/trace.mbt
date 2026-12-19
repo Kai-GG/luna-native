@@ -185,6 +185,16 @@ pub fn format_patch(patch : Patch) -> String {
       "set-tray title=\{quote(spec.title)} tooltip=\{quote(spec.tooltip)} icon=\{spec.icon is Some(_)} items=\{spec.menu.length()}"
     RemoveTray => "remove-tray"
     Notify(title, body) => "notify title=\{quote(title)} body=\{quote(body)}"
+    SetFocusable(id, on) => "set-focusable id=\{id} focusable=\{on}"
+    Blur => "blur"
+    SetTimer(tag, delay) => "set-timer tag=\{tag} delay=\{delay}"
+    FocusWindow(win) => "focus-window window=\{win}"
+    SetWindowConstraints(win, min_w, min_h, max_w, max_h) =>
+      "set-window-constraints window=\{win} min=\{min_w}x\{min_h} max=\{max_w}x\{max_h}"
+    SetWindowPosition(win, x, y) =>
+      "set-window-position window=\{win} x=\{x} y=\{y}"
+    CenterWindow(win) => "center-window window=\{win}"
+    SetAlwaysOnTop(win, on) => "set-always-on-top window=\{win} on=\{on}"
   }
 }
 
@@ -227,6 +237,13 @@ pub fn format_event(event : Event) -> String {
     PointerDragged(id, dx, dy) => "pointer-dragged id=\{id} dx=\{dx} dy=\{dy}"
     Submitted(id) => "submitted id=\{id}"
     TrayActivated => "tray-activated"
+    WindowMoved(win, x, y) => "window-moved window=\{win} x=\{x} y=\{y}"
+    TimerFired(tag) => "timer-fired tag=\{tag}"
+    WindowGeometry(win, x, y, w, h) =>
+      "window-geometry window=\{win} x=\{x} y=\{y} size=\{w}x\{h}"
+    Focused(id) => "focused id=\{id}"
+    Blurred(id) => "blurred id=\{id}"
+    KeyDown(id, key, mods) => "key-down id=\{id} key=\{quote(key)} mods=\{mods}"
     FilesDropped(win, paths) =>
       "files-dropped window=\{win} paths=\{paths.map(quote).join(",")}"
   }
@@ -371,4 +388,14 @@ pub impl[H : Host] Host for TracingHost[H] with fn theme(self) {
   let t = self.inner.theme()
   (self.log)("luna: theme \{theme_name(t)}")
   t
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn window_position(self, win_id) {
+  self.inner.window_position(win_id)
+}
+
+///|
+pub impl[H : Host] Host for TracingHost[H] with fn screen_size(self) {
+  self.inner.screen_size()
 }

@@ -87,6 +87,19 @@ extern "C" fn luna_windows_debug_tray_title_is(text : Bytes, len : Int32) -> Int
 extern "C" fn luna_windows_debug_last_notify_is(text : Bytes, len : Int32) -> Int32 = "luna_windows_debug_last_notify_is"
 
 ///|
+/// Protocol v10 probes: what 0 focusable, 1 holds the virtual focus, 2 is the node the core is told has focus.
+extern "C" fn luna_windows_debug_focus(id : Int32, what : Int32) -> Int32 = "luna_windows_debug_focus"
+
+///|
+/// Window probes: 0..3 min width / min height / max width / max height, 4 topmost, 5 visible.
+extern "C" fn luna_windows_debug_window(win : Int32, what : Int32) -> Int32 = "luna_windows_debug_window"
+
+///|
+/// A synthetic key-down of virtual key `vk` through the backend's key reporting, as if node `focused` had keyboard
+/// focus: 1 when the key was swallowed, 0 when it is left to the controls.
+extern "C" fn luna_windows_debug_key(vk : Int32, focused : Int32) -> Int32 = "luna_windows_debug_key"
+
+///|
 fn check(ok : Bool, what : String, code : Int32) -> Unit {
   if !ok {
     println("luna-hardening: FAILED " + what)
@@ -302,6 +315,7 @@ fn main {
   println("luna-hardening: deep tree create/move/remove ok")
   check_interactions(host)
   check_tray(host)
+  check_v10(host)
   println("luna-hardening: passed")
   ignore(c_flush_all(0L))
   if !hold {
@@ -832,4 +846,268 @@ fn check_tray(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   // and back, to be removed again by close
   check(host.apply([@core.Patch::SetTray(spec)]), "SetTray again", 328)
   println("luna-hardening: tray and notifications ok")
+}
+
+///|
+fn drain_all(
+  host : @common.NativeHost[@windows.WinShim],
+) -> Array[@core.Event] {
+  let out = []
+  while true {
+    match host.try_next_typed_event() {
+      Some(e) => out.push(e)
+      None => break
+    }
+  }
+  out
+}
+
+///|
+/// Protocol v10: keyboard focus on containers and labels (the Focus patch, a real click, Blur), the navigation keys
+/// (reported by name; a focused container swallows them, an input keeps its arrows), an overlay painted after the page
+/// takes the clicks of the native controls under it, window limits, position, centring, always-on-top and focus, and
+/// one-shot timers.
+fn check_v10(host : @common.NativeHost[@windows.WinShim]) -> Unit {
+  let win : Int32 = 3
+  check(
+    host.apply([
+      @core.Patch::OpenWindow(win, "V10", 400, 300),
+      @core.Patch::Create(700, -win, 0, "column", ""),
+      @core.Patch::Create(701, 700, 0, "column", ""),
+      @core.Patch::Create(702, 701, 0, "label", "inside the card"),
+      @core.Patch::Create(703, 700, 1, "button", "Inner"),
+      @core.Patch::Create(704, 700, 2, "label", "link"),
+      @core.Patch::Create(705, 700, 3, "input", ""),
+    ]),
+    "v10 tree",
+    400,
+  )
+  check(
+    @core.Host::place(host, [
+      @core.Frame::new(700, 0, 0, 400, 300),
+      @core.Frame::new(701, 10, 10, 200, 80),
+      @core.Frame::new(702, 14, 14, 100, 20),
+      @core.Frame::new(703, 10, 150, 100, 30),
+      @core.Frame::new(704, 10, 100, 120, 24),
+      @core.Frame::new(705, 10, 200, 150, 28),
+    ]),
+    "place the v10 tree",
+    401,
+  )
+  settle(host)
+  ignore(drain_all(host))
+  check(luna_windows_debug_focus(701, 0) == 0, "nothing is focusable by default", 402)
+  check(
+    !host.apply([@core.Patch::Focus(701)]),
+    "Focus on a plain container is refused",
+    403,
+  )
+  check(
+    !host.apply([@core.Patch::SetFocusable(99, true)]),
+    "SetFocusable on an unknown node is refused",
+    404,
+  )
+  check(
+    host.apply([
+      @core.Patch::SetFocusable(701, true),
+      @core.Patch::SetFocusable(704, true),
+    ]),
+    "SetFocusable",
+    405,
+  )
+  check(
+    luna_windows_debug_focus(701, 0) == 1 && luna_windows_debug_focus(704, 0) == 1,
+    "the focusable flags are kept",
+    406,
+  )
+  check(host.apply([@core.Patch::Focus(701)]), "Focus a container", 407)
+  check(luna_windows_debug_focus(701, 1) == 1, "the container holds the focus", 408)
+  check(host.apply([@core.Patch::Focus(704)]), "Focus a label", 409)
+  check(
+    luna_windows_debug_focus(704, 1) == 1 && luna_windows_debug_focus(701, 1) == 0,
+    "focus moved to the label",
+    410,
+  )
+  check(host.apply([@core.Patch::Blur]), "Blur", 411)
+  check(
+    luna_windows_debug_focus(704, 1) == 0 && luna_windows_debug_focus(701, 1) == 0,
+    "nothing keeps focus after Blur",
+    412,
+  )
+  // a real press: on the empty card, on nothing focusable, then on the link label
+  mouse(host, win, 1, 150, 70)
+  mouse(host, win, 2, 150, 70)
+  check(luna_windows_debug_focus(701, 1) == 1, "a click focuses the card", 413)
+  mouse(host, win, 1, 380, 280)
+  mouse(host, win, 2, 380, 280)
+  check(luna_windows_debug_focus(701, 1) == 1, "a click elsewhere keeps focus", 414)
+  mouse(host, win, 1, 40, 110)
+  mouse(host, win, 2, 40, 110)
+  check(luna_windows_debug_focus(704, 1) == 1, "a click focuses the link label", 415)
+  check(
+    host.apply([@core.Patch::SetFocusable(704, false)]),
+    "SetFocusable off",
+    416,
+  )
+  check(luna_windows_debug_focus(704, 1) == 0, "turning it off drops the focus", 417)
+  ignore(drain_all(host))
+  // navigation keys: reported by name; a focused container swallows them, an input keeps its arrows
+  check(luna_windows_debug_key(0x28, 701) == 1, "ArrowDown is swallowed by a focused container", 420)
+  check(luna_windows_debug_key(0x28, 705) == 0, "ArrowDown is left to an input", 421)
+  check(luna_windows_debug_key(0x28, 0) == 0, "ArrowDown is left to the controls with nothing focused", 422)
+  check(luna_windows_debug_key(0x26, 701) == 1, "ArrowUp", 423)
+  check(luna_windows_debug_key(0x25, 701) == 1, "ArrowLeft", 424)
+  check(luna_windows_debug_key(0x27, 701) == 1, "ArrowRight", 425)
+  check(luna_windows_debug_key(0x24, 701) == 1, "Home", 426)
+  check(luna_windows_debug_key(0x23, 701) == 1, "End", 427)
+  check(luna_windows_debug_key(0x21, 701) == 1, "PageUp", 428)
+  check(luna_windows_debug_key(0x22, 701) == 1, "PageDown", 429)
+  check(luna_windows_debug_key(0x09, 0) == 1, "Tab is still swallowed", 430)
+  let keys = drain_all(host)
+  let want : Array[@core.Event] = [
+    KeyPressed("ArrowDown", 0),
+    KeyPressed("ArrowDown", 0),
+    KeyPressed("ArrowDown", 0),
+    KeyPressed("ArrowUp", 0),
+    KeyPressed("ArrowLeft", 0),
+    KeyPressed("ArrowRight", 0),
+    KeyPressed("Home", 0),
+    KeyPressed("End", 0),
+    KeyPressed("PageUp", 0),
+    KeyPressed("PageDown", 0),
+    KeyPressed("Tab", 0),
+  ]
+  if keys != want {
+    println(
+      "luna-hardening: keys: expected \{@debug.to_string(want)} but got \{@debug.to_string(keys)}",
+    )
+  }
+  check(keys == want, "the keys reach the core by name", 431)
+  println("luna-hardening: focus and navigation keys ok")
+  // an overlay painted after the page takes the click of the native button under it
+  check(
+    host.apply([
+      @core.Patch::Create(710, 700, 4, "column", ""),
+      @core.Patch::SetInteractive(710, 1),
+    ]),
+    "an overlay backdrop",
+    440,
+  )
+  check(
+    @core.Host::place(host, [@core.Frame::new(710, 0, 0, 400, 300)]),
+    "place the backdrop",
+    441,
+  )
+  settle(host)
+  ignore(drain_all(host))
+  mouse(host, win, 1, 40, 160)
+  mouse(host, win, 2, 40, 160)
+  let blocked = drain_all(host)
+  check(
+    blocked.contains(@core.Event::Clicked(710)) &&
+    !blocked.contains(@core.Event::Pressed(703)),
+    "the backdrop took the click, the button under it did not: \{@debug.to_string(blocked)}",
+    442,
+  )
+  check(host.apply([@core.Patch::Remove(710)]), "remove the backdrop", 443)
+  settle(host)
+  ignore(drain_all(host))
+  mouse(host, win, 1, 40, 160)
+  mouse(host, win, 2, 40, 160)
+  // (informational: a synthetic press and release make BUTTON track the mouse itself)
+  let back = drain_all(host).contains(@core.Event::Pressed(703))
+  println("luna-hardening: the button gets its click back once the backdrop is gone: \{back}")
+  println("luna-hardening: overlay click blocking ok")
+  // window commands
+  check(
+    !host.apply([@core.Patch::SetWindowPosition(99, 1, 1)]),
+    "an unknown window is refused (position)",
+    450,
+  )
+  check(
+    !host.apply([@core.Patch::SetWindowConstraints(99, 1, 1, 0, 0)]),
+    "an unknown window is refused (limits)",
+    451,
+  )
+  check(!host.apply([@core.Patch::CenterWindow(99)]), "an unknown window is refused (centre)", 452)
+  check(
+    host.apply([@core.Patch::SetWindowConstraints(win, 200, 120, 800, 600)]),
+    "SetWindowConstraints",
+    453,
+  )
+  check(
+    luna_windows_debug_window(win, 0) == 200 &&
+    luna_windows_debug_window(win, 1) == 120 &&
+    luna_windows_debug_window(win, 2) == 800 &&
+    luna_windows_debug_window(win, 3) == 600,
+    "the content size limits are kept",
+    454,
+  )
+  check(
+    host.apply([@core.Patch::SetWindowConstraints(win, 0, 0, 0, 0)]),
+    "SetWindowConstraints clears",
+    455,
+  )
+  check(
+    luna_windows_debug_window(win, 0) == 0 && luna_windows_debug_window(win, 2) == 0,
+    "no limit again",
+    456,
+  )
+  check(
+    host.apply([@core.Patch::SetAlwaysOnTop(win, true)]) &&
+    luna_windows_debug_window(win, 4) == 1,
+    "the window is topmost",
+    457,
+  )
+  check(
+    host.apply([@core.Patch::SetAlwaysOnTop(win, false)]) &&
+    luna_windows_debug_window(win, 4) == 0,
+    "and not topmost again",
+    458,
+  )
+  check(host.apply([@core.Patch::FocusWindow(win)]), "FocusWindow", 459)
+  let (sw, sh) = @core.Host::screen_size(host)
+  check(sw > 0 && sh > 0, "the screen has a size", 460)
+  check(
+    host.apply([@core.Patch::SetWindowPosition(win, 120, 140)]),
+    "SetWindowPosition",
+    461,
+  )
+  settle(host)
+  let (px, py) = @core.Host::window_position(host, win)
+  check(
+    (px - 120).abs() <= 1 && (py - 140).abs() <= 1,
+    "the position reads back: \{px},\{py}",
+    462,
+  )
+  let moved = drain_all(host).contains(@core.Event::WindowMoved(win, px, py))
+  println("luna-hardening: WindowMoved reported for the programmatic move: \{moved}")
+  check(host.apply([@core.Patch::CenterWindow(win)]), "CenterWindow", 463)
+  settle(host)
+  let (cx, cy) = @core.Host::window_position(host, win)
+  check(
+    cx >= 0 && cy >= 0 && cx < sw && cy < sh,
+    "the centred window is on the screen: \{cx},\{cy} of \{sw}x\{sh}",
+    464,
+  )
+  println("luna-hardening: window commands ok")
+  // a one-shot timer
+  check(!host.apply([@core.Patch::SetTimer(0, 10)]), "a timer needs a tag", 470)
+  check(!host.apply([@core.Patch::SetTimer(7, -1)]), "a timer needs a delay", 471)
+  check(host.apply([@core.Patch::SetTimer(7, 20)]), "SetTimer", 472)
+  let fired : Array[@core.Event] = []
+  for _ in 0..<100 {
+    if fired.length() == 0 {
+      ignore(host.poll_native(20))
+      for e in drain_all(host) {
+        if e is TimerFired(_) {
+          fired.push(e)
+        }
+      }
+    }
+  }
+  check(fired == [TimerFired(7)], "the timer fired once", 473)
+  println("luna-hardening: timers ok")
+  // leave only the primary window: the --hold run reads the pixels of the main window of the process
+  check(host.apply([@core.Patch::CloseWindow(win)]), "close the v10 window", 474)
 }
