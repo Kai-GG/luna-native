@@ -361,6 +361,18 @@ async fn main {
 多窗口的位置、尺寸限制、居中与置顶是 `Window::options` 的声明式字段，由 diff 变成命令；几何由运行器合成 `WindowGeometry`，`WindowBounds` 负责（反）序列化与夹取，核心不碰文件系统。
 代价与限制：Win32 的容器是画在原生子窗口之下的装饰，覆盖层只能**阻断输入**而不能视觉遮盖原生控件；原生按钮不报告悬停，tooltip 目标须是容器/label/image（见 [`platform-hosts.md`](platform-hosts.md)）。
 
+### 5.7 变高虚拟列表、Markdown、Table 与 Tree（0.6.0 Wave 2A，纯核心，无协议变化）
+
+这四个控件完全建立在已有的原语上（`Scroll`、`on_scroll` / `on_frame`、`scroll_to`、`for_each_core`、`interact_drag`、`observe_node`），不增加协议消息，也不增加任何平台代码——所以三个宿主不用改。
+
+- **变高 `VirtualList`**（`core/virtual_heights.mbt`、`core/virtual_list_var.mbt`）：每行整数像素高度存进 Fenwick 树（`HeightIndex`），“偏移 → 行号”（二分下降）、“行号 → 偏移”和单行高度更新都是 `O(log N)`；挂载窗口由滚动偏移 + 视口 + `overscan` 算出，上下用内边距补齐，所以总可滚动高度 = 前缀和。
+  行高度来源按优先级：`item_heights` 数组 → 按键的覆盖（`set_row_height_of`，重排不丢）→ `estimate_height(index)` → `default_height`；`measure` 打开时行挂载后读回真实高度并回写索引（只改被影响行的内边距，不重算整个列表）。
+  `scroll_to_index` 按对齐（起点/居中/末尾/最近）算目标偏移后走 `scroll_to`，并向 `ReactiveState.list_scrollers` 注册，所以 `Runtime::scroll_to_index(id, …)` 对定高与变高列表都有效。`stick_to_bottom` 记录“正在跟随”，用户滚离末尾（容差 24px）即停止，并用一个回声引用吞掉宿主对程序化滚动的迟到 `Scrolled`，避免误判成用户滚动。
+- **Markdown**（`core/markdown.mbt` 解析、`core/markdown_view.mbt` 渲染）：解析器是纯函数 `parse_markdown(text, options) -> Array[MdBlock]`（块级：标题、围栏、引用、嵌套列表、表格、段落；行内：强调、代码、链接、自动闭合的流式标记，带 fuel 上限防止病态嵌套的指数回溯）；`MdBlock` 派生 `Eq`/`Hash`，渲染按 `(序号, 明暗, 块)` 键控，流式追加时只重建变化的块。
+- **Table**（`core/table.mbt`）：表头 + 一个定高虚拟列表；排序是对行键的稳定归并排序（可受控），列宽拖动用 `interact_drag`，选择与键盘在根节点（可聚焦）上处理。
+- **Tree**（`core/tree.mbt`）：把展开的节点压平成 `(id, depth)` 的虚拟列表，展开集合按节点 `id` 记忆。
+- TSX 面见 [`tsx-dsl.md`](tsx-dsl.md#14-变高-virtuallistmarkdowntabletree协议-v10-绑定与窗口选项060-wave-2a)；`Modal` / `Popover` / `tooltip` 的覆盖层是 Wave 1A 的 `overlay_layer`，由编译器提升到窗口根容器的末尾。
+
 ## 6. 已知缺口与未决问题
 
 - 细粒度路径的开销仍随树的宽度增长（第 5.3 节“如实记录”）；`for_each` 重排与在中间插入现在是 `Move`/就地 `Create`（协议 v6），换父节点仍是移除后重建；绑定的行/分支内不能嵌套复用已挂载的 ID。
