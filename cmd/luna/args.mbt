@@ -1,10 +1,10 @@
 ///|
-pub let luna_version : String = "0.1.0"
+pub let luna_version : String = "0.6.0"
 
 ///|
 /// The version of the `luna-native/luna` module a project made by `luna new`
 /// depends on when `--luna-path` does not name a checkout to read it from.
-pub let default_luna_dep : String = "0.5.0"
+pub let default_luna_dep : String = "0.6.0"
 
 ///|
 priv struct NewOpts {

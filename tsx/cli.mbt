@@ -1,5 +1,5 @@
 ///|
-pub let version : String = "0.1.0"
+pub let version : String = "0.6.0"
 
 ///|
 /// Parsed `luna-tsx` command line.

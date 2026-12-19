@@ -161,7 +161,7 @@ fn file_of(files : Array[(String, String)], path : String) -> String {
 
 ///|
 test "scaffold: a basic project" {
-  let files = scaffold_files("My App", "basic", "0.5.0", None)
+  let files = scaffold_files("My App", "basic", "0.6.0", None)
   let paths = files.map(fn(f) { f.0 })
   for p in [
     "moon.mod", "luna.json", ".gitignore", "README.md", "app/moon.pkg", "app/launch.mbt",
@@ -174,7 +174,7 @@ test "scaffold: a basic project" {
   assert_false(paths.contains("moon.work"))
   assert_eq(
     file_of(files, "moon.mod"),
-    "name = \"luna-app/my-app\"\n\nversion = \"0.1.0\"\n\nimport {\n  \"luna-native/luna@0.5.0\",\n}\n",
+    "name = \"luna-app/my-app\"\n\nversion = \"0.1.0\"\n\nimport {\n  \"luna-native/luna@0.6.0\",\n}\n",
   )
   assert_true(file_of(files, "app/app.luna.tsx").contains("<Window title=\"My App\""))
   assert_false(file_of(files, "app/app.luna.tsx").contains("__NAME__"))
@@ -192,7 +192,7 @@ test "scaffold: a basic project" {
 
 ///|
 test "scaffold: a local checkout adds a workspace" {
-  let files = scaffold_files("demo", "workbench", "0.5.0", Some("C:\\src\\luna"))
+  let files = scaffold_files("demo", "workbench", "0.6.0", Some("C:\\src\\luna"))
   assert_eq(
     file_of(files, "moon.work"),
     "members = [\n  \".\",\n  \"C:/src/luna\",\n]\n",
@@ -208,7 +208,7 @@ test "scaffold: a local checkout adds a workspace" {
 ///|
 test "scaffold: the templates compile with luna-tsx" {
   for t in ["basic", "workbench"] {
-    let files = scaffold_files("demo", t, "0.5.0", None)
+    let files = scaffold_files("demo", t, "0.6.0", None)
     let table : Map[String, String] = Map([])
     for f in files {
       table[f.0] = f.1

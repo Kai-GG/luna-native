@@ -34,20 +34,20 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
 - Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v10](docs/host-protocol.md) ·
-  [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
+  [TSX DSL compiler](docs/tsx-dsl.md) · [`luna` CLI](docs/cli.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS/WebSocket](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
 ## Try the prebuilt demos (GitHub Releases)
 
 Skip the build: download the prebuilt `--release` binaries from
-[GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run four apps:
-**Luna Stream Workbench** (the v0.5.0 flagship: multi-file TSX, SSE streams, a 10,000-row list, system tray and notifications), **Luna Repo Explorer** (the v0.4 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
+[GitHub Releases](https://github.com/Kai-GG/luna-native/releases) and run five apps:
+**Luna AI Chat** (the v0.6.0 flagship: 7-file TSX, SSE + WebSocket collaboration rooms, variable-height `<VirtualList>`, pure MoonBit `<Markdown>`, `<Table>` / `<Tree>`, `<Modal>` / `<Popover>` and secondary Settings window), **Luna Stream Workbench** (the v0.5.0 flagship: multi-file TSX, SSE streams, a 10,000-row list, system tray and notifications), **Luna Repo Explorer** (the v0.4 flagship: a GitHub repository browser and offline notes workbench written entirely in TSX, with real HTTPS and local files), **Luna TSX Todo** (a todo app compiled from TSX) and **Luna Native** (counter, input, CSS Grid action bar, native menu, multi-window sample).
 
 | Platform | Archives | Notes |
 | --- | --- | --- |
-| macOS **arm64 (Apple Silicon)** | `luna-stream-workbench-<tag>-macos-arm64.zip`, `luna-repo-explorer-<tag>-macos-arm64.zip`, `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app` (`Luna Stream Workbench.app`, …); requires macOS 13.0 or later; ad-hoc signed, not notarized — on macOS 15+ Gatekeeper often blocks right-click → Open, so before the first launch run `xattr -dr com.apple.quarantine "/Applications/Luna Stream Workbench.app"` (likewise for `Luna Repo Explorer.app`, `Luna TSX Todo.app` and `Luna Native.app`). **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
-| Windows x64 | `luna-stream-workbench-<tag>-windows-x64.zip`, `luna-repo-explorer-<tag>-windows-x64.zip`, `luna-tsx-todo-<tag>-windows-x64.zip`, `luna-native-<tag>-windows-x64.zip` | Unzip and run the `.exe`; not code-signed, so SmartScreen may show "More info → Run anyway". |
-| Linux x64 | `luna-stream-workbench-<tag>-linux-x64.tar.gz`, `luna-repo-explorer-<tag>-linux-x64.tar.gz`, `luna-tsx-todo-<tag>-linux-x64.tar.gz`, `luna-native-<tag>-linux-x64.tar.gz` | Needs `libgtk-3-0` (GTK 3) and an X11/Wayland display; Luna Stream Workbench and Luna Repo Explorer also need `libcurl4` for HTTP/HTTPS. |
+| macOS **arm64 (Apple Silicon)** | `luna-ai-chat-<tag>-macos-arm64.zip`, `luna-stream-workbench-<tag>-macos-arm64.zip`, `luna-repo-explorer-<tag>-macos-arm64.zip`, `luna-tsx-todo-<tag>-macos-arm64.zip`, `luna-native-<tag>-macos-arm64.zip` | Unzip to get the `.app` (`Luna AI Chat.app`, `Luna Stream Workbench.app`, …); requires macOS 13.0 or later; ad-hoc signed, not notarized — on macOS 15+ Gatekeeper often blocks right-click → Open, so before the first launch run `xattr -dr com.apple.quarantine "/Applications/Luna AI Chat.app"` (likewise for the other `.app` bundles). **macOS x86-64 (Intel) is not supported** — MoonBit ships no toolchain for it. |
+| Windows x64 | `luna-ai-chat-<tag>-windows-x64.zip`, `luna-stream-workbench-<tag>-windows-x64.zip`, `luna-repo-explorer-<tag>-windows-x64.zip`, `luna-tsx-todo-<tag>-windows-x64.zip`, `luna-native-<tag>-windows-x64.zip` | Unzip and run the `.exe`; not code-signed, so SmartScreen may show "More info → Run anyway". |
+| Linux x64 | `luna-ai-chat-<tag>-linux-x64.tar.gz`, `luna-stream-workbench-<tag>-linux-x64.tar.gz`, `luna-repo-explorer-<tag>-linux-x64.tar.gz`, `luna-tsx-todo-<tag>-linux-x64.tar.gz`, `luna-native-<tag>-linux-x64.tar.gz` | Needs `libgtk-3-0` (GTK 3) and an X11/Wayland display; Luna AI Chat, Luna Stream Workbench and Luna Repo Explorer also need `libcurl4` for HTTP/HTTPS/WebSocket. |
 
 Every release also carries a `SHA256SUMS.txt` to verify the downloads. Every archive (and each macOS `.app`'s `Contents/Resources`) includes `LICENSE`, `NOTICE` and `taffy/LICENSE-MIT`.
 
@@ -252,7 +252,7 @@ moon build cmd/ai_chat --target native && _build/native/debug/build/cmd/ai_chat/
 LUNA_DATA_DIR=/tmp/luna-ai-demo _build/native/debug/build/cmd/ai_chat/ai_chat.exe --fixture --trace             # offline: built-in loopback SSE + WebSocket fixture servers
 ```
 
-Tests: `moon test examples/ai_chat` (21 on native, 19 on JS: `MemoryHost`, `MockHttpClient`, `MockWebSocketClient`, 2,000-message variable-height bounded mounted nodes `<= 50`, `CancelToken`, `Tree`, `Table`, `Modal`, `Popover`, secondary window & `WindowBounds` persistence); Linux CI runs `tests/gtk-ai-chat.sh` under Xvfb, macOS arm64 CI verifies the `--release` binary has `minos 13.0` and links only `/usr/lib/libSystem.B.dylib` (zero OpenSSL / `libcurl`), and Windows CI builds and runs the full test suite (**macOS x86-64 (Intel) remains unsupported**).
+Tests: `moon test examples/ai_chat` (21 on native, 19 on JS: `MemoryHost`, `MockHttpClient`, `MockWebSocketClient`, 2,000-message variable-height bounded mounted nodes `<= 50`, `CancelToken`, `Tree`, `Table`, `Modal`, `Popover`, secondary window & `WindowBounds` persistence); 3-OS CI runs `tests/gtk-ai-chat.sh` under Xvfb, `tests/macos-ai-chat.sh`, and `tests/windows-ai-chat.ps1`, and macOS arm64 CI verifies the `--release` binary has `minos 13.0` and links only `/usr/lib/libSystem.B.dylib` (zero OpenSSL / `libcurl`) (**macOS x86-64 (Intel) remains unsupported**).
 
 ### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
 
@@ -297,7 +297,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 "**Verified**" means we observed it and it can be reproduced from the CI logs or the real-machine records below; "**build only**"
 means it was only confirmed to compile/link; "**not verified**" means exactly that.
 
-The table below summarizes the current **0.5.0 / Host Protocol v9 (pure MoonBit Taffy layout engine)** on GitHub Actions CI (Ubuntu, macOS 26 arm64, Windows Server 2025).
+The table below summarizes the current **0.6.0 / Host Protocol v10 (pure MoonBit Taffy layout engine)** on GitHub Actions CI (Ubuntu, macOS 26 arm64, Windows Server 2025).
 Entries marked "real" come from the **2026-12-12 real-machine pass**, which ran the **pre-Taffy 0.3 / protocol v4** build (macOS 15.7.1 arm64 on a Built-in Liquid Retina XDR 2x display and Windows 11 build 22631 x64, MoonBit `0.1.20261207`)
 and has **not** been repeated since; everything added in 0.4 (widgets, visual styles, networking, backend hardening) has CI records only (see the "Added since 0.4" row).
 
@@ -321,6 +321,7 @@ and has **not** been repeated since; everything added in 0.4 (widgets, visual st
 | High DPI / scale factor | **Verified** (CI + local, `GDK_SCALE=2` under Xvfb: scale 200 is reported and clicks land on the logical frames); real HiDPI monitors, fractional scaling and Wayland scaling **not verified** | **Verified on real 2x Retina**: on real macOS 15.7.1 Liquid Retina XDR, both primary and secondary windows reported `scale 200` and passed the full end-to-end suite; dynamic scale change when dragging between monitors (`windowDidChangeBackingProperties:`) is **not verified** | **Partly verified**: per-monitor DPI v2; CI and real Win11 (at 100% display) exercise conversion, font and measurement through `LUNA_FORCE_SCALE=150`; **never run on a real high-DPI monitor**, and `WM_DPICHANGED` (dragging between monitors) is **not verified** |
 | Added since 0.4: widgets, native HTTP, Repo Explorer, backend hardening | **Verified** (CI only): widgets gallery end to end (incl. `GDK_SCALE=2`), Repo Explorer end to end (loopback fixture, PNG avatar, save and reload), libcurl native HTTP (loopback + real HTTPS + cancellation), `luna-tsx --check` and `--watch` | **Verified** (CI only, no real-machine record): `tests/macos_hardening` (reads the frames back and renders a bitmap to check label padding and the input bezel), widgets and Repo Explorer UI tests, `NSURLSession` native HTTP, widgets/Repo Explorer binaries link system libraries only with `minos 13.0`, `.app` bundle checks | **Verified** (CI only, no real-machine record): `tests/windows_hardening`, widgets and Repo Explorer end to end, WinHTTP native HTTP (loopback + real HTTPS + cancellation) |
 | Added in 0.5.0: protocol v8/v9, streaming HTTP/SSE, `VirtualList` / `SplitPane` / `Tabs`, tray and notifications, Stream Workbench | **Verified** (CI only): `tests/gtk-wave2.sh`, Stream Workbench end to end against its loopback SSE fixture (libcurl streaming, 10,000-row `VirtualList` with a constant number of native rows, `SplitPane`, `Tabs`, `SetTray` / `RemoveTray` / `Notify`), `luna-tsx --check` of every example | **Verified** (CI only, no real-machine record): `tests/macos_hardening` `check_tray` and pointer interaction, Stream Workbench UI test (`NSURLSession` streaming, `NSStatusItem`; `Notify` from an unbundled binary is recorded, not shown), binary `minos 13.0` and libSystem only | **Verified** (CI only, no real-machine record): `tests/windows_hardening` `check_tray`, Stream Workbench end to end (WinHTTP streaming, `Shell_NotifyIconW`; a balloon or nothing, never a crash) |
+| Added in 0.6.0: protocol v10, native WebSocket, variable-height `VirtualList` / `Markdown` / `Table` / `Tree`, `luna` CLI, Luna AI Chat | **Verified** (CI only): `tests/gtk-wave1a.sh`, `tests/gtk-wave2a-v060.sh`, `tests/gtk-ai-chat.sh`, `net/linux` loopback WebSocket integration, `tests/luna-cli.sh`, `luna-tsx --check` of every example | **Verified** (CI only, no real-machine record): `net/macos` `NSURLSessionWebSocketTask` loopback integration, `tests/macos_hardening` v10 checks, `tests/macos-ai-chat.sh`, `tests/luna-cli.sh` (incl. signed `.app`), binary `minos 13.0` and `/usr/lib/libSystem.B.dylib` only | **Verified** (CI only, no real-machine record): `net/windows` `WinHttpWebSocket*` loopback integration and leak-test isolation, `tests/windows_hardening` v10 checks, `tests/windows-ai-chat.ps1`, `tests/luna-cli.ps1` |
 | Other environments | Wayland and a real window manager **not verified** | macOS x86-64: **not supported** — MoonBit ships no toolchain for it; other macOS versions **not verified** | Other Windows versions **not verified** |
 | Packaging, signing, installers, accessibility API | **Partial**: the Release workflow publishes a prebuilt `tar.gz` (no installer, no signing) | **Partial**: `scripts/package-macos.sh` builds a release arm64 `Luna Native.app` (with `Info.plist`, `AppIcon.icns`, and ad-hoc signing), verified in CI for bundle layout, `arm64` arch, and `codesign --verify`, and the Release workflow publishes it with the Windows/Linux archives to GitHub Releases; Developer ID signing, notarization, DMG installer, and accessibility API: **None** | **Partial**: the Release workflow publishes a prebuilt `zip` (no installer, no signing) |
 
@@ -344,7 +345,7 @@ Notes:
 - Desktop integration & events (protocol v4): multiple windows (`App::windows()`), window title and RGBA icon, native
   menu bars, 8 standard cursors, clipboard write/read, open/save/message dialogs, light/dark theme detection, and
   interceptable close (`CloseRequested` + `Runtime::cancel_close()`); full patch and event lists are in
-  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is currently 9: v5 visual styles, v6 widgets/context menus/shortcuts/`Move`, v7 box metrics, v8 pointer interaction / input enhancements / file drop / OpenExternal / drag, v9 system tray and notifications; the last two are described in `docs/host-protocol.md`).
+  [`docs/host-protocol.md`](docs/host-protocol.md) (`core.protocol_version` is currently 10: v5 visual styles, v6 widgets/context menus/shortcuts/`Move`, v7 box metrics, v8 pointer interaction / input enhancements / file drop / OpenExternal / drag, v9 system tray and notifications, v10 keyboard focus / overlays (`Modal`, `Tooltip`, `Popover`) / one-shot timers / window management; described in `docs/host-protocol.md`).
 - Widgets, context menus, shortcuts and in-place reordering (protocol v6, 0.4 stage 2): `image` (in-memory PNG, JPEG or raw RGBA with
   `Contain`/`Cover`/`Fill`/`Original`; the core reads the file header for the intrinsic size and the hosts decode with the **operating
   system's own decoders** - GdkPixbuf, ImageIO via `NSImage`, GDI+ - so corrupt data safely draws nothing), `select`, `progress`
@@ -378,7 +379,7 @@ Notes:
   whole program generates one `.gen.mbt`); TSX styles cover the layout properties of section 5 and the visual properties of section 5.1 of
   [`docs/tsx-dsl.md`](docs/tsx-dsl.md) (colours, font, border colour and per-side widths, radius, opacity, alignment; no gradients, shadows or
   inheritance); there are no source maps. See [`docs/tsx-dsl.md`](docs/tsx-dsl.md#8-如实记录的限制).
-- No accessibility API, system tray/notifications, or distribution signing/installers. The full list of gaps is in
+- No accessibility API or distribution signing/installers. The full list of gaps is in
   [`docs/architecture.md`](docs/architecture.md#6-已知缺口与未决问题).
 
 ## License
