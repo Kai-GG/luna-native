@@ -45,9 +45,9 @@ jobs:
         timeout-minutes: 10
         run: moon test net/linux --target native
       - name: TSX compiler, TSX examples and compiled-fixture tests (native)
-        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench examples/ai_chat tests/tsx_fixtures --target native
       - name: TSX compiler, TSX examples and compiled-fixture tests (JavaScript)
-        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target js
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench examples/ai_chat tests/tsx_fixtures --target js
       - name: Warning-free check of the TSX packages
         run: sh tests/tsx-warnings.sh
       - name: luna-tsx --watch (recompile on change, file:line:col diagnostics, previous output kept)
@@ -60,7 +60,7 @@ jobs:
           moon build cmd/luna cmd/luna-tsx --target native
           timeout 600s sh tests/luna-cli.sh
       - name: Generated MoonBit is up to date (luna-tsx --check)
-        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx examples/stream_workbench/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx tests/tsx_fixtures/interact.luna.tsx tests/tsx_fixtures/ctxmenu.luna.tsx tests/tsx_fixtures/wave2a.luna.tsx tests/gtk_wave2/app.luna.tsx tests/gtk_wave2a/app.luna.tsx
+        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx examples/stream_workbench/app.luna.tsx examples/ai_chat/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx tests/tsx_fixtures/interact.luna.tsx tests/tsx_fixtures/ctxmenu.luna.tsx tests/tsx_fixtures/wave2a.luna.tsx tests/gtk_wave2/app.luna.tsx tests/gtk_wave2a/app.luna.tsx
       - name: All tests (native, GTK white-box under Xvfb)
         run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
       - name: Build every backend and test tool
@@ -71,6 +71,7 @@ jobs:
           moon build cmd/widgets cmd/widgets_windows cmd/widgets_macos --target native
           moon build cmd/repo_explorer cmd/repo_explorer_windows cmd/repo_explorer_macos --target native
           moon build cmd/stream_workbench cmd/stream_workbench_windows cmd/stream_workbench_macos --target native
+          moon build cmd/ai_chat cmd/ai_chat_windows cmd/ai_chat_macos --target native
           moon build tests/gtk_input tests/gtk_interact tests/gtk_text tests/gtk_wave2 tests/gtk_wave2a tests/gtk_wave1a tests/macos_hardening tests/windows_hardening --target native
           moon build tests/net_fetch_linux tests/net_fetch_macos tests/net_fetch_windows --target native
       - name: Package layering
@@ -97,6 +98,8 @@ jobs:
         run: LUNA_REQUIRE_PIXELS=1 timeout 240s xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-repo-explorer.sh
       - name: Stream Workbench end-to-end (loopback SSE fixture, libcurl streaming, 10,000-row VirtualList, SplitPane, Tabs, tray and notification protocol v9, save and reload in a temp data dir)
         run: timeout 240s xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-stream-workbench.sh
+      - name: Luna AI Chat end-to-end (multi-file TSX, Demo Markdown streaming, Modal/Popover, Tree, Table, 2,000-row variable-height VirtualList, secondary Settings window, JSON persistence)
+        run: timeout 240s xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-ai-chat.sh
       - name: Native HTTP tool self-test (libcurl, loopback, redirects, real HTTPS)
         run: timeout 120s _build/native/debug/build/tests/net_fetch_linux/net_fetch_linux.exe --selftest
       - name: Async I/O sample self-test (timer, file, loopback HTTP on the GTK loop)
@@ -125,7 +128,7 @@ jobs:
       - name: Taffy layout tests (native)
         run: moon test taffy --target native
       - name: TSX compiler and TSX example tests (native)
-        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench examples/ai_chat tests/tsx_fixtures --target native
       - name: luna CLI (unit tests, then new / check / dev / bundle end to end, including the signed .app)
         run: |
           moon test cmd/luna --target native
@@ -138,6 +141,7 @@ jobs:
           moon build cmd/widgets_macos --target native
           moon build cmd/repo_explorer_macos --target native
           moon build cmd/stream_workbench_macos --target native
+          moon build cmd/ai_chat_macos --target native
           moon build cmd/async_io_macos --target native
           moon build tests/text_macos --target native
           moon build tests/macos_hardening --target native
@@ -206,6 +210,17 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=13.0
           moon build cmd/stream_workbench_macos --target native --release
           exe="$(pwd)/_build/native/release/build/cmd/stream_workbench_macos/stream_workbench_macos.exe"
+          sh scripts/verify-macos-binary.sh "$exe" 13.0 --libsystem-only
+          otool -L "$exe"
+          otool -l "$exe" | grep -A4 LC_BUILD_VERSION
+          if otool -L "$exe" | tail -n +2 | grep -v '/usr/lib/libSystem.B.dylib'; then echo 'unexpected dynamic library linked' >&2; exit 1; fi
+          echo 'otool -L: libSystem only'
+      - name: Luna AI Chat binary targets macOS 13.0 and links only libSystem (NSURLSession HTTP/WS and AppKit reached at run time)
+        run: |
+          moon clean
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          moon build cmd/ai_chat_macos --target native --release
+          exe="$(pwd)/_build/native/release/build/cmd/ai_chat_macos/ai_chat_macos.exe"
           sh scripts/verify-macos-binary.sh "$exe" 13.0 --libsystem-only
           otool -L "$exe"
           otool -l "$exe" | grep -A4 LC_BUILD_VERSION
@@ -280,7 +295,7 @@ jobs:
       - name: TSX compiler and TSX example tests (native)
         shell: pwsh
         timeout-minutes: 10
-        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native
+        run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench examples/ai_chat tests/tsx_fixtures --target native
       - name: luna CLI (unit tests, then new / check / dev / bundle end to end against this checkout)
         shell: pwsh
         timeout-minutes: 15
@@ -317,6 +332,7 @@ jobs:
           moon build cmd/widgets_windows --target native
           moon build cmd/repo_explorer_windows --target native
           moon build cmd/stream_workbench_windows --target native
+          moon build cmd/ai_chat_windows --target native
           moon build cmd/async_io_windows --target native
           moon build tests/text_windows --target native
           moon build tests/windows_hardening --target native

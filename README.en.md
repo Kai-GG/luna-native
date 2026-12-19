@@ -18,7 +18,7 @@ not borrowed, and why.
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + MoonBit adapter implementing core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v9
+      └──► examples/counter ───►├──► core  element tree · Signal/Runtime · diff/patches · layout wiring · visual styles · events · host protocol v10
             (app, depends on core only)       MemoryHost (headless reference host) · TracingHost (stable trace)
                                       │
                                       ▼
@@ -33,7 +33,7 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C shim + 
   `--release`). See "Fine-grained reactivity" below.
 - Each backend has its own directory and talks to the core only through the host protocol; the package dependency
   direction is enforced in CI by `tests/layering.sh`.
-- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v9](docs/host-protocol.md) ·
+- Docs: [architecture and trade-offs](docs/architecture.md) · [host protocol v10](docs/host-protocol.md) ·
   [TSX DSL compiler](docs/tsx-dsl.md) · [testing and CI](docs/testing.md) · [platform backend notes](docs/platform-hosts.md) · [native HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
   (the docs under `docs/` are in Chinese; identifiers and code are in English).
 
@@ -65,7 +65,7 @@ moon run cmd/counter_macos --target native     # on macOS
 sh scripts/package-macos.sh                    # on macOS arm64: build & bundle dist/Luna Native.app (ad-hoc signed; LUNA_TARGET=cmd/tsx_todo_macos etc. packages another demo)
 moon run cmd/counter_windows --target native   # on Windows (MSVC environment required)
 moon run cmd/async_io --target native          # async I/O sample (Linux; cmd/async_io_macos on macOS, cmd/async_io_windows on Windows)
-moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native   # TSX compiler + TSX examples (both flagship apps) + compiled fixtures (the async parts of Repo Explorer and Stream Workbench compile on native only)
+moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench examples/ai_chat tests/tsx_fixtures --target native   # TSX compiler + TSX examples (all flagship apps) + compiled fixtures (async/file parts compile on native only)
 sh tests/tsx-watch.sh                          # luna-tsx --watch end to end (run moon build cmd/luna-tsx --target native first)
 moon run cmd/tsx_todo --target native          # todo app compiled from TSX (Linux; cmd/tsx_todo_macos, cmd/tsx_todo_windows)
 ```
@@ -239,6 +239,20 @@ save and reload through local files; the 7 that use real files, the fixture serv
 **Honest notes**: the macOS and Windows scripts are verified by CI only (the development machine is Linux); CI also checks that `stream_workbench_macos` has `minos 13.0` and links only `libSystem`.
 **An unbundled macOS binary shows no notification** (`UNUserNotificationCenter` raises in a process without a bundle, so delivery happens only from an `.app` with a bundle identifier; see [platform host notes](docs/platform-hosts.md));
 the GTK tray uses `GtkStatusIcon` (GNOME needs an AppIndicator extension) and notifications need `notify-send`.
+
+#### The v0.6.0 flagship: Luna AI Chat (7-file TSX, SSE + WebSocket, variable-height VirtualList, Markdown/Table/Tree & multi-window)
+
+[`examples/ai_chat`](examples/ai_chat/README.md) (`cmd/ai_chat`, `cmd/ai_chat_macos`, `cmd/ai_chat_windows`) showcases every v0.6.0 capability end-to-end:
+- **Multi-file TSX with per-file symbol isolation**: 7 `.luna.tsx` modules (`app`, `components`, `sidebar`, `chat_pane`, `inspector`, `modals`, `settings_window`) with isolated private helpers compiled into one `app.gen.mbt` by `luna-tsx`, paired with pure MoonBit state, protocol, and store modules testable headlessly on both `--target native` and `--target js`.
+- **Real-time SSE + Offline Demo Mode + Native WebSocket Live Rooms**: OpenAI-compatible `/v1/chat/completions` streaming (`fetch_sse` + `CancelToken`, password `<Input>` Bearer token kept in memory only), an out-of-the-box offline **Demo Mode** (scripted streaming Markdown with headings, code blocks, links, lists, blockquotes, and tables), and full-duplex `ws://`/`wss://` collaboration rooms via `net/` WebSocket + `reconnecting`.
+- **v0.6.0 Widgets & Protocol v10**: variable-height `<VirtualList measure stickToBottom>` ("2k Msgs" benchmark loads 2,000 variable-height messages while keeping mounted nodes bounded `<= 50`) with pure MoonBit `<Markdown streaming>` (code Copy + `OpenExternal` links); collapsible `<Tree>` workspace sidebar with keyboard navigation and reactive `<ContextMenu>`; sortable & column-resizable `<Table>` inside `<Tabs>`; nested keyboard/mouse-resizable `<SplitPane>`; declarative secondary **Settings** `<Window>` with `WindowBounds` persistence; `Ctrl/Cmd+K` Command Palette `<Modal>`, anchored Mode/Model `<Popover>`, tooltips, focusable template cards with `focusStyle`, file drop attachment, atomic JSON persistence, system tray, and desktop notifications.
+
+```sh
+moon build cmd/ai_chat --target native && _build/native/debug/build/cmd/ai_chat/ai_chat.exe                       # Linux (GTK): starts in offline Demo Mode
+LUNA_DATA_DIR=/tmp/luna-ai-demo _build/native/debug/build/cmd/ai_chat/ai_chat.exe --fixture --trace             # offline: built-in loopback SSE + WebSocket fixture servers
+```
+
+Tests: `moon test examples/ai_chat` (21 on native, 19 on JS: `MemoryHost`, `MockHttpClient`, `MockWebSocketClient`, 2,000-message variable-height bounded mounted nodes `<= 50`, `CancelToken`, `Tree`, `Table`, `Modal`, `Popover`, secondary window & `WindowBounds` persistence); Linux CI runs `tests/gtk-ai-chat.sh` under Xvfb, macOS arm64 CI verifies the `--release` binary has `minos 13.0` and links only `/usr/lib/libSystem.B.dylib` (zero OpenSSL / `libcurl`), and Windows CI builds and runs the full test suite (**macOS x86-64 (Intel) remains unsupported**).
 
 ### Async I/O (non-blocking timers, files, HTTP, WebSocket, child processes)
 
