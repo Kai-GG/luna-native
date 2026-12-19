@@ -6,7 +6,9 @@ import {
 }
 
 // Values
-pub fn badge_title(String) -> String
+pub let ctxmenu_lib__SAVE_KEY : String
+
+pub fn ctxmenu_lib__menuLabel(String, Int32) -> String
 
 pub fn dot_glyph(Bool) -> String
 
@@ -19,6 +21,28 @@ pub let id_agree : Int32
 pub let id_bar : Int32
 
 pub let id_chip : Int32
+
+pub let id_cx_clear : Int32
+
+pub let id_cx_drop : Int32
+
+pub let id_cx_fixed : Int32
+
+pub let id_cx_lock : Int32
+
+pub let id_cx_m0 : Int32
+
+pub let id_cx_m1 : Int32
+
+pub let id_cx_next : Int32
+
+pub let id_cx_save : Int32
+
+pub let id_cx_static_a : Int32
+
+pub let id_cx_status : Int32
+
+pub let id_cx_target : Int32
 
 pub let id_flip : Int32
 
@@ -198,9 +222,17 @@ pub fn lay_grid_base() -> @core.Style
 
 pub fn make_rows(Int32) -> Array[Row]
 
+pub fn multi_badges__badge_title(String) -> String
+
 // Errors
 
 // Types and methods
+pub struct CtxMenu {
+  // private fields
+}
+pub fn CtxMenu::new() -> Self
+pub impl @core.App for CtxMenu
+
 pub struct Gallery {
   // private fields
 }

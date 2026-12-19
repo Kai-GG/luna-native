@@ -16,7 +16,8 @@
 #   tests/net_fetch_<os> import their net/<os> and net/testkit
 #   cmd/*     import examples and exactly one desktop backend (and, for apps
 #             with HTTP, core and the matching net/<os> backend), except
-#   cmd/luna-tsx, the compiler CLI: it imports tsx only and no backend
+#   cmd/luna-tsx, the compiler CLI, and cmd/luna, the developer CLI (new / dev /
+#   check / bundle): they import tsx only and no backend
 set -eu
 fail=0
 check() { # check <pkgfile> <allowed-regex>
@@ -42,7 +43,7 @@ for f in desktop/*/moon.pkg; do
 done
 for f in cmd/*/moon.pkg; do
   case "$f" in
-    cmd/luna-tsx/*) check "$f" '^tsx$'; continue ;;
+    cmd/luna-tsx/*|cmd/luna/*) check "$f" '^tsx$'; continue ;;
   esac
   check "$f" '^(core|examples/[a-z_]+|desktop/[a-z]+|net/(linux|macos|windows))$'
   n=$(grep -c '"luna-native/luna/desktop/' "$f" || true)

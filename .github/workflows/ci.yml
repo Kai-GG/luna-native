@@ -54,8 +54,13 @@ jobs:
         run: |
           moon build cmd/luna-tsx --target native
           timeout 60s sh tests/tsx-watch.sh
+      - name: luna CLI (unit tests, then new / check / dev / bundle end to end against this checkout)
+        run: |
+          moon test cmd/luna --target native
+          moon build cmd/luna cmd/luna-tsx --target native
+          timeout 600s sh tests/luna-cli.sh
       - name: Generated MoonBit is up to date (luna-tsx --check)
-        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx examples/stream_workbench/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx tests/tsx_fixtures/interact.luna.tsx tests/gtk_wave2/app.luna.tsx
+        run: moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx examples/widgets/app.luna.tsx examples/repo_explorer/app.luna.tsx examples/stream_workbench/app.luna.tsx tests/tsx_fixtures/gallery.luna.tsx tests/tsx_fixtures/layout.luna.tsx tests/tsx_fixtures/multi.luna.tsx tests/tsx_fixtures/interact.luna.tsx tests/tsx_fixtures/ctxmenu.luna.tsx tests/gtk_wave2/app.luna.tsx
       - name: All tests (native, GTK white-box under Xvfb)
         run: NO_AT_BRIDGE=1 xvfb-run -a moon test --target native
       - name: Build every backend and test tool
@@ -117,6 +122,11 @@ jobs:
         run: moon test taffy --target native
       - name: TSX compiler and TSX example tests (native)
         run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native
+      - name: luna CLI (unit tests, then new / check / dev / bundle end to end, including the signed .app)
+        run: |
+          moon test cmd/luna --target native
+          moon build cmd/luna cmd/luna-tsx --target native
+          sh tests/luna-cli.sh
       - name: Build AppKit sample app and text test app
         run: |
           moon build cmd/counter_macos --target native
@@ -267,6 +277,15 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native
+      - name: luna CLI (unit tests, then new / check / dev / bundle end to end against this checkout)
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          moon test cmd/luna --target native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          moon build cmd/luna cmd/luna-tsx --target native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/luna-cli.ps1 -Luna .\_build\native\debug\build\cmd\luna\luna.exe -LunaTsx .\_build\native\debug\build\cmd\luna-tsx\luna-tsx.exe -Repo (Get-Location).Path
       - name: Native HTTP, portable part (native)
         shell: pwsh
         timeout-minutes: 10

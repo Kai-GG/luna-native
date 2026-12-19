@@ -23,8 +23,11 @@
 #     sh scripts/package-macos.sh dist
 #
 # Optional environment variables:
-#   LUNA_TARGET         moon package to build, relative to the repo root
+#   LUNA_TARGET         moon package to build, relative to the project directory
 #                       (default: cmd/counter_macos)
+#   LUNA_PROJECT_DIR    The moon project to build (default: this repo). `luna bundle`
+#                       sets it to an application project that depends on Luna Native;
+#                       LICENSE, NOTICE and taffy/LICENSE-MIT still come from this repo.
 #   LUNA_APP_NAME       Bundle / display name, also "<name>.app" (default: "Luna Native")
 #   LUNA_EXEC_NAME      CFBundleExecutable (default: luna-native)
 #   LUNA_BUNDLE_ID      CFBundleIdentifier (default: io.github.kai-gg.luna-native)
@@ -57,12 +60,13 @@ OUT_DIR=${1:-$ROOT/dist}
 mkdir -p "$OUT_DIR"
 OUT_DIR=$(cd "$OUT_DIR" && pwd)
 
+PROJECT=${LUNA_PROJECT_DIR:-$ROOT}
 TARGET=${LUNA_TARGET:-cmd/counter_macos}
 APP_NAME=${LUNA_APP_NAME:-Luna Native}
 EXEC_NAME=${LUNA_EXEC_NAME:-luna-native}
 BUNDLE_ID=${LUNA_BUNDLE_ID:-io.github.kai-gg.luna-native}
 SIGN_ID=${LUNA_SIGN_IDENTITY:--}
-DEFAULT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT/moon.mod" | head -n 1)
+DEFAULT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$PROJECT/moon.mod" | head -n 1)
 APP_VERSION=${LUNA_APP_VERSION:-${DEFAULT_VERSION:-0.0.0}}
 MACOS_MIN_VERSION=${LUNA_MACOS_MIN_VERSION:-13.0}
 case "$MACOS_MIN_VERSION" in
@@ -76,8 +80,8 @@ export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN_VERSION"
 
 TARGET=${TARGET#./}
 TARGET=${TARGET%/}
-if [ ! -f "$ROOT/$TARGET/moon.pkg" ]; then
-  echo "error: LUNA_TARGET '$TARGET' is not a moon package under $ROOT" >&2
+if [ ! -f "$PROJECT/$TARGET/moon.pkg" ]; then
+  echo "error: LUNA_TARGET '$TARGET' is not a moon package under $PROJECT" >&2
   exit 1
 fi
 case "$APP_NAME$EXEC_NAME$BUNDLE_ID" in
@@ -95,7 +99,7 @@ trap cleanup EXIT HUP INT TERM
 
 echo "== Building release native arm64 binary ($TARGET, macOS >= $MACOS_MIN_VERSION)"
 BUILD_LOG="$TMP_DIR/moon-build.log"
-if ! (cd "$ROOT" && moon build "$TARGET" --target native --release) >"$BUILD_LOG" 2>&1; then
+if ! (cd "$PROJECT" && moon build "$TARGET" --target native --release) >"$BUILD_LOG" 2>&1; then
   cat "$BUILD_LOG" >&2
   exit 1
 fi
@@ -104,7 +108,12 @@ if grep -E "was built for newer|built for newer 'macOS'|newer macOS version" "$B
   echo "error: linker reported an object built for a newer macOS than $MACOS_MIN_VERSION" >&2
   exit 1
 fi
-BIN="$ROOT/_build/native/release/build/$TARGET/$(basename "$TARGET").exe"
+BIN="$PROJECT/_build/native/release/build/$TARGET/$(basename "$TARGET").exe"
+if [ ! -f "$BIN" ]; then
+  # inside a moon.work workspace the module name is part of the path
+  MOD_NAME=$(sed -n 's/^name = "\([^"]*\)"/\1/p' "$PROJECT/moon.mod" | head -n 1)
+  BIN="$PROJECT/_build/native/release/build/$MOD_NAME/$TARGET/$(basename "$TARGET").exe"
+fi
 if [ ! -f "$BIN" ]; then
   echo "error: expected release binary not found at $BIN" >&2
   exit 1

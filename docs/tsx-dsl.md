@@ -144,7 +144,26 @@ export default function App() {
   导入 `.ts`/`.js`/`.json`/`.mbt` 是错误（`luna-tsx` 只导入组件文件）。`import * as ns` 不支持。
 - **导出**：被导入的组件必须写成 `export function Name`（或 `export default function Name`，用默认导入或 `{ default as Name }` 引用）。导入了没有 `export` 的组件、不存在的名字、没有默认导出的默认导入，
   以及与内建标签（`Column`…）或本文件已有名字重名的导入名，都是指向导入语句的 `file:line:col` 错误。
-  `export function helper(...)` / `export const X` 这样的普通函数与常量也可以出现在 `import { helper }` 里；它们和所有文件的 ``mbt`...` `` 块一起进入**同一个**生成的 MoonBit 包，所以两个文件定义同名函数/常量是编译错误，导入时不能改名。
+  `export function helper(...)` / `export const X` 这样的普通函数与常量也可以出现在 `import { helper }` 里，见下面的“模块符号隔离”。
+- **模块符号隔离（0.6.0）**：每个 `.luna.tsx` 有**自己的符号表**。顶层 `function` / `const`（不论有没有 `export`）在生成的 MoonBit 里是确定的、可读的改名：
+  **入口文件**里的名字原样保留；**被导入文件**里的名字加上文件前缀和 `__`：`utils.luna.tsx` 里的 `const TITLE`、`function format` 变成 `utils__TITLE`、`utils__format`，
+  同名文件在不同目录（`a/util`、`b/util`）时加上父目录直到不重名（`a_util__N`、`b_util__N`）。所以两个文件可以各写一个私有的 `const TITLE = ...` 或 `function format(...)`，互不冲突；
+  没有 `export` 的名字对其它文件不可见。名字解析的优先级是：局部变量/参数/props → 本文件的函数与常量 → 导入的名字，因此局部的 `const LIMIT` 会遮蔽同名的模块常量。
+
+  ```tsx
+  // utils.luna.tsx
+  const UNIT = 1024;                                        // 私有：生成 utils__UNIT
+  export const ACCENT = "#336699";
+  export function formatBytes(n: number): string { return `${n / UNIT} KB`; }
+  // app.luna.tsx
+  import { formatBytes, ACCENT as BRAND } from "./utils.luna.tsx";   // 函数与常量也能用 `as` 改名
+  const UNIT = "px";                                        // 入口自己的 UNIT：生成 UNIT，与 utils__UNIT 无关
+  ```
+
+  诊断（都带 `file:line:col`）：同一文件里重复定义（`constant N is already defined at app.luna.tsx:1:7`）、导入没有 `export` 的函数/常量（`function secret is not exported by "./lib"; write 'export function secret' there`）、
+  导入不存在的名字（`"./lib" has no export named nothing; it exports L, OPEN`——提示里同时列出导出的组件与助手）、导入名与本文件已有名字或另一个导入重名。
+  改名后的生成名若与另一个文件的名字相同（例如入口自己定义了 `a__x`），会报“would be generated as …, which is already the name of the helper at …”。
+  ``mbt`...` `` 原始块与同包手写 `.mbt` 里的名字**不改名**（它们是 MoonBit 本身）；TSX 里引用它们仍写原名。生成的是 `pub fn utils__formatBytes`，所以同包的手写 MoonBit 若要调用被导入文件的 `export function`，要写带前缀的名字。
 - **输出**：整个程序（入口 + 全部传递导入）编译成入口文件旁的**一份** `<入口>.gen.mbt`；文件头除 `// Source:` 外列出每个被导入的文件（`// Import: path`），`// @luna-tsx file:line:col` 标记指向组件**真实所在**的文件与位置，
   所以 `moon check` 报错时仍能回到正确的 `.luna.tsx`。输出是确定的，`luna-tsx --check` 照常逐字节比较。生成的 ID、局部名称带实例后缀，来自不同文件的同名组件互不冲突（递归检查按“文件 + 名字”）。
 - **循环导入**报错，位置是闭合环的那条 `import`，信息里列出整条链：
@@ -212,7 +231,16 @@ export default function App() {
   分支可以是一个元素、片段 `<>...</>`、用括号包起来的元素、`null`（也接受 `undefined` / `false`）或嵌套的条件；元素里的 `{...}` 当然还能再写条件。与 `<Show>` 一样，条件生成一个容器元素（可以放进 `<Column>` 里按需要布局），分支里不能写 `id="..."`。
   只有“`?` / `&&` 后面紧跟 JSX”才被当作 JSX 条件；`<Text>{ok() ? "on" : "off"}</Text>` 这样的文本三元仍是普通表达式。
   诊断：else 分支不是 JSX（`cond ? <A /> : "b"`）、缺少 else 分支（`cond ? <A />`）、`||` / `??` / 三元条件直接写在 `&&` 前（`a || b && <A />`，请加括号）、在 `<Text>` 里放条件元素，都是 `file:line:col` 错误。
-  已知限制：`then` 分支里嵌套**不加括号**的三元（`a ? b ? <X /> : <Y /> : <Z />`）不被识别为 JSX 条件，请给内层加括号或放进元素里；`cond && <A />` 的右边只能是 JSX（不能再接 `&&` 链）。
+  **括号与嵌套（0.6.0）**：整个条件可以用括号包起来，括号里的嵌套条件可以出现在 `then`、`else` 分支和 `&&` 的右边：
+
+  ```tsx
+  {(open() ? <Text>Yes</Text> : <Text>No</Text>)}                                  // 整体加括号
+  {open() && (n() > 0 ? <Text>some</Text> : <Text>none</Text>)}                    // && 右边的嵌套三元
+  {open() ? (n() > 0 ? <Text>a</Text> : null) : (n() > 1 && <Text>b</Text>)}       // 两个分支都嵌套
+  ```
+
+  加括号只是写法：`{(a ? <X /> : <Y />)}` 与不加括号的版本生成逐字相同的代码；括号里不是 JSX 条件的表达式（`{(n() + 1) * 2}`、`{(ok() ? "on" : "off")}`）保持普通表达式。
+  已知限制：`then` 分支里嵌套**不加括号**的三元（`a ? b ? <X /> : <Y /> : <Z />`）仍不被识别为 JSX 条件，请给内层加括号；`cond && <A />` 的右边只能是 JSX 或加括号的条件（不能再接 `&&` 链）。
 - 组件的返回值也可以是片段；`<Show>`/`<For>` 里的组件同样内联。
 - 在 `<Show>`/`<For>` 里不能写 `id="..."`（动态区域的 ID 由 `rt.new_id()` 管理，不会命名）。
 - 命令式内建：`focus(id_name)`（把焦点交给带 `id="name"` 的元素）、`quit()`、`setClipboard(text)` 在处理器里可直接调用，对应 `rt.focus/quit/set_clipboard`。
@@ -330,7 +358,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 ## 8. 如实记录的限制
 
 - JSX 只能出现在组件的 `return` 里、`<For>` 的渲染函数里、`fallback={...}` 里，以及 JSX 子节点里的行内条件 `{cond ? <A /> : <B />}` / `{cond && <A />}`（见 4.2）；**不能出现在其它表达式里**（`list.map(x => <X/>)`、`const el = <X/>`），报错并指向 `<Show>` / `<For>`。
-- 多文件（3.3）：只支持相对路径的 `.luna.tsx` / `.tsx` 导入；没有命名空间导入、没有 `export { A }` / `export * from` 再导出（要再导出就在中间文件里写一个包装组件）；循环导入是错误；所有文件共享一个生成的 MoonBit 包，所以顶层函数/常量/`mbt` 块里的名字不能重名。
+- 多文件（3.3）：只支持相对路径的 `.luna.tsx` / `.tsx` 导入；没有命名空间导入、没有 `export { A }` / `export * from` 再导出（要再导出就在中间文件里写一个包装组件）；循环导入是错误；所有文件仍进入一个生成的 MoonBit 包，但顶层函数/常量按文件隔离（3.3 的“模块符号隔离”）；``mbt`...` `` 块里的名字不隔离，要自己保证不重名。同一个包里两个入口各自导入同一个带助手的文件，会各生成一份 `file__name`，所以每个入口放进各自的包。
   组件库里没被用到的组件不会被完整检查；每个文件的顶层 `mbt` 块与函数无论是否被用到都会进入输出。导入的路径按调用 `luna-tsx` 时写的路径展开，所以 CI 与本地要用同样的路径参数（与 `--check` 的要求一致）。
 - `<For>` 的 `item` 与 `index` 都是访问器（`item()`、`index()`）。
 - `<Show>` / `<For>` 内部不能写 `id=`。
@@ -381,7 +409,23 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
   系统解码失败（空/截断/损坏）时图片什么也不画，并触发 `onError`，应用继续运行。不写 `width`/`height` 时图片取自身像素大小并保持纵横比。
 - `Select`/`Slider` 的 `onChange` 只在**用户**操作时触发；应用写回同一个值不会产生补丁，应用自己改信号也不会触发 `onChange`（没有回声循环）。
 - **右键菜单**：`<ContextMenu>` 属于它所在的元素，每个元素最多一个；条目的 `id` 在窗口内唯一（动态区域里自动用 `rt.new_id()`）；`shortcut` 只是**显示**（单个字符，对应主修饰键）。
-  条目的 `label`、`shortcut`、`disabled` 必须是静态的（和 `<Menu>` 一样）；需要响应式菜单时在 MoonBit 里用 `Runtime::bind_context_menu`。
+  **响应式右键菜单（0.6.0）**：条目的 `label`（含 `{signal()}` 插值）、`shortcut`、`enabled` / `disabled` 可以读信号、Memo 和组件局部值，条目本身也可以用条件 `cond && <MenuItem>` / `cond ? <MenuItem /> : <MenuItem />`（含片段、嵌套与括号）出现或消失；
+  窗口菜单 `<Menu>` 仍然必须是静态的。写了任何响应式的部分，菜单就不再是构造函数参数，而是降为**一个** `rt.bind_context_menu(id, fn() { ... })`，闭包里按顺序 `items.push(...)` / `if cond { ... } else { ... }` 重新生成条目数组，
+  所以依赖变化时只发一个 `SetContextMenu` 补丁（内容没变就什么也不发），`view_evals == 1`、`full_commits == 0`：
+
+  ```tsx
+  <Text>Right-click me
+    <ContextMenu>
+      <MenuItem disabled={locked()} onSelect={save}>Save {name()}</MenuItem>
+      <MenuItem onSelect={clear}>Clear ({count()})</MenuItem>
+      {hasItems() && (<><MenuSeparator /><MenuItem onSelect={dropFirst}>Drop first</MenuItem></>)}
+      {mode() == 0 ? <MenuItem onSelect={a}>Mode zero</MenuItem> : mode() == 1 ? <MenuItem onSelect={b}>Mode one</MenuItem> : null}
+    </ContextMenu>
+  </Text>
+  ```
+
+  条目的处理器与 `id` 在每个条目出现与否时都已注册（`id` 静态分配），所以条件只决定菜单里**有没有**这一项。限制：`<ContextMenu>` 里不支持 `<For>`（条目列表要么写成条件，要么在 MoonBit 里用 `Runtime::bind_context_menu` 构造）；条件的 `when` 是表达式，不能写 `id`。
+  例子与 `view_evals == 1` / `full_commits == 0` 的断言：`tests/tsx_fixtures/ctxmenu.luna.tsx` 与 `ctxmenu_wbtest.mbt`。
 - **快捷键**：`keys` 是静态字符串 `Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` 加一个键（单个字符、`Escape`、`Enter`、`F1`..`F12`），编译期检查：非法修饰键、缺少 Ctrl/Alt/Meta/Mod 的字符键、`Tab` 都是 `file:line:col` 错误。
   `Mod` 在 macOS 是 Cmd，其他系统是 Ctrl。快捷键在**当前激活窗口**有效，焦点在输入框里也有效；不要和窗口菜单项的 `shortcut` 用同一组合。
 - `<For>` 重排现在是 `Move`：行内原生控件（含输入框里已输入的文字、焦点）原地保留。
@@ -498,3 +542,21 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 - **`--fixture` 与 `--trace`**：`stream_workbench* --fixture` 在回环端口启动内置的 HTTP 夹具服务器（`/events` 分段 SSE、`/lines` 带 `Content-Length` 的 ndjson、`/secure` 要求 `Bearer fixture-token`、`/forever` 永不结束的流、`/fail` 503），应用离线、确定地运行，URL 框里的 `fixture` / `fixture:NAME` 指向它；`--trace` 打印 `luna:` 协议行。三平台端到端脚本用它们加一个临时 `LUNA_DATA_DIR`。
 - **架构**：与 Repo Explorer 相同的可测试结构：视图只写信号；所有 I/O 在 `Services` 钩子后面（`hooks.mbt`），启动时由 native 任务装上真实实现（`services.mbt`），无头测试装上脚本化的假实现。
 - **测试**：`moon test examples/stream_workbench`——native 43 个、JS 36 个（服务与夹具服务器的 7 个只在 native）：模型 / 配置 / 存储（`model_wbtest`）、`MockHttpClient` 上的 SSE 与按行流、进度、取消、错误（`stream_wbtest`）、临时目录上的真实文件与夹具服务器（`services_wbtest`）、`MemoryHost` 里的完整 UI 流程：连接 / 停止 / 横幅、1 万行 `VirtualList`、过滤、选中、`Tabs`、保存 / 重载 / 重启、`FilesDropped`、`Notify`、托盘、`SplitPane`。三平台端到端：`tests/gtk-stream-workbench.sh`（Xvfb + xdotool）、`tests/macos-stream-workbench.sh`（System Events + CGEvent）、`tests/windows-stream-workbench.ps1`（Win32 消息 + SendInput）。
+
+## 13. `luna` 命令行：新建、开发循环、检查与打包（0.6.0）
+
+`luna`（`cmd/luna`）是围绕 `luna-tsx` 的一条龙开发命令；`luna-tsx` 本身完全不变、向后兼容。详细参考见 [`cli.md`](cli.md)。
+
+```sh
+moon build cmd/luna --target native                       # 得到 _build/native/debug/build/cmd/luna/luna.exe（放进 PATH）
+luna new hello --template workbench                       # 多文件 TSX 工程：moon.mod、app/*.luna.tsx、三个平台的启动包、README
+cd hello
+luna dev                                                  # 编译 → 构建 → 运行；改 .luna.tsx（含被导入文件）就重新生成、重建、重启
+luna check                                                # luna-tsx --check + moon check
+moon test app                                             # 模板自带的无界面 MemoryHost 测试
+luna bundle                                               # release 构建并打包：Linux tar.gz / macOS .app zip / Windows zip
+```
+
+- `luna dev` 复用 `luna-tsx --watch` 的依赖发现：监视入口和它**传递导入**的全部 `.luna.tsx`（mtime + 大小），出错时打印 `file:line:col` 并**保持上一个版本继续运行**，修好后自动恢复；`--no-run`（只构建）、`--once`、`--dry-run` 与 `--run-with <程序>` 让 CI 无需显示器也能确定地测试整条链路。
+- `luna new --luna-path <checkout>` 生成 `moon.work`，让新工程直接对本地的 Luna Native 源码构建（离线）；不给则依赖发布的 `luna-native/luna` 模块。
+
