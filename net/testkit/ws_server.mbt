@@ -392,6 +392,10 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
 }
 
 ///|
+/// TEMP diagnostics hook (set by a platform test to print progress).
+pub let trace_hook : Ref[(String) -> Unit] = Ref(_ => ())
+
+///|
 /// Run `f` with a loopback WebSocket server, then shut it down.
 pub async fn with_ws_server(f : async (WsTestServer) -> Unit) -> Unit {
   @async.with_task_group(group => {
@@ -408,8 +412,12 @@ pub async fn with_ws_server(f : async (WsTestServer) -> Unit) -> Unit {
     group.spawn_bg(no_wait=true, () => {
       server.run_forever(tcp => ws_serve(srv, tcp), allow_failure=true)
     })
+    (trace_hook.val)("server up :\{srv.port}")
     f(srv)
+    (trace_hook.val)("scenario body done :\{srv.port}")
     server.close()
+    (trace_hook.val)("server closed :\{srv.port}")
     group.return_immediately()
   })
+  (trace_hook.val)("server group finished")
 }
