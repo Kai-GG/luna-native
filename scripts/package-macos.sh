@@ -12,6 +12,11 @@
 #   LUNA_EXEC_NAME=luna-tsx-todo LUNA_BUNDLE_ID=io.github.kai-gg.luna-tsx-todo \
 #     sh scripts/package-macos.sh dist
 #
+#   # Stream & Log Workbench (the v0.5.0 flagship):
+#   LUNA_TARGET=cmd/stream_workbench_macos LUNA_APP_NAME="Luna Stream Workbench" \
+#   LUNA_EXEC_NAME=luna-stream-workbench LUNA_BUNDLE_ID=io.github.kai-gg.luna-stream-workbench \
+#     sh scripts/package-macos.sh dist
+#
 #   # GitHub Repo Explorer:
 #   LUNA_TARGET=cmd/repo_explorer_macos LUNA_APP_NAME="Luna Repo Explorer" \
 #   LUNA_EXEC_NAME=luna-repo-explorer LUNA_BUNDLE_ID=io.github.kai-gg.luna-repo-explorer \

@@ -42,14 +42,14 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
 
 ## 试用预编译 Demo（GitHub Releases）
 
-不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行三个应用：
-**Luna Stream Workbench**（v0.5.0 旗舰应用，从源码构建：多文件 TSX、SSE 流、1 万行列表、系统托盘与通知）、**Luna Repo Explorer**（v0.4.2 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
+不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行四个应用：
+**Luna Stream Workbench**（v0.5.0 旗舰应用：多文件 TSX、SSE 流、1 万行列表、系统托盘与通知）、**Luna Repo Explorer**（v0.4 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
 
 | 平台 | 压缩包 | 说明 |
 | --- | --- | --- |
-| macOS **arm64（Apple Silicon）** | `luna-repo-explorer-<版本>-macos-arm64.zip`、`luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`（`Luna Repo Explorer.app` 等）；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna Repo Explorer.app"`（`Luna TSX Todo.app`、`Luna Native.app` 同理，详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
-| Windows x64 | `luna-repo-explorer-<版本>-windows-x64.zip`、`luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
-| Linux x64 | `luna-repo-explorer-<版本>-linux-x64.tar.gz`、`luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示；Luna Repo Explorer 联网还需要 `libcurl4`。 |
+| macOS **arm64（Apple Silicon）** | `luna-stream-workbench-<版本>-macos-arm64.zip`、`luna-repo-explorer-<版本>-macos-arm64.zip`、`luna-tsx-todo-<版本>-macos-arm64.zip`、`luna-native-<版本>-macos-arm64.zip` | 解压得到 `.app`（`Luna Stream Workbench.app` 等）；需要 macOS 13.0 及以上；ad-hoc 签名、未公证：macOS 15+ 上右键 → 打开常被 Gatekeeper 拦截，首次运行请先执行 `xattr -dr com.apple.quarantine "/Applications/Luna Stream Workbench.app"`（`Luna Repo Explorer.app`、`Luna TSX Todo.app`、`Luna Native.app` 同理，详见发布页说明）。**不支持 macOS x86-64（Intel）**——MoonBit 没有该平台的工具链。 |
+| Windows x64 | `luna-stream-workbench-<版本>-windows-x64.zip`、`luna-repo-explorer-<版本>-windows-x64.zip`、`luna-tsx-todo-<版本>-windows-x64.zip`、`luna-native-<版本>-windows-x64.zip` | 解压后运行 `.exe`；未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。 |
+| Linux x64 | `luna-stream-workbench-<版本>-linux-x64.tar.gz`、`luna-repo-explorer-<版本>-linux-x64.tar.gz`、`luna-tsx-todo-<版本>-linux-x64.tar.gz`、`luna-native-<版本>-linux-x64.tar.gz` | 需要 `libgtk-3-0`（GTK 3）与 X11/Wayland 显示；Luna Stream Workbench 与 Luna Repo Explorer 联网还需要 `libcurl4`。 |
 
 每个发布页还附有 `SHA256SUMS.txt` 用于校验。每个压缩包（以及 macOS `.app` 的 `Contents/Resources`）都附带 `LICENSE`、`NOTICE` 和 `taffy/LICENSE-MIT`。
 
@@ -130,7 +130,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 `<Show>` 分支、`<For>` 行与组件可以返回片段 `<>...</>`；`<Window title={...}>` 响应式标题（三个宿主都应用）；`luna-tsx --watch` 轮询文件（mtime + 大小，可移植），改动即重编译，
 出错时打印 `file:line:col` 并保留上一次输出；生成文件里的 `// @luna-tsx file:line:col` 标记把 MoonBit 错误映射回 TSX，`--check` 仍逐字节确定。
 
-多文件组件与内联条件 JSX（主干，将随 0.5.0 发布；v0.4.2 没有）：
+多文件组件与内联条件 JSX（0.5.0 新增；v0.4.2 没有）：
 
 ```tsx
 // app.luna.tsx
@@ -251,7 +251,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 “**已验证**”是我们实际观察到、并能在 CI 日志或真机记录中复现的内容；“**仅编译**”表示只确认能编译/链接；
 “**未验证**”就是没有验证。
 
-下表汇总了当前 **0.4.2 / 宿主协议 v7（纯 MoonBit Taffy 布局引擎）** 在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果。
+下表汇总了当前 **0.5.0 / 宿主协议 v9（纯 MoonBit Taffy 布局引擎）** 在 GitHub Actions CI（Ubuntu、macOS 26 arm64、Windows Server 2025）上的验证结果。
 表中标注“真机”的内容来自 **2026-12-12 的真机验证**，那是 **Taffy 集成前的 0.3 / 协议 v4 版本**（macOS 15.7.1 arm64 Liquid Retina XDR 2x 显示屏与 Windows 11 build 22631 x64，MoonBit `0.1.20261207`），
 此后**没有**在真机上复跑；0.4 起新增的控件、视觉样式、网络与后端硬化只有 CI 记录（见下表“0.4 起新增”一行）。
 
@@ -274,6 +274,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 | 输入法（IME）组合 | **部分验证**（CI + 本地：GTK 内置组合表，`dead_acute` + `a` 报告 `Composition("´")` → `Composition("")` → 提交 `á`）；ibus/fcitx 等真实输入法**未验证** | **已实现，未验证**：用 `hasMarkedText`/`markedRange` 报告组字，自动化未触发（测试切换到 ABC 布局） | **不支持**：`EDIT` 控件自行处理 IME 组字，宿主不报告 `Composition`（提交后的 `TextChanged` 照常）；**未验证** |
 | 高 DPI / 缩放因子 | **已验证**（CI + 本地，Xvfb 下 `GDK_SCALE=2`：报告缩放 200，点击与逻辑帧一致）；真实高分屏、分数缩放、Wayland 缩放**未验证** | **已验证（真机 2x Retina）**：真机 macOS 15.7.1 Liquid Retina XDR 屏上主窗口与次级窗口均报告 `scale 200` 且全套端到端通过；跨显示器动态切缩放（`windowDidChangeBackingProperties:`）**未验证** | **部分验证**：per-monitor DPI v2；CI 与真机 Win11（100% 屏）上通过 `LUNA_FORCE_SCALE=150` 覆盖走通换算、字体与测量；**没有**在真实高 DPI 显示器上跑过，`WM_DPICHANGED`（跨显示器拖动）**未验证** |
 | 0.4 起新增：控件、原生 HTTP、Repo Explorer、后端硬化 | **已验证**（仅 CI）：Widgets 画廊端到端（含 `GDK_SCALE=2`）、Repo Explorer 端到端（回环 fixture、PNG 头像、保存重载）、libcurl 原生 HTTP（回环 + 真实 HTTPS + 取消）、`luna-tsx --check` 与 `--watch` | **已验证**（仅 CI，无真机记录）：`tests/macos_hardening`（读回帧并渲染位图，检查标签内边距与输入框边框）、Widgets 与 Repo Explorer UI 测试、`NSURLSession` 原生 HTTP、Widgets/Repo Explorer 二进制只链接系统库且 `minos 13.0`、`.app` 打包校验 | **已验证**（仅 CI，无真机记录）：`tests/windows_hardening`、Widgets 与 Repo Explorer 端到端、WinHTTP 原生 HTTP（回环 + 真实 HTTPS + 取消） |
+| 0.5.0 新增：协议 v8/v9、流式 HTTP/SSE、`VirtualList` / `SplitPane` / `Tabs`、托盘与通知、Stream Workbench | **已验证**（仅 CI）：`tests/gtk-wave2.sh`、Stream Workbench 端到端（本地 SSE fixture、libcurl 流式、1 万行 `VirtualList` 原生行数恒定、`SplitPane`、`Tabs`、`SetTray` / `RemoveTray` / `Notify`）、所有示例的 `luna-tsx --check` | **已验证**（仅 CI，无真机记录）：`tests/macos_hardening` 的 `check_tray` 与指针交互、Stream Workbench UI 测试（`NSURLSession` 流式、`NSStatusItem`；未打包二进制的 `Notify` 只记录、不显示）、二进制 `minos 13.0` 且只链接 libSystem | **已验证**（仅 CI，无真机记录）：`tests/windows_hardening` 的 `check_tray`、Stream Workbench 端到端（WinHTTP 流式、`Shell_NotifyIconW`；气泡通知或无显示，绝不崩溃） |
 | 其他环境 | Wayland、真实窗口管理器**未验证** | macOS x86-64：**不支持**——MoonBit 官方不提供该平台工具链；其他 macOS 版本**未验证** | 其他 Windows 版本**未验证** |
 | 打包、签名、安装器、无障碍 API | **部分**：Release 工作流发布预编译 `tar.gz`（不含安装器与签名） | **部分**：`scripts/package-macos.sh` 构建 arm64 发布版 `Luna Native.app`（含 `Info.plist`、`AppIcon.icns` 与 ad-hoc 签名），CI 校验包结构、架构与 `codesign --verify`，Release 工作流把它与 Windows/Linux 压缩包一起发布到 GitHub Releases；Developer ID 签名、公证、DMG 安装器与无障碍 API **没有** | **部分**：Release 工作流发布预编译 `zip`（不含安装器与签名） |
 
