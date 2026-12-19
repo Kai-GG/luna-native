@@ -211,3 +211,14 @@ pub async fn connect_websocket(
 ) -> @net.WebSocket raise @net.WsError {
   @net.websocket_connect(NativeWebSocketClient::new(), url, options~)
 }
+
+///|
+#borrow(msg)
+extern "C" fn ws_trace_raw(msg : Bytes, len : Int32) = "luna_net_windows_ws_trace"
+
+///|
+/// TEMP diagnostics.
+pub fn trace(msg : String) -> Unit {
+  let b = @utf8.encode(msg)
+  ws_trace_raw(b, b.length())
+}

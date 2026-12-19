@@ -539,6 +539,7 @@ static unsigned __stdcall writer_thread(void *arg) {
           ? (last ? WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE)
           : (last ? WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE);
         err = WinHttpWebSocketSend(wsh, t, o->data ? o->data + off : (void *)"", (DWORD)n);
+        if (err != ERROR_SUCCESS) TRACE("send kind=%d type=%d off=%zu n=%zu total=%zu err=%lu", o->kind, (int)t, off, n, o->len, (unsigned long)err);
         off += n;
       } while (err == ERROR_SUCCESS && off < o->len);
       free(o->data); free(o);
@@ -619,6 +620,7 @@ void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *head
   return w;
 }
 
+void luna_net_windows_ws_trace(const uint8_t *msg, int len) { TRACE("TEST %.*s", len, (const char *)msg); }
 int luna_net_windows_ws_valid(void *h) { return h != NULL; }
 void *luna_net_windows_ws_fd(void *h) { HANDLE fd = ((Ws *)h)->rfd; ((Ws *)h)->rfd = NULL; return fd; }
 
@@ -738,6 +740,7 @@ void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *head
   (void)connect_timeout_ms; (void)max_message; (void)heartbeat_ms;
   return 0;
 }
+void luna_net_windows_ws_trace(const uint8_t *msg, int len) { (void)msg; (void)len; }
 int luna_net_windows_ws_valid(void *h) { (void)h; return 0; }
 void *luna_net_windows_ws_fd(void *h) { (void)h; return 0; }
 void luna_net_windows_ws_cancel(void *h) { (void)h; }
