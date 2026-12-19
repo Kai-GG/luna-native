@@ -82,6 +82,7 @@ typedef struct Ws {
 
 static void ws_unref(Ws *w) {
   if (InterlockedDecrement(&w->refs) != 0) return;
+  TRACE("free %p", (void *)w);
   if (w->wfd) CloseHandle(w->wfd);
   if (w->rfd) CloseHandle(w->rfd);
   DeleteCriticalSection(&w->lock);
@@ -486,11 +487,13 @@ static void reader_main(Ws *w) {
   }
   free(chunk);
   free(msg.p);
+  TRACE("reader loop over");
 }
 
 static unsigned __stdcall reader_thread(void *arg) {
   Ws *w = (Ws *)arg;
   reader_main(w);
+  TRACE("reader %p leaving", arg);
   /* whatever ended the loop, the connection is over now */
   if (!is_terminal(w)) finish_error(w, ER_NETWORK, 0, "connection closed");
   wake_all(w);
@@ -585,6 +588,7 @@ static char *dup_n(const uint8_t *p, int n) {
 void *luna_net_windows_ws_open(const uint8_t *url, int ulen, const uint8_t *headers, int hlen,
                                const uint8_t *protocols, int plen, int connect_timeout_ms,
                                int64_t max_message, int heartbeat_ms) {
+  TRACE("API open");
   Ws *w = (Ws *)calloc(1, sizeof *w);
   if (!w) return NULL;
   InterlockedIncrement(&live_ws);
@@ -623,13 +627,16 @@ void *luna_net_windows_ws_fd(void *h) { HANDLE fd = ((Ws *)h)->rfd; ((Ws *)h)->r
  * short-lived thread, holding its own reference, closes the handles. */
 static unsigned __stdcall closer_thread(void *arg) {
   Ws *w = (Ws *)arg;
+  TRACE("closer %p start", arg);
   close_handles(w);
+  TRACE("closer %p done", arg);
   ws_unref(w);
   return 0;
 }
 
 void luna_net_windows_ws_cancel(void *h) {
   Ws *w = (Ws *)h;
+  TRACE("API cancel %p", h);
   InterlockedExchange(&w->cancel_flag, 1);
   finish(w, ER_CANCELLED, 0, "cancelled", 1006, "", 0, 0);
   wake_all(w);
@@ -641,6 +648,7 @@ void luna_net_windows_ws_cancel(void *h) {
 
 void luna_net_windows_ws_close_gate(void *h) {
   Ws *w = (Ws *)h;
+  TRACE("API close_gate %p", h);
   EnterCriticalSection(&w->lock);
   w->gate_closed = 1;
   LeaveCriticalSection(&w->lock);
@@ -718,7 +726,7 @@ int luna_net_windows_ws_state(void *h) {
   return s;
 }
 
-void luna_net_windows_ws_release(void *h) { ws_unref((Ws *)h); }
+void luna_net_windows_ws_release(void *h) { TRACE("API release %p", h); ws_unref((Ws *)h); }
 int luna_net_windows_ws_live(void) { return (int)live_ws; }
 int luna_net_windows_ws_supported(void) { return 1; }
 
