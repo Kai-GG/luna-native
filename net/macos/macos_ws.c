@@ -111,7 +111,7 @@ typedef struct Ws {
   int throttled, receiving;
   size_t out_bytes;
   int opened, timer_running;
-  int close_requested, close_code;
+  int close_requested, close_code, close_deferred, sends_pending;
   char close_reason[128];
   char *url, *headers, *protocols;
   int connect_timeout_ms, heartbeat_ms;
@@ -243,13 +243,33 @@ static void arm_receive(Ws *w) {
   pool_drain(pool);
 }
 
+/* Send the close frame (after every queued message went out, so nothing a
+ * caller sent before close() is cut off). */
+static void task_close(Ws *w) {
+  pthread_mutex_lock(&w->lock);
+  Id task = w->task ? M0(w->task, "retain") : NULL;
+  int code = w->close_code, n = (int)strlen(w->close_reason);
+  char reason[128];
+  memcpy(reason, w->close_reason, sizeof reason);
+  pthread_mutex_unlock(&w->lock);
+  if (!task) return;
+  Id pool = pool_new();
+  ((void (*)(Id, Sel, long, Id))send_msg)(task, SEL("cancelWithCloseCode:reason:"), (long)code, n ? nsdata(reason, (size_t)n) : NULL);
+  MV0(task, "release");
+  pool_drain(pool);
+}
+
 /* sendMessage:completionHandler: (NSError *) */
 static void on_sent(WsSizeBlock *b, Id error) {
   (void)error;
   Ws *w = b->w;
   pthread_mutex_lock(&w->lock);
   w->out_bytes = w->out_bytes >= b->n ? w->out_bytes - b->n : 0;
+  if (w->sends_pending > 0) w->sends_pending--;
+  int run_close = w->close_deferred && w->sends_pending == 0 && !w->terminal;
+  if (run_close) w->close_deferred = 0;
   pthread_mutex_unlock(&w->lock);
+  if (run_close) task_close(w);
   ws_unref(w);
 }
 
@@ -651,6 +671,7 @@ int luna_net_macos_ws_send(void *h, int kind, const uint8_t *data, int len) {
   if (w->out_bytes > 0 && w->out_bytes + (size_t)len > OUT_LIMIT) { pthread_mutex_unlock(&w->lock); return 1; }
   Id task = M0(w->task, "retain");
   w->out_bytes += (size_t)len;
+  w->sends_pending++;
   atomic_fetch_add(&w->refs, 1);
   pthread_mutex_unlock(&w->lock);
   Id pool = pool_new();
@@ -680,12 +701,10 @@ int luna_net_macos_ws_close(void *h, int code, const uint8_t *reason, int rlen) 
   memcpy(w->close_reason, reason, (size_t)n);
   w->close_reason[n] = 0;
   w->state = S_CLOSING;
-  Id task = M0(w->task, "retain");
+  int now = w->sends_pending == 0;
+  if (!now) w->close_deferred = 1; /* on_sent runs it when the queue is empty */
   pthread_mutex_unlock(&w->lock);
-  Id pool = pool_new();
-  ((void (*)(Id, Sel, long, Id))send_msg)(task, SEL("cancelWithCloseCode:reason:"), (long)code, n ? nsdata(reason, (size_t)n) : NULL);
-  MV0(task, "release");
-  pool_drain(pool);
+  if (now) task_close(w);
   return 0;
 }
 

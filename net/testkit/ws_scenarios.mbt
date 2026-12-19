@@ -335,8 +335,12 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_ping_pong(
 ///|
 /// The client closes with a status code and reason: the server sees both, the
 /// stream ends with `Closed(code, reason, true)`, and everything is idempotent.
+///
+/// `echo_before_close`: a reply the server sends after the client's close frame
+/// still arrives (NSURLSession drops it: its receive loop ends at `cancel`).
 pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(
   client : C,
+  echo_before_close~ : Bool = true,
 ) -> Unit {
   with_ws_server(srv => {
     let ws = ws_open(client, srv.url("/echo"))
@@ -349,7 +353,7 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(
     match ws_closed_of(evs) {
       Some((code, _, _)) =>
         // abort() after close() races with the handshake; the normal outcome is the clean close
-        if code == 4001 {
+        if code == 4001 && echo_before_close {
           ensure(evs.contains(TextMessage("last words")), () => {
             "the echo queued before close was lost: \{evs}"
           })
@@ -371,9 +375,11 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(
     ensure(ws_closed_of(evs2) == Some((4003, "client says bye", true)), () => {
       "close result: \{evs2}"
     })
-    ensure(evs2.contains(TextMessage("bye")), () => {
-      "echo before close missing: \{evs2}"
-    })
+    if echo_before_close {
+      ensure(evs2.contains(TextMessage("bye")), () => {
+        "echo before close missing: \{evs2}"
+      })
+    }
     assert_eq(ws2.ready_state(), @net.WsReadyState::Closed)
     assert_true(ws2.next_event() is None)
     assert_true(ws2.next_event() is None)

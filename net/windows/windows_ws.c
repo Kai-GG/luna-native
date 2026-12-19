@@ -312,7 +312,10 @@ static int do_connect(Ws *w, char *protocol, size_t pcap) {
   wheaders = to_wide(hbuf, (int)hlen);
   if (!wagent || !wheaders) { finish_error(w, ER_NETWORK, 0, "out of memory"); goto out; }
 
-  HINTERNET s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  /* A loopback target never goes through a proxy: skip the system/WPAD lookup. */
+  int loopback = _wcsicmp(host, L"localhost") == 0 || wcscmp(host, L"127.0.0.1") == 0 || wcscmp(host, L"[::1]") == 0 || wcscmp(host, L"::1") == 0;
+  HINTERNET s = loopback ? WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0) : NULL;
+  if (!s) s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) s = WinHttpOpen(wagent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) { fail_from_error(w, "WinHttpOpen"); goto out; }
   EnterCriticalSection(&w->lock); w->session = s; LeaveCriticalSection(&w->lock);
@@ -431,7 +434,7 @@ static void reader_main(Ws *w) {
       else fail_from_code(w, "WinHttpWebSocketReceive", err);
       break;
     }
-    if (type == WinHttpWebSocketCloseBufferType) {
+    if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
       USHORT status = 0;
       DWORD rlen = 0;
       char reason[128];
@@ -452,8 +455,8 @@ static void reader_main(Ws *w) {
       break;
     }
     /* data */
-    int kind = (type == WinHttpWebSocketUtf8MessageBufferType || type == WinHttpWebSocketUtf8FragmentBufferType) ? EV_TEXT : EV_BINARY;
-    int final_frag = (type == WinHttpWebSocketUtf8MessageBufferType || type == WinHttpWebSocketBinaryMessageBufferType);
+    int kind = (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) ? EV_TEXT : EV_BINARY;
+    int final_frag = (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE);
     if (msg_kind == 0) msg_kind = kind;
     if (msg.len + got > (size_t)w->max_msg) {
       /* too large: tell the peer (1009), do not wait for its answer */
@@ -522,8 +525,8 @@ static unsigned __stdcall writer_thread(void *arg) {
         if (n > FRAME_CHUNK) n = FRAME_CHUNK;
         int last = off + n >= o->len;
         WINHTTP_WEB_SOCKET_BUFFER_TYPE t = o->kind == 1
-          ? (last ? WinHttpWebSocketUtf8MessageBufferType : WinHttpWebSocketUtf8FragmentBufferType)
-          : (last ? WinHttpWebSocketBinaryMessageBufferType : WinHttpWebSocketBinaryFragmentBufferType);
+          ? (last ? WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE)
+          : (last ? WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE);
         err = WinHttpWebSocketSend(wsh, t, o->data ? o->data + off : (void *)"", (DWORD)n);
         off += n;
       } while (err == ERROR_SUCCESS && off < o->len);

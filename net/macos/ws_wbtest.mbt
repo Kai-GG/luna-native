@@ -37,7 +37,7 @@ async test "ws: ping and pong" {
 async test "ws: client close" {
   guard ws_is_supported() else { return }
   @testkit.bounded("ws_client_close", 60000, () => {
-    @testkit.scenario_ws_client_close(NativeWebSocketClient::new())
+    @testkit.scenario_ws_client_close(NativeWebSocketClient::new(), echo_before_close=false)
   })
 }
 

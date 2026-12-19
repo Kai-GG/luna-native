@@ -32,7 +32,7 @@ pub async fn[
       client_ping=ws_caps.client_ping,
       pong_payload=ws_caps.pong_payload,
     )
-    scenario_ws_client_close(ws_client)
+    scenario_ws_client_close(ws_client, echo_before_close=ws_caps.echo_before_close)
     scenario_ws_server_close(ws_client)
     scenario_ws_cancel(ws_client)
     scenario_ws_no_leaks(ws_client, ws_live)
@@ -60,6 +60,8 @@ pub struct WsCaps {
   client_ping : Bool
   /// A pong echoes the ping payload (NSURLSession reports no payload).
   pong_payload : Bool
+  /// A reply sent after the client's close frame still arrives.
+  echo_before_close : Bool
 }
 
 ///|
