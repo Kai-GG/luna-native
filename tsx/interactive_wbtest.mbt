@@ -217,3 +217,21 @@ test "built-in components inside <For> take runtime IDs" {
   assert_true(has(code, "let _id2 = rt.new_id()"))
   assert_true(has(code, "@core.tab_bar_element(_id"))
 }
+
+///|
+test "notify, setTray, removeTray and Window onTrayActivate lower to rt methods (protocol v9)" {
+  let text = "export default function App() {\n  const [n, setN] = createSignal(0)\n  return (<Window title=\"a\" onTrayActivate={() => setN(n() + 1)}><Column><Button onClick={() => notify(\"Done\", \"All good\")}>n</Button><Button onClick={() => { setTray(tray_spec(\"Luna\")); setN(1) }}>t</Button><Button onClick={() => removeTray()}>r</Button><Button onClick={() => setN(setTray(tray_spec(\"x\")) ? 1 : 0)}>v</Button></Column></Window>)\n}\n"
+  match compile("t.tsx", text) {
+    Ok(c) => {
+      assert_false(has(c.code, "ERROR"))
+      assert_true(
+        has(c.code, "rt.on_tray_activate(fn() { n.set(n.get() + 1) })"),
+      )
+      assert_true(has(c.code, "ignore(rt.notify(\"Done\", \"All good\"))"))
+      assert_true(has(c.code, "ignore(rt.set_tray(tray_spec(\"Luna\")))"))
+      assert_true(has(c.code, "rt.remove_tray()"))
+      assert_true(has(c.code, "rt.set_tray(tray_spec(\"x\"))"))
+    }
+    Err(ds) => abort(ds.map(fn(d) { d.to_string() }).join("; "))
+  }
+}

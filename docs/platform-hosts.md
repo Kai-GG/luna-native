@@ -268,3 +268,24 @@ Taffy 早已把 `padding` 与 `border` 算进外框；这次告诉宿主，原�
 - **验证**：核心（`core/virtual_list_wbtest.mbt`、`core/split_tabs_wbtest.mbt`）；GTK 白盒（`desktop/gtk/interact_wbtest.mbt` 的拖动）；`tests/gtk-wave2.sh`（Xvfb + xdotool：1,500 行 `VirtualList` 的滚轮滚动与 `ScrollTo`，只有一个窗口的行是原生控件；分隔条拖动及两侧最小值夹取；标签切换；TSX v8 props）；
   `tests/macos-hardening.sh`、`tests/windows-hardening.ps1` 的拖动检查（`PointerDown, PointerDragged(10,-10), PointerDragged(-40,5), PointerUp, Clicked`）。
 - **诚实限制**：macOS 与 Windows 的拖动代码在 Linux 开发机上只有语法检查，**运行行为只由 CI 的硬化测试覆盖**（AppKit 的 `NSEventTypeLeftMouseDragged` 经 `sendEvent:`，Win32 的 `WM_MOUSEMOVE` 经消息泵），没有在真机上用真实鼠标拖动验证。`VirtualList` 要求等高的行（`itemHeight` 建议为整数像素）。容器不能获得键盘焦点，所以分隔条没有键盘调整。
+
+## 0.5.0 Wave 2B：系统托盘与原生通知（协议 v9）
+
+协议语义（`SetTray` / `RemoveTray` / `Notify` / `TrayActivated`，托盘菜单复用 `MenuSelected`）见 [`host-protocol.md`](host-protocol.md#系统托盘与桌面通知（v9）)。
+三个后端各自把它落到原生机制上，并且**在没有托盘或通知服务的环境里接受补丁、什么也不显示，不崩溃**：
+
+| | GTK 3 | AppKit | Win32 |
+| --- | --- | --- | --- |
+| 托盘图标 | `GtkStatusIcon`（经 `dlopen` 取符号，没有这些符号或没有托盘的 GTK 上接受并忽略）；图标来自 RGBA → `GdkPixbuf`，没有图标时用 `application-x-executable` | 菜单栏的 `NSStatusItem`（`[[NSStatusBar systemStatusBar] statusItemWithLength:-1.0]`），按钮标题、提示和预乘 RGBA 的 `NSImage`（高度最多 18pt）；`RemoveTray` 与 `luna_macos_close` 调 `removeStatusItem:` | `Shell_NotifyIconW`（`NIM_ADD` / `NIM_MODIFY` / `NIM_DELETE`）挂在 0 号窗口上，回调消息 `WM_APP+2`；图标由 RGBA 经 `CreateIconIndirect` 生成；`RemoveTray` 与关闭窗口时 `NIM_DELETE` |
+| 点击 | `activate` 信号 → `TrayActivated` | 左键 → `TrayActivated`；右键 / Control-click 临时挂上菜单并弹出（AppKit 对挂了菜单的状态项会吞掉左键点击，所以平时不挂） | `WM_LBUTTONUP` → `TrayActivated`；`WM_RBUTTONUP`/`WM_CONTEXTMENU` → `TrackPopupMenu` |
+| 托盘菜单 | `popup-menu` 信号弹出 `GtkMenu`，条目复用窗口菜单的构造，选择 → `MenuSelected` | `NSMenu`，条目复用 `lunaMenu:` 的 target/action → `MenuSelected` | `CreatePopupMenu`，条目是 `WM_COMMAND` → `MenuSelected` |
+| 通知 | 若 `PATH` 上有 `notify-send` 就 双 `fork` + `execlp` 启动（孙进程被 init 收养，不留僵尸，也不等待它，不阻塞 GTK 循环）；没有它（最小的 Xvfb CI）则什么也不做 | 只有**带 bundle identifier 的 `.app`** 才投递到通知中心（`NSUserNotificationCenter`，macOS 13+ 上仍可用但已被标记为过时）；**未打包的命令行二进制（`[NSBundle mainBundle].bundleIdentifier == nil`，CI 与 `moon run` 就是这种）只记录、不显示、不调用任何会抛异常的 API** | 托盘存在时在它上面用 `NIF_INFO` 气泡（Win10/11 显示为 toast）；没有托盘时临时加一个 uID 2 的图标，发气泡，10 秒后由定时器移除 |
+| 测试开关 | `LUNA_DISABLE_NOTIFY=1`：只记录，不启动 `notify-send` | 同左（也不进通知中心） | 同左（不调用 `Shell_NotifyIconW`） |
+
+- **诚实限制**：
+  - **macOS 未打包二进制不会弹出通知。** 这是有意的：`UNUserNotificationCenter` 在没有 bundle 的进程里会直接抛 `NSInternalInconsistencyException`，所以没有使用它；`NSUserNotificationCenter` 同样要求 bundle identifier。发布的 `.app`（`scripts/package-macos.sh`）有 identifier，会真正投递，但**这条路径只在 CI 里用未打包的二进制验证过“不崩溃”，没有在真机上目视验证过通知横幅**；也没有为通知申请授权或实现点击通知的回调。
+  - **GTK 的 `GtkStatusIcon` 已过时**，GNOME Shell 等桌面不显示它（需要 AppIndicator 扩展）；在这些环境里托盘“成功但不可见”，应用的窗口菜单仍然是完整的入口。没有 `notify-send` 时通知被丢弃。Xvfb 里没有托盘宿主，所以 CI 只验证协议行与不崩溃，不验证像素。
+  - Windows 的气泡取决于系统的“专注助手/通知”设置；Shell 不存在（`Shell_NotifyIconW` 失败）时什么也不显示。托盘右键菜单在被选中后经 `WM_COMMAND` 抵达，和窗口菜单同一条路径。
+  - macOS 与 Windows 的新代码在 Linux 开发机上只能做语法检查，**运行行为只由 CI 覆盖**：`tests/macos_hardening`、`tests/windows_hardening` 的 `check_tray`（状态项/通知区图标出现与消失、图标、菜单项数、选择菜单项 → `MenuSelected`、点击 → `TrayActivated`、更新替换、重复 `RemoveTray`、未打包的 `Notify`），以及三平台的 `stream_workbench` 端到端脚本。托盘图标的实际像素与点击没有在真机上验证。
+- **验证**：核心（`core/tray_wbtest.mbt`：`SetTray`/`RemoveTray`/`Notify`/`TrayActivated` 在 `MemoryHost` 上，非法规格不排队）；GTK 白盒（`desktop/gtk/tray_wbtest.mbt`）；TSX（`tsx/interactive_wbtest.mbt`：`notify`、`setTray`、`removeTray`、`onTrayActivate`）；
+  `tests/gtk-stream-workbench.sh`、`tests/macos-stream-workbench.sh`、`tests/windows-stream-workbench.ps1`（托盘勾选框 → `set-tray`、测试通知按钮 → `notify`、取消勾选 → `remove-tray`）。

@@ -24,7 +24,7 @@
 ```
 cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 + MoonBit 适配器，实现 core.Host)
       │                         │
-      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v7
+      └──► examples/counter ───►├──► core  元素树 · Signal/Runtime · diff/补丁 · 布局接入 · 视觉样式 · 事件 · Host 协议 v9
             （应用，只依赖 core）        MemoryHost（无界面参考宿主）· TracingHost（稳定轨迹）
                                       │
                                       ▼
@@ -37,13 +37,13 @@ cmd/counter*, cmd/async_io*  ──►  desktop/{gtk,macos,windows}   (C 垫片 
   里用 `bind_text`、`bind_style` 等把信号绑到已挂载的节点，更新只修补那一个节点并局部重排，不重建、不 diff 整棵树
   （1,003 节点：整树 457 µs → 细粒度 33 µs，native `--release`）。见下文“细粒度响应式”。
 - 后端各自一个目录，只通过宿主协议与核心交互；包依赖方向由 `tests/layering.sh` 在 CI 中强制。
-- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v7](docs/host-protocol.md) ·
+- 文档：[架构与取舍](docs/architecture.md) · [宿主协议 v9](docs/host-protocol.md) ·
   [TSX DSL 编译器](docs/tsx-dsl.md) · [测试与 CI](docs/testing.md) · [平台后端笔记](docs/platform-hosts.md) · [原生 HTTP/HTTPS](docs/networking.md) · [CHANGELOG](CHANGELOG.md)
 
 ## 试用预编译 Demo（GitHub Releases）
 
 不想自己编译？到 [GitHub Releases](https://github.com/Kai-GG/luna-native/releases) 下载已构建好的 `--release` 版本，直接运行三个应用：
-**Luna Repo Explorer**（v0.4.2 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
+**Luna Stream Workbench**（v0.5.0 旗舰应用，从源码构建：多文件 TSX、SSE 流、1 万行列表、系统托盘与通知）、**Luna Repo Explorer**（v0.4.2 旗舰应用：全部用 TSX 写成的 GitHub 仓库浏览器与离线笔记工作台，真实 HTTPS + 本地文件）、**Luna TSX Todo**（由 TSX 编译出来的待办应用）与 **Luna Native**（计数器、输入、CSS Grid 操作栏、原生菜单、多窗口的示例应用）。
 
 | 平台 | 压缩包 | 说明 |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ moon run cmd/counter_macos --target native     # 在 macOS 上
 sh scripts/package-macos.sh                    # 在 macOS arm64 上构建并打包 dist/Luna Native.app（ad-hoc 签名；LUNA_TARGET=cmd/tsx_todo_macos 等变量可打包其他 Demo）
 moon run cmd/counter_windows --target native   # 在 Windows 上（需要 MSVC 环境）
 moon run cmd/async_io --target native          # 异步 I/O 示例（Linux；macOS 用 cmd/async_io_macos，Windows 用 cmd/async_io_windows）
-moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer tests/tsx_fixtures --target native   # TSX 编译器（113 个）+ TSX 示例 + 编译夹具（合计 190 个；JS 目标 184 个，Repo Explorer 的异步部分只在 native 编译）
+moon test tsx examples/tsx_todo examples/widgets examples/repo_explorer examples/stream_workbench tests/tsx_fixtures --target native   # TSX 编译器 + TSX 示例（含两个旗舰应用）+ 编译夹具（Repo Explorer 与 Stream Workbench 的异步部分只在 native 编译）
 sh tests/tsx-watch.sh                          # luna-tsx --watch 端到端（先 moon build cmd/luna-tsx --target native）
 moon run cmd/tsx_todo --target native          # 由 TSX 编译出的待办应用（Linux；cmd/tsx_todo_macos、cmd/tsx_todo_windows）
 ```
@@ -180,6 +180,26 @@ LUNA_DATA_DIR=/tmp/luna-demo _build/native/debug/build/cmd/repo_explorer/repo_ex
 三平台端到端 `tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1`（回环 fixture + 临时数据目录：真实启动、抓取仓库+issues+PNG 头像、控件交互、保存后重启恢复、取消与错误横幅、干净退出）。
 macOS 与 Windows 脚本只在 CI 上验证（开发机是 Linux）；CI 还检查 `repo_explorer_macos` 的 `minos 13.0` 与只链接 `libSystem`。
 
+#### v0.5.0 旗舰应用：Luna Stream & Log Workbench（多文件 TSX、SSE 流、1 万行列表、托盘与通知）
+
+[`examples/stream_workbench`](examples/stream_workbench/app.luna.tsx)（`cmd/stream_workbench`、`cmd/stream_workbench_macos`、`cmd/stream_workbench_windows`）把 0.5.0 的每个能力连在一起，全部用 `.luna.tsx` 写成：
+**多文件组件**（`components.luna.tsx` 的 `StatusPill`/`MetricCard`/`StreamRow`/`EmptyState`，用 `? :` 与 `&&` 条件 JSX，被 `app.luna.tsx` 导入）；
+**流式 SSE + 进度 + 取消**（`net/` 的 `fetch_stream` + `SseParser` + `HttpProgress` + `CancelToken`，经 `Services` 层可用 `MockHttpClient` 测试；Connect / Stop 按钮、实时事件与字节计数、错误横幅；
+可选 Bearer token 用 `<Input password={true}>` 输入且只保存在内存，端点用 `<Input placeholder onSubmit>`）；
+**1 万行 `<VirtualList>` + 可拖动的 `<SplitPane>` + `<Tabs>`**（左侧列表显示流式事件与载入的日志行，带过滤框、可点击/悬停/按下样式的行、响应式选中，“5,000 / 10,000 rows”按钮生成基准数据，原生节点数恒定；右侧 Inspector / Notes & Files / Settings & System 三个标签：
+美化 JSON、`openExternal` 链接、复制与导出；会话笔记、保存/重载到 `LUNA_DATA_DIR`、把 `.txt`/`.log`/`.jsonl` 拖进窗口直接载入列表；端点摘要、测试通知、托盘开关）；
+**系统托盘与原生通知**（协议 v9：`setTray` / `removeTray` / `notify` 与 `<Window onTrayActivate>`，托盘菜单复用窗口菜单的 `MenuSelected`）。
+
+```sh
+moon build cmd/stream_workbench --target native && _build/native/debug/build/cmd/stream_workbench/stream_workbench.exe            # Linux（GTK）：自己输入 SSE 端点
+LUNA_DATA_DIR=/tmp/luna-demo _build/native/debug/build/cmd/stream_workbench/stream_workbench.exe --fixture --trace  # 离线：内置回环 SSE / 分块夹具服务器
+```
+
+测试：`moon test examples/stream_workbench`（native 43 个、JS 36 个：模型、配置、存储、`MockHttpClient` 上的 SSE / 按行流 / 进度 / 取消 / 错误、1 万行 `VirtualList`、`SplitPane`、`Tabs`、`FilesDropped`、`Notify`、托盘、本地文件保存重载；其中真实文件、夹具服务器与启动参数的 7 个只在 native）；
+`core/tray_wbtest.mbt`、`desktop/gtk/tray_wbtest.mbt` 覆盖协议层；三平台端到端 `tests/gtk-stream-workbench.sh`、`tests/macos-stream-workbench.sh`、`tests/windows-stream-workbench.ps1`（回环夹具 + 临时数据目录）。
+**诚实说明**：macOS 与 Windows 脚本只在 CI 上验证（开发机是 Linux）；CI 还检查 `stream_workbench_macos` 的 `minos 13.0` 与只链接 `libSystem`。
+**macOS 未打包的二进制不会弹出通知**（`UNUserNotificationCenter` 在没有 bundle 的进程里会抛异常，所以只在带 bundle identifier 的 `.app` 里才投递；见 [平台后端笔记](docs/platform-hosts.md)）；GTK 的托盘依赖 `GtkStatusIcon`（GNOME 需要 AppIndicator 扩展），通知依赖 `notify-send`。
+
 ### 异步 I/O（非阻塞定时器、文件、HTTP、WebSocket、子进程）
 
 UI、Taffy 布局和全部 MoonBit 代码仍在 OS 主线程；每个后端实现 `moonbitlang/core/async` 的 `ExternalEventLoop`
@@ -270,7 +290,7 @@ let resp = @net_macos.fetch(@net.HttpRequest::get("https://example.com/")) // @n
 
 - 元素种类：`column`、`row`、`scroll`、`label`、`button`、`input`、`checkbox`、`toggle`、`textarea`、`image`、`select`、`progress`、`slider`（以及复用逻辑容器 `kind_column` 的 `grid`、`block` 构造器）；
   布局由纯 MoonBit `taffy/` 引擎驱动，支持 CSS Block、Flexbox（含多行换行 `flex-wrap`）、CSS Grid（轨道模板、`fr`/百分比/`minmax`/`repeat`/跨轨/自动流）、绝对/固定/相对定位、`margin`/`border`/`padding`/`gap`、`aspect-ratio` 与 `display: None`（6,604/6,604 非 float 上游 Gentest 夹具通过）；标签按平台文本引擎度量换行。
-- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，当前版本号 `core.protocol_version` 为 7（v5 视觉样式、v6 控件/右键菜单/快捷键/`Move`、v7 盒子度量，见下面几条）。
+- 桌面集成与事件（协议 v4）：多窗口（`App::windows()`）、窗口标题与 RGBA 图标、原生菜单栏、8 种标准光标、剪贴板读写、打开/保存/消息对话框、浅色/深色主题感知与可拦截关闭（`CloseRequested` + `Runtime::cancel_close()`）；完整事件与补丁清单见 [`docs/host-protocol.md`](docs/host-protocol.md)，当前版本号 `core.protocol_version` 为 9（v5 视觉样式、v6 控件/右键菜单/快捷键/`Move`、v7 盒子度量、v8 指针交互/输入增强/文件拖放/OpenExternal/拖动、v9 系统托盘与通知，后两者见 [`docs/host-protocol.md`](docs/host-protocol.md)）。
 - 控件、右键菜单、快捷键与就地重排（协议 v6，0.4 第 2 阶段）：`image`（内存中的 PNG/JPEG/原始 RGBA，`Contain`/`Cover`/`Fill`/`Original`，固有尺寸由核心读文件头得到，**用系统自带解码器**：GdkPixbuf、ImageIO(`NSImage`)、GDI+，损坏数据安全地什么也不画）、`select`、`progress`（含不确定）、`slider`（`min`/`max`/`step`）；
   任意元素的右键菜单（`GtkMenu`/`NSMenu`/`TrackPopupMenu`，条目事件 `MenuSelected`）；窗口级键盘快捷键（`Mod`/`Ctrl`/`Alt`/`Shift`/`Meta` + 键，`ShortcutActivated`）；keyed `<For>` 重排发出 `Move`，原生控件（焦点、输入文字）原地保留。
   TSX：`<Image>`、`<Select>`、`<Progress>`、`<Slider>`、`<ContextMenu>`、`<Shortcut>`（带 `file:line:col` 诊断），见 [`examples/widgets`](examples/widgets/app.luna.tsx)、[`docs/tsx-dsl.md`](docs/tsx-dsl.md) 与 [`docs/host-protocol.md`](docs/host-protocol.md#控件菜单与快捷键v6)；验证范围与平台限制见 [`docs/platform-hosts.md`](docs/platform-hosts.md)。

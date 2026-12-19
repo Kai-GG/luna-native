@@ -10,7 +10,9 @@
 # its native bezel, one with a border drops it and centres its text, and the
 # decoration view comes and goes with the style; then protocol v8: interactive cards, labels
 # and images (real NSEvents through NSWindow: click, double click, release away, hover),
-# <Input> placeholder / password / Return, a file drop and the OpenExternal safety rules.
+# <Input> placeholder / password / Return, a file drop and the OpenExternal safety rules; then protocol v9:
+# the NSStatusItem (title, tooltip, icon, menu choice -> MenuSelected, click -> TrayActivated, update, remove) and
+# Notify from an unbundled binary (recorded, never delivered, never raises).
 # The tool exits non-zero (or dies on an NSException) on failure.
 set -eu
 exe=${1:?Pass absolute path to macos_hardening.exe}
@@ -33,6 +35,7 @@ for line in \
   'luna-hardening: input placeholder, password and Submitted ok' \
   'luna-hardening: file drop ok' \
   'luna-hardening: OpenExternal safety ok' \
+  'luna-hardening: tray and notifications ok' \
   'luna-hardening: passed'; do
   grep -qF "$line" "$out" || { echo "FAILED: missing '$line'" >&2; exit 1; }
 done

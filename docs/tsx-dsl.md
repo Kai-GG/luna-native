@@ -354,6 +354,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | 行内条件 JSX | `tsx/imports_wbtest.mbt`、`tests/tsx_fixtures/multi_wbtest.mbt` | `? :`、`&&`、`? : null`、`? null :`、链式、片段、嵌套的降级与 `<Show>` 输出逐字相同；诊断；`MemoryHost` 上 `view_evals == 1`、`full_commits == 0` |
 | 真实应用 | `examples/repo_explorer`（native + JS，30 个测试）、`tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1` | 见下一节 |
 | Wave 2A（v8 交互语法、VirtualList、SplitPane、Tabs） | `tsx/interactive_wbtest.mbt`（native + JS）、`tests/tsx_fixtures/interact*`、`core/virtual_list_wbtest.mbt`、`core/split_tabs_wbtest.mbt`、`tests/gtk-wave2.sh` | 降级与诊断、`MemoryHost` 上 1 万行只挂载 ≤40 个节点、拖动/最小值夹取/受控比例、标签切换；真实 GTK 上 1,500 行的滚轮与 `scrollTo`、分隔条拖动、标签切换 |
+| 旗舰应用（v0.5.0 终章） | `examples/stream_workbench`（native 43 个、JS 36 个测试）、`tests/gtk-stream-workbench.sh`、`tests/macos-stream-workbench.sh`、`tests/windows-stream-workbench.ps1` | 见 §12：多文件组件、SSE 流 + 进度 + 取消、1 万行 `VirtualList`、`SplitPane`、`Tabs`、文件拖放、托盘与通知 |
 | 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |
 
 ## 9. 控件、右键菜单与快捷键（0.4 第 2 阶段）
@@ -474,3 +475,26 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 **限制（如实）：** `VirtualList` 的行必须等高；分隔条是容器，不能获得键盘焦点，所以没有键盘调整（用双击复位或应用自己的按钮）；`<Tab>` 的 `label` 目前只能是静态字符串；
 `VirtualList` 的视口高度由布局回读，首次布局之前用 `viewport` 猜测值挂载，随后一次增量修正。
 
+## 12. 系统托盘与通知；旗舰应用 Stream & Log Workbench（0.5.0 Wave 2B，协议 v9）
+
+```tsx
+<Window title="App" onTrayActivate={() => show()}>…</Window>
+<Button onClick={() => notify("构建完成", "3 个测试通过")}>通知</Button>
+<Button onClick={() => setTray(tray_spec(running()))}>显示托盘</Button>   // spec 是 MoonBit 里构造的 TraySpec
+<Button onClick={() => removeTray()}>移除托盘</Button>
+```
+
+- **`notify(title, body)`**、**`setTray(spec)`**、**`removeTray()`** 降级为 `rt.notify` / `rt.set_tray` / `rt.remove_tray`；`notify` 与 `setTray` 返回 `Bool`（规格非法时为 `false`），作为语句或处理器体时返回值被忽略，作为值使用时保持 `Bool`（与 `openExternal` 相同）。
+  `TraySpec`（标题、提示、可选 RGBA 图标、菜单项）不是 TSX 表达式（`TraySpec::new` 里的 `::` 不属于 TSX 子集），在同包的 MoonBit 辅助函数里构造，TSX 只调用那个函数。
+- **`<Window onTrayActivate={() => …}>`**：点击托盘图标时运行（零参数）。托盘菜单里的选择是 `MenuSelected(id)`，**与窗口菜单共用同一个 `<MenuItem id onSelect>`**，不需要第二套处理器。
+- 没有托盘或通知服务的环境（无头 CI、未打包的 macOS 二进制）里这些调用被接受并什么也不显示，应用不需要探测；见 host-protocol.md 与 platform-hosts.md 的诚实限制。
+
+[`examples/stream_workbench`](../examples/stream_workbench/app.luna.tsx)（`cmd/stream_workbench`、`cmd/stream_workbench_macos`、`cmd/stream_workbench_windows`）是 v0.5.0 的旗舰应用 **Luna Stream & Log Workbench**，一个把所有 0.5.0 能力连在一起的跨平台桌面工具：
+
+- **多文件 TSX（Wave 1C）**：`components.luna.tsx`（`StatusPill`、`MetricCard`、`StreamRow`、`EmptyState`，用 `? :` 与 `&&` 条件 JSX）被 `app.luna.tsx` 导入并在编译期内联；CI 的 `luna-tsx --check` 校验提交的 `app.gen.mbt`。
+- **流式 SSE + 进度 + 取消（Wave 1B）**：`stream.mbt` 的 `run_stream` 对 `@net.StreamingHttpClient` 泛型（应用里是 libcurl / NSURLSession / WinHTTP，测试里是 `MockHttpClient`）：`text/event-stream` 走 `SseParser`，`ndjson`/纯文本按行；每个分块后上报 `HttpProgress`；Stop 取消 `CancelToken`，之后迟到的上报被丢弃。可选的 Bearer token 在 `<Input password={true}>` 里输入，**只保存在内存里**，不写数据文件，只发给目标 URL 同源的请求。
+- **`<VirtualList>` + `<SplitPane>` + `<Tabs>`（Wave 2A）**：左侧是 1 万行也只挂载一个窗口的行的 `VirtualList`（“5,000 / 10,000 rows”按钮生成基准日志），带过滤框（`placeholder` + `onSubmit`）、可点击的行（`onClick`、`hoverStyle`、`pressedStyle`）与响应式选中；右侧 `Tabs`：**Inspector**（美化后的 JSON、元数据、`openExternal` 链接、复制 / 导出）、**Notes & Files**（会话笔记 `<TextArea>`、保存 / 重载到 `LUNA_DATA_DIR`、拖入 `.txt`/`.log`/`.jsonl` 直接载入列表的 `<Window onFileDrop>`）、**Settings & System**（端点与 token 摘要、“Send test notification”、托盘开关）。
+- **托盘与通知（Wave 2B）**：勾选“Show the system tray icon”调用 `setTray(tray_spec(running()))`，图标与菜单随连接状态更新；菜单项复用窗口菜单的 id；“Send test notification” 调用 `notify(...)`；偏好存入数据文件。
+- **`--fixture` 与 `--trace`**：`stream_workbench* --fixture` 在回环端口启动内置的 HTTP 夹具服务器（`/events` 分段 SSE、`/lines` 带 `Content-Length` 的 ndjson、`/secure` 要求 `Bearer fixture-token`、`/forever` 永不结束的流、`/fail` 503），应用离线、确定地运行，URL 框里的 `fixture` / `fixture:NAME` 指向它；`--trace` 打印 `luna:` 协议行。三平台端到端脚本用它们加一个临时 `LUNA_DATA_DIR`。
+- **架构**：与 Repo Explorer 相同的可测试结构：视图只写信号；所有 I/O 在 `Services` 钩子后面（`hooks.mbt`），启动时由 native 任务装上真实实现（`services.mbt`），无头测试装上脚本化的假实现。
+- **测试**：`moon test examples/stream_workbench`——native 43 个、JS 36 个（服务与夹具服务器的 7 个只在 native）：模型 / 配置 / 存储（`model_wbtest`）、`MockHttpClient` 上的 SSE 与按行流、进度、取消、错误（`stream_wbtest`）、临时目录上的真实文件与夹具服务器（`services_wbtest`）、`MemoryHost` 里的完整 UI 流程：连接 / 停止 / 横幅、1 万行 `VirtualList`、过滤、选中、`Tabs`、保存 / 重载 / 重启、`FilesDropped`、`Notify`、托盘、`SplitPane`。三平台端到端：`tests/gtk-stream-workbench.sh`（Xvfb + xdotool）、`tests/macos-stream-workbench.sh`（System Events + CGEvent）、`tests/windows-stream-workbench.ps1`（Win32 消息 + SendInput）。

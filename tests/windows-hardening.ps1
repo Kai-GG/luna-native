@@ -6,7 +6,8 @@
 #     created, moved and removed;
 #     then protocol v8: interactive cards / labels (pointer messages delivered through the
 #     message loop's pump_message), <Input> placeholder / password / Enter, WM_DROPFILES and the OpenExternal
-#     safety rules;
+#     safety rules; then protocol v9: the notification-area icon (title, tooltip, icon, popup menu choice ->
+#     MenuSelected, click -> TrayActivated, update, remove) and Notify (a balloon, or nothing without a shell);
 #  2. --hold: an unstyled label inside a coloured card must paint the card colour
 #     (not the white window colour), and a styled input inside it must keep its own
 #     surface (not the card colour); a padded green <Text> pill has its text box inset
@@ -105,6 +106,7 @@ foreach ($line in @(
   'luna-hardening: input placeholder, password and Submitted ok',
   'luna-hardening: file drop ok',
   'luna-hardening: OpenExternal safety ok',
+  'luna-hardening: tray and notifications ok',
   'luna-hardening: passed')) {
   if (-not $out.Contains($line)) { throw "missing '$line'" }
 }

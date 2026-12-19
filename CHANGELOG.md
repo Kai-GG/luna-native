@@ -5,6 +5,55 @@ protocol. The host protocol has its own number (`core.protocol_version`).
 
 ## [Unreleased]
 
+Luna Native 0.5.0 (in preparation) is the interaction-and-streaming release. It is built from five pull requests (#31–#35); the host protocol goes
+from v7 to **v9** (v8: pointer interaction, v9: system tray and notifications). Custom hosts must handle the new `Patch` and `Event` variants
+(see `docs/host-protocol.md`, "自定义宿主迁移").
+
+- **Native streaming HTTP/HTTPS, SSE and progress (#31, Wave 1B).** `net/` gains `fetch_stream` (head, then body chunks as they arrive), `HttpProgress`
+  callbacks, the portable `SseParser` / `fetch_sse` and prompt `CancelToken` cancellation with bounded-queue backpressure. libcurl (Linux), NSURLSession
+  with a delegate (macOS) and WinHTTP (Windows) implement `StreamingHttpClient`; `MockHttpClient` scripts streams (`on_stream`, `route_stream`,
+  mid-stream failures); loopback integration scenarios run on all three platforms. See `docs/networking.md`.
+- **TSX multi-file components and conditional JSX (#32, Wave 1C).** `import { A } from "./components.luna.tsx"` inlines components across files (named,
+  default, `as`, transitive; missing file / export, duplicates and cycles are `file:line:col` errors with the import chain; `luna-tsx --watch` follows
+  imports); `cond ? <A /> : <B />`, `cond && <A />`, `? : null` and chains lower to `<Show>`.
+- **Protocol v8: pointer interaction, input enhancements, file drop and OpenExternal (#33, Wave 1A).** Opt-in `SetInteractive` (click, double click,
+  hover, press) on containers, labels and images with `hover_style` / `pressed_style` applied as incremental `SetVisualStyle`; `<Input>` placeholder,
+  password mode and `Submitted` (Enter); `FilesDropped` from the file manager; the `OpenExternal` command with a deny-list safety policy checked in
+  the core, `NativeHost` and every C shim (`LUNA_DISABLE_EXTERNAL_OPEN=1` for tests). New events `Clicked`, `DoubleClicked`, `PointerEntered`,
+  `PointerExited`, `PointerDown`, `PointerUp`, `Submitted`, `FilesDropped`; shim ops 29..32, event kinds 19..26.
+- **`<VirtualList>`, `<SplitPane>`, `<Tabs>` and TSX v8 syntax (#34, Wave 2A).** A windowed list that keeps a constant number of native rows for any
+  data size (`VirtualList`, `Runtime::bind_virtual_list`, `scroll_to` echoes to `on_scroll`), a resizable two-pane `SplitPane` (drag bit
+  `interact_drag = 16`, `PointerDragged(id, dx, dy)`, event kind 27) and `Tabs` (panels mount on demand), implemented in the core and wired to GTK,
+  AppKit and Win32; TSX `onClick` / `onHover` / `hoverStyle` / `pressedStyle` / `placeholder` / `password` / `onSubmit` / `onFileDrop` / `openExternal`
+  and `<VirtualList each key itemHeight>`, `<SplitPane>`, `<Tabs>`; `tests/gtk-wave2.sh`.
+- **Protocol v9: system tray and native notifications (#35, Wave 2B).** `core.protocol_version` is **9**.
+  - Core: `Patch::SetTray(TraySpec)` (title, tooltip, optional RGBA icon, menu items), `Patch::RemoveTray` and the command `Patch::Notify(title, body)`;
+    `Event::TrayActivated` (a click on a tray menu item is an ordinary `MenuSelected(id)`, so one `<MenuItem onSelect>` serves the window and the tray
+    menu); `Runtime::set_tray`, `remove_tray`, `notify`, `on_tray_activate`; invalid specs return `false` and queue nothing. `MemoryHost` records and
+    simulates all of it (`tray()`, `notifications()`, `click_tray()`, `choose_tray_item`), `TracingHost` prints `set-tray` / `remove-tray` / `notify` /
+    `tray-activated`. TSX: `notify(...)`, `setTray(spec)`, `removeTray()` and `<Window onTrayActivate>`. Shim ops 33..36, event kind 28.
+  - GTK 3: `GtkStatusIcon` through the existing `dlopen` symbols (no symbols or no tray: accepted, nothing shown), `popup-menu` shows a `GtkMenu`, `activate` is
+    `TrayActivated`; notifications spawn `notify-send` without blocking (double fork) when it exists and `LUNA_DISABLE_NOTIFY` is not set.
+  - AppKit: `NSStatusItem` (title, tooltip, premultiplied RGBA `NSImage`, `NSMenu` reusing the `lunaMenu:` action; left click = `TrayActivated`,
+    right / Control click opens the menu), removed on `RemoveTray` and `luna_macos_close`. **An unbundled binary (no bundle identifier: CLI, CI) records a
+    notification and shows nothing and never calls an API that raises**; only a bundled `.app` delivers through the notification centre. Binaries still
+    target macOS 13.0 and link only `/usr/lib/libSystem.B.dylib`.
+  - Win32: `Shell_NotifyIconW` (`NIM_ADD` / `NIM_MODIFY` / `NIM_DELETE`, `WM_APP+2` callback, left click = `TrayActivated`, right click = `TrackPopupMenu`), balloon /
+    toast notifications through `NIF_INFO` (a temporary icon when there is no tray), clean `NIM_DELETE` on `RemoveTray` and window close.
+  - **Luna Stream & Log Workbench (`examples/stream_workbench`, `cmd/stream_workbench*`)**, the v0.5.0 flagship written in TSX: `components.luna.tsx`
+    imported by `app.luna.tsx`; SSE / ndjson streaming with progress, Connect / Stop (`CancelToken`) and an optional in-memory Bearer token; a 10,000-row
+    `VirtualList` with filter, clickable rows and selection in a `SplitPane`, with Inspector / Notes & Files / Settings & System `Tabs`; notes saved to
+    `LUNA_DATA_DIR`, dropped `.txt` / `.log` / `.jsonl` files loaded into the list, `openExternal`, a test notification and the tray. `--fixture` starts a
+    loopback SSE / chunked server (offline and deterministic), `--trace` prints the protocol lines.
+  - Tests and CI: core `SetTray` / `RemoveTray` / `Notify` / `TrayActivated` on `MemoryHost`; GTK white-box tray tests; `examples/stream_workbench` (43 on
+    native, 36 on JS: model, `MockHttpClient` SSE, 10,000-row `VirtualList`, `SplitPane`, `Tabs`, `FilesDropped`, `Notify`, tray, persistence);
+    `tests/gtk-stream-workbench.sh`, `tests/macos-stream-workbench.sh` and `tests/windows-stream-workbench.ps1` run the app against its fixture in CI;
+    `tests/macos_hardening` and `tests/windows_hardening` gain `check_tray`; CI also checks the new `app.luna.tsx` with `luna-tsx --check`, builds all
+    three `stream_workbench` executables and verifies `stream_workbench_macos` for `minos 13.0` and libSystem only.
+  - Honest limits: macOS and Windows tray / notification code is verified by CI only (the development machine is Linux, no real-machine record); an
+    unbundled macOS binary never shows a notification; GNOME needs an AppIndicator extension to show a `GtkStatusIcon`; a notification click is not reported.
+    See `docs/platform-hosts.md`.
+
 ## [0.4.2] - 2026-12-18 — host protocol v7
 
 Luna Native 0.4.2 is a macOS fix release on top of 0.4.1 (PR #29); the host protocol is unchanged (v7).

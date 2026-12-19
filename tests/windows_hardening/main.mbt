@@ -74,6 +74,19 @@ extern "C" fn luna_windows_debug_last_external_is(
 extern "C" fn luna_windows_debug_disable_external_open() -> Int32 = "luna_windows_debug_disable_external_open"
 
 ///|
+/// Tray / notification probes: what 0 shown, 1 menu items with an id, 2 choose item k, 3 left click (through the
+/// window procedure), 4 has an icon, 5 notifications requested, 6 balloons shown, 7 clicks seen.
+extern "C" fn luna_windows_debug_tray(what : Int32, k : Int32) -> Int32 = "luna_windows_debug_tray"
+
+///|
+#borrow(text)
+extern "C" fn luna_windows_debug_tray_title_is(text : Bytes, len : Int32) -> Int32 = "luna_windows_debug_tray_title_is"
+
+///|
+#borrow(text)
+extern "C" fn luna_windows_debug_last_notify_is(text : Bytes, len : Int32) -> Int32 = "luna_windows_debug_last_notify_is"
+
+///|
 fn check(ok : Bool, what : String, code : Int32) -> Unit {
   if !ok {
     println("luna-hardening: FAILED " + what)
@@ -288,6 +301,7 @@ fn main {
   )
   println("luna-hardening: deep tree create/move/remove ok")
   check_interactions(host)
+  check_tray(host)
   println("luna-hardening: passed")
   ignore(c_flush_all(0L))
   if !hold {
@@ -727,4 +741,95 @@ fn check_interactions(host : @common.NativeHost[@windows.WinShim]) -> Unit {
     "close the interaction window",
     270,
   )
+}
+
+///|
+/// Protocol v9: the notification-area icon and its popup menu, and notifications. The shell may be missing (a bare
+/// session): then nothing is shown, which is never an error, so only the bookkeeping that does not depend on the
+/// shell is asserted strictly.
+fn check_tray(host : @common.NativeHost[@windows.WinShim]) -> Unit {
+  check(
+    host.apply([@core.Patch::Notify("Hello", "from an unbundled binary")]),
+    "Notify never fails",
+    300,
+  )
+  check(luna_windows_debug_tray(5, 0) == 1, "the notification was counted", 301)
+  let (note, note_len) = text_arg("Hello\nfrom an unbundled binary")
+  check(
+    luna_windows_debug_last_notify_is(note, note_len) == 1,
+    "the notification text was recorded",
+    302,
+  )
+  // an empty title is refused (by the core, and by the backend if it got there): no crash, no state change
+  ignore(host.apply([@core.Patch::Notify("", "body")]))
+  // no tray yet
+  check(luna_windows_debug_tray(0, 0) == 0, "no tray before SetTray", 310)
+  check(host.apply([@core.Patch::RemoveTray]), "RemoveTray without a tray", 311)
+  let rgba : Array[Byte] = []
+  for i in 0..<(16 * 16) {
+    rgba.push(if i % 2 == 0 { b'\x20' } else { b'\xc0' })
+    rgba.push(b'\x80')
+    rgba.push(b'\xe0')
+    rgba.push(b'\xff')
+  }
+  let spec = @core.TraySpec::new(
+    "Luna",
+    tooltip="Luna tray",
+    icon=Some(@core.Icon::new(16, 16, Bytes::from_array(rgba))),
+    menu=[
+      @core.menu_item(41, "Connect"),
+      @core.menu_item(42, "Stop", enabled=false),
+      @core.menu_separator(),
+      @core.menu_item(43, "Quit"),
+    ],
+  )
+  check(host.apply([@core.Patch::SetTray(spec)]), "SetTray", 312)
+  let shown = luna_windows_debug_tray(0, 0) == 1
+  println("luna-hardening: the notification-area icon is shown: \{shown}")
+  check(luna_windows_debug_tray(1, 0) == 3, "three menu items carry an id", 314)
+  check(luna_windows_debug_tray(4, 0) == 1, "the tray keeps the icon", 315)
+  let (title, title_len) = text_arg("Luna")
+  check(
+    luna_windows_debug_tray_title_is(title, title_len) == 1,
+    "the tray title",
+    316,
+  )
+  // a menu choice is MenuSelected, a click is TrayActivated
+  check(luna_windows_debug_tray(2, 0) == 0, "choose the first item", 317)
+  check(luna_windows_debug_tray(2, 2) == -1, "a separator is not selectable", 318)
+  check(luna_windows_debug_tray(3, 0) == 0, "a left click", 319)
+  let got : Array[@core.Event] = []
+  while true {
+    match host.try_next_typed_event() {
+      Some(MenuSelected(id)) => got.push(MenuSelected(id))
+      Some(TrayActivated) => got.push(TrayActivated)
+      Some(_) => ()
+      None => break
+    }
+  }
+  check(
+    got == [MenuSelected(41), TrayActivated],
+    "events: \{@debug.to_string(got)}",
+    320,
+  )
+  // updating replaces the whole spec; a spec without icon and menu is fine
+  check(
+    host.apply([@core.Patch::SetTray(@core.TraySpec::new("L2"))]),
+    "SetTray update",
+    321,
+  )
+  check(luna_windows_debug_tray(1, 0) <= 0, "the menu was replaced", 322)
+  check(luna_windows_debug_tray(4, 0) == 0, "the icon was cleared", 323)
+  // the notification of a shown tray
+  check(
+    host.apply([@core.Patch::Notify("Tray", "with a tray")]),
+    "Notify with a tray",
+    324,
+  )
+  check(host.apply([@core.Patch::RemoveTray]), "RemoveTray", 325)
+  check(luna_windows_debug_tray(0, 0) == 0, "the tray is gone", 326)
+  check(host.apply([@core.Patch::RemoveTray]), "a second RemoveTray", 327)
+  // and back, to be removed again by close
+  check(host.apply([@core.Patch::SetTray(spec)]), "SetTray again", 328)
+  println("luna-hardening: tray and notifications ok")
 }

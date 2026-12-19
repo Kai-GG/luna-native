@@ -31,6 +31,7 @@
 ///   label or image that opted in with `SetInteractive`.
 /// - `Submitted(id)` (v8): Enter in a single-line `input`.
 /// - `FilesDropped(win_id, paths)` (v8): files dropped from the file manager.
+/// - `TrayActivated` (v9): the tray icon was clicked (see `SetTray`).
 /// - `ShortcutActivated(id)`: synthesized by the runner (see `Shortcut`)
 ///   right after the `KeyPressed` event of a declared shortcut.
 #derive(Eq, Debug)
@@ -91,6 +92,9 @@ pub(all) enum Event {
   Submitted(Int32)
   /// (v8) Local files (absolute paths) were dropped onto window `win_id`.
   FilesDropped(Int32, Array[String])
+  /// (v9) The user clicked / activated the tray icon set with `SetTray`. A
+  /// click on an item of the tray's menu is a `MenuSelected(id)`.
+  TrayActivated
 }
 
 ///|

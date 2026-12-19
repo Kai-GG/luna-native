@@ -181,6 +181,10 @@ pub fn format_patch(patch : Patch) -> String {
       "set-placeholder id=\{id} text=\{quote(text)}"
     SetPassword(id, on) => "set-password id=\{id} password=\{on}"
     OpenExternal(target) => "open-external target=\{quote(target)}"
+    SetTray(spec) =>
+      "set-tray title=\{quote(spec.title)} tooltip=\{quote(spec.tooltip)} icon=\{spec.icon is Some(_)} items=\{spec.menu.length()}"
+    RemoveTray => "remove-tray"
+    Notify(title, body) => "notify title=\{quote(title)} body=\{quote(body)}"
   }
 }
 
@@ -222,6 +226,7 @@ pub fn format_event(event : Event) -> String {
     PointerUp(id) => "pointer-up id=\{id}"
     PointerDragged(id, dx, dy) => "pointer-dragged id=\{id} dx=\{dx} dy=\{dy}"
     Submitted(id) => "submitted id=\{id}"
+    TrayActivated => "tray-activated"
     FilesDropped(win, paths) =>
       "files-dropped window=\{win} paths=\{paths.map(quote).join(",")}"
   }

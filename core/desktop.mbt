@@ -88,6 +88,33 @@ pub fn menu_separator() -> MenuItem {
 }
 
 ///|
+/// The system tray (status area / menu bar extra) icon of the app (protocol
+/// v9, `Runtime::set_tray`). `title` is a short label (shown next to or in
+/// place of the icon where the platform has room for text, and as the
+/// tooltip's fallback), `tooltip` the hover text, `icon` an optional RGBA
+/// image (`None` = a generic icon), and `menu` the entries of the context menu
+/// the tray icon opens; choosing one reports `MenuSelected(id)` like any other
+/// menu item (`id == 0` is a separator).
+#derive(Eq, Debug)
+pub(all) struct TraySpec {
+  title : String
+  tooltip : String
+  icon : Icon?
+  menu : Array[MenuItem]
+}
+
+///|
+/// A tray icon spec with no icon image and no menu.
+pub fn TraySpec::new(
+  title : String,
+  tooltip~ : String = "",
+  icon~ : Icon? = None,
+  menu~ : Array[MenuItem] = [],
+) -> TraySpec {
+  { title, tooltip, icon, menu, }
+}
+
+///|
 /// A top-level menu in a window's menu bar (or the macOS application menu bar).
 #derive(Eq, Debug)
 pub(all) struct Menu {
