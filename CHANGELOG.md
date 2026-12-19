@@ -5,7 +5,9 @@ protocol. The host protocol has its own number (`core.protocol_version`).
 
 ## [Unreleased]
 
-Luna Native 0.5.0 (in preparation) is the interaction-and-streaming release. It is built from five pull requests (#31–#35); the host protocol goes
+## [0.5.0] - 2026-12-19 — host protocol v9
+
+Luna Native 0.5.0 is the interaction-and-streaming release. It is built from five pull requests (#31–#35); the host protocol goes
 from v7 to **v9** (v8: pointer interaction, v9: system tray and notifications). Custom hosts must handle the new `Patch` and `Event` variants
 (see `docs/host-protocol.md`, "自定义宿主迁移").
 
@@ -53,6 +55,13 @@ from v7 to **v9** (v8: pointer interaction, v9: system tray and notifications). 
   - Honest limits: macOS and Windows tray / notification code is verified by CI only (the development machine is Linux, no real-machine record); an
     unbundled macOS binary never shows a notification; GNOME needs an AppIndicator extension to show a `GtkStatusIcon`; a notification click is not reported.
     See `docs/platform-hosts.md`.
+- **Release (this change).** `moon.mod` is `0.5.0`. The release workflow now ships **four** prebuilt apps on three platforms (twelve archives plus
+  `SHA256SUMS.txt`): the new **Luna Stream Workbench** (`luna-stream-workbench-<tag>-linux-x64.tar.gz` / `-windows-x64.zip` / `-macos-arm64.zip`,
+  `Luna Stream Workbench.app`, bundle id `io.github.kai-gg.luna-stream-workbench`) joins Luna Repo Explorer, Luna TSX Todo and Luna Native; each
+  `--release` binary is smoke-tested against its loopback fixture (`tests/gtk-stream-workbench.sh`, `tests/macos-stream-workbench.sh`,
+  `tests/windows-stream-workbench.ps1`) before it is packaged. Every archive and every macOS `.app/Contents/Resources` still carries `LICENSE`,
+  `NOTICE` and `taffy/LICENSE-MIT`; every macOS binary keeps `LSMinimumSystemVersion` / `minos` 13.0 and links only `/usr/lib/libSystem.B.dylib`
+  (no OpenSSL, no libcurl). macOS x86-64 (Intel) remains unsupported.
 
 ## [0.4.2] - 2026-12-18 — host protocol v7
 
