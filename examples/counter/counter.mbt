@@ -226,7 +226,8 @@ pub fn view_of(
           @core.textarea(id_notes, notes),
           @core.label(id_notes_length, "Notes length: \{notes.length()}"),
           @core.label(
-            13, "Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.",
+            13,
+            "Ctrl/Cmd+R resets, Esc jumps to the name field, Tab moves focus.",
           ),
           @core.checkbox(id_guard_close, "Confirm close", checked=guard_close),
           @core.label(id_status, status),
@@ -243,7 +244,11 @@ pub fn view_of(
             ],
             style={
               ..@core.Style::grid(
-                [@core.track_fr(1.0), @core.track_fr(1.0), @core.track_fr(1.0)],
+                [
+                  @core.track_fr(1.0),
+                  @core.track_fr(1.0),
+                  @core.track_fr(1.0),
+                ],
                 gap=@core.gap_all(6.0),
               ),
               margin: @core.margin_sides(top=4.0),
@@ -331,7 +336,7 @@ pub impl @core.App for CounterApp with fn windows(self) {
       self.title.get(),
       @core.App::view(self),
       icon=Some(luna_icon()),
-      menus~,
+      menus=menus,
     ),
   ]
   if self.show_inspector.get() {
@@ -342,7 +347,10 @@ pub impl @core.App for CounterApp with fn windows(self) {
         @core.column(
           20,
           [
-            @core.label(id_sub_info, "Inspector count: 0 (light)"),
+            @core.label(
+              id_sub_info,
+              "Inspector count: 0 (light)",
+            ),
             @core.button(
               id_sub_increment,
               "Increment from Inspector",
@@ -384,7 +392,9 @@ pub impl @core.App for CounterApp with fn on_event(self, event) {
         self.trigger_clipboard()
       } else if id == id_alert {
         self.runtime.message_dialog(
-          2, "Luna Alert", "Desktop integration is active.",
+          2,
+          "Luna Alert",
+          "Desktop integration is active.",
         )
       } else if id == id_sub_rename {
         self.title.set("Luna Native - Active")
@@ -417,7 +427,9 @@ pub impl @core.App for CounterApp with fn on_event(self, event) {
         self.show_inspector.update(fn(v) { !v })
       } else if id == id_menu_alert {
         self.runtime.message_dialog(
-          2, "Luna Alert", "Desktop integration is active.",
+          2,
+          "Luna Alert",
+          "Desktop integration is active.",
         )
       } else if id == id_menu_save {
         self.runtime.save_file_dialog(3, "Save Notes", "notes.txt")

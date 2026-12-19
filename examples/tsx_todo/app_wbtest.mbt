@@ -322,9 +322,7 @@ test "re-adding rows after a filter creates them in place, without remounting th
   assert_eq(rows, host.children_of(25).unwrap())
   // coming back to "All" removes nothing: the batch only creates the row
   let all_batch = host.batches[host.batches.length() - 1]
-  assert_false(
-    all_batch.any(fn(p) { p is (@core.Remove(_) | @core.Move(_, _, _)) }),
-  )
+  assert_false(all_batch.any(fn(p) { p is (@core.Remove(_) | @core.Move(_, _, _)) }))
   step(session, host, Pressed(22)) // Done
   step(session, host, Pressed(20)) // All
   assert_eq(replay_rows(host, n), host.children_of(25).unwrap())

@@ -7,12 +7,7 @@
 extern "C" fn ia_interactive(id : Int32, what : Int32) -> Int32 = "luna_gtk_test_interactive"
 
 ///|
-extern "C" fn ia_pointer(
-  id : Int32,
-  kind : Int32,
-  x : Int32,
-  y : Int32,
-) -> Int32 = "luna_gtk_test_pointer"
+extern "C" fn ia_pointer(id : Int32, kind : Int32, x : Int32, y : Int32) -> Int32 = "luna_gtk_test_pointer"
 
 ///|
 extern "C" fn ia_entry(id : Int32, what : Int32) -> Int32 = "luna_gtk_test_entry"
@@ -48,11 +43,7 @@ extern "C" fn ia_screen_pixel(win : Int32, x : Int32, y : Int32) -> Int64 = "lun
 
 ///|
 #borrow(name, value)
-extern "C" fn ia_setenv(
-  name : Bytes,
-  value : Bytes,
-  overwrite : Int32,
-) -> Int32 = "setenv"
+extern "C" fn ia_setenv(name : Bytes, value : Bytes, overwrite : Int32) -> Int32 = "setenv"
 
 ///|
 fn ia_settle() -> Unit {
@@ -264,27 +255,30 @@ impl @core.App for HoverApp with fn on_event(self, event) {
 impl @core.App for HoverApp with fn view(_) {
   let white = @core.Color::rgb(255, 255, 255)
   let card = @core.Style::new()
-  @core.column(1, [
-    @core.row(
-      2,
-      [@core.label(3, "x", style=@core.Style::wide(30))],
-      style={
-        ..card,
-        width: @core.px(200.0),
-        height: @core.px(80.0),
-        visual: { ..@core.VisualStyle::new(), background_color: Some(white), },
-      },
-      interactive=@core.interact_click,
-      hover_style=Some({
-        ..@core.VisualStyle::new(),
-        background_color: Some(@core.Color::rgb(255, 0, 0)),
-      }),
-      pressed_style=Some({
-        ..@core.VisualStyle::new(),
-        background_color: Some(@core.Color::rgb(0, 0, 255)),
-      }),
-    ),
-  ])
+  @core.column(
+    1,
+    [
+      @core.row(
+        2,
+        [@core.label(3, "x", style=@core.Style::wide(30))],
+        style={
+          ..card,
+          width: @core.px(200.0),
+          height: @core.px(80.0),
+          visual: { ..@core.VisualStyle::new(), background_color: Some(white), },
+        },
+        interactive=@core.interact_click,
+        hover_style=Some({
+          ..@core.VisualStyle::new(),
+          background_color: Some(@core.Color::rgb(255, 0, 0)),
+        }),
+        pressed_style=Some({
+          ..@core.VisualStyle::new(),
+          background_color: Some(@core.Color::rgb(0, 0, 255)),
+        }),
+      ),
+    ],
+  )
 }
 
 ///|
@@ -294,7 +288,7 @@ test "GTK paints the hover and pressed looks and returns to the base look" {
     host.close()
     ia_settle()
   }
-  let app : HoverApp = { runtime: @core.Runtime::new(), log: [], }
+  let app : HoverApp = { runtime: @core.Runtime::new(), log: [] }
   let session = match @core.Session::start(host, app) {
     Ok(s) => s
     Err(_) => panic()
@@ -399,13 +393,7 @@ test "GTK decodes dropped file URIs into local paths" {
 
 ///|
 test "GTK OpenExternal validates twice and never launches under LUNA_DISABLE_EXTERNAL_OPEN" {
-  ignore(
-    ia_setenv(
-      @utf8.encode("LUNA_DISABLE_EXTERNAL_OPEN\u{0}"),
-      @utf8.encode("1\u{0}"),
-      1,
-    ),
-  )
+  ignore(ia_setenv(@utf8.encode("LUNA_DISABLE_EXTERNAL_OPEN\u{0}"), @utf8.encode("1\u{0}"), 1))
   let host = open_host().unwrap()
   defer {
     host.close()
@@ -417,20 +405,15 @@ test "GTK OpenExternal validates twice and never launches under LUNA_DISABLE_EXT
   assert_true(host.apply([OpenExternal("/tmp/some file.pdf")]))
   assert_true(host.apply([OpenExternal("mailto:kai@example.com")]))
   // The shim refuses what the core would not have sent.
-  for
-    t in [
-      "javascript:alert(1)", "data:text/html,x", "-n", "/tmp/run.sh", "x.exe", "http:///x",
-      "ftp://a.b", "file:/etc/passwd", "a\nb", "",
-    ] {
+  for t in [
+    "javascript:alert(1)", "data:text/html,x", "-n", "/tmp/run.sh", "x.exe", "http:///x",
+    "ftp://a.b", "file:/etc/passwd", "a\nb", "",
+  ] {
     let (tb, tn) = ia_text(t)
     assert_eq(ia_external_ok(tb, tn), 0)
     assert_eq(ia_open_external(tb, tn), -1)
   }
-  for
-    t in [
-      "https://a.b", "HTTP://A.B/x", "mailto:a@b.c", "file:///tmp/a.txt", "/tmp/a b.txt",
-      "C:\\x\\y.pdf",
-    ] {
+  for t in ["https://a.b", "HTTP://A.B/x", "mailto:a@b.c", "file:///tmp/a.txt", "/tmp/a b.txt", "C:\\x\\y.pdf"] {
     let (tb, tn) = ia_text(t)
     assert_eq(ia_external_ok(tb, tn), 1)
   }

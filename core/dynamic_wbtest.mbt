@@ -1,7 +1,7 @@
 ///|
 #derive(Eq)
 struct Todo {
-  id : Int32
+  id : Int
   text : String
 }
 
@@ -12,7 +12,7 @@ struct Todos {
   log : Array[String]
   show_extra : Signal[Bool]
   extra_cancels : Array[String]
-  views : Ref[Int32]
+  views : Ref[Int]
 }
 
 ///|
@@ -36,21 +36,30 @@ impl App for Todos with fn runtime(self) {
 ///|
 impl App for Todos with fn view(self) {
   self.views.val += 1
-  column(1, [label(2, "todos"), column(3, []), column(4, [])])
+  column(1, [
+    label(2, "todos"),
+    column(3, []),
+    column(4, []),
+  ])
 }
 
 ///|
 impl App for Todos with fn setup(self) {
   let rt = self.runtime
-  rt.for_each(3, fn() { self.items.get() }, fn(t) { t.id }, fn(item) {
-    let rid = rt.new_id()
-    let lid = rt.new_id()
-    let bid = rt.new_id()
-    let first = item()
-    rt.bind_text(lid, fn() { item().text })
-    rt.on_cleanup(fn() { self.log.push("cleanup row \{first.id}") })
-    row(rid, [label(lid, first.text), button(bid, "x")])
-  })
+  rt.for_each(
+    3,
+    fn() { self.items.get() },
+    fn(t) { t.id },
+    fn(item) {
+      let rid = rt.new_id()
+      let lid = rt.new_id()
+      let bid = rt.new_id()
+      let first = item()
+      rt.bind_text(lid, fn() { item().text })
+      rt.on_cleanup(fn() { self.log.push("cleanup row \{first.id}") })
+      row(rid, [label(lid, first.text), button(bid, "x")])
+    },
+  )
   rt.show(
     4,
     fn() { self.show_extra.get() },
@@ -64,11 +73,11 @@ impl App for Todos with fn setup(self) {
 }
 
 ///|
-fn start_todos(n : Int32) -> (Session[MemoryHost, Todos], Todos, MemoryHost) {
+fn start_todos(n : Int) -> (Session[MemoryHost, Todos], Todos, MemoryHost) {
   let host = MemoryHost::new(width=600, height=400)
   let items : Array[Todo] = []
   for i in 0..<n {
-    items.push({ id: i, text: "todo \{i}", })
+    items.push({ id: i, text: "todo \{i}" })
   }
   let app = Todos::new(items)
   match Session::start(host, app) {
@@ -78,15 +87,13 @@ fn start_todos(n : Int32) -> (Session[MemoryHost, Todos], Todos, MemoryHost) {
 }
 
 ///|
-fn creates_of(batch : Array[Patch]) -> Int32 {
-  batch
-  .filter(fn(p) {
+fn creates_of(batch : Array[Patch]) -> Int {
+  batch.filter(fn(p) {
     match p {
       Create(_, _, _, _, _) => true
       _ => false
     }
-  })
-  .length()
+  }).length()
 }
 
 ///|
@@ -103,7 +110,7 @@ test "for_each: appending a row syncs and patches only the new row" {
   let before = session.stats()
   let batches = host.batches.length()
   let list = app.items.get().copy()
-  list.push({ id: 300, text: "todo 300", })
+  list.push({ id: 300, text: "todo 300" })
   app.items.set(list)
   assert_eq(session.flush(), Ok(true))
   assert_eq(host.batches.length(), batches + 1)
@@ -124,7 +131,7 @@ test "for_each: a changed item updates only its bound label" {
   let (session, app, host) = start_todos(50)
   let batches = host.batches.length()
   let list = app.items.get().copy()
-  list[7] = { id: 7, text: "renamed", }
+  list[7] = { id: 7, text: "renamed" }
   app.items.set(list)
   assert_eq(session.flush(), Ok(true))
   assert_eq(host.batches.length(), batches + 1)
@@ -180,7 +187,7 @@ test "for_each: reordering remounts rows but keeps their scopes alive" {
   assert_eq(first_label.text, "todo 3")
   // Rows are still live: renaming one works.
   let l2 = app.items.get().copy()
-  l2[1] = { id: 1, text: "one!", }
+  l2[1] = { id: 1, text: "one!" }
   app.items.set(l2)
   assert_eq(session.flush(), Ok(true))
   let last = host.batches[host.batches.length() - 1]
@@ -233,12 +240,12 @@ test "for_each: inserting in front of mounted rows creates only the new rows" {
   let list = app.items.get().copy()
   // a new row first, one in the middle, one at the end
   let next = [
-    { id: 10, text: "front", },
+    { id: 10, text: "front" },
     list[0],
-    { id: 11, text: "middle", },
+    { id: 11, text: "middle" },
     list[1],
     list[2],
-    { id: 12, text: "end", },
+    { id: 12, text: "end" },
   ]
   app.items.set(next)
   assert_eq(session.flush(), Ok(true))
@@ -258,7 +265,7 @@ test "for_each: inserting in front of mounted rows creates only the new rows" {
   // an append at the end still creates only the new row
   let batches = host.batches.length()
   let longer = next.copy()
-  longer.push({ id: 13, text: "last", })
+  longer.push({ id: 13, text: "last" })
   app.items.set(longer)
   assert_eq(session.flush(), Ok(true))
   assert_eq(creates_of(host.batches[batches]), 3)
@@ -271,7 +278,7 @@ test "for_each: removing everything disposes every row; session end too" {
   app.items.set([])
   assert_eq(session.flush(), Ok(true))
   assert_eq(app.log.length(), 5)
-  app.items.set([{ id: 9, text: "again", }])
+  app.items.set([{ id: 9, text: "again" }])
   assert_eq(session.flush(), Ok(true))
   session.finish()
   assert_eq(app.log.length(), 6)
@@ -305,13 +312,13 @@ test "show swaps branches and disposes the one that left" {
 test "layout after structural updates equals a from-scratch layout" {
   let (session, app, host) = start_todos(30)
   let list = app.items.get().copy()
-  list.push({ id: 100, text: "wrap ".repeat(60), })
+  list.push({ id: 100, text: "wrap ".repeat(60) })
   let _ = list.remove(3)
-  list[10] = { id: 10, text: "short", }
+  list[10] = { id: 10, text: "short" }
   app.items.set(list)
   assert_eq(session.flush(), Ok(true))
   let l2 = list.copy()
-  l2.insert(2, { id: 101, text: "inserted", })
+  l2.insert(2, { id: 101, text: "inserted" })
   app.items.set(l2)
   assert_eq(session.flush(), Ok(true))
   let mw = session.mounted.get(0).unwrap()
@@ -333,7 +340,7 @@ test "layout after structural updates equals a from-scratch layout" {
 ///|
 test "for_each: a duplicate key is skipped and reported" {
   let (session, app, host) = start_todos(0)
-  app.items.set([{ id: 1, text: "a", }, { id: 1, text: "b", }])
+  app.items.set([{ id: 1, text: "a" }, { id: 1, text: "b" }])
   assert_eq(session.flush(), Ok(true))
   assert_true(app.runtime.reactive_errors().length() >= 1)
   assert_eq(host.node_count(), 4 + 3 + 1)
@@ -361,7 +368,7 @@ struct ClashApp {
 ///|
 fn ClashApp::new() -> ClashApp {
   let runtime = Runtime::new()
-  { runtime, clash: Signal::new(runtime, false), }
+  { runtime, clash: Signal::new(runtime, false) }
 }
 
 ///|
@@ -406,7 +413,7 @@ struct LeafApp {
 ///|
 fn LeafApp::new() -> LeafApp {
   let runtime = Runtime::new()
-  { runtime, on: Signal::new(runtime, false), }
+  { runtime, on: Signal::new(runtime, false) }
 }
 
 ///|

@@ -830,7 +830,7 @@ test "overflow hidden or clip is sent as clip intent; scroll always clips on its
   let scroll = { ..Style::new(), overflow: { x: Hidden, y: Scroll, }, }
   assert_false(scroll.visual_state("scroll").1.clip)
   assert_false(scroll.visual_state("scroll").1.scroll_x)
-  let hscroll = { ..Style::new(), overflow: { x: Scroll, y: Scroll, }, }
+  let hscroll = { ..Style::new(), overflow: { x: Scroll, y: Scroll }, }
   assert_true(hscroll.visual_state("scroll").1.scroll_x)
   assert_false(hscroll.visual_state("scroll").1.clip)
   // Only a scroll container has a horizontal scroller.

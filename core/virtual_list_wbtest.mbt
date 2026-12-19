@@ -1,7 +1,7 @@
 ///|
 #derive(Eq)
 struct VRow {
-  key : Int32
+  key : Int
   name : String
 }
 
@@ -10,31 +10,22 @@ struct VList {
   runtime : Runtime
   rows : Signal[Array[VRow]]
   height : Double
-  overscan : Int32
+  overscan : Int
 }
 
 ///|
-fn make_rows(n : Int32, prefix : String) -> Array[VRow] {
+fn make_rows(n : Int, prefix : String) -> Array[VRow] {
   let out : Array[VRow] = Array(capacity=n)
   for i in 0..<n {
-    out.push({ key: i, name: "\{prefix}\{i}", })
+    out.push({ key: i, name: "\{prefix}\{i}" })
   }
   out
 }
 
 ///|
-fn VList::new(
-  n : Int32,
-  height~ : Double = 36.0,
-  overscan~ : Int32 = 3,
-) -> VList {
+fn VList::new(n : Int, height~ : Double = 36.0, overscan~ : Int = 3) -> VList {
   let runtime = Runtime::new()
-  {
-    runtime,
-    rows: Signal::new(runtime, make_rows(n, "row ")),
-    height,
-    overscan,
-  }
+  { runtime, rows: Signal::new(runtime, make_rows(n, "row ")), height, overscan }
 }
 
 ///|
@@ -46,7 +37,7 @@ impl App for VList with fn runtime(self) {
 impl App for VList with fn view(_) {
   column(1, [
     label(10, "header"),
-    virtual_list_element(2, 3, style={ ..Style::new(), flex_grow: 1.0, }),
+    virtual_list_element(2, 3, style={ ..Style::new(), flex_grow: 1.0 }),
   ])
 }
 
@@ -71,9 +62,9 @@ impl App for VList with fn setup(self) {
 
 ///|
 fn start_vlist(
-  n : Int32,
+  n : Int,
   height~ : Double = 36.0,
-  overscan~ : Int32 = 3,
+  overscan~ : Int = 3,
 ) -> (Session[MemoryHost, VList], VList, MemoryHost) {
   // a 600 px tall window: the header is 20ish px, the list takes the rest
   let host = MemoryHost::new(width=400, height=600)
@@ -85,7 +76,7 @@ fn start_vlist(
 }
 
 ///|
-fn mounted_rows(host : MemoryHost) -> Array[Int32] {
+fn mounted_rows(host : MemoryHost) -> Array[Int] {
   match host.children_of(3) {
     Some(kids) => kids.map(fn(k) { k - first_dynamic_id })
     None => []
@@ -212,9 +203,9 @@ test "virtual_list: items update (insert, remove, replace) keeps the window and 
   // insert at the top: every index shifts by one, rows keep their nodes
   let nodes_before = mounted_rows(host)
   let next = make_rows(1001, "row ")
-  next[0] = { key: 5000, name: "new", }
+  next[0] = { key: 5000, name: "new" }
   for i in 1..<1001 {
-    next[i] = { key: i - 1, name: "row \{i - 1}", }
+    next[i] = { key: i - 1, name: "row \{i - 1}" }
   }
   app.rows.set(next)
   assert_true(session.pump() is Ok(true))
@@ -285,7 +276,7 @@ test "virtual_list: duplicate-free rows stay keyed across a big jump" {
   ignore(app)
   let t0 = host.node_count()
   for i in 0..<20 {
-    host.user_scroll(2, 0, i * 487 * 36)
+    host.user_scroll(2, 0, (i * 487) * 36)
     assert_true(session.pump() is Ok(true))
     assert_true(host.node_count() <= t0 + 4)
   }
@@ -301,9 +292,9 @@ test "virtual_list: work per scroll step is bounded by the window, not by the li
   let (small_s, _, small_host) = start_vlist(100)
   let small_before = small_s.stats()
   for i in 0..<50 {
-    host.user_scroll(2, 0, i * 191 % 9000 * 36)
+    host.user_scroll(2, 0, (i * 191 % 9000) * 36)
     assert_true(session.pump() is Ok(true))
-    small_host.user_scroll(2, 0, i * 7 % 80 * 36)
+    small_host.user_scroll(2, 0, (i * 7 % 80) * 36)
     assert_true(small_s.pump() is Ok(true))
   }
   let after = session.stats()
@@ -319,8 +310,7 @@ test "virtual_list: work per scroll step is bounded by the window, not by the li
   assert_true(big_synced <= 50 * 30)
   // the 100-row list, scrolled by a few rows at a time, did less work
   assert_true(
-    small_after.taffy_nodes_synced - small_before.taffy_nodes_synced <=
-    big_synced,
+    small_after.taffy_nodes_synced - small_before.taffy_nodes_synced <= big_synced,
   )
 }
 
@@ -342,7 +332,7 @@ test "bench: virtual_list scroll step over 10,000 rows" (it : @bench.T) {
   let mut step = 0
   it.bench(fn() {
     step = step + 1
-    host.user_scroll(2, 0, step * 97 % 9900 * 36)
+    host.user_scroll(2, 0, (step * 97 % 9900) * 36)
     it.keep(session.pump())
   })
 }

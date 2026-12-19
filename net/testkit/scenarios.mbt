@@ -769,9 +769,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_redirect(
       client,
       @net.HttpRequest::new(Get, a.url("/r/302/hello"), redirect=Follow(0)),
     )
-    ensure(z.error == Some(@net.HttpError::TooManyRedirects), () => {
-      "z: expected TooManyRedirects, got \{show_err(z.error)} after \{z.total()} bytes"
-    })
+    ensure(z.error == Some(@net.HttpError::TooManyRedirects), () => "z: expected TooManyRedirects, got \{show_err(z.error)} after \{z.total()} bytes")
     assert_true(z.head.val is None)
   })
 }
@@ -793,15 +791,9 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
       cancel=token,
       each=fn(st) { if st.chunks.length() == 3 { token.cancel() } },
     )
-    ensure(s.error == Some(@net.HttpError::Cancelled), () => {
-      "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes"
-    })
-    ensure(@async.now() - t0 < 2000L, () => {
-      "cancel from callback took \{@async.now() - t0} ms"
-    })
-    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => {
-      "server still serving \{srv.infinite_open.val} infinite streams"
-    })
+    ensure(s.error == Some(@net.HttpError::Cancelled), () => "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes")
+    ensure(@async.now() - t0 < 2000L, () => "cancel from callback took \{@async.now() - t0} ms")
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // 2. another task cancels the token while the stream is idle-slow
     let token2 = @net.CancelToken::new()
     @async.with_task_group(group => {
@@ -815,16 +807,12 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
         @net.HttpRequest::new(Get, srv.url("/infinite"), timeout_ms=10000),
         cancel=token2,
       )
-      ensure(s2.error == Some(@net.HttpError::Cancelled), () => {
-        "s2: expected Cancelled, got \{show_err(s2.error)} after \{s2.total()} bytes"
-      })
+      ensure(s2.error == Some(@net.HttpError::Cancelled), () => "s2: expected Cancelled, got \{show_err(s2.error)} after \{s2.total()} bytes")
       assert_true(s2.chunks.length() >= 1)
       assert_true(@async.now() - t1 < 2500L)
       group.return_immediately()
     })
-    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => {
-      "server still serving \{srv.infinite_open.val} infinite streams"
-    })
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // 3. cancelling the awaiting task unwinds it
     @async.with_task_group(group => {
       let finished = Ref(false)
@@ -842,9 +830,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
         },
         allow_failure=true,
       )
-      ensure(wait_until(() => srv.infinite_open.val == 1, 5000), () => {
-        "server still serving \{srv.infinite_open.val} infinite streams"
-      })
+      ensure(wait_until(() => srv.infinite_open.val == 1, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
       @async.sleep(60)
       let t2 = @async.now()
       task.cancel()
@@ -852,9 +838,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_cancel(
       assert_true(@async.now() - t2 < 2000L)
       group.return_immediately()
     })
-    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => {
-      "server still serving \{srv.infinite_open.val} infinite streams"
-    })
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
   })
 }
 
@@ -871,22 +855,16 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       @net.HttpRequest::new(Get, srv.url("/infinite"), timeout_ms=5000),
       max_bytes=Some(20L),
     )
-    ensure(capped.error == Some(@net.HttpError::ResponseTooLarge), () => {
-      "capped: expected ResponseTooLarge, got \{show_err(capped.error)} after \{capped.total()} bytes"
-    })
+    ensure(capped.error == Some(@net.HttpError::ResponseTooLarge), () => "capped: expected ResponseTooLarge, got \{show_err(capped.error)} after \{capped.total()} bytes")
     assert_true(capped.total() <= 20)
-    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => {
-      "server still serving \{srv.infinite_open.val} infinite streams"
-    })
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // idle timeout: the server never answers
     let t0 = @async.now()
     let idle = stream_run(
       client,
       @net.HttpRequest::new(Get, srv.url("/hang"), timeout_ms=300),
     )
-    ensure(idle.error == Some(@net.HttpError::Timeout), () => {
-      "idle: expected Timeout, got \{show_err(idle.error)} after \{idle.total()} bytes"
-    })
+    ensure(idle.error == Some(@net.HttpError::Timeout), () => "idle: expected Timeout, got \{show_err(idle.error)} after \{idle.total()} bytes")
     assert_true(@async.now() - t0 < 5000L)
     // refused
     let port = closed_port()
@@ -894,17 +872,13 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       client,
       @net.HttpRequest::get("http://127.0.0.1:\{port}/"),
     )
-    ensure(refused.error is Some(Network(_)), () => {
-      "refused: \{show_err(refused.error)}"
-    })
+    ensure(refused.error is Some(Network(_)), () => "refused: \{show_err(refused.error)}")
     // dropped mid-body: what arrived is delivered, then the stream fails
     let cut = stream_run(
       client,
       @net.HttpRequest::new(Get, srv.url("/trunc"), timeout_ms=5000),
     )
-    ensure(cut.error is Some(Network(_)), () => {
-      "cut: expected Network, got \{show_err(cut.error)} text=\{cut.text()}"
-    })
+    ensure(cut.error is Some(Network(_)), () => "cut: expected Network, got \{show_err(cut.error)} text=\{cut.text()}")
     assert_eq(cut.text(), "partial\n")
     // a raising callback aborts the transfer and surfaces its error
     let boom = try
@@ -923,9 +897,7 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_errors(
       _ => None
     }
     assert_eq(boom, Some(@net.HttpError::Network("stop")))
-    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => {
-      "server still serving \{srv.infinite_open.val} infinite streams"
-    })
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
     // 3 MB read slowly: backpressure must not lose or reorder bytes
     let n = 3 * 1000 * 1000
     let slow = stream_run(
@@ -960,13 +932,9 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
         )
         assert_eq(s.total(), 20000)
       }
-      ensure(wait_until(() => live() <= baseline, 10000), () => {
-        "live after \{path}: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})"
-      })
+      ensure(wait_until(() => live() <= baseline, 10000), () => "live after \{path}: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})")
     }
-    ensure(wait_until(() => live() <= baseline, 10000), () => {
-      "live after completed streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})"
-    })
+    ensure(wait_until(() => live() <= baseline, 10000), () => "live after completed streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})")
     for _ in 0..<8 {
       let token = @net.CancelToken::new()
       let s = stream_run(
@@ -975,25 +943,17 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
         cancel=token,
         each=fn(st) { if st.chunks.length() == 2 { token.cancel() } },
       )
-      ensure(s.error == Some(@net.HttpError::Cancelled), () => {
-        "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes"
-      })
+      ensure(s.error == Some(@net.HttpError::Cancelled), () => "s: expected Cancelled, got \{show_err(s.error)} after \{s.total()} bytes")
     }
-    ensure(wait_until(() => live() <= baseline, 10000), () => {
-      "live after cancelled streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})"
-    })
+    ensure(wait_until(() => live() <= baseline, 10000), () => "live after cancelled streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})")
     for _ in 0..<5 {
       let s = stream_run(
         client,
         @net.HttpRequest::new(Get, srv.url("/hang"), timeout_ms=60),
       )
-      ensure(s.error == Some(@net.HttpError::Timeout), () => {
-        "s: expected Timeout, got \{show_err(s.error)} after \{s.total()} bytes"
-      })
+      ensure(s.error == Some(@net.HttpError::Timeout), () => "s: expected Timeout, got \{show_err(s.error)} after \{s.total()} bytes")
     }
-    ensure(wait_until(() => live() <= baseline, 10000), () => {
-      "live after timed-out streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})"
-    })
+    ensure(wait_until(() => live() <= baseline, 10000), () => "live after timed-out streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})")
     let port = closed_port()
     for _ in 0..<5 {
       let s = stream_run(
@@ -1002,20 +962,16 @@ pub async fn[C : @net.StreamingHttpClient] scenario_stream_no_leaks(
       )
       assert_true(s.error is Some(_))
     }
-    ensure(wait_until(() => live() <= baseline, 10000), () => {
-      "live after refused streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})"
-    })
+    ensure(wait_until(() => live() <= baseline, 10000), () => "live after refused streams: \{live()} (baseline \{baseline}; at start: \{at_start}; now: \{describe()})")
     ensure(live() <= baseline, () => "live requests/handles: \{live()}")
-    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => {
-      "server still serving \{srv.infinite_open.val} infinite streams"
-    })
+    ensure(wait_until(() => srv.infinite_open.val == 0, 5000), () => "server still serving \{srv.infinite_open.val} infinite streams")
   })
 }
 
 ///|
 /// Run `f` but fail with `name` in the message if it takes longer than `ms`,
 /// so a hang in one scenario is reported instead of stalling the whole run.
-pub async fn bounded(name : String, ms : Int32, f : async () -> Unit) -> Unit {
+pub async fn bounded(name : String, ms : Int, f : async () -> Unit) -> Unit {
   @async.with_timeout(ms, f) catch {
     e => fail("scenario \{name} did not finish in \{ms} ms: \{e}")
   }

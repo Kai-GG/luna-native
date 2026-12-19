@@ -1,15 +1,15 @@
 ///|
 priv struct FakeRequests {
-  started : Array[(Int32, Completer[String])]
-  cancelled : Array[Int32]
+  started : Array[(Int, Completer[String])]
+  cancelled : Array[Int]
 }
 
 ///|
 fn make_fake(
   rt : Runtime,
-  source : () -> Int32,
+  source : () -> Int,
 ) -> (Resource[String], FakeRequests) {
-  let fake : FakeRequests = { started: [], cancelled: [], }
+  let fake : FakeRequests = { started: [], cancelled: [] }
   let res = rt.create_resource(source, fn(s, c) {
     fake.started.push((s, c))
     fn() { fake.cancelled.push(s) }

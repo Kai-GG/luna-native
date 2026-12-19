@@ -905,6 +905,7 @@ pub fn Runtime::take_commands(Self) -> Array[Patch]
 pub fn Runtime::theme(Self) -> Theme
 pub fn[R] Runtime::untrack(Self, () -> R) -> R
 
+#derive(Eq, @debug.Debug)
 pub(all) enum ScrollAlign {
   ScrollStart
   ScrollCenter

@@ -403,19 +403,9 @@ fn check_shortcut(spec : String) -> String? {
   let mut has_modifier = false
   for i = 0; i < parts.length() - 1; i = i + 1 {
     match parts[i] {
-      "mod"
-      | "primary"
-      | "cmdorctrl"
-      | "commandorcontrol"
-      | "ctrl"
-      | "control"
-      | "alt"
-      | "option"
-      | "meta"
-      | "cmd"
-      | "command"
-      | "super"
-      | "win" => has_modifier = true
+      "mod" | "primary" | "cmdorctrl" | "commandorcontrol" | "ctrl" | "control"
+      | "alt" | "option" | "meta" | "cmd" | "command" | "super" | "win" =>
+        has_modifier = true
       "shift" => ()
       other =>
         return Some(

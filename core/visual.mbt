@@ -287,10 +287,7 @@ pub fn VisualStyle::normalize(self : VisualStyle) -> VisualStyle {
 /// `self` with the fields `over` sets laid on top: an unset (`None`) field, a
 /// zero `border_radius` or a full `opacity` of `over` leaves `self` as it is.
 /// This is how a hover or pressed look is merged over the normal one.
-pub fn VisualStyle::overlay(
-  self : VisualStyle,
-  over : VisualStyle,
-) -> VisualStyle {
+pub fn VisualStyle::overlay(self : VisualStyle, over : VisualStyle) -> VisualStyle {
   {
     color: match over.color {
       Some(_) as c => c
@@ -325,11 +322,7 @@ pub fn VisualStyle::overlay(
     } else {
       self.border_radius
     },
-    opacity: if over.opacity != 1.0 {
-      over.opacity
-    } else {
-      self.opacity
-    },
+    opacity: if over.opacity != 1.0 { over.opacity } else { self.opacity },
   }.normalize()
 }
 
@@ -591,7 +584,7 @@ pub fn Style::visual_state(
   let scroll_x = kind == kind_scroll && self.overflow.x == Scroll
   (
     self.visual.normalize(),
-    { border: self.visual_border(), padding, clip, scroll_x, },
+    { border: self.visual_border(), padding, clip, scroll_x },
   )
 }
 

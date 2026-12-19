@@ -66,11 +66,7 @@ let tpl_main : String =
   #|
 
 ///|
-fn launcher_pkg(
-  modname : String,
-  backend : String,
-  link_flags : Bool,
-) -> String {
+fn launcher_pkg(modname : String, backend : String, link_flags : Bool) -> String {
   let link = if link_flags {
     "  link: { \"native\": { \"cc-link-flags\": \"-ldl\" } },\n"
   } else {
@@ -81,9 +77,10 @@ fn launcher_pkg(
 
 ///|
 fn launcher_main(backend : String, fail : String) -> String {
-  tpl_main
-  .replace_all(old="__BACKEND__", new=backend)
-  .replace_all(old="__FAIL__", new=fail)
+  tpl_main.replace_all(old="__BACKEND__", new=backend).replace_all(
+    old="__FAIL__",
+    new=fail,
+  )
 }
 
 ///|
@@ -91,24 +88,44 @@ fn tpl_wbtest(template : String) -> String {
   if template == "workbench" {
     [
       "// The app on a headless MemoryHost: no display needed (moon test app).",
-      "", "///|", "test \"the workbench starts and its status line is bound\" {",
-      "  let host = @core.MemoryHost::new(width=760, height=480)", "  let session = match @core.Session::start(host, App::new()) {",
-      "    Ok(s) => s", "    Err(e) => abort(\"start failed: \\{@core.describe_run_error(e)}\")",
-      "  }", "  assert_eq(host.text_of(id_status).unwrap(), \"Ready\")", "  // the view ran once; later updates only patch bindings",
-      "  assert_eq(session.stats().view_evals, 1)", "  assert_eq(session.stats().full_commits, 0)",
-      "}", "",
+      "",
+      "///|",
+      "test \"the workbench starts and its status line is bound\" {",
+      "  let host = @core.MemoryHost::new(width=760, height=480)",
+      "  let session = match @core.Session::start(host, App::new()) {",
+      "    Ok(s) => s",
+      "    Err(e) => abort(\"start failed: \\{@core.describe_run_error(e)}\")",
+      "  }",
+      "  assert_eq(host.text_of(id_status).unwrap(), \"Ready\")",
+      "  // the view ran once; later updates only patch bindings",
+      "  assert_eq(session.stats().view_evals, 1)",
+      "  assert_eq(session.stats().full_commits, 0)",
+      "}",
+      "",
     ].join("\n")
   } else {
     [
       "// The app on a headless MemoryHost: no display needed (moon test app).",
-      "", "///|", "test \"the counter updates through bindings, not re-renders\" {",
-      "  let host = @core.MemoryHost::new(width=420, height=260)", "  let session = match @core.Session::start(host, App::new()) {",
-      "    Ok(s) => s", "    Err(e) => abort(\"start failed: \\{@core.describe_run_error(e)}\")",
-      "  }", "  assert_eq(host.text_of(id_count_label).unwrap(), \"Clicked 0 times\")",
-      "  host.push_event(Pressed(id_add))", "  match session.pump() {", "    Ok(_) => ()",
-      "    Err(e) => abort(\"pump failed: \\{@core.describe_run_error(e)}\")", "  }",
-      "  assert_eq(host.text_of(id_count_label).unwrap(), \"Clicked 1 time\")", "  let st = session.stats()",
-      "  assert_eq(st.view_evals, 1)", "  assert_eq(st.full_commits, 0)", "}", "",
+      "",
+      "///|",
+      "test \"the counter updates through bindings, not re-renders\" {",
+      "  let host = @core.MemoryHost::new(width=420, height=260)",
+      "  let session = match @core.Session::start(host, App::new()) {",
+      "    Ok(s) => s",
+      "    Err(e) => abort(\"start failed: \\{@core.describe_run_error(e)}\")",
+      "  }",
+      "  assert_eq(host.text_of(id_count_label).unwrap(), \"Clicked 0 times\")",
+      "  host.push_event(Pressed(id_add))",
+      "  match session.pump() {",
+      "    Ok(_) => ()",
+      "    Err(e) => abort(\"pump failed: \\{@core.describe_run_error(e)}\")",
+      "  }",
+      "  assert_eq(host.text_of(id_count_label).unwrap(), \"Clicked 1 time\")",
+      "  let st = session.stats()",
+      "  assert_eq(st.view_evals, 1)",
+      "  assert_eq(st.full_commits, 0)",
+      "}",
+      "",
     ].join("\n")
   }
 }
@@ -211,9 +228,7 @@ fn scaffold_files(
   files.push(("app/launch.mbt", tpl_launch))
   files.push(("app/app_wbtest.mbt", tpl_wbtest(template)))
   if template == "workbench" {
-    files.push(
-      ("app/app.luna.tsx", tpl_wb_app.replace_all(old="__NAME__", new=name)),
-    )
+    files.push(("app/app.luna.tsx", tpl_wb_app.replace_all(old="__NAME__", new=name)))
     files.push(("app/components.luna.tsx", tpl_wb_components))
     files.push(("app/format.luna.tsx", tpl_wb_format))
   } else {

@@ -31,10 +31,7 @@ test "luna: top level" {
   assert_true(parse([]).has_prefix("help:luna "))
   assert_true(parse(["--help"]).has_prefix("help:luna "))
   assert_eq(parse(["--version"]), "version")
-  assert_eq(
-    parse(["frobnicate"]),
-    "usage: unknown command 'frobnicate'; try luna --help",
-  )
+  assert_eq(parse(["frobnicate"]), "usage: unknown command 'frobnicate'; try luna --help")
 }
 
 ///|
@@ -50,10 +47,7 @@ test "luna new arguments" {
     ]),
     "new demo template=workbench dir=out luna=../luna force=true",
   )
-  assert_eq(
-    parse(["new"]),
-    "usage: luna new needs exactly one project name; try luna new --help",
-  )
+  assert_eq(parse(["new"]), "usage: luna new needs exactly one project name; try luna new --help")
   assert_eq(
     parse(["new", "a", "b"]),
     "usage: luna new needs exactly one project name; try luna new --help",
@@ -62,14 +56,8 @@ test "luna new arguments" {
     parse(["new", "demo", "--template", "fancy"]),
     "usage: unknown template \"fancy\"; use basic or workbench",
   )
-  assert_eq(
-    parse(["new", "demo", "--template"]),
-    "usage: option --template needs a value",
-  )
-  assert_eq(
-    parse(["new", "demo", "--bogus"]),
-    "usage: unknown option --bogus for luna new",
-  )
+  assert_eq(parse(["new", "demo", "--template"]), "usage: option --template needs a value")
+  assert_eq(parse(["new", "demo", "--bogus"]), "usage: unknown option --bogus for luna new")
   assert_true(parse(["new", "--help"]).has_prefix("help:luna new"))
 }
 
@@ -98,14 +86,8 @@ test "luna dev arguments" {
     ]),
     "dev entry=app/app.luna.tsx pkg=cmd/x dir=p once=false no_run=true dry=true interval=50 polls=7 with=xvfb-run",
   )
-  assert_eq(
-    parse(["dev", "a", "b"]),
-    "usage: luna dev takes at most one entry file",
-  )
-  assert_eq(
-    parse(["dev", "--interval", "0"]),
-    "usage: --interval must be positive",
-  )
+  assert_eq(parse(["dev", "a", "b"]), "usage: luna dev takes at most one entry file")
+  assert_eq(parse(["dev", "--interval", "0"]), "usage: --interval must be positive")
   assert_eq(
     parse(["dev", "--polls", "x"]),
     "usage: --polls expects a whole number, got \"x\"",
@@ -160,18 +142,9 @@ test "paths and manifests" {
   assert_eq(mod_field(m, "name"), Some("luna-app/demo"))
   assert_eq(mod_field(m, "version"), Some("0.1.2"))
   assert_eq(mod_field(m, "readme"), None)
-  assert_eq(
-    archive_name("demo", "0.1.0", "linux"),
-    "demo-0.1.0-linux-x64.tar.gz",
-  )
-  assert_eq(
-    archive_name("demo", "0.1.0", "macos"),
-    "demo-0.1.0-macos-arm64.zip",
-  )
-  assert_eq(
-    archive_name("demo", "0.1.0", "windows"),
-    "demo-0.1.0-windows-x64.zip",
-  )
+  assert_eq(archive_name("demo", "0.1.0", "linux"), "demo-0.1.0-linux-x64.tar.gz")
+  assert_eq(archive_name("demo", "0.1.0", "macos"), "demo-0.1.0-macos-arm64.zip")
+  assert_eq(archive_name("demo", "0.1.0", "windows"), "demo-0.1.0-windows-x64.zip")
   assert_eq(default_package("macos"), "cmd/main_macos")
   assert_eq(default_package("linux"), "cmd/main")
 }
@@ -190,13 +163,12 @@ fn file_of(files : Array[(String, String)], path : String) -> String {
 test "scaffold: a basic project" {
   let files = scaffold_files("My App", "basic", "0.5.0", None)
   let paths = files.map(fn(f) { f.0 })
-  for
-    p in [
-      "moon.mod", "luna.json", ".gitignore", "README.md", "app/moon.pkg", "app/launch.mbt",
-      "app/app.luna.tsx", "app/components.luna.tsx", "app/app_wbtest.mbt", "cmd/main/moon.pkg",
-      "cmd/main/main.mbt", "cmd/main_macos/moon.pkg", "cmd/main_macos/main.mbt",
-      "cmd/main_windows/moon.pkg", "cmd/main_windows/main.mbt",
-    ] {
+  for p in [
+    "moon.mod", "luna.json", ".gitignore", "README.md", "app/moon.pkg", "app/launch.mbt",
+    "app/app.luna.tsx", "app/components.luna.tsx", "app/app_wbtest.mbt", "cmd/main/moon.pkg",
+    "cmd/main/main.mbt", "cmd/main_macos/moon.pkg", "cmd/main_macos/main.mbt",
+    "cmd/main_windows/moon.pkg", "cmd/main_windows/main.mbt",
+  ] {
     assert_true(paths.contains(p))
   }
   assert_false(paths.contains("moon.work"))
@@ -204,25 +176,15 @@ test "scaffold: a basic project" {
     file_of(files, "moon.mod"),
     "name = \"luna-app/my-app\"\n\nversion = \"0.1.0\"\n\nimport {\n  \"luna-native/luna@0.5.0\",\n}\n",
   )
-  assert_true(
-    file_of(files, "app/app.luna.tsx").contains("<Window title=\"My App\""),
-  )
+  assert_true(file_of(files, "app/app.luna.tsx").contains("<Window title=\"My App\""))
   assert_false(file_of(files, "app/app.luna.tsx").contains("__NAME__"))
   // a launcher per platform, each on its own backend
-  assert_true(
-    file_of(files, "cmd/main/moon.pkg").contains("\"luna-app/my-app/app\" @app"),
-  )
+  assert_true(file_of(files, "cmd/main/moon.pkg").contains("\"luna-app/my-app/app\" @app"))
   assert_true(file_of(files, "cmd/main/moon.pkg").contains("desktop/gtk"))
   assert_true(file_of(files, "cmd/main/moon.pkg").contains("-ldl"))
-  assert_true(
-    file_of(files, "cmd/main_macos/moon.pkg").contains("desktop/macos"),
-  )
-  assert_true(
-    file_of(files, "cmd/main_windows/moon.pkg").contains("desktop/windows"),
-  )
-  assert_true(
-    file_of(files, "cmd/main_windows/main.mbt").contains("@windows.open_host()"),
-  )
+  assert_true(file_of(files, "cmd/main_macos/moon.pkg").contains("desktop/macos"))
+  assert_true(file_of(files, "cmd/main_windows/moon.pkg").contains("desktop/windows"))
+  assert_true(file_of(files, "cmd/main_windows/main.mbt").contains("@windows.open_host()"))
   assert_false(file_of(files, "cmd/main_windows/main.mbt").contains("__"))
   assert_true(file_of(files, ".gitignore").contains("_build/"))
   assert_false(file_of(files, ".gitignore").contains("moon.work"))
@@ -230,28 +192,17 @@ test "scaffold: a basic project" {
 
 ///|
 test "scaffold: a local checkout adds a workspace" {
-  let files = scaffold_files(
-    "demo",
-    "workbench",
-    "0.5.0",
-    Some("C:\\src\\luna"),
-  )
+  let files = scaffold_files("demo", "workbench", "0.5.0", Some("C:\\src\\luna"))
   assert_eq(
     file_of(files, "moon.work"),
     "members = [\n  \".\",\n  \"C:/src/luna\",\n]\n",
   )
-  assert_true(
-    file_of(files, "luna.json").contains("\"luna_path\": \"C:/src/luna\""),
-  )
+  assert_true(file_of(files, "luna.json").contains("\"luna_path\": \"C:/src/luna\""))
   assert_true(file_of(files, ".gitignore").contains("moon.work"))
   // the workbench template has the extra module
   assert_true(files.map(fn(f) { f.0 }).contains("app/format.luna.tsx"))
   assert_true(file_of(files, "app/app.luna.tsx").contains("<SplitPane"))
-  assert_true(
-    file_of(files, "app/app.luna.tsx").contains(
-      "import { formatBytes, EMPTY_LABEL }",
-    ),
-  )
+  assert_true(file_of(files, "app/app.luna.tsx").contains("import { formatBytes, EMPTY_LABEL }"))
 }
 
 ///|

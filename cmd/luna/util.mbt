@@ -142,7 +142,7 @@ async fn detect_platform() -> String {
 /// Run `program args` in `cwd` with output passed through; the exit code, or
 /// `-1` when the program cannot be started.
 async fn run_cmd(program : String, args : Array[String], cwd : String) -> Int32 {
-  let r = @process.run(program, args, cwd~) catch {
+  let r = @process.run(program, args, cwd=cwd) catch {
     e => {
       warn("luna: cannot run \{program}: \{e}")
       return -1

@@ -121,9 +121,7 @@ test "reordering the keyed list moves the rows and creates or removes none" {
   host.push_event(@core.Pressed(id_reverse_button))
   pump(session)
   let batch = host.batches[host.batches.length() - 1]
-  assert_false(
-    batch.any(fn(p) { p is (@core.Create(_, _, _, _, _) | @core.Remove(_)) }),
-  )
+  assert_false(batch.any(fn(p) { p is (@core.Create(_, _, _, _, _) | @core.Remove(_)) }))
   assert_true(batch.any(fn(p) { p is @core.Move(_, _, _) }))
   assert_eq(row_ids(host), [before[2], before[1], before[0]])
   assert_eq(text(host, id_order_note), "Order: gamma,beta,alpha")
@@ -139,9 +137,7 @@ test "reordering the keyed list moves the rows and creates or removes none" {
     assert_eq(host.serial_of(id), Some(serials[i]))
   }
   // each row still shows its own name
-  let names = row_ids(host).map(fn(id) {
-    text(host, host.children_of(id).unwrap()[1])
-  })
+  let names = row_ids(host).map(fn(id) { text(host, host.children_of(id).unwrap()[1]) })
   assert_eq(names, ["beta", "alpha", "gamma"])
 }
 

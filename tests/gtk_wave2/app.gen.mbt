@@ -4,15 +4,14 @@
 ///|
 #derive(Eq)
 pub struct Row {
-  id : Int32
+  id : Int
   name : String
 }
 
-///|
-pub fn make_rows(n : Int32) -> Array[Row] {
+pub fn make_rows(n : Int) -> Array[Row] {
   let out : Array[Row] = []
   for i in 0..<n {
-    out.push({ id: i, name: "row \{i}", })
+    out.push({ id: i, name: "row \{i}" })
   }
   out
 }
@@ -46,7 +45,7 @@ pub struct Wave2 {
 
 ///|
 pub fn Wave2::new() -> Wave2 {
-  { runtime: @core.Runtime::new(), press: Map([]), }
+  { runtime: @core.Runtime::new(), press: Map([]) }
 }
 
 ///|
@@ -57,83 +56,35 @@ pub impl @core.App for Wave2 with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for Wave2 with fn view(_) {
-  @core.column(
-    1,
-    [
-      @core.row(
-        2,
-        [@core.label(3, "")],
-        style={
-          ..@core.Style::new(),
-          height: @core.px(28.0),
-          padding: @core.edges_all(6.0),
-        },
-        hover_style=Some({
-          ..@core.VisualStyle::new(),
-          background_color: Some(@core.Color::rgb(221, 232, 255)),
-        }),
-        pressed_style=Some({
-          ..@core.VisualStyle::new(),
-          background_color: Some(@core.Color::rgb(170, 187, 238)),
-        }),
-      ),
-      @core.split_pane_element(
-        4,
-        5,
-        6,
-        7,
-        [
-          @core.column(8, [@core.label(9, "left pane")], style={
-            ..@core.Style::new(),
-            flex_grow: 1.0,
-          }),
-        ],
-        [
-          @core.column(10, [@core.label(11, "right pane")], style={
-            ..@core.Style::new(),
-            flex_grow: 1.0,
-          }),
-        ],
-        horizontal=true,
-        min_first=80.0,
-        min_second=80.0,
-        style={ ..@core.Style::new(), height: @core.px(70.0), },
-      ),
-      @core.column(
-        12,
-        [
-          @core.tab_bar_element(13, [
-            { key: "one", label: "One", tab_id: 15, label_id: 16, },
-            { key: "two", label: "Two", tab_id: 17, label_id: 18, },
-          ]),
-          @core.column(14, [], style={ ..@core.Style::new(), flex_grow: 1.0, }),
-        ],
-        style={ ..@core.Style::new(), height: @core.px(60.0), },
-      ),
-      @core.button(19, "Jump to row 1200"),
-      @core.virtual_list_element(20, 21, style={
-        ..@core.Style::new(),
-        flex_grow: 1.0,
-      }),
-    ],
-    style={
-      ..@core.Style::new(),
-      padding: @core.edges_all(8.0),
-      gap: @core.gap_all(6.0),
-    },
-  )
+  @core.column(1, [
+    @core.row(2, [
+      @core.label(3, ""),
+    ], style={ ..@core.Style::new(), height: @core.px(28.0), padding: @core.edges_all(6.0) }, hover_style=Some({ ..@core.VisualStyle::new(), background_color: Some(@core.Color::rgb(221, 232, 255)) }), pressed_style=Some({ ..@core.VisualStyle::new(), background_color: Some(@core.Color::rgb(170, 187, 238)) })),
+    @core.split_pane_element(4, 5, 6, 7, [
+      @core.column(8, [
+        @core.label(9, "left pane"),
+      ], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+    ], [
+        @core.column(10, [
+          @core.label(11, "right pane"),
+        ], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+      ], horizontal=true, min_first=80.0, min_second=80.0, style={ ..@core.Style::new(), height: @core.px(70.0) }),
+    @core.column(12, [
+      @core.tab_bar_element(13, [
+        { key: "one", label: "One", tab_id: 15, label_id: 16 },
+        { key: "two", label: "Two", tab_id: 17, label_id: 18 },
+      ]),
+      @core.column(14, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+    ], style={ ..@core.Style::new(), height: @core.px(60.0) }),
+    @core.button(19, "Jump to row 1200"),
+    @core.virtual_list_element(20, 21, style={ ..@core.Style::new(), flex_grow: 1.0 }),
+  ], style={ ..@core.Style::new(), padding: @core.edges_all(8.0), gap: @core.gap_all(6.0) })
 }
 
 ///|
 pub impl @core.App for Wave2 with fn windows(self) {
   [
-    @core.Window::new(
-      0,
-      "Luna Wave2",
-      @core.App::view(self),
-      width=640,
-      height=520,
-    ),
+    @core.Window::new(0, "Luna Wave2", @core.App::view(self), width=640, height=520),
   ]
 }
 
@@ -154,67 +105,45 @@ pub impl @core.App for Wave2 with fn setup(self) {
   rt.on_click(2, fn() { clicks.set(clicks.get() + 1) })
   rt.bind_text(3, fn() { "clicks \{clicks.get()} ratio \{ratio.get()}" })
   // @luna-tsx tests/gtk_wave2/app.luna.tsx:37:10
-  rt.bind_split_pane(
-    4,
-    5,
-    6,
-    7,
-    horizontal=true,
-    min_first=80.0,
-    min_second=80.0,
-    ratio=fn() { ratio.get() },
-    on_resize=fn(r) { ratio.set(r) },
-  )
+  rt.bind_split_pane(4, 5, 6, 7, horizontal=true, min_first=80.0, min_second=80.0, ratio=fn() { ratio.get() }, on_resize=fn(r) { ratio.set(r) })
   // @luna-tsx tests/gtk_wave2/app.luna.tsx:41:10
-  rt.bind_tabs(
-    [
-      { key: "one", label: "One", tab_id: 15, label_id: 16, },
-      { key: "two", label: "Two", tab_id: 17, label_id: 18, },
-    ],
-    fn() { tab.get() },
-    fn(k) { tab.set(k) },
-    14,
-    fn(k) {
+  rt.bind_tabs([
+    { key: "one", label: "One", tab_id: 15, label_id: 16 },
+    { key: "two", label: "Two", tab_id: 17, label_id: 18 },
+  ], fn() { tab.get() }, fn(k) { tab.set(k) }, 14, fn(k) {
       match k {
         "one" => {
           let _id1 = rt.new_id()
-          [@core.label(_id1, "one panel")]
+          [
+            @core.label(_id1, "one panel"),
+          ]
         }
         "two" => {
           let _id2 = rt.new_id()
-          [@core.label(_id2, "two panel")]
+          [
+            @core.label(_id2, "two panel"),
+          ]
         }
         _ => []
       }
-    },
-  )
+  })
   self.press[19] = fn() { rt.scroll_to(id_list, 0, 24 * 1200) }
   // @luna-tsx tests/gtk_wave2/app.luna.tsx:46:10
-  rt.bind_virtual_list(
-    20,
-    21,
-    fn() { rows.get() },
-    fn(r) { r.id },
-    fn(r, i) {
-      let _id3 = rt.new_id()
-      rt.bind_text(_id3, fn() { "\{i()}: \{r().name}" })
-      @core.label(_id3, "", style={
-        ..@core.Style::new(),
-        height: @core.px(24.0),
-      })
-    },
-    item_height=24.0,
-  )
+  rt.bind_virtual_list(20, 21, fn() { rows.get() }, fn(r) { r.id }, fn(r, i) {
+    let _id3 = rt.new_id()
+    rt.bind_text(_id3, fn() { "\{i()}: \{r().name}" })
+    @core.label(_id3, "", style={ ..@core.Style::new(), height: @core.px(24.0) })
+  }, item_height=24.0)
 }
 
 ///|
 pub impl @core.App for Wave2 with fn on_event(self, event) {
   match event {
-    Pressed(id) =>
-      match self.press.get(id) {
-        Some(f) => f()
-        None => ()
-      }
+    Pressed(id) => match self.press.get(id) {
+      Some(f) => f()
+      None => ()
+    }
     _ => ()
   }
 }
+

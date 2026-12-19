@@ -16,10 +16,7 @@ fn focus_view(_ : Scene) -> Array[Window] {
           [label(4, "list item")],
           style=pane_style_box(),
           focusable=true,
-          focus_style=Some({
-            ..VisualStyle::new(),
-            border_color: Some(Color::rgb(0, 0, 255)),
-          }),
+          focus_style=Some({ ..VisualStyle::new(), border_color: Some(Color::rgb(0, 0, 255)), }),
         ),
         row(5, [button(6, "inner")], focusable=true),
         button(7, "last"),
@@ -191,10 +188,12 @@ test "node-scoped bindings follow their owner's lifetime" {
 test "declared window shortcuts accept arrow keys and still fire" {
   let app = Scene::new(fn(_) {
     [
-      Window::new(0, "Main", column(1, [button(2, "b")]), shortcuts=[
-        shortcut(1, "ArrowDown"),
-        shortcut(2, "Mod+K"),
-      ]),
+      Window::new(
+        0,
+        "Main",
+        column(1, [button(2, "b")]),
+        shortcuts=[shortcut(1, "ArrowDown"), shortcut(2, "Mod+K")],
+      ),
     ]
   })
   let (session, host) = start_scene(app)
@@ -227,22 +226,11 @@ test "bind_focusable switches SetFocusable incrementally" {
 ///|
 test "bind_focus_style merges a bound focus look" {
   let app = Scene::new(
-    fn(_) {
-      [
-        Window::new(
-          0,
-          "Main",
-          column(1, [column(2, [label(3, "x")], focusable=true)]),
-        ),
-      ]
-    },
+    fn(_) { [Window::new(0, "Main", column(1, [column(2, [label(3, "x")], focusable=true)]))] },
     init=fn(app) {
       app.runtime.bind_focus_style(2, fn() {
         if app.flag.get() {
-          Some({
-            ..VisualStyle::new(),
-            background_color: Some(Color::rgb(1, 2, 3)),
-          })
+          Some({ ..VisualStyle::new(), background_color: Some(Color::rgb(1, 2, 3)), })
         } else {
           None
         }
@@ -270,10 +258,7 @@ test "a disabled or display:none focusable container is skipped by Tab" {
         "Main",
         column(1, [
           column(2, [], focusable=true),
-          column(3, [column(4, [], focusable=true)], style={
-            ..Style::new(),
-            display: None,
-          }),
+          column(3, [column(4, [], focusable=true)], style={ ..Style::new(), display: None, }),
           button(5, "x"),
         ]),
       ),
@@ -309,9 +294,7 @@ test "set_timeout fires on the host's clock; clear_timeout cancels" {
   assert_eq(host.pending_timers(), [])
   // A scope's timers die with it.
   let owner = app.runtime.create_child_scope()
-  owner.run(fn() {
-    ignore(app.runtime.set_timeout(10, fn() { app.log.push("scoped") }))
-  })
+  owner.run(fn() { ignore(app.runtime.set_timeout(10, fn() { app.log.push("scoped") })) })
   owner.dispose()
   assert_true(session.flush() is Ok(true))
   host.advance_time(50)

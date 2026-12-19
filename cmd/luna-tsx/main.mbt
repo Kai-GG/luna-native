@@ -156,9 +156,7 @@ async fn build_one(
 ) -> @tsx.BuildResult? {
   let target = @tsx.output_path(file, opts.out, out_is_dir)
   let existing = if opts.check || opts.watch {
-    Some(@fs.read_text(target)) catch {
-      _ => None
-    }
+    Some(@fs.read_text(target)) catch { _ => None }
   } else {
     None
   }

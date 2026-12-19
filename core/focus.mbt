@@ -258,10 +258,8 @@ pub fn Runtime::on_window_geometry(
 /// container, label or image that opted in with `focusable`.
 fn is_tab_stop(node : Element) -> Bool {
   node.enabled &&
-  (
-    is_focusable(node.kind) ||
-    (node.ext.focusable && is_interactive_kind(node.kind))
-  )
+  (is_focusable(node.kind) ||
+  (node.ext.focusable && is_interactive_kind(node.kind)))
 }
 
 ///|

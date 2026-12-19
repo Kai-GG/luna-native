@@ -107,8 +107,7 @@ pub fn Runtime::scroll_to(
 ) -> Unit {
   self.queue_command(ScrollTo(id, x, y))
   match self.reactive.handlers.get(id) {
-    Some({ scroll: Some(f), .. }) =>
-      f(if x < 0 { 0 } else { x }, if y < 0 { 0 } else { y })
+    Some({ scroll: Some(f), .. }) => f(if x < 0 { 0 } else { x }, if y < 0 { 0 } else { y })
     _ => ()
   }
 }

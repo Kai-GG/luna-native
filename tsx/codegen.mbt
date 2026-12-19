@@ -490,9 +490,7 @@ fn is_blank_text(n : Node) -> Bool {
 ///|
 /// Split the `<ContextMenu>` children off a list of JSX children: the menu
 /// belongs to the parent element, it is not one of its children.
-fn split_context_menus(
-  nodes : Array[Node],
-) -> (Array[Node], Array[ElementNode]) {
+fn split_context_menus(nodes : Array[Node]) -> (Array[Node], Array[ElementNode]) {
   let kids : Array[Node] = []
   let menus : Array[ElementNode] = []
   for n in nodes {
@@ -679,9 +677,9 @@ fn Gen::gen_region(
       off,
       "\{what} must contain at least one element; put an element or a fragment <>...</> in it",
     )
-    return { stmts: [], exprs: ["()"], }
+    return { stmts: [], exprs: ["()"] }
   }
-  { stmts: inner, exprs, }
+  { stmts: inner, exprs }
 }
 
 ///|
@@ -830,9 +828,7 @@ fn Gen::gen_for(self : Gen, el : ElementNode, sink : Array[String]) -> String {
         inner.bind_name(ps[0].0, Accessor, ps[0].0)
         if ps.length() == 2 {
           if ps[1].0 == ps[0].0 {
-            self.err(
-              off, "the <For> item and index parameters need different names",
-            )
+            self.err(off, "the <For> item and index parameters need different names")
           }
           inner.bind_name(ps[1].0, Accessor, ps[1].0)
         }
@@ -997,13 +993,10 @@ fn Gen::gen_element(
       } else {
         []
       }
-      self.check_attrs(
-        el,
-        [
-          "id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange",
-          "onFocusChange", ..extra_props, ..focus_attrs,
-        ],
-      )
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange",
+        "onFocusChange", ..extra_props, ..focus_attrs,
+      ])
       let (body, menus) = split_context_menus(el.children)
       if body.any(fn(n) { !is_blank_text(n) }) {
         self.err(el.tag_off, "<\{tag}> takes no children; use value={...}")
@@ -1091,12 +1084,9 @@ fn Gen::gen_element(
       ]
     }
     "Image" => {
-      self.check_attrs(
-        el,
-        [
-          "id", "style", "cursor", "src", "fit", "onLoad", "onError", ..pointer_attrs,
-        ],
-      )
+      self.check_attrs(el, [
+        "id", "style", "cursor", "src", "fit", "onLoad", "onError", ..pointer_attrs,
+      ])
       let (body, menus) = split_context_menus(el.children)
       self.no_children(el, body)
       let id = self.alloc_id(el, sink)
@@ -1129,19 +1119,12 @@ fn Gen::gen_element(
           }
         Some(_) =>
           self.widget_prop(
-            el,
-            "fit",
-            "bind_image_fit",
-            "fit",
-            id,
-            args,
-            sink,
+            el, "fit", "bind_image_fit", "fit", id, args, sink,
             wrap="@core.image_fit_of",
           )
         None => ()
       }
-      if find_attr(el, "onLoad") is Some(_) ||
-        find_attr(el, "onError") is Some(_) {
+      if find_attr(el, "onLoad") is Some(_) || find_attr(el, "onError") is Some(_) {
         self.uses["imgload"] = true
         self.uses["imgerr"] = true
       }
@@ -1150,13 +1133,10 @@ fn Gen::gen_element(
       [widget_expr("image", id, Some(src), args)]
     }
     "Select" => {
-      self.check_attrs(
-        el,
-        [
-          "id", "style", "cursor", "enabled", "disabled", "options", "selected",
-          "onChange", "onFocusChange", ..focus_attrs,
-        ],
-      )
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "options", "selected",
+        "onChange", "onFocusChange", ..focus_attrs,
+      ])
       let (body, menus) = split_context_menus(el.children)
       self.no_children(el, body)
       let id = self.alloc_id(el, sink)
@@ -1183,9 +1163,7 @@ fn Gen::gen_element(
         }
         None => self.err(el.tag_off, "<Select> needs options={[\"a\", \"b\"]}")
       }
-      self.widget_prop(
-        el, "selected", "bind_selected", "selected", id, args, sink,
-      )
+      self.widget_prop(el, "selected", "bind_selected", "selected", id, args, sink)
       self.handler(el, ["onChange"], "option", id, sink)
       self.handler(el, ["onFocusChange"], "focus", id, sink)
       [widget_expr("select", id, Some(options), args)]
@@ -1206,13 +1184,10 @@ fn Gen::gen_element(
       [widget_expr("progress", id, None, args)]
     }
     "Slider" => {
-      self.check_attrs(
-        el,
-        [
-          "id", "style", "cursor", "enabled", "disabled", "value", "min", "max",
-          "step", "onChange", "onFocusChange", ..focus_attrs,
-        ],
-      )
+      self.check_attrs(el, [
+        "id", "style", "cursor", "enabled", "disabled", "value", "min", "max",
+        "step", "onChange", "onFocusChange", ..focus_attrs,
+      ])
       let (body, menus) = split_context_menus(el.children)
       self.no_children(el, body)
       let id = self.alloc_id(el, sink)
@@ -1555,8 +1530,7 @@ fn declared_props(ptree : Array[TT]) -> Array[(String, Bool)]? {
     if expect_name || starts_line {
       match t {
         Leaf(n) if n.kind == Ident => {
-          let optional = i + 1 < items.length() &&
-            items[i + 1].is_leaf_punct("?")
+          let optional = i + 1 < items.length() && items[i + 1].is_leaf_punct("?")
           out.push((n.text, !optional))
         }
         _ => ()

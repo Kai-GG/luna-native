@@ -103,8 +103,13 @@ test "click and double click reach the app; unlistened events are never delivere
   host.click(3)
   assert_eq(session.pump(), Ok(true))
   assert_eq(app.seen, [
-    "pointer-down id=2", "pointer-up id=2", "clicked id=2", "pointer-down id=2",
-    "pointer-up id=2", "clicked id=2", "double-clicked id=2",
+    "pointer-down id=2",
+    "pointer-up id=2",
+    "clicked id=2",
+    "pointer-down id=2",
+    "pointer-up id=2",
+    "clicked id=2",
+    "double-clicked id=2",
   ])
 }
 
@@ -226,7 +231,7 @@ impl App for ThemedCard with fn setup(self) {
 test "hover never breaks bound visual styles or theme changes" {
   let host = MemoryHost::new(width=200, height=100)
   host.set_theme(Light)
-  let app : ThemedCard = { runtime: Runtime::new(), }
+  let app : ThemedCard = { runtime: Runtime::new() }
   let session = match Session::start(host, app) {
     Ok(s) => s
     Err(_) => panic()
@@ -273,7 +278,7 @@ impl App for Grow with fn view(_) {
 ///|
 test "a hover look that changes the font re-measures, one that does not never does" {
   let host = MemoryHost::new(width=300, height=200)
-  let app : Grow = { runtime: Runtime::new(), }
+  let app : Grow = { runtime: Runtime::new() }
   let session = match Session::start(host, app) {
     Ok(s) => s
     Err(_) => panic()
@@ -351,8 +356,17 @@ test "Runtime callbacks opt the node in and are dispatched" {
   host.drop_files(0, ["/tmp/a.txt", "/tmp/b c.txt"])
   assert_eq(session.pump(), Ok(true))
   assert_eq(app.log, [
-    "press=true", "press=false", "click", "press=true", "press=false", "click", "double",
-    "hover=true", "hover=false", "submit", "drop 0 /tmp/a.txt,/tmp/b c.txt",
+    "press=true",
+    "press=false",
+    "click",
+    "press=true",
+    "press=false",
+    "click",
+    "double",
+    "hover=true",
+    "hover=false",
+    "submit",
+    "drop 0 /tmp/a.txt,/tmp/b c.txt",
   ])
 }
 
@@ -360,9 +374,7 @@ test "Runtime callbacks opt the node in and are dispatched" {
 test "a handler registered in a scope that ends takes its SetInteractive with it" {
   let host = MemoryHost::new(width=200, height=100)
   let runtime = Runtime::new()
-  let app = FnApp::new(runtime, fn() {
-    column(1, [column(2, [label(3, "row")])])
-  })
+  let app = FnApp::new(runtime, fn() { column(1, [column(2, [label(3, "row")])]) })
   let session = match Session::start(host, app) {
     Ok(s) => s
     Err(_) => panic()
@@ -423,10 +435,9 @@ test "placeholder and password are diffed, bound and validated" {
     Create(2, 1, 0, "input", ""),
     SetPlaceholder(2, "a"),
   ])
-  assert_eq(
-    validate(column(1, [label(2, "x").with_placeholder("no")])),
-    Err(InvalidWidget(2, "placeholder and password are for input")),
-  )
+  assert_eq(validate(column(1, [label(2, "x").with_placeholder("no")])), Err(
+    InvalidWidget(2, "placeholder and password are for input"),
+  ))
   assert_eq(
     validate(column(1, [input(2, "", placeholder="a\nb")])),
     Err(InvalidWidget(2, "placeholder contains NUL or a line break")),
@@ -440,9 +451,7 @@ test "placeholder and password are diffed, bound and validated" {
     Err(InvalidWidget(2, "unknown interactive bits")),
   )
   let host = MemoryHost::new(width=100, height=100)
-  assert_false(
-    Host::apply(host, [Create(1, 0, 0, "label", ""), SetPlaceholder(1, "x")]),
-  )
+  assert_false(Host::apply(host, [Create(1, 0, 0, "label", ""), SetPlaceholder(1, "x")]))
 }
 
 ///|
@@ -499,8 +508,8 @@ test "bound placeholder and password update with one patch each and no view" {
 test "open_external validates the target and queues OpenExternal" {
   let good = [
     "https://example.com/a?b=c#d", "http://localhost:8080", "mailto:kai@example.com",
-    "file:///home/kai/notes.txt", "/home/kai/notes.txt", "relative/doc.pdf", "C:\\Users\\kai\\doc.pdf",
-    "~/x.png", "HTTPS://EXAMPLE.COM",
+    "file:///home/kai/notes.txt", "/home/kai/notes.txt", "relative/doc.pdf",
+    "C:\\Users\\kai\\doc.pdf", "~/x.png", "HTTPS://EXAMPLE.COM",
   ]
   for t in good {
     assert_true(is_safe_external_target(t))
@@ -508,8 +517,8 @@ test "open_external validates the target and queues OpenExternal" {
   let bad = [
     "", " ", " https://a.b", "https://a.b ", "javascript:alert(1)", "data:text/html,x",
     "vbscript:x", "ftp://a.b/c", "ms-msdt:/id", "shell:startup", "http:///x", "https://",
-    "http:/a", "mailto:", "file:/etc/passwd", "file://", "-rf", "--version", "a\u{0}b",
-    "https://a.b/\n", "https://a.b/\r\nX: y", "https://a\u{7}.b", "/tmp/run.sh",
+    "http:/a", "mailto:", "file:/etc/passwd", "file://", "-rf", "--version",
+    "a\u{0}b", "https://a.b/\n", "https://a.b/\r\nX: y", "https://a\u{7}.b", "/tmp/run.sh",
     "C:\\Windows\\system32\\calc.exe", "x.EXE", "x.exe.", "file:///tmp/a.desktop",
     "/Applications/Foo.app", "payload.bat", "x.lnk",
   ]
@@ -551,14 +560,8 @@ test "FilesDropped reaches on_event with the window and paths" {
 ///|
 test "format_patch and format_event render the v8 messages" {
   assert_eq(format_patch(SetInteractive(2, 5)), "set-interactive id=2 flags=5")
-  assert_eq(
-    format_patch(SetPlaceholder(2, "q")),
-    "set-placeholder id=2 text=\"q\"",
-  )
-  assert_eq(
-    format_patch(SetPassword(2, true)),
-    "set-password id=2 password=true",
-  )
+  assert_eq(format_patch(SetPlaceholder(2, "q")), "set-placeholder id=2 text=\"q\"")
+  assert_eq(format_patch(SetPassword(2, true)), "set-password id=2 password=true")
   assert_eq(
     format_patch(OpenExternal("https://a.b")),
     "open-external target=\"https://a.b\"",

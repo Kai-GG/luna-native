@@ -86,23 +86,15 @@ test "GTK applies colours, opacity and font from a per-widget CSS provider" {
   assert_true(rgb_of(3, 0) != (200, 10, 20, 255))
   assert_eq(host_style(3, 12), 1000)
   // Updating replaces the old rules; a plain style resets everything.
-  assert_true(
-    host.apply([SetVisualStyle(2, vis(color=navy), @core.VisualBox::none())]),
-  )
+  assert_true(host.apply([SetVisualStyle(2, vis(color=navy), @core.VisualBox::none())]))
   assert_eq(rgb_of(2, 0), (0, 0, 128, 255))
   assert_true(host_style(2, 13) != 2000)
   assert_eq(host_style(2, 12), 1000)
   assert_true(rgb_of(2, 4) != (250, 240, 220, 255))
-  assert_true(
-    host.apply([
-      SetVisualStyle(2, @core.VisualStyle::new(), @core.VisualBox::none()),
-    ]),
-  )
+  assert_true(host.apply([SetVisualStyle(2, @core.VisualStyle::new(), @core.VisualBox::none())]))
   assert_true(rgb_of(2, 0) != (0, 0, 128, 255))
   // Unknown node.
-  assert_false(
-    host.apply([SetVisualStyle(99, vis(color=red), @core.VisualBox::none())]),
-  )
+  assert_false(host.apply([SetVisualStyle(99, vis(color=red), @core.VisualBox::none())]))
 }
 
 ///|
@@ -177,11 +169,7 @@ test "GTK containers paint their own background and survive restyling and remova
   // Re-style many times: the provider is reloaded in place, not stacked.
   for i in 0..<300 {
     let c = @core.Color::rgb(i % 256, 10, 10)
-    assert_true(
-      host.apply([
-        SetVisualStyle(2, vis(bg=c, opacity=0.9), @core.VisualBox::none()),
-      ]),
-    )
+    assert_true(host.apply([SetVisualStyle(2, vis(bg=c, opacity=0.9), @core.VisualBox::none())]))
   }
   assert_eq(rgb_of(2, 4), (299 % 256, 10, 10, 255))
   // Remove and remount the styled subtree repeatedly (providers are freed).
@@ -252,16 +240,8 @@ test "GTK styles a textarea, a checkbox and a toggle" {
   let paper = @core.Color::rgb(240, 250, 245)
   assert_true(
     host.apply([
-      SetVisualStyle(
-        2,
-        vis(color=ink, bg=paper, size=16.0, family="monospace"),
-        @core.VisualBox::none(),
-      ),
-      SetVisualStyle(
-        3,
-        vis(color=ink, size=15.0, weight=Bold),
-        @core.VisualBox::none(),
-      ),
+      SetVisualStyle(2, vis(color=ink, bg=paper, size=16.0, family="monospace"), @core.VisualBox::none()),
+      SetVisualStyle(3, vis(color=ink, size=15.0, weight=Bold), @core.VisualBox::none()),
       SetVisualStyle(4, vis(color=ink, bg=paper), @core.VisualBox::none()),
     ]),
   )

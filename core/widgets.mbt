@@ -692,10 +692,7 @@ pub fn Element::with_hover_style(
   self : Element,
   style : VisualStyle?,
 ) -> Element {
-  {
-    ..self,
-    ext: { ..self.ext, hover_style: style.map(fn(v) { v.normalize() }), },
-  }
+  { ..self, ext: { ..self.ext, hover_style: style.map(fn(v) { v.normalize() }), }, }
 }
 
 ///|
@@ -704,18 +701,12 @@ pub fn Element::with_pressed_style(
   self : Element,
   style : VisualStyle?,
 ) -> Element {
-  {
-    ..self,
-    ext: { ..self.ext, pressed_style: style.map(fn(v) { v.normalize() }), },
-  }
+  { ..self, ext: { ..self.ext, pressed_style: style.map(fn(v) { v.normalize() }), }, }
 }
 
 ///|
 /// The same `input` with a placeholder hint.
-pub fn Element::with_placeholder(
-  self : Element,
-  placeholder : String,
-) -> Element {
+pub fn Element::with_placeholder(self : Element, placeholder : String) -> Element {
   { ..self, ext: { ..self.ext, placeholder, }, }
 }
 
@@ -777,7 +768,7 @@ fn validate_ext(node : Element) -> TreeError? {
   if ext.interactive < 0 || ext.interactive > interact_all {
     return Some(InvalidWidget(id, "unknown interactive bits"))
   }
-  if effective_interactive(ext) != 0 && !is_interactive_kind(node.kind) {
+  if (effective_interactive(ext) != 0) && !is_interactive_kind(node.kind) {
     return Some(
       InvalidWidget(id, "only containers, labels and images are interactive"),
     )
@@ -785,9 +776,7 @@ fn validate_ext(node : Element) -> TreeError? {
   if (ext.focusable || ext.focus_style is Some(_)) &&
     !is_interactive_kind(node.kind) {
     return Some(
-      InvalidWidget(
-        id, "only containers, labels and images take focusable and focus_style",
-      ),
+      InvalidWidget(id, "only containers, labels and images take focusable and focus_style"),
     )
   }
   if ext.placeholder != "" || ext.password {

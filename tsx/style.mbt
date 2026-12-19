@@ -768,7 +768,9 @@ fn Gen::parse_template(self : Gen, s : String, off : Int32) -> String? {
         comps.push("@core.track_px(\{double_text(n)})")
       } else if w.has_suffix("%") &&
         is_number_text(substr(w, 0, w.length() - 1)) {
-        comps.push("@core.track_pct(\{pct_text(substr(w, 0, w.length() - 1))})")
+        comps.push(
+          "@core.track_pct(\{pct_text(substr(w, 0, w.length() - 1))})",
+        )
       } else {
         match self.parse_tsf(w, off) {
           Some(e) => comps.push("@core.GridTemplateComponent::Single(\{e})")
@@ -2031,7 +2033,11 @@ fn Gen::lower_style(
     )
   }
   if inset.any() {
-    set("inset", inset.rect("", "inset", base is Some(_)), inset.any_dynamic())
+    set(
+      "inset",
+      inset.rect("", "inset", base is Some(_)),
+      inset.any_dynamic(),
+    )
   }
   if border.any() {
     set(

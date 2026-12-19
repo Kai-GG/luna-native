@@ -620,8 +620,7 @@ fn[H, A] Session::has_pointer_look(self : Session[H, A], id : Int32) -> Bool {
   match find_mounted(self.mounted, id) {
     Some((_, mw, path)) =>
       match find_in_path(mw.win.root, path) {
-        Some(n) =>
-          n.ext.hover_style is Some(_) || n.ext.pressed_style is Some(_)
+        Some(n) => n.ext.hover_style is Some(_) || n.ext.pressed_style is Some(_)
         None => false
       }
     None => false
@@ -669,16 +668,8 @@ fn[H, A] Session::take_runtime_commands(
     match cmd {
       ScrollTo(id, x, y) => {
         self.scroll_offsets[id] = (
-          if x < 0 {
-            0
-          } else {
-            x
-          },
-          if y < 0 {
-            0
-          } else {
-            y
-          },
+          if x < 0 { 0 } else { x },
+          if y < 0 { 0 } else { y },
         )
         scrolls.push(cmd)
       }
@@ -686,12 +677,12 @@ fn[H, A] Session::take_runtime_commands(
         if win_id == 0 || self.mounted.contains(win_id) {
           now.push(cmd)
         }
-      FocusWindow(win_id)
-      | SetWindowSize(win_id, _, _)
-      | SetWindowPosition(win_id, _, _)
-      | CenterWindow(win_id)
-      | SetAlwaysOnTop(win_id, _)
-      | SetWindowConstraints(win_id, _, _, _, _) =>
+      FocusWindow(win_id) |
+      SetWindowSize(win_id, _, _) |
+      SetWindowPosition(win_id, _, _) |
+      CenterWindow(win_id) |
+      SetAlwaysOnTop(win_id, _) |
+      SetWindowConstraints(win_id, _, _, _, _) =>
         if win_id == 0 || self.mounted.contains(win_id) {
           now.push(cmd)
         }
@@ -1236,12 +1227,13 @@ pub fn[H : Host, A : App] Session::handle_event(
           }
         }
         Scrolled(id, x, y) => self.scroll_offsets[id] = (x, y)
-        Activated(win_id, active) =>
+        Activated(win_id, active) => {
           if active {
             self.active_window = win_id
           } else {
             self.dismiss_tooltips()
           }
+        }
         ThemeChanged(theme) => runtime.set_theme_value(theme)
         PointerEntered(id) =>
           if self.has_pointer_look(id) {

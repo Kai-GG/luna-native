@@ -30,7 +30,7 @@ fn adapt_arity(text : String, arity : Int32) -> String {
         if params.contains(",") || params.contains("(") || params == "" {
           text
         } else {
-          "fn(" + params + ", _) " + substr(text, i + 1, text.length())
+          "fn(" + params + ", _)" + substr(text, i + 1, text.length())
         }
       }
       None => text
@@ -105,9 +105,7 @@ fn Gen::look_prop(
       match a.value {
         Expr(toks) => {
           let out = self.lower_style(toks)
-          if out.base is Some(_) &&
-            out.fields.length() == 0 &&
-            out.visual.length() == 0 {
+          if out.base is Some(_) && out.fields.length() == 0 && out.visual.length() == 0 {
             self.err(
               a.off,
               "\{name} must be an object literal: \{name}={{ backgroundColor: \"#eef\" }}",
@@ -118,14 +116,9 @@ fn Gen::look_prop(
               "\{name} takes visual properties only (color, backgroundColor, borderColor, borderRadius, opacity, fontSize, fontWeight, fontFamily, textAlign): a layout property would move the neighbours on every hover",
             )
           } else if out.visual.length() == 0 {
-            self.err(
-              a.off,
-              "\{name} is empty; give it at least one visual property",
-            )
+            self.err(a.off, "\{name} is empty; give it at least one visual property")
           } else if out.is_dynamic() {
-            sink.push(
-              "rt.\{bind}(\{id}, fn() { Some(\{out.render_visual()}) })",
-            )
+            sink.push("rt.\{bind}(\{id}, fn() { Some(\{out.render_visual()}) })")
           } else {
             args.push("\{arg}=Some(\{out.render_visual()})")
           }
@@ -173,9 +166,7 @@ fn Gen::pointer_props(
   } else if body.length() > 0 {
     sink.push("rt.on_hover(\{id}, fn(h) { \{body.join("; ")} })")
   }
-  self.look_prop(
-    el, "hoverStyle", "bind_hover_style", "hover_style", id, args, sink,
-  )
+  self.look_prop(el, "hoverStyle", "bind_hover_style", "hover_style", id, args, sink)
   self.look_prop(
     el, "pressedStyle", "bind_pressed_style", "pressed_style", id, args, sink,
   )
@@ -351,9 +342,7 @@ fn Gen::input_extras(
   self.widget_prop(
     el, "placeholder", "bind_placeholder", "placeholder", id, args, sink,
   )
-  self.bool_arg(
-    el, "password", "bind_password", "password", false, id, args, sink,
-  )
+  self.bool_arg(el, "password", "bind_password", "password", false, id, args, sink)
   self.pointer_handler(el, "onSubmit", "on_submit", 0, id, sink)
 }
 
@@ -482,9 +471,7 @@ fn Gen::gen_virtual_list(
         scope.bind_name(ps[0].0, Accessor, ps[0].0)
         if ps.length() == 2 {
           if ps[1].0 == ps[0].0 {
-            self.err(
-              off, "the <VirtualList> item and index parameters need different names",
-            )
+            self.err(off, "the <VirtualList> item and index parameters need different names")
           }
           scope.bind_name(ps[1].0, Accessor, ps[1].0)
         }
@@ -493,8 +480,7 @@ fn Gen::gen_virtual_list(
         })
         if rows.exprs.length() != 1 {
           self.err(
-            row.tag_off,
-            "a <VirtualList> row must be exactly one element (it is mounted with a fixed height)",
+            row.tag_off, "a <VirtualList> row must be exactly one element (it is mounted with a fixed height)",
           )
         } else {
           let idx = if ps.length() == 2 { ps[1].0 } else { "_" }
@@ -566,8 +552,8 @@ fn Gen::gen_split_pane(
   sink : Array[String],
 ) -> String {
   self.check_attrs(el, [
-    "direction", "initialRatio", "ratio", "onResize", "minFirst", "minSecond", "dividerSize",
-    "style", "cursor", "id",
+    "direction", "initialRatio", "ratio", "onResize", "minFirst", "minSecond",
+    "dividerSize", "style", "cursor", "id",
   ])
   sink.push(self.mark(el.tag_off))
   let id = self.alloc_id(el, sink)
@@ -597,12 +583,11 @@ fn Gen::gen_split_pane(
     }
     None => ()
   }
-  for
-    p in [
-      ("minFirst", "min_first"),
-      ("minSecond", "min_second"),
-      ("dividerSize", "divider_size"),
-    ] {
+  for p in [
+    ("minFirst", "min_first"),
+    ("minSecond", "min_second"),
+    ("dividerSize", "divider_size"),
+  ] {
     match self.number_attr(el, p.0, as_double=true) {
       Some(v) => {
         skeleton_opts.write_string(", \{p.1}=\{v}")
@@ -637,13 +622,9 @@ fn Gen::gen_split_pane(
     match n {
       Element(_) | Expr(_, _) => pane_exprs.push(self.gen_nodes([n], sink))
       Text(_, off) =>
-        self.err(
-          off, "text is not allowed directly inside <SplitPane>; wrap it in <Text>",
-        )
+        self.err(off, "text is not allowed directly inside <SplitPane>; wrap it in <Text>")
       Render(_, _, off) =>
-        self.err(
-          off, "a render function is only allowed as the child of <For> or <VirtualList>",
-        )
+        self.err(off, "a render function is only allowed as the child of <For> or <VirtualList>")
     }
   }
   if pane_exprs.length() != 2 {
@@ -688,10 +669,7 @@ fn Gen::gen_tabs(self : Gen, el : ElementNode, sink : Array[String]) -> String {
             ""
           }
           None => {
-            self.err(
-              tab.tag_off,
-              "<Tab> needs an id=\"key\" that active / onChange use",
-            )
+            self.err(tab.tag_off, "<Tab> needs an id=\"key\" that active / onChange use")
             ""
           }
         }
@@ -726,24 +704,16 @@ fn Gen::gen_tabs(self : Gen, el : ElementNode, sink : Array[String]) -> String {
       }
       Text(s, off) =>
         if s != "" {
-          self.err(
-            off, "only <Tab> elements are allowed directly inside <Tabs>",
-          )
+          self.err(off, "only <Tab> elements are allowed directly inside <Tabs>")
         }
       Element(e) =>
-        self.err(
-          e.tag_off,
-          "only <Tab> elements are allowed directly inside <Tabs>, found <\{e.tag}>",
-        )
+        self.err(e.tag_off, "only <Tab> elements are allowed directly inside <Tabs>, found <\{e.tag}>")
       Expr(_, off) | Render(_, _, off) =>
         self.err(off, "only <Tab> elements are allowed directly inside <Tabs>")
     }
   }
   if keys.length() == 0 {
-    self.err(
-      el.tag_off,
-      "<Tabs> needs at least one <Tab id=\"...\" label=\"...\">",
-    )
+    self.err(el.tag_off, "<Tabs> needs at least one <Tab id=\"...\" label=\"...\">")
     return "@core.column(\{id}, [])"
   }
   let items_text = "[\n" + items.map(fn(i) { i + ",\n" }).join("") + "]"

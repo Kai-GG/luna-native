@@ -86,17 +86,11 @@ extern "C" fn luna_macos_debug_tray(what : Int32, k : Int32) -> Int32 = "luna_ma
 
 ///|
 #borrow(text)
-extern "C" fn luna_macos_debug_tray_title_is(
-  text : Bytes,
-  len : Int32,
-) -> Int32 = "luna_macos_debug_tray_title_is"
+extern "C" fn luna_macos_debug_tray_title_is(text : Bytes, len : Int32) -> Int32 = "luna_macos_debug_tray_title_is"
 
 ///|
 #borrow(text)
-extern "C" fn luna_macos_debug_last_notify_is(
-  text : Bytes,
-  len : Int32,
-) -> Int32 = "luna_macos_debug_last_notify_is"
+extern "C" fn luna_macos_debug_last_notify_is(text : Bytes, len : Int32) -> Int32 = "luna_macos_debug_last_notify_is"
 
 ///|
 /// Protocol v10 probes: what 0 focusable, 1 the focus view accepts first responder, 2 it is the first responder.
@@ -727,12 +721,7 @@ fn check_interactions(host : @common.NativeHost[@macos.MacShim]) -> Unit {
   )
   mouse(win, 0, 200, 80, 0)
   mouse(win, 4, 150, 80, 0)
-  expect_events(
-    host,
-    [PointerEntered(51)],
-    "a drag event without a press is not reported",
-    281,
-  )
+  expect_events(host, [PointerEntered(51)], "a drag event without a press is not reported", 281)
   mouse(win, 1, 190, 80, 1)
   mouse(win, 4, 200, 70, 0)
   mouse(win, 4, 200, 70, 0)
@@ -948,11 +937,7 @@ fn check_tray(host : @common.NativeHost[@macos.MacShim]) -> Unit {
     "Notify with LUNA_DISABLE_NOTIFY",
     305,
   )
-  check(
-    luna_macos_debug_tray(5, 0) >= 2,
-    "the muted notification is counted",
-    306,
-  )
+  check(luna_macos_debug_tray(5, 0) >= 2, "the muted notification is counted", 306)
   check(luna_macos_debug_tray(6, 0) == 0, "nothing was delivered", 307)
   // no tray yet
   check(luna_macos_debug_tray(0, 0) == 0, "no tray before SetTray", 310)
@@ -1026,7 +1011,9 @@ fn check_tray(host : @common.NativeHost[@macos.MacShim]) -> Unit {
 }
 
 ///|
-fn drain_all(host : @common.NativeHost[@macos.MacShim]) -> Array[@core.Event] {
+fn drain_all(
+  host : @common.NativeHost[@macos.MacShim],
+) -> Array[@core.Event] {
   let out = []
   while true {
     match host.try_next_typed_event() {
@@ -1098,11 +1085,7 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
   )
   // the Focus patch moves the first responder
   check(host.apply([@core.Patch::Focus(601)]), "Focus a container", 407)
-  check(
-    luna_macos_debug_focus(601, 2) == 1,
-    "the container is first responder",
-    408,
-  )
+  check(luna_macos_debug_focus(601, 2) == 1, "the container is first responder", 408)
   check(host.apply([@core.Patch::Focus(603)]), "Focus a label", 409)
   check(
     luna_macos_debug_focus(603, 2) == 1 && luna_macos_debug_focus(601, 2) == 0,
@@ -1121,18 +1104,10 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
   check(luna_macos_debug_focus(601, 2) == 1, "a click focuses the card", 413)
   mouse(win, 1, 380, 280, 1)
   mouse(win, 2, 380, 280, 1)
-  check(
-    luna_macos_debug_focus(601, 2) == 1,
-    "a click elsewhere keeps focus",
-    414,
-  )
+  check(luna_macos_debug_focus(601, 2) == 1, "a click elsewhere keeps focus", 414)
   mouse(win, 1, 40, 110, 1)
   mouse(win, 2, 40, 110, 1)
-  check(
-    luna_macos_debug_focus(603, 2) == 1,
-    "a click focuses the link label",
-    415,
-  )
+  check(luna_macos_debug_focus(603, 2) == 1, "a click focuses the link label", 415)
   check(
     host.apply([@core.Patch::SetFocusable(603, false)]),
     "SetFocusable off",
@@ -1145,26 +1120,10 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
   )
   ignore(drain_all(host))
   // navigation keys: reported by name; a focused container swallows them, an input keeps its arrows
-  check(
-    luna_macos_debug_key(125, 0, 601) == 1,
-    "ArrowDown is swallowed by a focused container",
-    420,
-  )
-  check(
-    luna_macos_debug_key(125, 0, 604) == 0,
-    "ArrowDown is left to an input",
-    421,
-  )
-  check(
-    luna_macos_debug_key(125, 0, 0) == 0,
-    "ArrowDown is left to AppKit with nothing focused",
-    422,
-  )
-  check(
-    luna_macos_debug_key(124, 0x20000, 601) == 1,
-    "Shift+ArrowRight is swallowed",
-    423,
-  )
+  check(luna_macos_debug_key(125, 0, 601) == 1, "ArrowDown is swallowed by a focused container", 420)
+  check(luna_macos_debug_key(125, 0, 604) == 0, "ArrowDown is left to an input", 421)
+  check(luna_macos_debug_key(125, 0, 0) == 0, "ArrowDown is left to AppKit with nothing focused", 422)
+  check(luna_macos_debug_key(124, 0x20000, 601) == 1, "Shift+ArrowRight is swallowed", 423)
   check(luna_macos_debug_key(115, 0, 601) == 1, "Home", 424)
   check(luna_macos_debug_key(119, 0, 601) == 1, "End", 425)
   check(luna_macos_debug_key(116, 0, 601) == 1, "PageUp", 426)
@@ -1204,11 +1163,7 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
     "an unknown window is refused (limits)",
     441,
   )
-  check(
-    !host.apply([@core.Patch::CenterWindow(99)]),
-    "an unknown window is refused (centre)",
-    442,
-  )
+  check(!host.apply([@core.Patch::CenterWindow(99)]), "an unknown window is refused (centre)", 442)
   check(
     host.apply([@core.Patch::SetWindowConstraints(win, 200, 120, 800, 600)]),
     "SetWindowConstraints",
@@ -1228,8 +1183,7 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
     445,
   )
   check(
-    luna_macos_debug_window(win, 0) == 0 &&
-    luna_macos_debug_window(win, 2) == 100000,
+    luna_macos_debug_window(win, 0) == 0 && luna_macos_debug_window(win, 2) == 100000,
     "no limit again",
     446,
   )
@@ -1259,9 +1213,7 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
     452,
   )
   let moved = drain_all(host).contains(@core.Event::WindowMoved(win, 120, 140))
-  println(
-    "luna-hardening: WindowMoved reported for the programmatic move: \{moved}",
-  )
+  println("luna-hardening: WindowMoved reported for the programmatic move: \{moved}")
   check(host.apply([@core.Patch::CenterWindow(win)]), "CenterWindow", 453)
   let (cx, cy) = @core.Host::window_position(host, win)
   check(
@@ -1272,11 +1224,7 @@ fn check_v10(host : @common.NativeHost[@macos.MacShim]) -> Unit {
   println("luna-hardening: window commands ok")
   // a one-shot timer
   check(!host.apply([@core.Patch::SetTimer(0, 10)]), "a timer needs a tag", 460)
-  check(
-    !host.apply([@core.Patch::SetTimer(7, -1)]),
-    "a timer needs a delay",
-    461,
-  )
+  check(!host.apply([@core.Patch::SetTimer(7, -1)]), "a timer needs a delay", 461)
   check(host.apply([@core.Patch::SetTimer(7, 20)]), "SetTimer", 462)
   let fired : Array[@core.Event] = []
   for _ in 0..<100 {

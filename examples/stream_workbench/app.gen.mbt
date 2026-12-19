@@ -110,14 +110,7 @@ pub struct StreamWorkbench {
 
 ///|
 pub fn StreamWorkbench::new() -> StreamWorkbench {
-  {
-    runtime: @core.Runtime::new(),
-    press: Map([]),
-    text: Map([]),
-    toggle: Map([]),
-    menu: Map([]),
-    shortcut: Map([]),
-  }
+  { runtime: @core.Runtime::new(), press: Map([]), text: Map([]), toggle: Map([]), menu: Map([]), shortcut: Map([]) }
 }
 
 ///|
@@ -128,355 +121,90 @@ pub impl @core.App for StreamWorkbench with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for StreamWorkbench with fn view(_) {
-  @core.column(
-    12,
-    [
-      @core.row(
-        13,
-        [
-          @core.label(14, "Stream & Log Workbench", style={
-            ..@core.Style::new(),
-            flex_grow: 1.0,
-            visual: {
-              ..@core.VisualStyle::new(),
-              font_size: Some(20.0),
-              font_weight: Some(@core.FontWeight::Bold),
-            },
-          }),
-          @core.label(15, "", style={
-            ..@core.Style::new(),
-            flex_shrink: 0.0,
-            padding: @core.edges_all(4.0),
-            visual: {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Semibold),
-              border_radius: 10.0,
-            },
-          }),
-          @core.label(16, "", style={
-            ..@core.Style::new(),
-            visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-          }),
-        ],
-        style={
-          ..@core.Style::new(),
-          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
-          gap: @core.gap_all(10.0),
-        },
-      ),
-      @core.row(
-        17,
-        [
-          @core.input(
-            18,
-            "",
-            style={ ..@core.Style::new(), flex_grow: 1.0, },
-            placeholder="https://... or fixture",
-          ),
-          @core.input(
-            19,
-            "",
-            style={ ..@core.Style::new(), width: @core.px(210.0), },
-            placeholder="Optional Bearer token...",
-            password=true,
-          ),
-          @core.button(20, "Connect"),
-          @core.button(21, "Stop"),
-        ],
-        style={
-          ..@core.Style::new(),
-          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
-          gap: @core.gap_all(8.0),
-        },
-      ),
-      @core.row(
-        22,
-        [
-          @core.progress(23, style={ ..@core.Style::new(), flex_grow: 1.0, }),
-          @core.label(24, "", style={
-            ..@core.Style::new(),
-            visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-          }),
-        ],
-        style={
-          ..@core.Style::new(),
-          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
-          gap: @core.gap_all(10.0),
-        },
-      ),
-      @core.column(25, []),
-      @core.row(
-        26,
-        [
-          @core.column(
-            27,
-            [
-              @core.label(28, "", style={
-                ..@core.Style::new(),
-                visual: {
-                  ..@core.VisualStyle::new(),
-                  font_size: Some(18.0),
-                  font_weight: Some(@core.FontWeight::Bold),
-                },
-              }),
-              @core.label(29, "Rows in the list", style={
-                ..@core.Style::new(),
-                visual: { ..@core.VisualStyle::new(), font_size: Some(11.0), },
-              }),
-            ],
-            style={
-              ..@core.Style::new(),
-              flex_grow: 1.0,
-              padding: @core.edges_all(8.0),
-              border: {
-                left: @core.lp_px(1.0),
-                right: @core.lp_px(1.0),
-                top: @core.lp_px(1.0),
-                bottom: @core.lp_px(1.0),
-              },
-              gap: @core.gap_all(2.0),
-              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
-            },
-          ),
-          @core.column(
-            30,
-            [
-              @core.label(31, "", style={
-                ..@core.Style::new(),
-                visual: {
-                  ..@core.VisualStyle::new(),
-                  font_size: Some(18.0),
-                  font_weight: Some(@core.FontWeight::Bold),
-                },
-              }),
-              @core.label(32, "Matching the filter", style={
-                ..@core.Style::new(),
-                visual: { ..@core.VisualStyle::new(), font_size: Some(11.0), },
-              }),
-            ],
-            style={
-              ..@core.Style::new(),
-              flex_grow: 1.0,
-              padding: @core.edges_all(8.0),
-              border: {
-                left: @core.lp_px(1.0),
-                right: @core.lp_px(1.0),
-                top: @core.lp_px(1.0),
-                bottom: @core.lp_px(1.0),
-              },
-              gap: @core.gap_all(2.0),
-              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
-            },
-          ),
-          @core.column(
-            33,
-            [
-              @core.label(34, "", style={
-                ..@core.Style::new(),
-                visual: {
-                  ..@core.VisualStyle::new(),
-                  font_size: Some(18.0),
-                  font_weight: Some(@core.FontWeight::Bold),
-                },
-              }),
-              @core.label(35, "Events this connection", style={
-                ..@core.Style::new(),
-                visual: { ..@core.VisualStyle::new(), font_size: Some(11.0), },
-              }),
-            ],
-            style={
-              ..@core.Style::new(),
-              flex_grow: 1.0,
-              padding: @core.edges_all(8.0),
-              border: {
-                left: @core.lp_px(1.0),
-                right: @core.lp_px(1.0),
-                top: @core.lp_px(1.0),
-                bottom: @core.lp_px(1.0),
-              },
-              gap: @core.gap_all(2.0),
-              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
-            },
-          ),
-          @core.column(
-            36,
-            [
-              @core.label(37, "", style={
-                ..@core.Style::new(),
-                visual: {
-                  ..@core.VisualStyle::new(),
-                  font_size: Some(18.0),
-                  font_weight: Some(@core.FontWeight::Bold),
-                },
-              }),
-              @core.label(38, "Received", style={
-                ..@core.Style::new(),
-                visual: { ..@core.VisualStyle::new(), font_size: Some(11.0), },
-              }),
-            ],
-            style={
-              ..@core.Style::new(),
-              flex_grow: 1.0,
-              padding: @core.edges_all(8.0),
-              border: {
-                left: @core.lp_px(1.0),
-                right: @core.lp_px(1.0),
-                top: @core.lp_px(1.0),
-                bottom: @core.lp_px(1.0),
-              },
-              gap: @core.gap_all(2.0),
-              visual: { ..@core.VisualStyle::new(), border_radius: 8.0, },
-            },
-          ),
-        ],
-        style={ ..@core.Style::new(), gap: @core.gap_all(8.0), },
-      ),
-      @core.split_pane_element(
-        39,
-        40,
-        41,
-        42,
-        [
-          @core.column(
-            43,
-            [
-              @core.row(
-                44,
-                [
-                  @core.input(
-                    45,
-                    "",
-                    style={ ..@core.Style::new(), flex_grow: 1.0, },
-                    placeholder="Filter rows (Enter)...",
-                  ),
-                  @core.button(46, "5,000 rows"),
-                  @core.button(47, "10,000 rows"),
-                  @core.button(48, "Clear"),
-                ],
-                style={
-                  ..@core.Style::new(),
-                  align_items: @core.AlignItems::new(
-                    @core.AlignItemsKeyword::Center,
-                  ),
-                  gap: @core.gap_all(6.0),
-                },
-              ),
-              @core.label(49, "", style={
-                ..@core.Style::new(),
-                visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-              }),
-              @core.column(50, []),
-              @core.virtual_list_element(51, 52, style={
-                ..@core.Style::new(),
-                flex_grow: 1.0,
-                border: {
-                  left: @core.lp_px(1.0),
-                  right: @core.lp_px(1.0),
-                  top: @core.lp_px(1.0),
-                  bottom: @core.lp_px(1.0),
-                },
-              }),
-            ],
-            style={
-              ..@core.Style::new(),
-              flex_grow: 1.0,
-              min_width: @core.lpa_px(0.0),
-              gap: @core.gap_all(6.0),
-            },
-          ),
-        ],
-        [
-          @core.column(
-            53,
-            [
-              @core.column(
-                54,
-                [
-                  @core.tab_bar_element(55, [
-                    {
-                      key: "inspector",
-                      label: "Inspector",
-                      tab_id: 57,
-                      label_id: 58,
-                    },
-                    {
-                      key: "notes",
-                      label: "Notes & Files",
-                      tab_id: 59,
-                      label_id: 60,
-                    },
-                    {
-                      key: "settings",
-                      label: "Settings & System",
-                      tab_id: 61,
-                      label_id: 62,
-                    },
-                  ]),
-                  @core.column(56, [], style={
-                    ..@core.Style::new(),
-                    flex_grow: 1.0,
-                  }),
-                ],
-                style={ ..@core.Style::new(), flex_grow: 1.0, },
-              ),
-            ],
-            style={
-              ..@core.Style::new(),
-              flex_grow: 1.0,
-              min_width: @core.lpa_px(0.0),
-              gap: @core.gap_all(6.0),
-            },
-          ),
-        ],
-        horizontal=true,
-        initial_ratio=0.56,
-        min_first=300.0,
-        min_second=320.0,
-        style={ ..@core.Style::new(), flex_grow: 1.0, },
-      ),
-      @core.label(63, "", style={
-        ..@core.Style::new(),
-        visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-      }),
-    ],
-    style={
-      ..@core.Style::new(),
-      padding: @core.edges_all(12.0),
-      gap: @core.gap_all(8.0),
-    },
-  )
+  @core.column(12, [
+    @core.row(13, [
+      @core.label(14, "Stream & Log Workbench", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold) } }),
+      @core.label(15, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+      @core.label(16, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(10.0) }),
+    @core.row(17, [
+      @core.input(18, "", style={ ..@core.Style::new(), flex_grow: 1.0 }, placeholder="https://... or fixture"),
+      @core.input(19, "", style={ ..@core.Style::new(), width: @core.px(210.0) }, placeholder="Optional Bearer token...", password=true),
+      @core.button(20, "Connect"),
+      @core.button(21, "Stop"),
+    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
+    @core.row(22, [
+      @core.progress(23, style={ ..@core.Style::new(), flex_grow: 1.0 }),
+      @core.label(24, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(10.0) }),
+    @core.column(25, []),
+    @core.row(26, [
+      @core.column(27, [
+        @core.label(28, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold) } }),
+        @core.label(29, "Rows in the list", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+      ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
+      @core.column(30, [
+        @core.label(31, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold) } }),
+        @core.label(32, "Matching the filter", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+      ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
+      @core.column(33, [
+        @core.label(34, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold) } }),
+        @core.label(35, "Events this connection", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+      ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
+      @core.column(36, [
+        @core.label(37, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold) } }),
+        @core.label(38, "Received", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+      ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(2.0), visual: { ..@core.VisualStyle::new(), border_radius: 8.0 } }),
+    ], style={ ..@core.Style::new(), gap: @core.gap_all(8.0) }),
+    @core.split_pane_element(39, 40, 41, 42, [
+      @core.column(43, [
+        @core.row(44, [
+          @core.input(45, "", style={ ..@core.Style::new(), flex_grow: 1.0 }, placeholder="Filter rows (Enter)..."),
+          @core.button(46, "5,000 rows"),
+          @core.button(47, "10,000 rows"),
+          @core.button(48, "Clear"),
+        ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(6.0) }),
+        @core.label(49, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+        @core.column(50, []),
+        @core.virtual_list_element(51, 52, style={ ..@core.Style::new(), flex_grow: 1.0, border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) } }),
+      ], style={ ..@core.Style::new(), flex_grow: 1.0, min_width: @core.lpa_px(0.0), gap: @core.gap_all(6.0) }),
+    ], [
+        @core.column(53, [
+          @core.column(54, [
+            @core.tab_bar_element(55, [
+              { key: "inspector", label: "Inspector", tab_id: 57, label_id: 58 },
+              { key: "notes", label: "Notes & Files", tab_id: 59, label_id: 60 },
+              { key: "settings", label: "Settings & System", tab_id: 61, label_id: 62 },
+            ]),
+            @core.column(56, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+          ], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+        ], style={ ..@core.Style::new(), flex_grow: 1.0, min_width: @core.lpa_px(0.0), gap: @core.gap_all(6.0) }),
+      ], horizontal=true, initial_ratio=0.56, min_first=300.0, min_second=320.0, style={ ..@core.Style::new(), flex_grow: 1.0 }),
+    @core.label(63, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+  ], style={ ..@core.Style::new(), padding: @core.edges_all(12.0), gap: @core.gap_all(8.0) })
 }
 
 ///|
 pub impl @core.App for StreamWorkbench with fn windows(self) {
   [
-    @core.Window::new(
-      0,
-      "Luna Native",
-      @core.App::view(self),
-      width=1100,
-      height=760,
-      menus=[
-        @core.menu("Stream", [
-          @core.menu_item(1, "Connect"),
-          @core.menu_item(2, "Stop"),
-          @core.menu_item(3, "Load 10,000 rows"),
-          @core.menu_separator(),
-          @core.menu_item(4, "Save session"),
-          @core.menu_item(5, "Reload session"),
-          @core.menu_item(6, "Send test notification"),
-          @core.menu_separator(),
-          @core.menu_item(7, "Quit"),
-        ]),
-      ],
-      shortcuts=[
+    @core.Window::new(0, "Luna Native", @core.App::view(self), width=1100, height=760, menus=[
+      @core.menu("Stream", [
+        @core.menu_item(1, "Connect"),
+        @core.menu_item(2, "Stop"),
+        @core.menu_item(3, "Load 10,000 rows"),
+        @core.menu_separator(),
+        @core.menu_item(4, "Save session"),
+        @core.menu_item(5, "Reload session"),
+        @core.menu_item(6, "Send test notification"),
+        @core.menu_separator(),
+        @core.menu_item(7, "Quit"),
+      ]),
+    ], shortcuts=[
         @core.shortcut(8, "Mod+Enter"),
         @core.shortcut(9, "Mod+S"),
         @core.shortcut(10, "Mod+L"),
         @core.shortcut(11, "Mod+K"),
-      ],
-    ),
+    ]),
   ]
 }
 
@@ -512,32 +240,19 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
   // @luna-tsx examples/stream_workbench/app.luna.tsx:32:3
   let flash = rt.create_signal("Starting...")
   // @luna-tsx examples/stream_workbench/app.luna.tsx:34:3
-  let store = rt.create_memo(fn() {
-    Store::{
-      url: url.get(),
-      filter: filter.get(),
-      notes: notes.get(),
-      tray: trayOn.get(),
-    }
-  })
+  let store = rt.create_memo(fn() { Store::{ url: url.get(), filter: filter.get(), notes: notes.get(), tray: trayOn.get() } })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:35:3
   let dirty = rt.create_memo(fn() { store.get() != saved.get() })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:36:3
   let running = rt.create_memo(fn() { is_running(model.get()) })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:37:3
-  let visible = rt.create_memo(fn() {
-    filter_rows(model.get().rows, filter.get())
-  })
+  let visible = rt.create_memo(fn() { filter_rows(model.get().rows, filter.get()) })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:38:3
-  let link = rt.create_memo(fn() {
-    inspect_link(model.get().rows, selected.get())
-  })
+  let link = rt.create_memo(fn() { inspect_link(model.get().rows, selected.get()) })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:39:3
   let bannerText = rt.create_memo(fn() { model.get().error })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:40:3
-  let windowTitle = rt.create_memo(fn() {
-    "Stream Workbench - \{phase_label(model.get())}\{if dirty.get() { " *" } else { "" }}"
-  })
+  let windowTitle = rt.create_memo(fn() { "Stream Workbench - \{phase_label(model.get())}\{if dirty.get() { " *" } else { "" }}" })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:43:3
   fn connect() {
     let problem = endpoint_error(url.get())
@@ -547,9 +262,7 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
       let target = endpoint_or_empty(url.get())
       model.update(fn(m) { model_begin(m, target) })
       flash.set("Connecting to \{target}")
-      start_stream(target, token.get(), fn(ev) {
-        model.update(fn(m) { model_apply(m, ev) })
-      })
+      start_stream(target, token.get(), fn(ev) { model.update(fn(m) { model_apply(m, ev) }) })
     }
   }
   // @luna-tsx examples/stream_workbench/app.luna.tsx:55:3
@@ -559,16 +272,12 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
     flash.set("Stopped the stream")
   }
   // @luna-tsx examples/stream_workbench/app.luna.tsx:61:3
-  fn generate(n : Int32) {
+  fn generate(n : Int) {
     rt.batch(fn() {
       selected.set(-1)
-      model.update(fn(m) {
-        model_load(m, "bench", bench_items(n), "Loaded \{n} benchmark rows")
-      })
+      model.update(fn(m) { model_load(m, "bench", bench_items(n), "Loaded \{n} benchmark rows") })
     })
-    flash.set(
-      "Loaded \{n} benchmark rows: scroll the list, the window keeps a constant number of widgets",
-    )
+    flash.set("Loaded \{n} benchmark rows: scroll the list, the window keeps a constant number of widgets")
   }
   // @luna-tsx examples/stream_workbench/app.luna.tsx:69:3
   fn clearRows() {
@@ -622,46 +331,21 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
   }
   // @luna-tsx examples/stream_workbench/app.luna.tsx:119:3
   fn exportSelected() {
-    export_async(
-      "inspect",
-      export_text(
-        notes.get(),
-        inspect_title(model.get().rows, selected.get()),
-        inspect_body(model.get().rows, selected.get()),
-      ),
-      fn(r) {
-        flash.set(
-          if r.has_prefix("error: ") {
-            "Export failed: \{r}"
-          } else {
-            "Exported to \{r}"
-          },
-        )
-      },
-    )
+    export_async("inspect", export_text(notes.get(), inspect_title(model.get().rows, selected.get()), inspect_body(model.get().rows, selected.get())), fn(r) { flash.set(if r.has_prefix("error: ") { "Export failed: \{r}" } else { "Exported to \{r}" }) })
   }
   // @luna-tsx examples/stream_workbench/app.luna.tsx:127:3
   fn sendTestNotification() {
-    ignore(
-      rt.notify(
-        "Luna Stream Workbench",
-        "Test notification: \{model.get().events} events, \{model.get().rows.length()} rows",
-      ),
-    )
-    flash.set(
-      "Sent a test notification (a headless or unbundled session shows none)",
-    )
+    ignore(rt.notify("Luna Stream Workbench", "Test notification: \{model.get().events} events, \{model.get().rows.length()} rows"))
+    flash.set("Sent a test notification (a headless or unbundled session shows none)")
   }
   // @luna-tsx examples/stream_workbench/app.luna.tsx:133:3
-  ignore(
-    rt.create_effect(fn() {
-      if trayOn.get() {
-        ignore(rt.set_tray(tray_spec(running.get())))
-      } else {
-        rt.remove_tray()
-      }
-    }),
-  )
+  ignore(rt.create_effect(fn() {
+    if trayOn.get() {
+      ignore(rt.set_tray(tray_spec(running.get())))
+    } else {
+      rt.remove_tray()
+    }
+  }))
   // @luna-tsx examples/stream_workbench/app.luna.tsx:142:3
   on_ready(fn() {
     load_store_async(fn(res) {
@@ -672,12 +356,7 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
         filterDraft.set(res.store.filter)
         notes.set(res.store.notes)
         trayOn.set(res.store.tray)
-        saved.set(Store::{
-          url: start,
-          filter: res.store.filter,
-          notes: res.store.notes,
-          tray: res.store.tray,
-        })
+        saved.set(Store::{ url: start, filter: res.store.filter, notes: res.store.notes, tray: res.store.tray })
         flash.set(res.message)
       })
     })
@@ -699,59 +378,18 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
   self.shortcut[9] = fn() { save() }
   self.shortcut[10] = fn() { rt.focus(id_url_input) }
   self.shortcut[11] = fn() { rt.focus(id_filter_input) }
-  rt.bind_visual_style(12, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      background_color: Some(rt.palette().surface),
-    }
-  })
-  rt.bind_visual_style(14, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(20.0),
-      font_weight: Some(@core.FontWeight::Bold),
-      color: Some(rt.palette().text),
-    }
-  })
+  rt.bind_visual_style(12, fn() { { ..@core.VisualStyle::new(), background_color: Some(rt.palette().surface) } })
+  rt.bind_visual_style(14, fn() { { ..@core.VisualStyle::new(), font_size: Some(20.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:184:12 <StatusPill>
-  rt.bind_visual_style(15, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(12.0),
-      font_weight: Some(@core.FontWeight::Semibold),
-      border_radius: 10.0,
-      background_color: Some(tone_bg(phase_tone(model.get()), rt.is_dark())),
-      color: Some(tone_fg(phase_tone(model.get()), rt.is_dark())),
-    }
-  })
+  rt.bind_visual_style(15, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg((phase_tone(model.get())), rt.is_dark())), color: Some(tone_fg((phase_tone(model.get())), rt.is_dark())) } })
   rt.bind_text(15, fn() { "\{(phase_label(model.get()))}" })
-  rt.bind_visual_style(16, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(12.0),
-      color: Some(rt.palette().muted),
-    }
-  })
-  rt.bind_text(16, fn() {
-    "\{if rt.is_dark() { "Dark theme" } else { "Light theme" }}"
-  })
-  rt.bind_visual_style(18, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      color: Some(rt.palette().text),
-      background_color: Some(rt.palette().input),
-    }
-  })
+  rt.bind_visual_style(16, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  rt.bind_text(16, fn() { "\{if rt.is_dark() { "Dark theme" } else { "Light theme" }}" })
+  rt.bind_visual_style(18, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
   self.text[18] = fn(t) { url.set(t) }
   rt.on_submit(18, fn() { connect() })
   rt.bind_text(18, fn() { url.get() })
-  rt.bind_visual_style(19, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      color: Some(rt.palette().text),
-      background_color: Some(rt.palette().input),
-    }
-  })
+  rt.bind_visual_style(19, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
   self.text[19] = fn(t) { token.set(t) }
   rt.on_submit(19, fn() { connect() })
   rt.bind_text(19, fn() { token.get() })
@@ -761,455 +399,127 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
   self.press[21] = fn() { stop() }
   rt.bind_value(23, fn() { progress_value(model.get()) })
   rt.bind_indeterminate(23, fn() { progress_indeterminate(model.get()) })
-  rt.bind_visual_style(24, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(12.0),
-      color: Some(rt.palette().muted),
-    }
-  })
+  rt.bind_visual_style(24, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
   rt.bind_text(24, fn() { "\{progress_text(model.get())}" })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:214:10
   rt.show(25, fn() { bannerText.get() != "" }, fn() {
     let _id1 = rt.new_id()
-    rt.bind_visual_style(_id1, fn() {
-      {
-        ..@core.VisualStyle::new(),
-        border_radius: 6.0,
-        background_color: Some(rt.palette().danger),
-      }
-    })
+    rt.bind_visual_style(_id1, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, background_color: Some(rt.palette().danger) } })
     let _id2 = rt.new_id()
-    rt.bind_visual_style(_id2, fn() {
-      {
-        ..@core.VisualStyle::new(),
-        color: Some(rt.palette().on_danger),
-        font_size: Some(13.0),
-      }
-    })
+    rt.bind_visual_style(_id2, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().on_danger), font_size: Some(13.0) } })
     rt.bind_text(_id2, fn() { "\{bannerText.get()}" })
     let _id3 = rt.new_id()
     self.press[_id3] = fn() { model.update(fn(m) { model_dismiss_error(m) }) }
     rt.on_cleanup(fn() { self.press.remove(_id3) })
-    @core.row(
-      _id1,
-      [
-        @core.label(_id2, "", style={
-          ..@core.Style::new(),
-          flex_grow: 1.0,
-          visual: { ..@core.VisualStyle::new(), font_size: Some(13.0), },
-        }),
-        @core.button(_id3, "Dismiss"),
-      ],
-      style={
-        ..@core.Style::new(),
-        align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
-        padding: @core.edges_all(8.0),
-        gap: @core.gap_all(8.0),
-        visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
-      },
-    )
+    @core.row(_id1, [
+      @core.label(_id2, "", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_size: Some(13.0) } }),
+      @core.button(_id3, "Dismiss"),
+    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: @core.edges_all(8.0), gap: @core.gap_all(8.0), visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } })
   })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:228:12 <MetricCard>
-  rt.bind_visual_style(27, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      border_radius: 8.0,
-      border_color: if false {
-        Some(rt.palette().accent)
-      } else {
-        Some(rt.palette().border)
-      },
-      background_color: Some(rt.palette().card),
-    }
-  })
-  rt.bind_visual_style(28, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(18.0),
-      font_weight: Some(@core.FontWeight::Bold),
-      color: Some(rt.palette().text),
-    }
-  })
+  rt.bind_visual_style(27, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: if false { Some(rt.palette().accent) } else { Some(rt.palette().border) }, background_color: Some(rt.palette().card) } })
+  rt.bind_visual_style(28, fn() { { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(28, fn() { "\{model.get().rows.length()}" })
-  rt.bind_visual_style(29, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(11.0),
-      color: Some(rt.palette().muted),
-    }
-  })
+  rt.bind_visual_style(29, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:229:12 <MetricCard>
-  rt.bind_visual_style(30, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      border_radius: 8.0,
-      border_color: if false {
-        Some(rt.palette().accent)
-      } else {
-        Some(rt.palette().border)
-      },
-      background_color: Some(rt.palette().card),
-    }
-  })
-  rt.bind_visual_style(31, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(18.0),
-      font_weight: Some(@core.FontWeight::Bold),
-      color: Some(rt.palette().text),
-    }
-  })
+  rt.bind_visual_style(30, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: if false { Some(rt.palette().accent) } else { Some(rt.palette().border) }, background_color: Some(rt.palette().card) } })
+  rt.bind_visual_style(31, fn() { { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(31, fn() { "\{visible.get().length()}" })
-  rt.bind_visual_style(32, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(11.0),
-      color: Some(rt.palette().muted),
-    }
-  })
+  rt.bind_visual_style(32, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:230:12 <MetricCard>
-  rt.bind_visual_style(33, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      border_radius: 8.0,
-      border_color: if running.get() {
-        Some(rt.palette().accent)
-      } else {
-        Some(rt.palette().border)
-      },
-      background_color: Some(rt.palette().card),
-    }
-  })
-  rt.bind_visual_style(34, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(18.0),
-      font_weight: Some(@core.FontWeight::Bold),
-      color: Some(rt.palette().text),
-    }
-  })
+  rt.bind_visual_style(33, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: if (running.get()) { Some(rt.palette().accent) } else { Some(rt.palette().border) }, background_color: Some(rt.palette().card) } })
+  rt.bind_visual_style(34, fn() { { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(34, fn() { "\{model.get().events}" })
-  rt.bind_visual_style(35, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(11.0),
-      color: Some(rt.palette().muted),
-    }
-  })
+  rt.bind_visual_style(35, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:231:12 <MetricCard>
-  rt.bind_visual_style(36, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      border_radius: 8.0,
-      border_color: if running.get() {
-        Some(rt.palette().accent)
-      } else {
-        Some(rt.palette().border)
-      },
-      background_color: Some(rt.palette().card),
-    }
-  })
-  rt.bind_visual_style(37, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(18.0),
-      font_weight: Some(@core.FontWeight::Bold),
-      color: Some(rt.palette().text),
-    }
-  })
+  rt.bind_visual_style(36, fn() { { ..@core.VisualStyle::new(), border_radius: 8.0, border_color: if (running.get()) { Some(rt.palette().accent) } else { Some(rt.palette().border) }, background_color: Some(rt.palette().card) } })
+  rt.bind_visual_style(37, fn() { { ..@core.VisualStyle::new(), font_size: Some(18.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
   rt.bind_text(37, fn() { "\{(format_bytes(model.get().bytes))}" })
-  rt.bind_visual_style(38, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(11.0),
-      color: Some(rt.palette().muted),
-    }
-  })
+  rt.bind_visual_style(38, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:234:10
-  rt.bind_visual_style(45, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      color: Some(rt.palette().text),
-      background_color: Some(rt.palette().input),
-    }
-  })
+  rt.bind_visual_style(45, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
   self.text[45] = fn(t) { filterDraft.set(t) }
   rt.on_submit(45, fn() { filter.set(filterDraft.get()) })
   rt.bind_text(45, fn() { filterDraft.get() })
   self.press[46] = fn() { generate(5000) }
   self.press[47] = fn() { generate(10000) }
   self.press[48] = fn() { clearRows() }
-  rt.bind_visual_style(49, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(12.0),
-      color: Some(rt.palette().muted),
-    }
-  })
-  rt.bind_text(49, fn() {
-    "\{visible.get().length()} of \{model.get().rows.length()} rows"
-  })
+  rt.bind_visual_style(49, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+  rt.bind_text(49, fn() { "\{visible.get().length()} of \{model.get().rows.length()} rows" })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:250:14
   rt.show(50, fn() { visible.get().length() == 0 }, fn() {
     // @luna-tsx examples/stream_workbench/app.luna.tsx:251:16 <EmptyState>
     let _id4 = rt.new_id()
     // @luna-tsx examples/stream_workbench/components.luna.tsx:81:8
     let _id5 = rt.new_id()
-    rt.show(
-      _id5,
-      fn() { running.get() && model.get().rows.length() == 0 },
-      fn() {
-        let _id6 = rt.new_id()
-        rt.bind_visual_style(_id6, fn() {
-          {
-            ..@core.VisualStyle::new(),
-            font_size: Some(14.0),
-            color: Some(rt.palette().accent),
-          }
-        })
-        @core.label(_id6, "Waiting for the first event...", style={
-          ..@core.Style::new(),
-          visual: { ..@core.VisualStyle::new(), font_size: Some(14.0), },
-        })
-      },
-      else_=fn() {
+    rt.show(_id5, fn() { (running.get() && model.get().rows.length() == 0) }, fn() {
+      let _id6 = rt.new_id()
+      rt.bind_visual_style(_id6, fn() { { ..@core.VisualStyle::new(), font_size: Some(14.0), color: Some(rt.palette().accent) } })
+      @core.label(_id6, "Waiting for the first event...", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(14.0) } })
+    }, else_=fn() {
         let _id7 = rt.new_id()
-        rt.bind_visual_style(_id7, fn() {
-          {
-            ..@core.VisualStyle::new(),
-            font_size: Some(14.0),
-            font_weight: Some(@core.FontWeight::Semibold),
-            color: Some(rt.palette().text),
-          }
-        })
-        rt.bind_text(_id7, fn() {
-          "\{(if filter.get() == "" { "No rows yet" } else { "No row matches the filter" })}"
-        })
-        @core.label(_id7, "", style={
-          ..@core.Style::new(),
-          visual: {
-            ..@core.VisualStyle::new(),
-            font_size: Some(14.0),
-            font_weight: Some(@core.FontWeight::Semibold),
-          },
-        })
-      },
-    )
+        rt.bind_visual_style(_id7, fn() { { ..@core.VisualStyle::new(), font_size: Some(14.0), font_weight: Some(@core.FontWeight::Semibold), color: Some(rt.palette().text) } })
+        rt.bind_text(_id7, fn() { "\{(if filter.get() == "" { "No rows yet" } else { "No row matches the filter" })}" })
+        @core.label(_id7, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(14.0), font_weight: Some(@core.FontWeight::Semibold) } })
+    })
     // @luna-tsx examples/stream_workbench/components.luna.tsx:86:8
     let _id8 = rt.new_id()
-    rt.show(
-      _id8,
-      fn() {
-        (if filter.get() == "" {
-          "Connect to a stream, load benchmark rows, or drop a .log file here."
-        } else {
-          "Clear the filter box and press Enter."
-        }) !=
-        ""
-      },
-      fn() {
-        let _id9 = rt.new_id()
-        rt.bind_visual_style(_id9, fn() {
-          {
-            ..@core.VisualStyle::new(),
-            font_size: Some(12.0),
-            color: Some(rt.palette().muted),
-          }
-        })
-        rt.bind_text(_id9, fn() {
-          "\{(if filter.get() == "" { "Connect to a stream, load benchmark rows, or drop a .log file here." } else { "Clear the filter box and press Enter." })}"
-        })
-        @core.label(_id9, "", style={
-          ..@core.Style::new(),
-          visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-        })
-      },
-    )
-    @core.column(_id4, [@core.column(_id5, []), @core.column(_id8, [])], style={
-      ..@core.Style::new(),
-      align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
-      padding: @core.edges_all(16.0),
-      gap: @core.gap_all(6.0),
+    rt.show(_id8, fn() { (if filter.get() == "" { "Connect to a stream, load benchmark rows, or drop a .log file here." } else { "Clear the filter box and press Enter." }) != "" }, fn() {
+      let _id9 = rt.new_id()
+      rt.bind_visual_style(_id9, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+      rt.bind_text(_id9, fn() { "\{(if filter.get() == "" { "Connect to a stream, load benchmark rows, or drop a .log file here." } else { "Clear the filter box and press Enter." })}" })
+      @core.label(_id9, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } })
     })
+    @core.column(_id4, [
+      @core.column(_id5, []),
+      @core.column(_id8, []),
+    ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: @core.edges_all(16.0), gap: @core.gap_all(6.0) })
   })
   // @luna-tsx examples/stream_workbench/app.luna.tsx:257:14
-  rt.bind_visual_style(51, fn() {
-    { ..@core.VisualStyle::new(), border_color: Some(rt.palette().border), }
-  })
-  rt.bind_virtual_list(
-    51,
-    52,
-    fn() { visible.get() },
-    fn(r) { r.id },
-    fn(row, _index) {
-      // @luna-tsx examples/stream_workbench/app.luna.tsx:267:18 <StreamRow>
-      let _id10 = rt.new_id()
-      rt.bind_visual_style(_id10, fn() {
-        {
-          ..@core.VisualStyle::new(),
-          background_color: if selected.get() == row().id {
-            Some(select_bg(rt.is_dark()))
-          } else {
-            Some(rt.palette().card)
-          },
-          border_color: Some(rt.palette().border),
-        }
-      })
-      rt.on_click(_id10, fn() { (fn() { selected.set(row().id) })() })
-      rt.bind_hover_style(_id10, fn() {
-        Some({
-          ..@core.VisualStyle::new(),
-          background_color: Some(hover_bg(rt.is_dark())),
-        })
-      })
-      rt.bind_pressed_style(_id10, fn() {
-        Some({
-          ..@core.VisualStyle::new(),
-          background_color: Some(press_bg(rt.is_dark())),
-        })
-      })
-      let _id11 = rt.new_id()
-      rt.bind_visual_style(_id11, fn() {
-        {
-          ..@core.VisualStyle::new(),
-          font_size: Some(11.0),
-          color: Some(rt.palette().muted),
-        }
-      })
-      rt.bind_text(_id11, fn() { "#\{(row().id)}" })
-      // @luna-tsx examples/stream_workbench/components.luna.tsx:70:8 <StatusPill>
-      let _id12 = rt.new_id()
-      rt.bind_visual_style(_id12, fn() {
-        {
-          ..@core.VisualStyle::new(),
-          font_size: Some(12.0),
-          font_weight: Some(@core.FontWeight::Semibold),
-          border_radius: 10.0,
-          background_color: Some(tone_bg(row_tone(row()), rt.is_dark())),
-          color: Some(tone_fg(row_tone(row()), rt.is_dark())),
-        }
-      })
-      rt.bind_text(_id12, fn() { "\{((row().kind))}" })
-      let _id13 = rt.new_id()
-      rt.bind_visual_style(_id13, fn() {
-        {
-          ..@core.VisualStyle::new(),
-          font_size: Some(13.0),
-          color: Some(rt.palette().text),
-        }
-      })
-      rt.bind_text(_id13, fn() { "\{(row_summary(row()))}" })
-      @core.row(
-        _id10,
-        [
-          @core.label(_id11, "", style={
-            ..@core.Style::new(),
-            width: @core.px(52.0),
-            flex_shrink: 0.0,
-            visual: { ..@core.VisualStyle::new(), font_size: Some(11.0), },
-          }),
-          @core.label(_id12, "", style={
-            ..@core.Style::new(),
-            flex_shrink: 0.0,
-            padding: @core.edges_all(4.0),
-            visual: {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Semibold),
-              border_radius: 10.0,
-            },
-          }),
-          @core.label(_id13, "", style={
-            ..@core.Style::new(),
-            flex_grow: 1.0,
-            min_width: @core.lpa_px(0.0),
-            visual: { ..@core.VisualStyle::new(), font_size: Some(13.0), },
-          }),
-        ],
-        style={
-          ..@core.Style::new(),
-          height: @core.px(28.0),
-          align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center),
-          padding: {
-            left: @core.lp_px(6.0),
-            right: @core.lp_px(6.0),
-            top: @core.lp_px(0.0),
-            bottom: @core.lp_px(0.0),
-          },
-          border: {
-            left: @core.lp_px(0.0),
-            right: @core.lp_px(0.0),
-            top: @core.lp_px(0.0),
-            bottom: @core.lp_px(1.0),
-          },
-          gap: @core.gap_all(8.0),
-          overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Hidden, },
-        },
-      )
-    },
-    item_height=28.0,
-    overscan=4,
-    viewport=420,
-  )
+  rt.bind_visual_style(51, fn() { { ..@core.VisualStyle::new(), border_color: Some(rt.palette().border) } })
+  rt.bind_virtual_list(51, 52, fn() { visible.get() }, fn(r) { r.id }, fn(row, _index) {
+    // @luna-tsx examples/stream_workbench/app.luna.tsx:267:18 <StreamRow>
+    let _id10 = rt.new_id()
+    rt.bind_visual_style(_id10, fn() { { ..@core.VisualStyle::new(), background_color: if (selected.get() == row().id) { Some(select_bg(rt.is_dark())) } else { Some(rt.palette().card) }, border_color: Some(rt.palette().border) } })
+    rt.on_click(_id10, fn() { (fn() { selected.set(row().id) })() })
+    rt.bind_hover_style(_id10, fn() { Some({ ..@core.VisualStyle::new(), background_color: Some(hover_bg(rt.is_dark())) }) })
+    rt.bind_pressed_style(_id10, fn() { Some({ ..@core.VisualStyle::new(), background_color: Some(press_bg(rt.is_dark())) }) })
+    let _id11 = rt.new_id()
+    rt.bind_visual_style(_id11, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
+    rt.bind_text(_id11, fn() { "#\{(row().id)}" })
+    // @luna-tsx examples/stream_workbench/components.luna.tsx:70:8 <StatusPill>
+    let _id12 = rt.new_id()
+    rt.bind_visual_style(_id12, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0, background_color: Some(tone_bg(((row_tone(row()))), rt.is_dark())), color: Some(tone_fg(((row_tone(row()))), rt.is_dark())) } })
+    rt.bind_text(_id12, fn() { "\{((row().kind))}" })
+    let _id13 = rt.new_id()
+    rt.bind_visual_style(_id13, fn() { { ..@core.VisualStyle::new(), font_size: Some(13.0), color: Some(rt.palette().text) } })
+    rt.bind_text(_id13, fn() { "\{(row_summary(row()))}" })
+    @core.row(_id10, [
+      @core.label(_id11, "", style={ ..@core.Style::new(), width: @core.px(52.0), flex_shrink: 0.0, visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+      @core.label(_id12, "", style={ ..@core.Style::new(), flex_shrink: 0.0, padding: @core.edges_all(4.0), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Semibold), border_radius: 10.0 } }),
+      @core.label(_id13, "", style={ ..@core.Style::new(), flex_grow: 1.0, min_width: @core.lpa_px(0.0), visual: { ..@core.VisualStyle::new(), font_size: Some(13.0) } }),
+    ], style={ ..@core.Style::new(), height: @core.px(28.0), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), padding: { left: @core.lp_px(6.0), right: @core.lp_px(6.0), top: @core.lp_px(0.0), bottom: @core.lp_px(0.0) }, border: { left: @core.lp_px(0.0), right: @core.lp_px(0.0), top: @core.lp_px(0.0), bottom: @core.lp_px(1.0) }, gap: @core.gap_all(8.0), overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Hidden } })
+  }, item_height=28.0, overscan=4, viewport=420)
   // @luna-tsx examples/stream_workbench/app.luna.tsx:280:14
-  rt.bind_tabs(
-    [
-      { key: "inspector", label: "Inspector", tab_id: 57, label_id: 58, },
-      { key: "notes", label: "Notes & Files", tab_id: 59, label_id: 60, },
-      { key: "settings", label: "Settings & System", tab_id: 61, label_id: 62, },
-    ],
-    fn() { tab.get() },
-    fn(k) { tab.set(k) },
-    56,
-    fn(k) {
+  rt.bind_tabs([
+    { key: "inspector", label: "Inspector", tab_id: 57, label_id: 58 },
+    { key: "notes", label: "Notes & Files", tab_id: 59, label_id: 60 },
+    { key: "settings", label: "Settings & System", tab_id: 61, label_id: 62 },
+  ], fn() { tab.get() }, fn(k) { tab.set(k) }, 56, fn(k) {
       match k {
         "inspector" => {
           let _id14 = rt.new_id()
           let _id15 = rt.new_id()
-          rt.bind_visual_style(_id15, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(15.0),
-              font_weight: Some(@core.FontWeight::Bold),
-              color: Some(rt.palette().text),
-            }
-          })
-          rt.bind_text(_id15, fn() {
-            "\{inspect_title(model.get().rows, selected.get())}"
-          })
+          rt.bind_visual_style(_id15, fn() { { ..@core.VisualStyle::new(), font_size: Some(15.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().text) } })
+          rt.bind_text(_id15, fn() { "\{inspect_title(model.get().rows, selected.get())}" })
           let _id16 = rt.new_id()
-          rt.bind_visual_style(_id16, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(11.0),
-              color: Some(rt.palette().muted),
-            }
-          })
-          rt.bind_text(_id16, fn() {
-            "\{inspect_meta(model.get().rows, selected.get())}"
-          })
+          rt.bind_visual_style(_id16, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
+          rt.bind_text(_id16, fn() { "\{inspect_meta(model.get().rows, selected.get())}" })
           let _id17 = rt.new_id()
-          rt.bind_visual_style(_id17, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              border_radius: 6.0,
-              border_color: Some(rt.palette().border),
-              background_color: Some(rt.palette().card),
-            }
-          })
+          rt.bind_visual_style(_id17, fn() { { ..@core.VisualStyle::new(), border_radius: 6.0, border_color: Some(rt.palette().border), background_color: Some(rt.palette().card) } })
           let _id18 = rt.new_id()
-          rt.bind_visual_style(_id18, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_family: Some("monospace"),
-              color: Some(rt.palette().text),
-            }
-          })
-          rt.bind_text(_id18, fn() {
-            "\{inspect_body(model.get().rows, selected.get())}"
-          })
+          rt.bind_visual_style(_id18, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_family: Some("monospace"), color: Some(rt.palette().text) } })
+          rt.bind_text(_id18, fn() { "\{inspect_body(model.get().rows, selected.get())}" })
           let _id19 = rt.new_id()
           let _id20 = rt.new_id()
           rt.bind_enabled(_id20, fn() { link.get() != "" })
@@ -1217,118 +527,37 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
           rt.on_cleanup(fn() { self.press.remove(_id20) })
           let _id21 = rt.new_id()
           rt.bind_enabled(_id21, fn() { selected.get() >= 0 })
-          self.press[_id21] = fn() {
-            rt.set_clipboard(inspect_body(model.get().rows, selected.get()))
-          }
+          self.press[_id21] = fn() { rt.set_clipboard(inspect_body(model.get().rows, selected.get())) }
           rt.on_cleanup(fn() { self.press.remove(_id21) })
           let _id22 = rt.new_id()
           rt.bind_enabled(_id22, fn() { selected.get() >= 0 })
           self.press[_id22] = fn() { exportSelected() }
           rt.on_cleanup(fn() { self.press.remove(_id22) })
           let _id23 = rt.new_id()
-          rt.bind_visual_style(_id23, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(11.0),
-              color: Some(rt.palette().muted),
-            }
-          })
-          rt.bind_text(_id23, fn() {
-            "\{if link.get() == "" { "no link in this row" } else { link.get() }}"
-          })
+          rt.bind_visual_style(_id23, fn() { { ..@core.VisualStyle::new(), font_size: Some(11.0), color: Some(rt.palette().muted) } })
+          rt.bind_text(_id23, fn() { "\{if link.get() == "" { "no link in this row" } else { link.get() }}" })
           [
-            @core.column(
-              _id14,
-              [
-                @core.label(_id15, "", style={
-                  ..@core.Style::new(),
-                  visual: {
-                    ..@core.VisualStyle::new(),
-                    font_size: Some(15.0),
-                    font_weight: Some(@core.FontWeight::Bold),
-                  },
-                }),
-                @core.label(_id16, "", style={
-                  ..@core.Style::new(),
-                  visual: { ..@core.VisualStyle::new(), font_size: Some(11.0), },
-                }),
-                @core.scroll(
-                  _id17,
-                  [
-                    @core.label(_id18, "", style={
-                      ..@core.Style::new(),
-                      visual: {
-                        ..@core.VisualStyle::new(),
-                        font_size: Some(12.0),
-                        font_family: Some("monospace"),
-                      },
-                    }),
-                  ],
-                  style={
-                    ..@core.Style::new(),
-                    flex_grow: 1.0,
-                    padding: @core.edges_all(6.0),
-                    border: {
-                      left: @core.lp_px(1.0),
-                      right: @core.lp_px(1.0),
-                      top: @core.lp_px(1.0),
-                      bottom: @core.lp_px(1.0),
-                    },
-                    visual: { ..@core.VisualStyle::new(), border_radius: 6.0, },
-                  },
-                ),
-                @core.row(
-                  _id19,
-                  [
-                    @core.button(_id20, "Open link"),
-                    @core.button(_id21, "Copy"),
-                    @core.button(_id22, "Export"),
-                    @core.label(_id23, "", style={
-                      ..@core.Style::new(),
-                      flex_grow: 1.0,
-                      visual: {
-                        ..@core.VisualStyle::new(),
-                        font_size: Some(11.0),
-                      },
-                    }),
-                  ],
-                  style={
-                    ..@core.Style::new(),
-                    align_items: @core.AlignItems::new(
-                      @core.AlignItemsKeyword::Center,
-                    ),
-                    gap: @core.gap_all(8.0),
-                  },
-                ),
-              ],
-              style={
-                ..@core.Style::new(),
-                flex_grow: 1.0,
-                padding: @core.edges_all(6.0),
-                gap: @core.gap_all(6.0),
-              },
-            ),
+            @core.column(_id14, [
+              @core.label(_id15, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(15.0), font_weight: Some(@core.FontWeight::Bold) } }),
+              @core.label(_id16, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+              @core.scroll(_id17, [
+                @core.label(_id18, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_family: Some("monospace") } }),
+              ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(6.0), border: { left: @core.lp_px(1.0), right: @core.lp_px(1.0), top: @core.lp_px(1.0), bottom: @core.lp_px(1.0) }, visual: { ..@core.VisualStyle::new(), border_radius: 6.0 } }),
+              @core.row(_id19, [
+                @core.button(_id20, "Open link"),
+                @core.button(_id21, "Copy"),
+                @core.button(_id22, "Export"),
+                @core.label(_id23, "", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_size: Some(11.0) } }),
+              ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
+            ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(6.0), gap: @core.gap_all(6.0) }),
           ]
         }
         "notes" => {
           let _id24 = rt.new_id()
           let _id25 = rt.new_id()
-          rt.bind_visual_style(_id25, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Bold),
-              color: Some(rt.palette().muted),
-            }
-          })
+          rt.bind_visual_style(_id25, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
           let _id26 = rt.new_id()
-          rt.bind_visual_style(_id26, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              color: Some(rt.palette().text),
-              background_color: Some(rt.palette().input),
-            }
-          })
+          rt.bind_visual_style(_id26, fn() { { ..@core.VisualStyle::new(), color: Some(rt.palette().text), background_color: Some(rt.palette().input) } })
           self.text[_id26] = fn(t) { notes.set(t) }
           rt.on_cleanup(fn() { self.text.remove(_id26) })
           rt.bind_text(_id26, fn() { notes.get() })
@@ -1340,135 +569,36 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
           self.press[_id29] = fn() { reload() }
           rt.on_cleanup(fn() { self.press.remove(_id29) })
           let _id30 = rt.new_id()
-          rt.bind_visual_style(_id30, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Semibold),
-              color: if dirty.get() {
-                Some(rt.palette().accent)
-              } else {
-                Some(rt.palette().muted)
-              },
-            }
-          })
-          rt.bind_text(_id30, fn() {
-            "\{if dirty.get() { "Unsaved changes" } else { "All changes saved" }}"
-          })
+          rt.bind_visual_style(_id30, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Semibold), color: if dirty.get() { Some(rt.palette().accent) } else { Some(rt.palette().muted) } } })
+          rt.bind_text(_id30, fn() { "\{if dirty.get() { "Unsaved changes" } else { "All changes saved" }}" })
           let _id31 = rt.new_id()
-          rt.bind_visual_style(_id31, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Bold),
-              color: Some(rt.palette().muted),
-            }
-          })
+          rt.bind_visual_style(_id31, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
           let _id32 = rt.new_id()
-          rt.bind_visual_style(_id32, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              color: Some(rt.palette().text),
-            }
-          })
+          rt.bind_visual_style(_id32, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().text) } })
           rt.bind_text(_id32, fn() { "\{files_text(files.get())}" })
           [
-            @core.column(
-              _id24,
-              [
-                @core.label(_id25, "SESSION NOTES (saved in the data file)", style={
-                  ..@core.Style::new(),
-                  visual: {
-                    ..@core.VisualStyle::new(),
-                    font_size: Some(12.0),
-                    font_weight: Some(@core.FontWeight::Bold),
-                  },
-                }),
-                @core.textarea(_id26, "", style={
-                  ..@core.Style::new(),
-                  height: @core.px(150.0),
-                }),
-                @core.row(
-                  _id27,
-                  [
-                    @core.button(_id28, "Save"),
-                    @core.button(_id29, "Reload"),
-                    @core.label(_id30, "", style={
-                      ..@core.Style::new(),
-                      flex_grow: 1.0,
-                      visual: {
-                        ..@core.VisualStyle::new(),
-                        font_size: Some(12.0),
-                        font_weight: Some(@core.FontWeight::Semibold),
-                      },
-                    }),
-                  ],
-                  style={
-                    ..@core.Style::new(),
-                    align_items: @core.AlignItems::new(
-                      @core.AlignItemsKeyword::Center,
-                    ),
-                    gap: @core.gap_all(8.0),
-                  },
-                ),
-                @core.label(
-                  _id31,
-                  "LOADED FILES (drop .txt / .log / .jsonl on the window)",
-                  style={
-                    ..@core.Style::new(),
-                    visual: {
-                      ..@core.VisualStyle::new(),
-                      font_size: Some(12.0),
-                      font_weight: Some(@core.FontWeight::Bold),
-                    },
-                  },
-                ),
-                @core.label(_id32, "", style={
-                  ..@core.Style::new(),
-                  visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-                }),
-              ],
-              style={
-                ..@core.Style::new(),
-                flex_grow: 1.0,
-                padding: @core.edges_all(6.0),
-                gap: @core.gap_all(6.0),
-              },
-            ),
+            @core.column(_id24, [
+              @core.label(_id25, "SESSION NOTES (saved in the data file)", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold) } }),
+              @core.textarea(_id26, "", style={ ..@core.Style::new(), height: @core.px(150.0) }),
+              @core.row(_id27, [
+                @core.button(_id28, "Save"),
+                @core.button(_id29, "Reload"),
+                @core.label(_id30, "", style={ ..@core.Style::new(), flex_grow: 1.0, visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Semibold) } }),
+              ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
+              @core.label(_id31, "LOADED FILES (drop .txt / .log / .jsonl on the window)", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold) } }),
+              @core.label(_id32, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+            ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(6.0), gap: @core.gap_all(6.0) }),
           ]
         }
         "settings" => {
           let _id33 = rt.new_id()
           let _id34 = rt.new_id()
-          rt.bind_visual_style(_id34, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Bold),
-              color: Some(rt.palette().muted),
-            }
-          })
+          rt.bind_visual_style(_id34, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
           let _id35 = rt.new_id()
-          rt.bind_visual_style(_id35, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              color: Some(rt.palette().text),
-            }
-          })
-          rt.bind_text(_id35, fn() {
-            "\{endpoint_summary(url.get(), token.get())}"
-          })
+          rt.bind_visual_style(_id35, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().text) } })
+          rt.bind_text(_id35, fn() { "\{endpoint_summary(url.get(), token.get())}" })
           let _id36 = rt.new_id()
-          rt.bind_visual_style(_id36, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Bold),
-              color: Some(rt.palette().muted),
-            }
-          })
+          rt.bind_visual_style(_id36, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
           let _id37 = rt.new_id()
           rt.bind_checked(_id37, fn() { trayOn.get() })
           self.toggle[_id37] = fn(v) { trayOn.set(v) }
@@ -1478,116 +608,32 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
           self.press[_id39] = fn() { sendTestNotification() }
           rt.on_cleanup(fn() { self.press.remove(_id39) })
           let _id40 = rt.new_id()
-          rt.bind_visual_style(_id40, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              color: Some(rt.palette().muted),
-            }
-          })
-          rt.bind_text(_id40, fn() {
-            "\{if trayOn.get() { "Tray icon on (clicked \{trayClicks.get()} times)" } else { "Tray icon off" }}"
-          })
+          rt.bind_visual_style(_id40, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
+          rt.bind_text(_id40, fn() { "\{if trayOn.get() { "Tray icon on (clicked \{trayClicks.get()} times)" } else { "Tray icon off" }}" })
           let _id41 = rt.new_id()
-          rt.bind_visual_style(_id41, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              font_weight: Some(@core.FontWeight::Bold),
-              color: Some(rt.palette().muted),
-            }
-          })
+          rt.bind_visual_style(_id41, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold), color: Some(rt.palette().muted) } })
           let _id42 = rt.new_id()
-          rt.bind_visual_style(_id42, fn() {
-            {
-              ..@core.VisualStyle::new(),
-              font_size: Some(12.0),
-              color: Some(rt.palette().text),
-            }
-          })
+          rt.bind_visual_style(_id42, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().text) } })
           [
-            @core.column(
-              _id33,
-              [
-                @core.label(_id34, "STREAM", style={
-                  ..@core.Style::new(),
-                  visual: {
-                    ..@core.VisualStyle::new(),
-                    font_size: Some(12.0),
-                    font_weight: Some(@core.FontWeight::Bold),
-                  },
-                }),
-                @core.label(_id35, "", style={
-                  ..@core.Style::new(),
-                  visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-                }),
-                @core.label(_id36, "SYSTEM", style={
-                  ..@core.Style::new(),
-                  visual: {
-                    ..@core.VisualStyle::new(),
-                    font_size: Some(12.0),
-                    font_weight: Some(@core.FontWeight::Bold),
-                  },
-                }),
-                @core.checkbox(_id37, "Show the system tray icon"),
-                @core.row(
-                  _id38,
-                  [@core.button(_id39, "Send test notification")],
-                  style={
-                    ..@core.Style::new(),
-                    align_items: @core.AlignItems::new(
-                      @core.AlignItemsKeyword::Center,
-                    ),
-                    gap: @core.gap_all(8.0),
-                  },
-                ),
-                @core.label(_id40, "", style={
-                  ..@core.Style::new(),
-                  visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-                }),
-                @core.label(_id41, "DATA", style={
-                  ..@core.Style::new(),
-                  visual: {
-                    ..@core.VisualStyle::new(),
-                    font_size: Some(12.0),
-                    font_weight: Some(@core.FontWeight::Bold),
-                  },
-                }),
-                @core.label(_id42, "\{data_location()}", style={
-                  ..@core.Style::new(),
-                  visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), },
-                }),
-              ],
-              style={
-                ..@core.Style::new(),
-                flex_grow: 1.0,
-                padding: @core.edges_all(6.0),
-                gap: @core.gap_all(8.0),
-              },
-            ),
+            @core.column(_id33, [
+              @core.label(_id34, "STREAM", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold) } }),
+              @core.label(_id35, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+              @core.label(_id36, "SYSTEM", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold) } }),
+              @core.checkbox(_id37, "Show the system tray icon"),
+              @core.row(_id38, [
+                @core.button(_id39, "Send test notification"),
+              ], style={ ..@core.Style::new(), align_items: @core.AlignItems::new(@core.AlignItemsKeyword::Center), gap: @core.gap_all(8.0) }),
+              @core.label(_id40, "", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+              @core.label(_id41, "DATA", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0), font_weight: Some(@core.FontWeight::Bold) } }),
+              @core.label(_id42, "\{data_location()}", style={ ..@core.Style::new(), visual: { ..@core.VisualStyle::new(), font_size: Some(12.0) } }),
+            ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(6.0), gap: @core.gap_all(8.0) }),
           ]
         }
         _ => []
       }
-    },
-  )
-  rt.bind_split_pane(
-    39,
-    40,
-    41,
-    42,
-    horizontal=true,
-    initial_ratio=0.56,
-    min_first=300.0,
-    min_second=320.0,
-  )
-  rt.bind_visual_style(63, fn() {
-    {
-      ..@core.VisualStyle::new(),
-      font_size: Some(12.0),
-      color: Some(rt.palette().muted),
-    }
   })
+  rt.bind_split_pane(39, 40, 41, 42, horizontal=true, initial_ratio=0.56, min_first=300.0, min_second=320.0)
+  rt.bind_visual_style(63, fn() { { ..@core.VisualStyle::new(), font_size: Some(12.0), color: Some(rt.palette().muted) } })
   rt.bind_text(63, fn() { "\{flash.get()}" })
   rt.bind_window_title(0, fn() { windowTitle.get() })
 }
@@ -1595,31 +641,27 @@ pub impl @core.App for StreamWorkbench with fn setup(self) {
 ///|
 pub impl @core.App for StreamWorkbench with fn on_event(self, event) {
   match event {
-    Pressed(id) =>
-      match self.press.get(id) {
-        Some(f) => f()
-        None => ()
-      }
-    TextChanged(id, text) =>
-      match self.text.get(id) {
-        Some(f) => f(text)
-        None => ()
-      }
-    Toggled(id, checked) =>
-      match self.toggle.get(id) {
-        Some(f) => f(checked)
-        None => ()
-      }
-    MenuSelected(id) =>
-      match self.menu.get(id) {
-        Some(f) => f()
-        None => ()
-      }
-    ShortcutActivated(id) =>
-      match self.shortcut.get(id) {
-        Some(f) => f()
-        None => ()
-      }
+    Pressed(id) => match self.press.get(id) {
+      Some(f) => f()
+      None => ()
+    }
+    TextChanged(id, text) => match self.text.get(id) {
+      Some(f) => f(text)
+      None => ()
+    }
+    Toggled(id, checked) => match self.toggle.get(id) {
+      Some(f) => f(checked)
+      None => ()
+    }
+    MenuSelected(id) => match self.menu.get(id) {
+      Some(f) => f()
+      None => ()
+    }
+    ShortcutActivated(id) => match self.shortcut.get(id) {
+      Some(f) => f()
+      None => ()
+    }
     _ => ()
   }
 }
+

@@ -8,6 +8,7 @@ let follow_slack : Int32 = 24
 /// viewport (`ScrollStart`), in the middle (`ScrollCenter`), at the bottom (`ScrollEnd`), or
 /// only as far as needed to make it fully visible (`Nearest`, which does
 /// nothing for a row that already is).
+#derive(Eq, Debug)
 pub(all) enum ScrollAlign {
   ScrollStart
   ScrollCenter

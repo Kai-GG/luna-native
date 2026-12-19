@@ -326,14 +326,13 @@ fn[H, A] Session::commit_bindings(
           None => node.style
         }
       (Some(s), None) => s
-      (None, Some(v)) =>
-        {
-          ..(match ov.base_style {
-            Some(b) => b
-            None => node.style
-          }),
-          visual: v,
-        }
+      (None, Some(v)) => {
+        ..match ov.base_style {
+          Some(b) => b
+          None => node.style
+        },
+        visual: v,
+      }
       (Some(s), Some(v)) => { ..s, visual: v, }
     }
     let target_style = if ov.pointer != 0 {

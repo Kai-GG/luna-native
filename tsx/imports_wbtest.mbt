@@ -563,7 +563,8 @@ test "build_file reports the imports, also when the build fails" {
     Err(e) => abort(e)
   }
   let ok_src = entry_using(
-    "import { StatusBadge } from \"./badges\";", "<StatusBadge label=\"x\" />",
+    "import { StatusBadge } from \"./badges\";",
+    "<StatusBadge label=\"x\" />",
   )
   let r = build_file(
     "app.luna.tsx",
@@ -608,9 +609,10 @@ test "watch bookkeeping: imports are watched, a changed import rebuilds its inpu
   by_input["c.luna.tsx"] = []
   let inputs = ["a.luna.tsx", "b.luna.tsx", "c.luna.tsx"]
   assert_eq(all_deps(by_input, inputs), ["shared.luna.tsx", "x.luna.tsx"])
-  assert_eq(inputs_to_rebuild(inputs, by_input, ["shared.luna.tsx"]), [
-    "a.luna.tsx", "b.luna.tsx",
-  ])
+  assert_eq(
+    inputs_to_rebuild(inputs, by_input, ["shared.luna.tsx"]),
+    ["a.luna.tsx", "b.luna.tsx"],
+  )
   assert_eq(inputs_to_rebuild(inputs, by_input, ["x.luna.tsx"]), ["a.luna.tsx"])
   assert_eq(inputs_to_rebuild(inputs, by_input, ["c.luna.tsx"]), ["c.luna.tsx"])
   assert_eq(inputs_to_rebuild(inputs, by_input, []), [])
@@ -622,7 +624,8 @@ test "watch bookkeeping: imports are watched, a changed import rebuilds its inpu
 ///|
 test "bare and type-only imports of relative files bind nothing" {
   let src = entry_using(
-    "import \"./styles.css\";\nimport type { Shape } from \"./types\";", "<Text>x</Text>",
+    "import \"./styles.css\";\nimport type { Shape } from \"./types\";",
+    "<Text>x</Text>",
   )
   assert_true(mf(src, []).contains("@core.label("))
   assert_eq(deps_of(src, []), "")

@@ -22,7 +22,7 @@ pub fn[S : Eq, T : Eq] Runtime::create_async_resource(
   self.create_resource(source, fn(s, completer) {
     let task = group.spawn(
       async fn() {
-        completer.resolve(fetcher(s)) catch {
+        try completer.resolve(fetcher(s)) catch {
           e =>
             if @async.is_being_cancelled() || !completer.is_current() {
               raise e

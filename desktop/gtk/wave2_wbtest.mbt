@@ -10,14 +10,7 @@ extern "C" fn w2_widget(id : Int32, what : Int32) -> Int32 = "luna_gtk_test_widg
 extern "C" fn w2_image_pixel(id : Int32, x : Int32, y : Int32) -> Int64 = "luna_gtk_test_image_pixel"
 
 ///|
-extern "C" fn w2_screen_ink(
-  win : Int32,
-  x : Int32,
-  y : Int32,
-  w : Int32,
-  h : Int32,
-  bg : Int64,
-) -> Int64 = "luna_gtk_test_screen_ink"
+extern "C" fn w2_screen_ink(win : Int32, x : Int32, y : Int32, w : Int32, h : Int32, bg : Int64) -> Int64 = "luna_gtk_test_screen_ink"
 
 ///|
 extern "C" fn w2_pending() -> Int32 = "luna_gtk_test_pending"
@@ -110,7 +103,7 @@ test "GTK draws only the borderBottomWidth side and keeps each side's width" {
   let line = @core.Color::rgb(209, 213, 219)
   let bottom = @core.VisualBox::{
     ..@core.VisualBox::none(),
-    border: { top: 0.0, right: 0.0, bottom: 1.0, left: 0.0, },
+    border: { top: 0.0, right: 0.0, bottom: 1.0, left: 0.0 },
   }
   assert_true(
     host.apply([
@@ -126,7 +119,7 @@ test "GTK draws only the borderBottomWidth side and keeps each side's width" {
   // and a different shape afterwards replaces it
   let uneven = @core.VisualBox::{
     ..@core.VisualBox::none(),
-    border: { top: 2.0, right: 0.0, bottom: 0.0, left: 3.0, },
+    border: { top: 2.0, right: 0.0, bottom: 0.0, left: 3.0 },
   }
   assert_true(host.apply([SetVisualStyle(2, w2_vis(border=line), uneven)]))
   assert_eq(
@@ -135,9 +128,7 @@ test "GTK draws only the borderBottomWidth side and keeps each side's width" {
   )
   // padding is reset when the style goes plain again
   assert_true(
-    host.apply([
-      SetVisualStyle(2, @core.VisualStyle::new(), @core.VisualBox::none()),
-    ]),
+    host.apply([SetVisualStyle(2, @core.VisualStyle::new(), @core.VisualBox::none())]),
   )
   assert_eq(w2_style(2, 18), 0)
   assert_eq(w2_style(2, 22), 0)
@@ -184,7 +175,7 @@ test "GTK clips a rounded <Image> to its radius: corners transparent, centre pix
     host.apply([
       SetVisualStyle(
         2,
-        { ..@core.VisualStyle::new(), border_radius: 999.0, },
+        { ..@core.VisualStyle::new(), border_radius: 999.0 },
         @core.VisualBox::none(),
       ),
     ]),
@@ -194,14 +185,8 @@ test "GTK clips a rounded <Image> to its radius: corners transparent, centre pix
   assert_eq(w2_alpha(w2_image_pixel(2, 0, 0)), 0L)
   assert_eq(w2_alpha(w2_image_pixel(2, (size - 1L).to_int(), 0)), 0L)
   assert_eq(w2_alpha(w2_image_pixel(2, 0, (size - 1L).to_int())), 0L)
-  assert_eq(
-    w2_alpha(w2_image_pixel(2, (size - 1L).to_int(), (size - 1L).to_int())),
-    0L,
-  )
-  assert_eq(
-    w2_image_pixel(2, (size / 2L).to_int(), (size / 2L).to_int()),
-    0xff0000ffL,
-  )
+  assert_eq(w2_alpha(w2_image_pixel(2, (size - 1L).to_int(), (size - 1L).to_int())), 0L)
+  assert_eq(w2_image_pixel(2, (size / 2L).to_int(), (size / 2L).to_int()), 0xff0000ffL)
   // the middle of an edge is (all but anti-aliasing) inside the circle
   assert_true(w2_alpha(w2_image_pixel(2, (size / 2L).to_int(), 0)) >= 240L)
   // a small radius only rounds the very corner
@@ -209,20 +194,14 @@ test "GTK clips a rounded <Image> to its radius: corners transparent, centre pix
     host.apply([
       SetVisualStyle(
         2,
-        { ..@core.VisualStyle::new(), border_radius: 10.0, },
+        { ..@core.VisualStyle::new(), border_radius: 10.0 },
         @core.VisualBox::none(),
       ),
     ]),
   )
   assert_eq(w2_alpha(w2_image_pixel(2, 0, 0)), 0L)
-  assert_eq(
-    w2_alpha(w2_image_pixel(2, (size / 2L).to_int(), (size / 2L).to_int())),
-    255L,
-  )
-  assert_eq(
-    w2_alpha(w2_image_pixel(2, (12L * s).to_int(), (12L * s).to_int())),
-    255L,
-  )
+  assert_eq(w2_alpha(w2_image_pixel(2, (size / 2L).to_int(), (size / 2L).to_int())), 255L)
+  assert_eq(w2_alpha(w2_image_pixel(2, (12L * s).to_int(), (12L * s).to_int())), 255L)
   // back to square: the corners return
   assert_true(
     host.apply([
@@ -291,10 +270,11 @@ test "GTK enables the horizontal scroller only for overflowX scroll, scrolls to 
   rg_place(host, frames)
   assert_true(
     host.apply([
-      SetVisualStyle(2, @core.VisualStyle::new(), {
-        ..@core.VisualBox::none(),
-        scroll_x: true,
-      }),
+      SetVisualStyle(
+        2,
+        @core.VisualStyle::new(),
+        { ..@core.VisualBox::none(), scroll_x: true },
+      ),
     ]),
   )
   assert_eq(w2_widget(2, 8), 1) // AUTOMATIC: shows when content is wider

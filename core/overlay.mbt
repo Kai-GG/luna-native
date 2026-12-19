@@ -169,12 +169,7 @@ fn overlay_layer_closed_style() -> Style {
 
 ///|
 fn full_inset() -> Rect[LengthPercentageAuto] {
-  {
-    left: Length(0.0),
-    right: Length(0.0),
-    top: Length(0.0),
-    bottom: Length(0.0),
-  }
+  { left: Length(0.0), right: Length(0.0), top: Length(0.0), bottom: Length(0.0), }
 }
 
 ///|
@@ -543,7 +538,11 @@ pub fn Runtime::bind_tooltip(
         hide()
       }
     },
-    press=fn(down) { if down { hide() } },
+    press=fn(down) {
+      if down {
+        hide()
+      }
+    },
     focus=fn(gained) {
       if gained {
         hovered.val = true

@@ -4,53 +4,41 @@
 ///|
 #derive(Eq)
 pub struct Msg {
-  id : Int32
+  id : Int
   text : String
-  lines : Int32
+  lines : Int
 }
 
-///|
-pub fn make_msgs(n : Int32) -> Array[Msg] {
+pub fn make_msgs(n : Int) -> Array[Msg] {
   let out : Array[Msg] = []
   for i in 0..<n {
-    out.push({ id: i, text: "message \{i}", lines: 1 + i % 3, })
+    out.push({ id: i, text: "message \{i}", lines: 1 + i % 3 })
   }
   out
 }
 
-///|
 #derive(Eq)
 pub struct Person {
-  id : Int32
+  id : Int
   name : String
-  age : Int32
+  age : Int
   city : String
 }
 
-///|
-pub fn make_people(n : Int32) -> Array[Person] {
+pub fn make_people(n : Int) -> Array[Person] {
   let out : Array[Person] = []
   let cities = ["Oslo", "Rome", "Lima", "Kyiv"]
   for i in 0..<n {
-    out.push({
-      id: i,
-      name: "person \{(i * 7) % n}",
-      age: 20 + i * 13 % 50,
-      city: cities[i % 4],
-    })
+    out.push({ id: i, name: "person \{(i * 7) % n}", age: 20 + (i * 13) % 50, city: cities[i % 4] })
   }
   out
 }
 
-///|
 pub fn make_tree() -> Array[@core.TreeNode] {
   [
     @core.tree_node("src", "src", [
       @core.tree_leaf("src/main", "main.mbt"),
-      @core.tree_node("src/ui", "ui", [
-        @core.tree_leaf("src/ui/a", "a.mbt"),
-        @core.tree_leaf("src/ui/b", "b.mbt"),
-      ]),
+      @core.tree_node("src/ui", "ui", [@core.tree_leaf("src/ui/a", "a.mbt"), @core.tree_leaf("src/ui/b", "b.mbt")]),
     ]),
     @core.tree_leaf("readme", "README.md"),
   ]
@@ -125,7 +113,7 @@ pub struct Wave2a {
 
 ///|
 pub fn Wave2a::new() -> Wave2a {
-  { runtime: @core.Runtime::new(), press: Map([]), closereq: [], }
+  { runtime: @core.Runtime::new(), press: Map([]), closereq: [] }
 }
 
 ///|
@@ -136,128 +124,44 @@ pub impl @core.App for Wave2a with fn runtime(self) {
 ///|
 /// The static element skeleton of the main window.
 pub impl @core.App for Wave2a with fn view(_) {
-  @core.column(
-    3,
-    [
-      @core.label(4, ""),
-      @core.row(
-        5,
-        [@core.label(7, "focus me")],
-        style={
-          ..@core.Style::new(),
-          height: @core.px(28.0),
-          padding: @core.edges_all(4.0),
-        },
-        focusable=true,
-        focus_style=Some({
-          ..@core.VisualStyle::new(),
-          background_color: Some(@core.Color::rgb(255, 233, 168)),
-        }),
-      ),
-      @core.button(8, "Open modal"),
-      @core.button(10, "Pop"),
-      @core.row(
-        11,
-        [
-          @core.button(12, "jump"),
-          @core.button(13, "center"),
-          @core.button(14, "follow"),
-          @core.button(15, "grow"),
-          @core.button(16, "end"),
-        ],
-        style={
-          ..@core.Style::new(),
-          height: @core.px(24.0),
-          gap: @core.gap_all(4.0),
-        },
-      ),
-      @core.markdown_element(17, style={
-        ..@core.Style::new(),
-        height: @core.px(160.0),
-      }),
-      @core.virtual_list_element(18, 19, style={
-        ..@core.Style::new(),
-        height: @core.px(120.0),
-      }),
-      @core.virtual_list_element(20, 21, style={
-        ..@core.Style::new(),
-        height: @core.px(60.0),
-      }),
-      @core.table_element(
-        22,
-        23,
-        24,
-        25,
-        [
-          @core.TableColumn::new(
-            "name",
-            "Name",
-            26,
-            27,
-            28,
-            width=160.0,
-            sortable=true,
-          ),
-          @core.TableColumn::new(
-            "age",
-            "Age",
-            29,
-            30,
-            31,
-            width=60.0,
-            sortable=true,
-            align=@core.TextAlignment::End,
-          ),
-          @core.TableColumn::new("city", "City", 32, 33, 34),
-        ],
-        style={ ..@core.Style::new(), height: @core.px(140.0), },
-      ),
-      @core.tree_element(35, 36, 37, style={
-        ..@core.Style::new(),
-        height: @core.px(100.0),
-      }),
-      @core.column(38, [], style={ ..@core.Style::new(), flex_grow: 1.0, }),
-      @core.overlay_layer(1),
-      @core.overlay_layer(2),
-      @core.overlay_layer(6),
-      @core.overlay_layer(9),
-    ],
-    style={
-      ..@core.Style::new(),
-      flex_grow: 1.0,
-      padding: @core.edges_all(8.0),
-      gap: @core.gap_all(6.0),
-    },
-  )
+  @core.column(3, [
+    @core.label(4, ""),
+    @core.row(5, [
+      @core.label(7, "focus me"),
+    ], style={ ..@core.Style::new(), height: @core.px(28.0), padding: @core.edges_all(4.0) }, focusable=true, focus_style=Some({ ..@core.VisualStyle::new(), background_color: Some(@core.Color::rgb(255, 233, 168)) })),
+    @core.button(8, "Open modal"),
+    @core.button(10, "Pop"),
+    @core.row(11, [
+      @core.button(12, "jump"),
+      @core.button(13, "center"),
+      @core.button(14, "follow"),
+      @core.button(15, "grow"),
+      @core.button(16, "end"),
+    ], style={ ..@core.Style::new(), height: @core.px(24.0), gap: @core.gap_all(4.0) }),
+    @core.markdown_element(17, style={ ..@core.Style::new(), height: @core.px(160.0) }),
+    @core.virtual_list_element(18, 19, style={ ..@core.Style::new(), height: @core.px(120.0) }),
+    @core.virtual_list_element(20, 21, style={ ..@core.Style::new(), height: @core.px(60.0) }),
+    @core.table_element(22, 23, 24, 25, [
+      @core.TableColumn::new("name", "Name", 26, 27, 28, width=160.0, sortable=true),
+      @core.TableColumn::new("age", "Age", 29, 30, 31, width=60.0, sortable=true, align=@core.TextAlignment::End),
+      @core.TableColumn::new("city", "City", 32, 33, 34),
+    ], style={ ..@core.Style::new(), height: @core.px(140.0) }),
+    @core.tree_element(35, 36, 37, style={ ..@core.Style::new(), height: @core.px(100.0) }),
+    @core.column(38, [], style={ ..@core.Style::new(), flex_grow: 1.0 }),
+    @core.overlay_layer(1),
+    @core.overlay_layer(2),
+    @core.overlay_layer(6),
+    @core.overlay_layer(9),
+  ], style={ ..@core.Style::new(), flex_grow: 1.0, padding: @core.edges_all(8.0), gap: @core.gap_all(6.0) })
 }
 
 ///|
 pub impl @core.App for Wave2a with fn windows(self) {
   [
-    @core.Window::new(
-      0,
-      "Wave 2A",
-      @core.App::view(self),
-      width=800,
-      height=700,
-      options=@core.WindowOptions::new(
-        min_width=400,
-        min_height=300,
-        center=true,
-      ),
-    ),
-    @core.Window::new(
-      1,
-      "Prefs",
-      @core.column(39, [@core.label(40, "prefs")]),
-      width=300,
-      height=200,
-      options=@core.WindowOptions::new(
-        max_width=500,
-        position=Some((50, 60)),
-        always_on_top=true,
-      ),
-    ),
+    @core.Window::new(0, "Wave 2A", @core.App::view(self), width=800, height=700, options=@core.WindowOptions::new(min_width=400, min_height=300, center=true)),
+    @core.Window::new(1, "Prefs", @core.column(39, [
+      @core.label(40, "prefs"),
+    ]), width=300, height=200, options=@core.WindowOptions::new(max_width=500, position=Some((50, 60)), always_on_top=true)),
   ]
 }
 
@@ -271,9 +175,7 @@ pub impl @core.App for Wave2a with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:51:3
   let follow = rt.create_signal(false)
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:52:3
-  let md = rt.create_signal(
-    "# Title\n\nHello **bold** and [link](https://example.com)\n\n```mbt\nfn main { }\n```",
-  )
+  let md = rt.create_signal("# Title\n\nHello **bold** and [link](https://example.com)\n\n```mbt\nfn main { }\n```")
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:53:3
   let link = rt.create_signal("")
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:54:3
@@ -281,7 +183,7 @@ pub impl @core.App for Wave2a with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:55:3
   let people : @core.Signal[Array[Person]] = rt.create_signal(make_people(500))
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:56:3
-  let sel : @core.Signal[Int32?] = rt.create_signal(None)
+  let sel : @core.Signal[Int?] = rt.create_signal(None)
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:57:3
   let activated = rt.create_signal(-1)
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:58:3
@@ -309,59 +211,31 @@ pub impl @core.App for Wave2a with fn setup(self) {
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:69:3
   let allowClose = rt.create_signal(false)
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:73:8
-  self.closereq.push(
-    (
-      0,
-      fn() {
-        closeAsks.set(closeAsks.get() + 1)
-        return allowClose.get()
-      },
-    ),
-  )
+  self.closereq.push((0, fn() {
+    closeAsks.set(closeAsks.get() + 1)
+    return allowClose.get()
+  }))
   rt.on_window_geometry(0, fn(b) { bounds.set(b.encode()) })
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:127:10
-  ignore(
-    rt.bind_modal(
-      1,
-      fn() { showModal.get() },
-      fn() {
-        let _id1 = rt.new_id()
-        let _id2 = rt.new_id()
-        self.press[_id2] = fn() { showModal.set(false) }
-        rt.on_cleanup(fn() { self.press.remove(_id2) })
-        [@core.label(_id1, "Hello modal"), @core.button(_id2, "Close")]
-      },
-      on_close=fn() { showModal.set(false) },
-      panel_style={
-        ..@core.modal_panel_style(),
-        padding: @core.edges_all(24.0),
-      },
-    ),
-  )
+  ignore(rt.bind_modal(1, fn() { showModal.get() }, fn() {
+    let _id1 = rt.new_id()
+    let _id2 = rt.new_id()
+    self.press[_id2] = fn() { showModal.set(false) }
+    rt.on_cleanup(fn() { self.press.remove(_id2) })
+    [
+      @core.label(_id1, "Hello modal"),
+      @core.button(_id2, "Close"),
+    ]
+  }, on_close=fn() { showModal.set(false) }, panel_style={ ..@core.modal_panel_style(), padding: @core.edges_all(24.0) }))
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:131:10
-  ignore(
-    rt.bind_popover(
-      2,
-      id_w_open_pop,
-      fn() { showPop.get() },
-      fn() {
-        let _id3 = rt.new_id()
-        [@core.label(_id3, "popover body")]
-      },
-      on_close=fn() { showPop.set(false) },
-      placement=@core.Placement::BottomStart,
-    ),
-  )
-  rt.bind_text(4, fn() {
-    "focus \{focus.get()} keys \{keys.get()} link \{link.get()} copied \{copied.get()} act \{activated.get()} sort \{sortBy.get()}:\{sortDir.get()} widths \{widths.get()} tree \{treeSel.get().unwrap_or("-")} toggles \{toggles.get()} asks \{closeAsks.get()} bounds \{bounds.get()}"
-  })
-  rt.observe_node(5, focus=fn(g) {
-    if g {
-      (fn() { focus.set("row") })()
-    } else {
-      (fn() { focus.set("none") })()
-    }
-  })
+  ignore(rt.bind_popover(2, id_w_open_pop, fn() { showPop.get() }, fn() {
+    let _id3 = rt.new_id()
+    [
+      @core.label(_id3, "popover body"),
+    ]
+  }, on_close=fn() { showPop.set(false) }, placement=@core.Placement::BottomStart))
+  rt.bind_text(4, fn() { "focus \{focus.get()} keys \{keys.get()} link \{link.get()} copied \{copied.get()} act \{activated.get()} sort \{sortBy.get()}:\{sortDir.get()} widths \{widths.get()} tree \{treeSel.get().unwrap_or("-")} toggles \{toggles.get()} asks \{closeAsks.get()} bounds \{bounds.get()}" })
+  rt.observe_node(5, focus=fn(g) { if g { (fn() { focus.set("row") })() } else { (fn() { focus.set("none") })() } })
   rt.on_key_down(5, fn(key, mods) { keys.set("\{key}:\{mods}") })
   ignore(rt.on_key(5, "Mod+K", fn() { keys.set("mod-k") }))
   ignore(rt.on_key(5, "ArrowDown", fn() { keys.set("down") }))
@@ -375,180 +249,75 @@ pub impl @core.App for Wave2a with fn setup(self) {
   self.press[15] = fn() { msgs.set(make_msgs(3010)) }
   self.press[16] = fn() { rt.scroll_list_to_end(id_w_log) }
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:98:12
-  rt.bind_markdown(
-    17,
-    fn() { md.get() },
-    on_link_click=fn(url) { link.set(url) },
-    on_copy_code=fn(code) { copied.set(code) },
-  )
+  rt.bind_markdown(17, fn() { md.get() }, on_link_click=fn(url) { link.set(url) }, on_copy_code=fn(code) { copied.set(code) })
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:99:12
-  ignore(
-    rt.bind_virtual_list_var(
-      18,
-      19,
-      fn() { msgs.get() },
-      fn(m) { m.id },
-      fn(m, i) {
-        let _id4 = rt.new_id()
-        rt.bind_style(_id4, fn() {
-          {
-            ..@core.Style::new(),
-            height: if i() % 3 == 0 {
-              @core.px(20.0)
-            } else {
-              @core.px(if i() % 3 == 1 { 34 } else { 48 })
-            },
-          }
-        })
-        rt.bind_text(_id4, fn() { "\{m().text}" })
-        @core.label(_id4, "")
-      },
-      estimate_height=fn(_i) {
-        @core.to_px(
-          {
-            let i = _i
-            20 + i % 3 * 14
-          },
-        )
-      },
-      stick_to_bottom=fn() { follow.get() },
-      overscan=3,
-    ),
-  )
+  ignore(rt.bind_virtual_list_var(18, 19, fn() { msgs.get() }, fn(m) { m.id }, fn(m, i) {
+    let _id4 = rt.new_id()
+    rt.bind_style(_id4, fn() { { ..@core.Style::new(), height: if i() % 3 == 0 { @core.px(20.0) } else { @core.px((if i() % 3 == 1 { 34 } else { 48 })) } } })
+    rt.bind_text(_id4, fn() { "\{m().text}" })
+    @core.label(_id4, "")
+  }, estimate_height=fn(_i) { @core.to_px({
+      let i = _i
+      { 20 + (i % 3) * 14 }
+    }) }, stick_to_bottom=fn() { follow.get() }, overscan=3))
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:102:12
-  rt.bind_virtual_list(
-    20,
-    21,
-    fn() { msgs.get() },
-    fn(m) { m.id },
-    fn(m, _) {
-      let _id5 = rt.new_id()
-      rt.bind_text(_id5, fn() { "\{m().text}" })
-      @core.label(_id5, "", style={
-        ..@core.Style::new(),
-        height: @core.px(20.0),
-      })
-    },
-    item_height=20.0,
-  )
+  rt.bind_virtual_list(20, 21, fn() { msgs.get() }, fn(m) { m.id }, fn(m, _) {
+    let _id5 = rt.new_id()
+    rt.bind_text(_id5, fn() { "\{m().text}" })
+    @core.label(_id5, "", style={ ..@core.Style::new(), height: @core.px(20.0) })
+  }, item_height=20.0)
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:105:12
-  ignore(
-    rt.bind_table(
-      22,
-      23,
-      24,
-      25,
-      [
-        @core.TableColumn::new(
-          "name",
-          "Name",
-          26,
-          27,
-          28,
-          width=160.0,
-          sortable=true,
-        ),
-        @core.TableColumn::new(
-          "age",
-          "Age",
-          29,
-          30,
-          31,
-          width=60.0,
-          sortable=true,
-          align=@core.TextAlignment::End,
-        ),
-        @core.TableColumn::new("city", "City", 32, 33, 34),
-      ],
-      fn() { people.get() },
-      fn(p) { p.id },
-      fn(_r, _col) {
-        match _col {
-          "name" => {
-            let p = _r
-            p.name
-          }
-          "age" => {
-            let p = _r
-            "\{p.age}"
-          }
-          "city" => ""
-          _ => ""
+  ignore(rt.bind_table(22, 23, 24, 25, [
+    @core.TableColumn::new("name", "Name", 26, 27, 28, width=160.0, sortable=true),
+    @core.TableColumn::new("age", "Age", 29, 30, 31, width=60.0, sortable=true, align=@core.TextAlignment::End),
+    @core.TableColumn::new("city", "City", 32, 33, 34),
+  ], fn() { people.get() }, fn(p) { p.id }, fn(_r, _col) {
+      match _col {
+        "name" => {
+          let p = _r
+          { p.name }
         }
-      },
-      selected=fn() { sel.get() },
-      on_select=fn(k) { sel.set(Some(k)) },
-      on_activate=fn(k) { activated.set(k) },
-      render_cell=fn(_r, _col) {
-        match _col {
-          "city" => {
-            let p = _r
-            Some(
-              {
-                let _id6 = rt.new_id()
-                rt.bind_text(_id6, fn() { "\{p().city}" })
-                @core.label(_id6, "")
-              },
-            )
-          }
-          _ => None
+        "age" => {
+          let p = _r
+          { "\{p.age}" }
         }
-      },
-      compare=fn(a, b, col) {
-        if col == "age" {
-          a.age - b.age
-        } else if a.name < b.name {
-          -1
-        } else if a.name == b.name {
-          0
-        } else {
-          1
+        "city" => ""
+        _ => ""
+      }
+    }, selected=fn() { sel.get() }, on_select=fn(k) { sel.set(Some(k)) }, on_activate=fn(k) { activated.set(k) }, render_cell=fn(_r, _col) {
+      match _col {
+        "city" => {
+          let p = _r
+          Some({
+            let _id6 = rt.new_id()
+            rt.bind_text(_id6, fn() { "\{p().city}" })
+            @core.label(_id6, "")
+          })
         }
-      },
-      sort=fn() { (sortBy.get(), @core.sort_dir_of(sortDir.get())) },
-      on_sort=fn(c, d) {
-        (fn(col, dir) {
-          sortBy.set(col)
-          sortDir.set(dir)
-        })(c, @core.sort_dir_name(d))
-      },
-      on_resize=fn(c, w) {
-        (fn(col, w) { widths.set("\{col}=\{w}") })(c, w.to_int())
-      },
-      row_height=24.0,
-    ),
-  )
+        _ => None
+      }
+    }, compare=fn(a, b, col) { if col == "age" { a.age - b.age } else { (if a.name < b.name { -1 } else { (if a.name == b.name { 0 } else { 1 }) }) } }, sort=fn() { (sortBy.get(), @core.sort_dir_of(sortDir.get())) }, on_sort=fn(c, d) { (fn(col, dir) {
+      sortBy.set(col)
+      sortDir.set(dir)
+    })(c, @core.sort_dir_name(d)) }, on_resize=fn(c, w) { (fn(col, w) { widths.set("\{col}=\{w}") })(c, w.to_int()) }, row_height=24.0))
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:124:12
-  ignore(
-    rt.bind_tree(
-      35,
-      36,
-      37,
-      fn() { make_tree() },
-      selected=fn() { treeSel.get() },
-      on_select=fn(id) { treeSel.set(Some(id)) },
-      on_toggle=fn(id, open) {
-        toggles.set("\{id}\{if open { "+" } else { "-" }}")
-      },
-    ),
-  )
+  ignore(rt.bind_tree(35, 36, 37, fn() { make_tree() }, selected=fn() { treeSel.get() }, on_select=fn(id) { treeSel.set(Some(id)) }, on_toggle=fn(id, open) { toggles.set("\{id}\{if open { "+" } else { "-" }}") }))
   // @luna-tsx tests/tsx_fixtures/wave2a.luna.tsx:135:8
 }
 
 ///|
 pub impl @core.App for Wave2a with fn on_event(self, event) {
   match event {
-    Pressed(id) =>
-      match self.press.get(id) {
-        Some(f) => f()
-        None => ()
+    Pressed(id) => match self.press.get(id) {
+      Some(f) => f()
+      None => ()
+    }
+    CloseRequested(win) => for p in self.closereq {
+      if p.0 == win && !(p.1)() {
+        self.runtime.cancel_close()
       }
-    CloseRequested(win) =>
-      for p in self.closereq {
-        if p.0 == win && !(p.1)() {
-          self.runtime.cancel_close()
-        }
-      }
+    }
     _ => ()
   }
 }
+

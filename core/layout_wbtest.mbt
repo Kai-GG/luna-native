@@ -279,7 +279,10 @@ test "taffy css grid places tracks, fr units, spans and gaps" {
   let root = grid(
     1,
     [
-      label(2, "header", style={ ..Style::tall(30), grid_column: grid_span(3), }),
+      label(2, "header", style={
+        ..Style::tall(30),
+        grid_column: grid_span(3),
+      }),
       button(3, "nav", style=Style::tall(40)),
       button(4, "main", style=Style::tall(40)),
       button(5, "aside", style=Style::tall(40)),
@@ -330,10 +333,7 @@ test "taffy margin, border, padding and percentage sizing" {
 ///|
 test "taffy block layout and display none" {
   let root = block(1, [
-    label(2, "a", style={
-      ..Style::tall(20),
-      margin: margin_sides(bottom=10.0),
-    }),
+    label(2, "a", style={ ..Style::tall(20), margin: margin_sides(bottom=10.0), }),
     label(3, "hidden", style={ ..Style::tall(50), display: None, }),
     label(4, "b", style={ ..Style::tall(25), margin: margin_sides(top=15.0), }),
   ])
@@ -407,7 +407,10 @@ test "taffy scroll container wraps grid content and reports full content extent"
       grid(
         2,
         items,
-        style=Style::grid([track_fr(1.0), track_fr(1.0)], gap=gap_xy(8.0, 10.0)),
+        style=Style::grid(
+          [track_fr(1.0), track_fr(1.0)],
+          gap=gap_xy(8.0, 10.0),
+        ),
       ),
     ],
     style={ ..Style::new(), padding: edges_all(6.0), },
@@ -449,10 +452,7 @@ impl App for StyleToggleApp with fn view(self) {
   }
   grid(
     1,
-    [
-      button(2, "A", style=Style::tall(30)),
-      button(3, "B", style=Style::tall(30)),
-    ],
+    [button(2, "A", style=Style::tall(30)), button(3, "B", style=Style::tall(30))],
     style=Style::grid(cols, gap=gap_all(10.0)),
   )
 }
@@ -479,7 +479,5 @@ test "style-only reactive change triggers incremental Taffy relayout in run()" {
   assert_eq(host.placements.length(), 2)
   assert_eq(host.frame_of(2), Some(Frame::new(2, 0, 0, 100, 30)))
   assert_eq(host.frame_of(3), Some(Frame::new(3, 110, 0, 100, 30)))
-  assert_true(
-    log.any(fn(s) { s.contains("luna: frame id=3 x=110 y=0 w=100 h=30") }),
-  )
+  assert_true(log.any(fn(s) { s.contains("luna: frame id=3 x=110 y=0 w=100 h=30") }))
 }

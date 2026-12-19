@@ -7,13 +7,12 @@ pub fn lay_card() -> @core.Style {
     ..@core.Style::new(),
     padding: @core.edges_all(8.0),
     gap: @core.gap_all(4.0),
-    overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Visible, },
+    overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Visible },
   }
 }
 
-///|
 pub fn lay_grid_base() -> @core.Style {
-  { ..@core.Style::new(), width: @core.px(200.0), }
+  { ..@core.Style::new(), width: @core.px(200.0) }
 }
 
 ///|
@@ -156,7 +155,7 @@ pub struct Layout {
 
 ///|
 pub fn Layout::new() -> Layout {
-  { runtime: @core.Runtime::new(), press: Map([]), }
+  { runtime: @core.Runtime::new(), press: Map([]) }
 }
 
 ///|
@@ -169,292 +168,61 @@ pub impl @core.App for Layout with fn runtime(self) {
 pub impl @core.App for Layout with fn view(_) {
   @core.scroll(1, [
     @core.button(2, "Bump"),
-    @core.column(3, [], style={
-      ..@core.Style::new(),
-      width: @core.pct(0.5),
-      height: @core.px(20.0),
-    }),
-    @core.column(
-      4,
-      [
-        @core.block(5, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-      ],
-      style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        padding: {
-          left: @core.lp_pct(0.1),
-          right: @core.lp_pct(0.1),
-          top: @core.lp_pct(0.1),
-          bottom: @core.lp_pct(0.1),
-        },
-      },
-    ),
-    @core.row(
-      6,
-      [
-        @core.block(7, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-        @core.block(8, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-      ],
-      style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        gap: { width: @core.lp_pct(0.1), height: @core.lp_pct(0.1), },
-      },
-    ),
-    @core.grid(
-      9,
-      [
-        @core.block(10, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-        @core.block(11, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-      ],
-      style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        grid_template_columns: [@core.track_pct(0.5), @core.track_pct(0.25)],
-      },
-    ),
-    @core.grid(
-      12,
-      [
-        @core.block(13, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-        @core.block(14, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-      ],
-      style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        grid_template_columns: [
-          @core.GridTemplateComponent::Single(
-            @core.TrackSizingFunction::new(
-              @core.MinTrackSizingFunction::Percent(0.1),
-              @core.MaxTrackSizingFunction::Percent(0.5),
-            ),
-          ),
-          @core.track_fr(1.0),
-        ],
-      },
-    ),
-    @core.grid(
-      15,
-      [
-        @core.block(16, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-        @core.block(17, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-      ],
-      style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-        display: @core.Display::Grid,
-      },
-    ),
-    @core.grid(
-      18,
-      [
-        @core.block(19, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-        @core.block(20, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-        }),
-      ],
-      style={
-        ..lay_grid_base(),
-        grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-        display: @core.Display::Grid,
-      },
-    ),
-    @core.block(
-      21,
-      [
-        @core.block(22, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-          flex_grow: 1.0,
-        }),
-      ],
-      style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        display: @core.Display::Block,
-      },
-    ),
-    @core.block(
-      23,
-      [
-        @core.block(24, [], style={
-          ..@core.Style::new(),
-          height: @core.px(10.0),
-          flex_grow: 1.0,
-        }),
-      ],
-      style={ ..lay_grid_base(), display: @core.Display::Block, },
-    ),
-    @core.grid(25, [], style={
-      ..@core.Style::new(),
-      width: @core.px(200.0),
-      grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-      display: @core.Display::Grid,
-    }),
-    @core.grid(26, [], style={
-      ..@core.Style::new(),
-      width: @core.px(200.0),
-      grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-      display: @core.Display::Grid,
-    }),
-    @core.column(
-      27,
-      [
-        @core.block(
-          28,
-          [
-            @core.block(29, [], style={
-              ..@core.Style::new(),
-              width: @core.px(30.0),
-              height: @core.px(15.0),
-            }),
-          ],
-          style={
-            ..@core.Style::new(),
-            position: @core.Position::Absolute,
-            inset: {
-              left: @core.lpa_px(20.0),
-              right: @core.lpa_auto(),
-              top: @core.lpa_px(10.0),
-              bottom: @core.lpa_auto(),
-            },
-          },
-        ),
-      ],
-      style={
-        ..@core.Style::new(),
-        position: @core.Position::Relative,
-        width: @core.px(200.0),
-        height: @core.px(100.0),
-      },
-    ),
-    @core.column(
-      30,
-      [
-        @core.block(31, [], style={
-          ..@core.Style::new(),
-          position: @core.Position::Relative,
-          width: @core.px(50.0),
-          height: @core.px(10.0),
-          inset: {
-            left: @core.lpa_auto(),
-            right: @core.lpa_px(10.0),
-            top: @core.lpa_auto(),
-            bottom: @core.lpa_auto(),
-          },
-        }),
-      ],
-      style={ ..@core.Style::new(), padding: @core.edges_all(20.0), },
-    ),
-    @core.column(
-      32,
-      [
-        @core.block(33, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-      ],
-      style=(fn(__base : @core.Style) {
-        { ..__base, padding: { ..__base.padding, top: @core.lp_px(16.0), }, }
-      })(lay_card()),
-    ),
-    @core.column(
-      34,
-      [
-        @core.block(35, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-      ],
-      style=lay_card(),
-    ),
-    @core.row(
-      36,
-      [
-        @core.block(37, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-        @core.block(38, [], style={
-          ..@core.Style::new(),
-          width: @core.px(10.0),
-          height: @core.px(10.0),
-        }),
-      ],
-      style=(fn(__base : @core.Style) {
-        { ..__base, gap: { ..__base.gap, height: @core.lp_px(12.0), }, }
-      })(lay_card()),
-    ),
-    @core.column(
-      39,
-      [
-        @core.block(
-          40,
-          [
-            @core.block(41, [], style={
-              ..@core.Style::new(),
-              width: @core.px(30.0),
-              height: @core.px(15.0),
-            }),
-          ],
-          style={
-            ..@core.Style::new(),
-            position: @core.Position::Absolute,
-            inset: {
-              left: @core.lpa_px(20.0),
-              right: @core.lpa_auto(),
-              top: @core.lpa_auto(),
-              bottom: @core.lpa_auto(),
-            },
-          },
-        ),
-      ],
-      style={
-        ..@core.Style::new(),
-        position: @core.Position::Relative,
-        width: @core.px(200.0),
-        height: @core.px(100.0),
-      },
-    ),
+    @core.column(3, [], style={ ..@core.Style::new(), width: @core.pct(0.5), height: @core.px(20.0) }),
+    @core.column(4, [
+      @core.block(5, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+    ], style={ ..@core.Style::new(), width: @core.px(200.0), padding: { left: @core.lp_pct(0.1), right: @core.lp_pct(0.1), top: @core.lp_pct(0.1), bottom: @core.lp_pct(0.1) } }),
+    @core.row(6, [
+      @core.block(7, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+      @core.block(8, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+    ], style={ ..@core.Style::new(), width: @core.px(200.0), gap: { width: @core.lp_pct(0.1), height: @core.lp_pct(0.1) } }),
+    @core.grid(9, [
+      @core.block(10, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+      @core.block(11, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+    ], style={ ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_pct(0.5), @core.track_pct(0.25)] }),
+    @core.grid(12, [
+      @core.block(13, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+      @core.block(14, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+    ], style={ ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.GridTemplateComponent::Single(@core.TrackSizingFunction::new(@core.MinTrackSizingFunction::Percent(0.1), @core.MaxTrackSizingFunction::Percent(0.5))), @core.track_fr(1.0)] }),
+    @core.grid(15, [
+      @core.block(16, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+      @core.block(17, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+    ], style={ ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], display: @core.Display::Grid }),
+    @core.grid(18, [
+      @core.block(19, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+      @core.block(20, [], style={ ..@core.Style::new(), height: @core.px(10.0) }),
+    ], style={ ..lay_grid_base(), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], display: @core.Display::Grid }),
+    @core.block(21, [
+      @core.block(22, [], style={ ..@core.Style::new(), height: @core.px(10.0), flex_grow: 1.0 }),
+    ], style={ ..@core.Style::new(), width: @core.px(200.0), display: @core.Display::Block }),
+    @core.block(23, [
+      @core.block(24, [], style={ ..@core.Style::new(), height: @core.px(10.0), flex_grow: 1.0 }),
+    ], style={ ..lay_grid_base(), display: @core.Display::Block }),
+    @core.grid(25, [], style={ ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], display: @core.Display::Grid }),
+    @core.grid(26, [], style={ ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], display: @core.Display::Grid }),
+    @core.column(27, [
+      @core.block(28, [
+        @core.block(29, [], style={ ..@core.Style::new(), width: @core.px(30.0), height: @core.px(15.0) }),
+      ], style={ ..@core.Style::new(), position: @core.Position::Absolute, inset: { left: @core.lpa_px(20.0), right: @core.lpa_auto(), top: @core.lpa_px(10.0), bottom: @core.lpa_auto() } }),
+    ], style={ ..@core.Style::new(), position: @core.Position::Relative, width: @core.px(200.0), height: @core.px(100.0) }),
+    @core.column(30, [
+      @core.block(31, [], style={ ..@core.Style::new(), position: @core.Position::Relative, width: @core.px(50.0), height: @core.px(10.0), inset: { left: @core.lpa_auto(), right: @core.lpa_px(10.0), top: @core.lpa_auto(), bottom: @core.lpa_auto() } }),
+    ], style={ ..@core.Style::new(), padding: @core.edges_all(20.0) }),
+    @core.column(32, [
+      @core.block(33, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+    ], style=(fn(__base : @core.Style) { { ..__base, padding: { ..(__base.padding), top: @core.lp_px(16.0) } } })(lay_card())),
+    @core.column(34, [
+      @core.block(35, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+    ], style=lay_card()),
+    @core.row(36, [
+      @core.block(37, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+      @core.block(38, [], style={ ..@core.Style::new(), width: @core.px(10.0), height: @core.px(10.0) }),
+    ], style=(fn(__base : @core.Style) { { ..__base, gap: { ..(__base.gap), height: @core.lp_px(12.0) } } })(lay_card())),
+    @core.column(39, [
+      @core.block(40, [
+        @core.block(41, [], style={ ..@core.Style::new(), width: @core.px(30.0), height: @core.px(15.0) }),
+      ], style={ ..@core.Style::new(), position: @core.Position::Absolute, inset: { left: @core.lpa_px(20.0), right: @core.lpa_auto(), top: @core.lpa_auto(), bottom: @core.lpa_auto() } }),
+    ], style={ ..@core.Style::new(), position: @core.Position::Relative, width: @core.px(200.0), height: @core.px(100.0) }),
   ])
 }
 
@@ -462,27 +230,11 @@ pub impl @core.App for Layout with fn view(_) {
 pub impl @core.App for Layout with fn windows(self) {
   [
     @core.Window::new(0, "Layout", @core.App::view(self), width=400, height=300),
-    @core.Window::new(
-      1,
-      "Scrolls",
-      @core.column(42, [
-        @core.scroll(
-          43,
-          [
-            @core.block(44, [], style={
-              ..@core.Style::new(),
-              height: @core.px(120.0),
-            }),
-          ],
-          style={
-            ..@core.Style::new(),
-            overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Scroll, },
-          },
-        ),
-      ]),
-      width=200,
-      height=100,
-    ),
+    @core.Window::new(1, "Scrolls", @core.column(42, [
+      @core.scroll(43, [
+        @core.block(44, [], style={ ..@core.Style::new(), height: @core.px(120.0) }),
+      ], style={ ..@core.Style::new(), overflow: { x: @core.Overflow::Hidden, y: @core.Overflow::Scroll } }),
+    ]), width=200, height=100),
   ]
 }
 
@@ -500,86 +252,35 @@ pub impl @core.App for Layout with fn setup(self) {
     top.set(30.0)
     gap.set(20.0)
   }
-  rt.bind_style(15, fn() {
-    {
-      ..@core.Style::new(),
-      width: @core.px(200.0),
-      grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-      gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()), },
-      display: @core.Display::Grid,
-    }
-  })
-  rt.bind_style(18, fn() {
-    {
-      ..lay_grid_base(),
-      grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-      gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()), },
-      display: @core.Display::Grid,
-    }
-  })
-  rt.bind_style(21, fn() {
-    {
-      ..@core.Style::new(),
-      width: @core.px(200.0),
-      height: @core.px(top.get() + 70.0),
-      display: @core.Display::Block,
-    }
-  })
-  rt.bind_style(23, fn() {
-    {
-      ..lay_grid_base(),
-      height: @core.px(top.get() + 70.0),
-      display: @core.Display::Block,
-    }
-  })
+  rt.bind_style(15, fn() { { ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()) }, display: @core.Display::Grid } })
+  rt.bind_style(18, fn() { { ..lay_grid_base(), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()) }, display: @core.Display::Grid } })
+  rt.bind_style(21, fn() { { ..@core.Style::new(), width: @core.px(200.0), height: @core.px(top.get() + 70.0), display: @core.Display::Block } })
+  rt.bind_style(23, fn() { { ..lay_grid_base(), height: @core.px(top.get() + 70.0), display: @core.Display::Block } })
   // @luna-tsx tests/tsx_fixtures/layout.luna.tsx:61:12
-  rt.bind_style(25, fn() {
-    {
-      ..@core.Style::new(),
-      width: @core.px(200.0),
-      grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-      gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()), },
-      display: @core.Display::Grid,
-    }
-  })
+  rt.bind_style(25, fn() { { ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()) }, display: @core.Display::Grid } })
   rt.show(25, fn() { top.get() > 0.0 }, fn() {
     let _id1 = rt.new_id()
-    @core.block(_id1, [], style={
-      ..@core.Style::new(),
-      height: @core.px(10.0),
-    })
+    @core.block(_id1, [], style={ ..@core.Style::new(), height: @core.px(10.0) })
   })
   // @luna-tsx tests/tsx_fixtures/layout.luna.tsx:64:12
-  rt.bind_style(26, fn() {
-    {
-      ..@core.Style::new(),
-      width: @core.px(200.0),
-      grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)],
-      gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()), },
-      display: @core.Display::Grid,
-    }
-  })
+  rt.bind_style(26, fn() { { ..@core.Style::new(), width: @core.px(200.0), grid_template_columns: [@core.track_fr(1.0), @core.track_fr(1.0)], gap: { width: @core.lp_px(gap.get()), height: @core.lp_px(gap.get()) }, display: @core.Display::Grid } })
   rt.for_each(26, fn() { [1, 2] }, fn(i) { i }, fn(item) {
     let _id2 = rt.new_id()
     rt.bind_text(_id2, fn() { "\{item()}" })
     @core.label(_id2, "")
   })
-  rt.bind_style(34, fn() {
-    (fn(__base : @core.Style) {
-      { ..__base, padding: { ..__base.padding, top: @core.lp_px(top.get()), }, }
-    })(lay_card())
-  })
+  rt.bind_style(34, fn() { (fn(__base : @core.Style) { { ..__base, padding: { ..(__base.padding), top: @core.lp_px(top.get()) } } })(lay_card()) })
   // @luna-tsx tests/tsx_fixtures/layout.luna.tsx:94:8
 }
 
 ///|
 pub impl @core.App for Layout with fn on_event(self, event) {
   match event {
-    Pressed(id) =>
-      match self.press.get(id) {
-        Some(f) => f()
-        None => ()
-      }
+    Pressed(id) => match self.press.get(id) {
+      Some(f) => f()
+      None => ()
+    }
     _ => ()
   }
 }
+

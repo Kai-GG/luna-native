@@ -73,12 +73,16 @@ fn main_root() -> @core.Element {
       @core.button(15, "Menu", style=@core.Style::tall(28)),
       // a tooltip target is a container, label or image: a native button
       // reports no pointer crossings
-      @core.column(16, [@core.label(18, "Hover me")], style={
-        ..@core.Style::new(),
-        width: @core.px(200.0),
-        height: @core.px(28.0),
-        padding: @core.edges_all(4.0),
-      }),
+      @core.column(
+        16,
+        [@core.label(18, "Hover me")],
+        style={
+          ..@core.Style::new(),
+          width: @core.px(200.0),
+          height: @core.px(28.0),
+          padding: @core.edges_all(4.0),
+        },
+      ),
       @core.button(17, "Second window", style=@core.Style::tall(28)),
       @core.split_pane_element(
         20,

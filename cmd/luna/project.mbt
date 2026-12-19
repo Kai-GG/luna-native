@@ -198,13 +198,7 @@ async fn compile_entry(
     Ok(o) => { ..o, check, watch: !check, }
     Err(msg) => {
       warn("luna: \{msg}")
-      return {
-        status: 2,
-        target: "",
-        deps: [],
-        changed: false,
-        library: false,
-      }
+      return { status: 2, target: "", deps: [], changed: false, library: false }
     }
   }
   let target = @tsx.output_path(file, None, false)
@@ -212,7 +206,7 @@ async fn compile_entry(
     Some(t) => t
     None => {
       warn("luna: cannot read \{join(root, file)}")
-      return { status: 2, target, deps: [], changed: false, library: false, }
+      return { status: 2, target, deps: [], changed: false, library: false }
     }
   }
   let existing = read_opt(join(root, target))
@@ -251,12 +245,12 @@ async fn compile_entry(
         write_file(join(root, path), code) catch {
           e => {
             warn("luna: cannot write \{join(root, path)}: \{e}")
-            return { status: 2, target, deps: r.deps, changed, library: false, }
+            return { status: 2, target, deps: r.deps, changed, library: false }
           }
         }
       }
     }
     None => ()
   }
-  { status: r.status, target, deps: r.deps, changed, library: r.library, }
+  { status: r.status, target, deps: r.deps, changed, library: r.library }
 }
