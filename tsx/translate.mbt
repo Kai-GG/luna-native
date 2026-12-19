@@ -189,6 +189,34 @@ fn dsl_call_target(name : String) -> String? {
     "setClipboard" => Some("rt.set_clipboard")
     // `scrollTo(id_list, 0, y)` scrolls the `<Scroll>` / `<VirtualList>` with that id
     "scrollTo" => Some("rt.scroll_to")
+    // `scrollToIndex(id_list, 40)` brings a row of a `<VirtualList>` / `<Table>`
+    // / `<Tree>` into view; `scrollToIndexAt(id, 40, "center")` also picks the
+    // alignment ("start", "center", "end", "nearest"); `scrollToEnd(id)` goes
+    // to the last row
+    "scrollToIndex" => Some("rt.scroll_to_index")
+    "scrollToIndexAt" => Some("rt.scroll_to_index_at")
+    "scrollToEnd" => Some("rt.scroll_list_to_end")
+    // whole pixels as the Double of layout (`estimateHeight`, `itemHeights`)
+    "px" => Some("@core.to_px")
+    // `treeNode(id, label, children)`, `treeLeaf(id, label)` and
+    // `treeNodeWith(id, label, children, icon, badge, expanded)` build the
+    // `nodes` of a <Tree>
+    "treeNode" => Some("@core.tree_node")
+    "treeLeaf" => Some("@core.tree_leaf")
+    "treeNodeWith" => Some("@core.tree_node_with")
+    // windows (protocol v10), addressed by the index of the `<Window>` (or
+    // `win_<name>` of one with id="name")
+    "closeWindow" => Some("rt.close_window")
+    "focusWindow" => Some("rt.focus_window")
+    "centerWindow" => Some("rt.center_window")
+    "moveWindow" => Some("rt.move_window")
+    "setWindowSize" => Some("rt.set_window_size")
+    // window geometry to persist: `windowBounds(x, y, w, h)`,
+    // `decodeBounds(text)` and `restoreBounds(text, screenW, screenH)` (a
+    // saved position kept on screen) return a WindowBounds or null
+    "windowBounds" => Some("@core.WindowBounds::new")
+    "decodeBounds" => Some("@core.WindowBounds::decode")
+    "restoreBounds" => Some("@core.WindowBounds::restore")
     // `openExternal(target)` hands a URL or a local path to the system
     // (returns whether the request was accepted)
     "openExternal" => Some("rt.open_external")

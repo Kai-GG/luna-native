@@ -101,6 +101,20 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(
   let row_h = if item_height < 1.0 { 1.0 } else { item_height }
   self.on_scroll(id, fn(_, y) { scroll_y.set(y) })
   self.on_frame(id, fn(_, h) { view_h.set(if h > 0 { h } else { viewport }) })
+  // `Runtime::scroll_to_index(id, i)` finds this list
+  let row_px = row_h.round().to_int()
+  self.reactive.list_scrollers[id] = fn(i, align) {
+    let n = total.peek()
+    if n > 0 {
+      let r = if i < 0 { 0 } else if i >= n { n - 1 } else { i }
+      match
+        scroll_target(align, r * row_px, row_px, scroll_y.peek(), view_h.peek()) {
+        Some(y) => self.scroll_to(id, 0, y)
+        None => ()
+      }
+    }
+  }
+  self.on_cleanup(fn() { self.reactive.list_scrollers.remove(id) })
   self.bind_style(inner_id, fn() {
     let (start, end) = window.get()
     let n = total.get()

@@ -382,6 +382,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 | 行内条件 JSX | `tsx/imports_wbtest.mbt`、`tests/tsx_fixtures/multi_wbtest.mbt` | `? :`、`&&`、`? : null`、`? null :`、链式、片段、嵌套的降级与 `<Show>` 输出逐字相同；诊断；`MemoryHost` 上 `view_evals == 1`、`full_commits == 0` |
 | 真实应用 | `examples/repo_explorer`（native + JS，30 个测试）、`tests/gtk-repo-explorer.sh`、`tests/macos-repo-explorer.sh`、`tests/windows-repo-explorer.ps1` | 见下一节 |
 | Wave 2A（v8 交互语法、VirtualList、SplitPane、Tabs） | `tsx/interactive_wbtest.mbt`（native + JS）、`tests/tsx_fixtures/interact*`、`core/virtual_list_wbtest.mbt`、`core/split_tabs_wbtest.mbt`、`tests/gtk-wave2.sh` | 降级与诊断、`MemoryHost` 上 1 万行只挂载 ≤40 个节点、拖动/最小值夹取/受控比例、标签切换；真实 GTK 上 1,500 行的滚轮与 `scrollTo`、分隔条拖动、标签切换 |
+| 0.6.0 Wave 2A（变高 VirtualList、Markdown、Table、Tree、v10 props、Modal / Popover / tooltip、窗口选项） | `tsx/wave2a_wbtest.mbt`（native + JS）、`tests/tsx_fixtures/wave2a*`、`core/virtual_list_var_wbtest.mbt`、`core/markdown*_wbtest.mbt`、`core/table_wbtest.mbt`、`core/tree_wbtest.mbt`、`core/dsl_support_wbtest.mbt`、`tests/gtk-wave2a-v060.sh` | 降级与诊断；`MemoryHost` 上 `view_evals == 1`、`full_commits == 0`；GTK 上 10,000 行变高列表只挂载窗口、`scrollToIndex` / `scrollToEnd` / `stickToBottom`、Markdown 链接与复制、表头排序与行选择、树展开、焦点外观与快捷键、Modal 开关 |
 | 旗舰应用（v0.5.0 终章） | `examples/stream_workbench`（native 43 个、JS 36 个测试）、`tests/gtk-stream-workbench.sh`、`tests/macos-stream-workbench.sh`、`tests/windows-stream-workbench.ps1` | 见 §12：多文件组件、SSE 流 + 进度 + 取消、1 万行 `VirtualList`、`SplitPane`、`Tabs`、文件拖放、托盘与通知 |
 | 三平台 GUI 端到端 | `tests/gtk-tsx.sh`、`tests/macos-tsx.sh`、`tests/windows-tsx.ps1` | 真实窗口里输入、点击、勾选、删除、菜单、关闭，断言增量补丁轨迹；视觉样式的 `set-visual` 补丁、原生读回（GTK 为 X 服务器像素）与浅色/深色切换 |
 
@@ -516,7 +517,7 @@ moon run cmd/luna-tsx --target native -- --check examples/tsx_todo/app.luna.tsx 
 `<Tab id="key" label="…">`（两者都是字符串字面量）只能直接写在 `<Tabs>` 里。标签栏是可交互的 `Row`（悬停外观、指针光标），激活的标签有强调色的 2px 底边（逐边 `borderBottomWidth`）和粗体；面板像 `<Show>` 那样只挂载激活的那个，切换时重建面板、其它面板的信号保持。
 不写 `active` 时是非受控（第一个 `Tab` 初始激活）；写了 `active` 就必须有 `onChange`。
 
-**限制（如实）：** `VirtualList` 的行必须等高；分隔条是容器，不能获得键盘焦点，所以没有键盘调整（用双击复位或应用自己的按钮）；`<Tab>` 的 `label` 目前只能是静态字符串；
+**限制（如实）：** 定高 `VirtualList`（只写 `itemHeight`）的行必须等高（变高见 §14.1）；分隔条是容器，不能获得键盘焦点，所以没有键盘调整（用双击复位或应用自己的按钮）；`<Tab>` 的 `label` 目前只能是静态字符串；
 `VirtualList` 的视口高度由布局回读，首次布局之前用 `viewport` 猜测值挂载，随后一次增量修正。
 
 ## 12. 系统托盘与通知；旗舰应用 Stream & Log Workbench（0.5.0 Wave 2B，协议 v9）
@@ -560,3 +561,123 @@ luna bundle                                               # release 构建并打
 - `luna dev` 复用 `luna-tsx --watch` 的依赖发现：监视入口和它**传递导入**的全部 `.luna.tsx`（mtime + 大小），出错时打印 `file:line:col` 并**保持上一个版本继续运行**，修好后自动恢复；`--no-run`（只构建）、`--once`、`--dry-run` 与 `--run-with <程序>` 让 CI 无需显示器也能确定地测试整条链路。
 - `luna new --luna-path <checkout>` 生成 `moon.work`，让新工程直接对本地的 Luna Native 源码构建（离线）；不给则依赖发布的 `luna-native/luna` 模块。
 
+## 14. 变高 `VirtualList`、`Markdown`、`Table`、`Tree`、协议 v10 绑定与窗口选项（0.6.0 Wave 2A）
+
+这一节是 0.6.0 Wave 2A 的 TSX 面：核心 API 在 `core/virtual_list_var.mbt`、`core/markdown*.mbt`、`core/table.mbt`、`core/tree.mbt`、`core/dsl_support.mbt`；`tests/tsx_fixtures/wave2a.luna.tsx` 是把下面所有语法放在一起的编译示例（`wave2a_wbtest.mbt` 在 `MemoryHost` 上驱动它），`tests/gtk_wave2a` 是 GTK 端到端应用。**所有这些都保持 `view_evals == 1`、`full_commits == 0`。**
+
+### 14.1 变高 `<VirtualList>`
+
+```tsx
+<VirtualList each={msgs()} key={m => m.id}
+             estimateHeight={(i) => 20 + (i % 3) * 14}   // 或 itemHeights={heights()}、measure
+             stickToBottom={follow()} overscan={3} style={{ height: 300 }}>
+  {(m, i) => <Text>{m().text}</Text>}
+</VirtualList>
+<Button onClick={() => scrollToIndex(id_log, 1500)}>跳转</Button>
+```
+
+只写 `itemHeight` 仍是 §11.1 的定高列表（向后兼容）。写了下面任何一个就切到变高模式（`rt.bind_virtual_list_var`）：
+
+| prop | 含义 |
+| --- | --- |
+| `estimateHeight` | `(index) => 高度`：按**行号**给每行的估计高度（整数逻辑像素；降为 `Double` 并四舍五入为整数像素） |
+| `itemHeights` | 表达式（响应式），每行高度的数组；比估计优先 |
+| `defaultHeight` / `itemHeight` | 没有其它信息的行的高度（默认 36） |
+| `measure` | 布尔字面量：行不再被强制为估计高度，而是按内容高度布局，挂载后用真实高度**回写**到索引（`on_frame`），视口上方没布局过的行先按估计、滚入后变精确 |
+| `stickToBottom` | 响应式布尔：为真且列表本来就在末尾（`24px` 容差）时，新增行/行高变化后跟随到末尾；用户向上滚动即停止，滚回末尾恢复 |
+| `overscan`、`viewport`、`style`、`cursor`、`id` | 同定高列表 |
+
+默认模式（没有 `measure`）下，行被强制为该行的高度且不收缩——**行的根元素不要再写会变化的布局 `style`（`height` 等）**，那个绑定归列表所有；只写视觉样式没问题。索引是 Fenwick 树（`HeightIndex`，整数像素），挂载窗口、行偏移与 `scroll_to_index` 都是 `O(log N)`；一万行以上仍只挂载视口附近的几十个节点（`tests/gtk-wave2a-v060.sh` 用 10,000 行验证）。行高度按**键**保存，重排不丢。
+`scrollToIndex(id, 行号)`、`scrollToIndexAt(id, 行号, "start" | "center" | "end" | "nearest")` 与 `scrollToEnd(id)` 同时适用于定高和变高的 `VirtualList`、`Table` 的 `body`、`Tree`（降为 `rt.scroll_to_index` / `scroll_to_index_at` / `scroll_list_to_end`）。需要 `Int → Double` 时用 `px(n)`。
+
+### 14.2 `<Markdown>`（别名 `<RichText>`）
+
+```tsx
+<Markdown content={reply()} streaming={true} onLinkClick={(url) => openExternal(url)} onCopyCode={(code) => setClipboard(code)} />
+```
+
+纯 MoonBit 的解析器与渲染器（无 C、无 WebView）：标题、段落与换行、**粗体**、*斜体*、~~删除线~~、`行内代码`、链接、带语言徽标和 Copy 按钮的围栏代码块、嵌套列表（含任务列表）、引用、分隔线、简单表格。
+`content` 必填且可响应式（改变后重新解析，按块键控地增量更新）。`onLinkClick(url)` 替换默认行为（默认 `OpenExternal`，不安全的目标被拒绝）；`onCopyCode(code)` 替换默认的复制到剪贴板；按钮点击后短暂显示 “Copied”。
+`copyButton={false}` 去掉 Copy 按钮；`streaming` 对流式输入安全（未闭合的 `**`、反引号、围栏、链接不闪现标记字符，闭合后才出现格式）；`breaks` 把单个换行当作换行；`baseSize={14}` 是正文字号。均为静态字面量。
+**如实：** 没有真正的斜体/删除线字体特性，用数学斜体字母和组合删除线字符近似（等宽字体里效果有限）；不支持图片渲染（降为文字 alt）、HTML、脚注与引用式链接。
+
+### 14.3 `<Table>` 与 `<TableColumn>`
+
+```tsx
+<Table rows={people()} rowKey={(p) => p.id}
+       selected={sel()} onSelect={(k) => setSel(Some(k))} onActivate={(k) => open(k)}
+       sortBy={sortBy()} sortDir={sortDir()} onSort={(col, dir) => { setSortBy(col); setSortDir(dir) }}
+       compare={(a, b, col) => col == "age" ? a.age - b.age : 0}
+       onResize={(col, w) => save(col, w)} rowHeight={24} style={{ height: 300 }}>
+  <TableColumn id="name" title="Name" width={160} minWidth={60} sortable value={(p) => p.name} />
+  <TableColumn id="age" title="Age" width={60} align="right" sortable value={(p) => `${p.age}`} />
+  <TableColumn id="status">{(p) => <Badge value={p().status} />}</TableColumn>
+</Table>
+```
+
+声明式列：`id`（字符串字面量，列键）、`title`、`width` / `minWidth`（字面量）、`sortable`、`align`（`"left" | "center" | "right"`）、`value={(row) => 文本}`（返回 `String`）**或**一个 `{(row) => <元素/>}` 子节点（自定义单元格渲染，`row` 是访问器）。
+- **排序**：点表头循环 升序 → 降序 → 无（稳定的归并排序）。不写 `sortBy` 时内部保存；写了 `sortBy` / `sortDir`（`"asc"`、`"desc"`、`""`）就是受控，必须有 `onSort(列, 方向)`。`compare(a, b, 列键)` 返回负/零/正，缺省按单元格文本比较。
+- **选择**：点击行、`ArrowUp` / `ArrowDown` / `PageUp` / `PageDown` / `Home` / `End`；`Enter` 或双击触发 `onActivate`。`selected` 是 `键 | null`（`K?`），选择时用 `Some(k)`；省略 `selected` 时内部保存。
+- **列宽**：拖表头右缘的把手（`interact_drag`），`onResize(列键, 新宽度)`（整数像素）。
+- 行是虚拟化的（基于定高 `VirtualList`），十万行也只挂载可见行。`rowHeight`、`headerHeight`、`overscan`、`viewport` 为字面量。
+
+### 14.4 `<Tree>`
+
+```tsx
+<Tree nodes={nodes()} selected={sel()} onSelect={(id) => setSel(Some(id))}
+      onActivate={(id) => open(id)} onToggle={(id, open) => remember(id, open)} />
+```
+
+`nodes` 是 `TreeNode` 数组，用 `treeNode(id, label, children)`、`treeLeaf(id, label)`、`treeNodeWith(id, label, children, icon, badge, expanded)` 构造（`id` 在整棵树中唯一）。点箭头或行展开/折叠，键盘：`ArrowUp` / `ArrowDown` / `Home` / `End` 移动，`ArrowRight` 展开（再按进入第一个子节点）、`ArrowLeft` 折叠（再按回到父节点），`Enter` / 双击激活。带缩进参考线，展开状态按 `id` 记忆，整棵树被压平后虚拟化。
+
+### 14.5 协议 v10 的元素 props
+
+适用于 `Column` / `Row` / `Scroll` / `Block` / `Grid` / `Text` / `Image`（`focusable` 与 `focusStyle` 只对它们；`onFocus` 等对控件也适用）：
+
+```tsx
+<Row focusable focusStyle={{ backgroundColor: "#ffe9a8" }}
+     onFocus={() => setF(true)} onBlur={() => setF(false)}
+     onKeyDown={(key, mods) => log(`${key}:${mods}`)}
+     shortcuts={{ "Mod+K": () => openPalette(), ArrowDown: () => next() }}
+     tooltip="可聚焦的行">…</Row>
+```
+
+- `focusable`：参与 Tab 顺序、点击获得焦点（静态或响应式布尔）；`focusStyle`：聚焦时的视觉外观（与 `hoverStyle` 同规则，只能是视觉属性，增量 `SetVisualStyle`）。
+- `onFocus()` / `onBlur()`：焦点进入/离开该节点（不占用 `onHover` / `onClick` 槽）。`onKeyDown(key, mods)`：该节点聚焦时的每个按键（零或一个参数的写法会自动适配）；`mods` 是 `mod_shift` / `mod_ctrl` / `mod_alt` / `mod_meta` / `mod_primary` 的位集。
+- `shortcuts={{ 和弦: 处理器 }}`：节点作用域的快捷键，**焦点在该节点或其内部**时生效，最内层的绑定优先并消费按键；和弦写法同 `Shortcut`（`"Mod+K"`、`"Shift+ArrowRight"`），方向键等导航键可以单独出现，普通字符必须带 `Mod` / `Ctrl` / `Alt`。写错在编译时就报 `file:line:col`。
+- `tooltip="文字"` 或 `tooltip={表达式}`（响应式文本）：指针停留 500ms 或键盘聚焦时在元素旁显示气泡；空串不显示。
+
+### 14.6 `<Modal>`、`<Popover>` 与覆盖层的位置
+
+```tsx
+<Window title="…">
+  <Column id="root">…<Button id="more" onClick={() => setPop(!pop())}>⋯</Button></Column>
+  <Modal open={dlg()} onClose={() => setDlg(false)} closeOnBackdrop={true} style={{ padding: 24 }}>
+    <Text>确定吗？</Text><Button onClick={() => setDlg(false)}>好</Button>
+  </Modal>
+  <Popover open={pop()} anchor={id_more} placement="bottom-start" onClose={() => setPop(false)}>…</Popover>
+</Window>
+```
+
+- `<Modal>`：带遮罩的对话框；独占键盘与指针（Tab 在面板内循环，窗口级快捷键暂停），`Escape` / 点击遮罩调用 `onClose`（`closeOnEscape` / `closeOnBackdrop` 可关）。`style` 是在默认卡片外观之上覆盖的**静态**样式。
+- `<Popover>`：锚在元素 `anchor`（`id="name"` 命名元素的 `id_name`）旁的面板，`placement`（`top`、`bottom`、`left`、`right`、`top-start`、`top-end`、`bottom-start`、`bottom-end`），放不下会翻转并夹在窗口内；点击外部和 `Escape` 关闭（`closeOnOutside`、`closeOnEscape`、`autofocus`、`offset`）。
+- 内容只在打开时构建（子节点在自己的作用域里，关闭即销毁）。`<Modal>` / `<Popover>` 可以直接写在 `<Window>` 里（与根元素并列）或根容器里；它们和 `tooltip` 的“覆盖层”被**提升到窗口根容器的末尾**，所以窗口的根元素必须是 `Column` / `Row` / `Block` / `Grid`，否则是编译错误。不能放在 `<Show>` / `<For>` / `<VirtualList>` 行里（用 `open={...}` 控制显示）。
+
+### 14.7 窗口选项、句柄与几何
+
+```tsx
+<>
+  <Window id="main" title="…" width={900} height={640} minWidth={480} minHeight={320}
+          center onCloseRequest={() => !dirty()} onGeometry={(b) => localSave(b.encode())}
+          bounds={restoreBounds(saved, 1920, 1080)}>…</Window>
+  <Window id="prefs" title="偏好设置" width={360} height={240} x={80} y={60} maxWidth={600} alwaysOnTop>…</Window>
+</>
+```
+
+- 选项（都是静态字面量）：`minWidth` / `minHeight` / `maxWidth` / `maxHeight`、`x` + `y`（必须成对）、`center`、`alwaysOnTop`；降为 `WindowOptions`。`bounds={WindowBounds? 表达式}` 用保存的几何覆盖 `width/height/x/y`。
+- `onCloseRequest={() => 布尔}`：用户请求关闭窗口时调用；返回 `false` 保持窗口打开（降为 `cancel_close()`），返回 `true` 允许；之后可用 `closeWindow(win_id)` 主动关闭。
+- `onGeometry={(b) => …}`：窗口移动/缩放后的 `WindowBounds`（`b.encode()` 得到可存盘的字符串）；`decodeBounds(text)`、`restoreBounds(text, 屏幕宽, 屏幕高)`（保证窗口仍在屏幕内，缺项返回 `null`）、`windowBounds(x, y, w, h)` 与 `WindowBounds` 的 `clamp` 方法用于持久化。
+- `id="name"` 给窗口命名，生成 `win_name` 常量；窗口句柄函数：`closeWindow(w)`、`focusWindow(w)`、`centerWindow(w)`、`moveWindow(w, x, y)`、`setWindowSize(w, 宽, 高)`；动态 `title` 沿用 `bind_window_title`。多个 `<Window>` 写成片段 `<>…</>`，第一个是主窗口（关闭它即退出）。
+
+**限制（如实）：** 次要窗口在启动时就全部声明，不能在运行时按需新建（只能关闭/聚焦/移动）；`<Modal>` / `<Popover>` / `tooltip` 不能在动态区域里；`Table` 单元格的 `value` 必须返回字符串（数字请用模板字符串）；`Tree` 不支持拖放重排；`Markdown` 不做语法高亮；
+`windows` 的真实“始终置顶/最小最大尺寸”在没有窗口管理器的 Xvfb 里无法观察，只在 `MemoryHost`（协议字段）里断言。

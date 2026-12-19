@@ -51,7 +51,8 @@ test "markup structure errors" {
   inspect(
     dg(win("", "    <Column wibble=\"1\" />")),
     content=(
-      #|t.tsx:4:13: error: unknown prop 'wibble' on <Column>; valid props: id, style, cursor, onClick, onDoubleClick, onHover, onPointerEnter, onPointerLeave, hoverStyle, pressedStyle
+      #|t.tsx:4:13: error: unknown prop 'wibble' on <Column>; valid props: id, style, cursor, onClick, onDoubleClick, onHover, onPointerEnter, onPointerLeave, hoverStyle, pressedStyle, focusable, focusStyle, onFocus, onBlur, onKeyDown, shortcuts, tooltip
+
     ),
   )
   inspect(

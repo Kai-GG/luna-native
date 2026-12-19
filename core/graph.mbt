@@ -123,6 +123,9 @@ priv struct ReactiveState {
   mut overlay_seq : Int32
   /// `on_window_geometry` handlers by window ID.
   geometry : @hashmap.HashMap[Int32, (WindowBounds) -> Unit]
+  /// `scroll_to_index` entry points of the lists bound with
+  /// `bind_virtual_list_var`, by scroll container ID.
+  list_scrollers : @hashmap.HashMap[Int32, (Int32, ScrollAlign) -> Unit]
 }
 
 ///|
@@ -159,6 +162,7 @@ fn ReactiveState::new() -> ReactiveState {
     overlays: [],
     overlay_seq: 0,
     geometry: @hashmap.HashMap([]),
+    list_scrollers: @hashmap.HashMap([]),
   }
 }
 

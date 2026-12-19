@@ -172,6 +172,8 @@ pub fn margin_xy(Double, Double) -> @taffy.Rect[@taffy.LengthPercentageAuto]
 
 pub fn margin_zero() -> @taffy.Rect[@taffy.LengthPercentageAuto]
 
+pub fn markdown_element(Int32, style? : Style, cursor? : String) -> Element
+
 pub fn menu(String, Array[MenuItem]) -> Menu
 
 pub fn menu_item(Int32, String, shortcut? : String, enabled? : Bool) -> MenuItem
@@ -195,6 +197,10 @@ pub fn next_focus(Element, Int32, Bool) -> Int32
 pub fn next_focus_within(Element, Int32, Int32, Bool) -> Int32
 
 pub fn overlay_layer(Int32) -> Element
+
+pub fn parse_markdown(String, options? : MdOptions) -> Array[MdBlock]
+
+pub fn parse_markdown_inline(String, options? : MdOptions) -> Array[MdInline]
 
 pub fn parse_shortcut(String) -> (String, Int32)?
 
@@ -220,6 +226,8 @@ pub fn[H : Host, A : App] run(H, A) -> Result[Unit, RunError]
 
 pub fn scroll(Int32, Array[Element], style? : Style, cursor? : String, menu? : Array[MenuItem], interactive? : Int32, hover_style? : VisualStyle?, pressed_style? : VisualStyle?, focusable? : Bool, focus_style? : VisualStyle?) -> Element
 
+pub fn scroll_align_of(String) -> ScrollAlign
+
 pub fn select(Int32, Array[String], selected? : Int32, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
 pub fn shortcut(Int32, String) -> Shortcut
@@ -234,13 +242,21 @@ pub fn slider_value_at(Int32, Double, Double, Double) -> Double
 
 pub fn snap_slider_value(Double, Double, Double, Double) -> Double
 
+pub fn sort_dir_name(SortDir) -> String
+
+pub fn sort_dir_of(String) -> SortDir
+
 pub fn split_clamp(Double, Double, Double, Double) -> Double
 
 pub fn split_pane_element(Int32, Int32, Int32, Int32, Array[Element], Array[Element], horizontal? : Bool, divider_size? : Double, initial_ratio? : Double, min_first? : Double, min_second? : Double, style? : Style, cursor? : String, keyboard? : Bool) -> Element
 
 pub fn tab_bar_element(Int32, Array[TabItem], style? : Style) -> Element
 
+pub fn table_element(Int32, Int32, Int32, Int32, Array[TableColumn], header_height? : Double, style? : Style, cursor? : String) -> Element
+
 pub fn textarea(Int32, String, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
+
+pub fn to_px(Int32) -> Double
 
 pub fn toggle(Int32, String, checked? : Bool, style? : Style, enabled? : Bool, cursor? : String, menu? : Array[MenuItem]) -> Element
 
@@ -258,6 +274,14 @@ pub fn track_repeat(@taffy.RepetitionCount, Array[@taffy.TrackSizingFunction], l
 
 pub fn tray_spec_valid(TraySpec) -> Bool
 
+pub fn tree_element(Int32, Int32, Int32, style? : Style, cursor? : String) -> Element
+
+pub fn tree_leaf(String, String) -> TreeNode
+
+pub fn tree_node(String, String, Array[TreeNode]) -> TreeNode
+
+pub fn tree_node_with(String, String, Array[TreeNode], String, String, Bool) -> TreeNode
+
 pub fn update(Element, Element) -> Array[Patch]
 
 pub fn update_window(Int32, Element, Element) -> Array[Patch]
@@ -269,6 +293,8 @@ pub fn validate_windows(Array[Window]) -> Result[Unit, TreeError]
 pub fn virtual_list_element(Int32, Int32, style? : Style, cursor? : String) -> Element
 
 pub fn virtual_window(Int32, Double, Int32, Int32, Int32) -> (Int32, Int32)
+
+pub fn virtual_window_var(HeightIndex, Int32, Int32, Int32) -> (Int32, Int32)
 
 pub fn window_parent(Int32) -> Int32
 
@@ -443,6 +469,19 @@ pub(all) struct Frame {
 }
 pub fn Frame::new(Int32, Int32, Int32, Int32, Int32) -> Self
 
+pub struct HeightIndex {
+  // private fields
+}
+pub fn HeightIndex::count(Self) -> Int32
+pub fn HeightIndex::height(Self, Int32) -> Int32
+pub fn HeightIndex::index_at(Self, Int32) -> Int32
+pub fn HeightIndex::new(Int32, Double) -> Self
+pub fn HeightIndex::offset(Self, Int32) -> Int32
+pub fn HeightIndex::reset(Self, Int32, (Int32) -> Double) -> Unit
+pub fn HeightIndex::rows_above(Self, Int32) -> Int32
+pub fn HeightIndex::set_height(Self, Int32, Double) -> Bool
+pub fn HeightIndex::total(Self) -> Int32
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Icon {
   width : Int32
@@ -472,6 +511,56 @@ pub(all) enum ImageSource {
   Rgba(Int32, Int32, Bytes)
 }
 pub fn ImageSource::natural_size(Self) -> (Int32, Int32)
+
+pub(all) struct MarkdownTheme {
+  base_size : Double
+  text : Color
+  muted : Color
+  accent : Color
+  code_background : Color
+  code_text : Color
+  border : Color
+  quote_bar : Color
+  heading_scale : Array[Double]
+  unicode_styles : Bool
+}
+pub fn MarkdownTheme::from_palette(ThemePalette, base_size? : Double) -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum MdAlign {
+  MdAlignDefault
+  MdAlignLeft
+  MdAlignCenter
+  MdAlignRight
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum MdBlock {
+  MdHeading(Int32, Array[MdInline])
+  MdParagraph(Array[MdInline])
+  MdCodeBlock(String, String, Bool)
+  MdQuote(Array[MdBlock])
+  MdList(Bool, Int32, Array[Array[MdBlock]])
+  MdRule
+  MdTable(Array[MdAlign], Array[Array[MdInline]], Array[Array[Array[MdInline]]])
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum MdInline {
+  MdText(String)
+  MdCode(String)
+  MdBold(Array[MdInline])
+  MdItalic(Array[MdInline])
+  MdStrike(Array[MdInline])
+  MdLink(Array[MdInline], String)
+  MdBreak
+}
+
+pub(all) struct MdOptions {
+  streaming : Bool
+  breaks : Bool
+}
+pub fn MdOptions::new(streaming? : Bool, breaks? : Bool) -> Self
 
 pub struct Memo[T] {
   // private fields
@@ -720,6 +809,7 @@ pub fn Runtime::bind_hover_style(Self, Int32, () -> VisualStyle?) -> Unit
 pub fn Runtime::bind_image(Self, Int32, () -> ImageSource) -> Unit
 pub fn Runtime::bind_image_fit(Self, Int32, () -> ImageFit) -> Unit
 pub fn Runtime::bind_indeterminate(Self, Int32, () -> Bool) -> Unit
+pub fn Runtime::bind_markdown(Self, Int32, () -> String, on_link_click? : (String) -> Unit, on_copy_code? : (String) -> Unit, copy_button? : Bool, streaming? : Bool, breaks? : Bool, base_size? : Double) -> Unit
 pub fn Runtime::bind_modal(Self, Int32, () -> Bool, () -> Array[Element], on_close? : () -> Unit, close_on_backdrop? : Bool, close_on_escape? : Bool, backdrop? : Color, panel_style? : Style) -> Int32
 pub fn Runtime::bind_options(Self, Int32, () -> Array[String]) -> Unit
 pub fn Runtime::bind_password(Self, Int32, () -> Bool) -> Unit
@@ -730,11 +820,14 @@ pub fn Runtime::bind_range(Self, Int32, () -> (Double, Double, Double)) -> Unit
 pub fn Runtime::bind_selected(Self, Int32, () -> Int32) -> Unit
 pub fn Runtime::bind_split_pane(Self, Int32, Int32, Int32, Int32, horizontal? : Bool, initial_ratio? : Double, ratio? : () -> Double, on_resize? : (Double) -> Unit, min_first? : Double, min_second? : Double, key_step? : Int32, key_step_large? : Int32) -> Unit
 pub fn Runtime::bind_style(Self, Int32, () -> Style) -> Unit
+pub fn[T : Eq, K : Hash + Eq] Runtime::bind_table(Self, Int32, Int32, Int32, Int32, Array[TableColumn], () -> Array[T], (T) -> K, (T, String) -> String, render_cell? : (() -> T, String) -> Element?, compare? : (T, T, String) -> Int32, sort? : () -> (String, SortDir), on_sort? : (String, SortDir) -> Unit, selected? : () -> K?, on_select? : (K) -> Unit, on_activate? : (K) -> Unit, on_resize? : (String, Double) -> Unit, row_height? : Double, overscan? : Int32, viewport? : Int32) -> TableHandle[K]
 pub fn Runtime::bind_tabs(Self, Array[TabItem], () -> String, (String) -> Unit, Int32, (String) -> Array[Element]) -> Unit
 pub fn Runtime::bind_text(Self, Int32, () -> String) -> Unit
 pub fn Runtime::bind_tooltip(Self, Int32, Int32, () -> String, delay_ms? : Int32, placement? : Placement, offset? : Int32, bubble_style? : Style) -> Int32
+pub fn Runtime::bind_tree(Self, Int32, Int32, Int32, () -> Array[TreeNode], selected? : () -> String?, on_select? : (String) -> Unit, on_activate? : (String) -> Unit, on_toggle? : (String, Bool) -> Unit, row_height? : Double, indent? : Double, overscan? : Int32, viewport? : Int32) -> TreeHandle
 pub fn Runtime::bind_value(Self, Int32, () -> Double) -> Unit
 pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list(Self, Int32, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Element, item_height~ : Double, overscan? : Int32, viewport? : Int32) -> Unit
+pub fn[T : Eq, K : Hash + Eq] Runtime::bind_virtual_list_var(Self, Int32, Int32, () -> Array[T], (T) -> K, (() -> T, () -> Int32) -> Element, estimate_height? : (Int32) -> Double, item_heights? : () -> Array[Double], default_height? : Double, measure? : Bool, stick_to_bottom? : () -> Bool, overscan? : Int32, viewport? : Int32) -> VirtualListHandle[K]
 pub fn Runtime::bind_visual_style(Self, Int32, () -> VisualStyle) -> Unit
 pub fn Runtime::bind_window_title(Self, Int32, () -> String) -> Unit
 pub fn Runtime::blur(Self) -> Unit
@@ -762,6 +855,7 @@ pub fn[T : Eq, K : Hash + Eq] Runtime::for_each_many(Self, Int32, () -> Array[T]
 pub fn Runtime::has_pending_effects(Self) -> Bool
 pub fn Runtime::is_dark(Self) -> Bool
 pub fn Runtime::is_dirty(Self) -> Bool
+pub fn Runtime::markdown_block_element(Self, MdBlock, theme~ : MarkdownTheme, on_link_click? : (String) -> Unit, on_copy_code? : (String) -> Unit, copy_button? : Bool) -> Element
 pub fn Runtime::message_dialog(Self, Int32, String, String, confirm? : Bool) -> Unit
 pub fn Runtime::move_window(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::new() -> Self
@@ -776,6 +870,7 @@ pub fn Runtime::on_file_drop(Self, (Int32, Array[String]) -> Unit) -> Unit
 pub fn Runtime::on_frame(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_hover(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_key(Self, Int32, String, () -> Unit) -> Bool
+pub fn Runtime::on_key_down(Self, Int32, (String, Int32) -> Unit) -> Unit
 pub fn Runtime::on_press(Self, Int32, (Bool) -> Unit) -> Unit
 pub fn Runtime::on_scroll(Self, Int32, (Int32, Int32) -> Unit) -> Unit
 pub fn Runtime::on_submit(Self, Int32, () -> Unit) -> Unit
@@ -794,7 +889,10 @@ pub fn Runtime::read_clipboard(Self, Int32) -> Unit
 pub fn Runtime::remove_tray(Self) -> Unit
 pub fn Runtime::request_commit(Self) -> Unit
 pub fn Runtime::save_file_dialog(Self, Int32, String, String) -> Unit
+pub fn Runtime::scroll_list_to_end(Self, Int32) -> Unit
 pub fn Runtime::scroll_to(Self, Int32, Int32, Int32) -> Unit
+pub fn Runtime::scroll_to_index(Self, Int32, Int32, align? : ScrollAlign) -> Unit
+pub fn Runtime::scroll_to_index_at(Self, Int32, Int32, String) -> Unit
 pub fn Runtime::scroll_to_row(Self, Int32, Int32, Double) -> Unit
 pub fn Runtime::select(Self, Int32, Int32, Int32) -> Unit
 pub fn Runtime::set_clipboard(Self, String) -> Unit
@@ -806,6 +904,14 @@ pub fn Runtime::show_many(Self, Int32, () -> Bool, () -> Array[Element], else_? 
 pub fn Runtime::take_commands(Self) -> Array[Patch]
 pub fn Runtime::theme(Self) -> Theme
 pub fn[R] Runtime::untrack(Self, () -> R) -> R
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScrollAlign {
+  ScrollStart
+  ScrollCenter
+  ScrollEnd
+  ScrollNearest
+}
 
 pub struct Session[H, A] {
   // private fields
@@ -851,6 +957,14 @@ pub fn[T] Signal::observer_count(Self[T]) -> Int32
 pub fn[T] Signal::peek(Self[T]) -> T
 pub fn[T : Eq] Signal::set(Self[T], T) -> Unit
 pub fn[T : Eq] Signal::update(Self[T], (T) -> T) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SortDir {
+  SortNone
+  SortAsc
+  SortDesc
+}
+pub fn SortDir::next(Self) -> Self
 
 type Step
 
@@ -920,6 +1034,34 @@ pub(all) struct TabItem {
   label_id : Int32
 }
 
+pub(all) struct TableColumn {
+  key : String
+  title : String
+  width : Double
+  min_width : Double
+  sortable : Bool
+  align : TextAlignment
+  head_id : Int32
+  label_id : Int32
+  grip_id : Int32
+}
+pub fn TableColumn::new(String, String, Int32, Int32, Int32, width? : Double, min_width? : Double, sortable? : Bool, align? : TextAlignment) -> Self
+
+pub struct TableHandle[K] {
+  // private fields
+}
+pub fn[K] TableHandle::column_width(Self[K], String) -> Double
+pub fn[K] TableHandle::index_of(Self[K], K) -> Int32
+pub fn[K] TableHandle::key_at(Self[K], Int32) -> K?
+pub fn[K] TableHandle::list(Self[K]) -> VirtualListHandle[K]
+pub fn[K] TableHandle::row_count(Self[K]) -> Int32
+pub fn[K] TableHandle::scroll_to_row(Self[K], Int32, align? : ScrollAlign) -> Unit
+pub fn[K] TableHandle::select(Self[K], K) -> Unit
+pub fn[K] TableHandle::selected(Self[K]) -> K?
+pub fn[K] TableHandle::set_column_width(Self[K], String, Double) -> Unit
+pub fn[K] TableHandle::set_sort(Self[K], String, SortDir) -> Unit
+pub fn[K] TableHandle::sort_state(Self[K]) -> (String, SortDir)
+
 #derive(Eq, @debug.Debug)
 pub(all) enum TextAlignment {
   Start
@@ -981,6 +1123,51 @@ pub(all) enum TreeError {
   InvalidWidget(Int32, String)
   InvalidShortcut(Int32, String)
 }
+
+pub struct TreeHandle {
+  // private fields
+}
+pub fn TreeHandle::collapse_all(Self) -> Unit
+pub fn TreeHandle::expand_all(Self) -> Unit
+pub fn TreeHandle::is_expanded(Self, String) -> Bool
+pub fn TreeHandle::list(Self) -> VirtualListHandle[(String, Int32)]
+pub fn TreeHandle::reveal(Self, String) -> Unit
+pub fn TreeHandle::select(Self, String) -> Unit
+pub fn TreeHandle::selected(Self) -> String?
+pub fn TreeHandle::set_expanded(Self, String, Bool) -> Unit
+pub fn TreeHandle::toggle(Self, String) -> Unit
+pub fn TreeHandle::visible(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeNode {
+  id : String
+  label : String
+  children : Array[TreeNode]
+  icon : String
+  badge : String
+  expanded : Bool
+}
+pub fn TreeNode::leaf(String, String, icon? : String, badge? : String) -> Self
+pub fn TreeNode::new(String, String, children? : Array[Self], icon? : String, badge? : String, expanded? : Bool) -> Self
+
+pub struct VirtualListHandle[K] {
+  // private fields
+}
+pub fn[K] VirtualListHandle::clear_row_height_of(Self[K], K) -> Unit
+pub fn[K] VirtualListHandle::is_following(Self[K]) -> Bool
+pub fn[K] VirtualListHandle::mounted_range(Self[K]) -> (Int32, Int32)
+pub fn[K] VirtualListHandle::row_at(Self[K], Int32) -> Int32
+pub fn[K] VirtualListHandle::row_count(Self[K]) -> Int32
+pub fn[K] VirtualListHandle::row_height(Self[K], Int32) -> Int32
+pub fn[K] VirtualListHandle::row_offset(Self[K], Int32) -> Int32
+pub fn[K] VirtualListHandle::scroll_offset(Self[K]) -> Int32
+pub fn[K] VirtualListHandle::scroll_to_bottom(Self[K]) -> Unit
+pub fn[K] VirtualListHandle::scroll_to_index(Self[K], Int32, align? : ScrollAlign) -> Unit
+pub fn[K] VirtualListHandle::set_row_height(Self[K], Int32, Double) -> Unit
+pub fn[K] VirtualListHandle::set_row_height_of(Self[K], K, Double) -> Unit
+pub fn[K] VirtualListHandle::set_stick_to_bottom(Self[K], Bool) -> Unit
+pub fn[K] VirtualListHandle::total_height(Self[K]) -> Int32
+pub fn[K] VirtualListHandle::viewport_height(Self[K]) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct VisualBox {

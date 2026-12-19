@@ -161,3 +161,14 @@ moon build cmd/counter_windows --target native
   `luna dev` 以桩程序代替窗口，证明“改被导入的文件 → 重新生成 → 重建 → 重启”，出错时保留旧应用并打印 `file:line:col`、修复后恢复；`luna bundle --dry-run` 与真实打包（Linux tar.gz / Windows zip，含 `LICENSE`、`NOTICE`；
   macOS 经 `scripts/package-macos.sh` 的 `.app`）；错误用法的退出码。
 - `tests/tsx-warnings.sh` 同样覆盖 `cmd/luna`：TSX 相关包在 native 与 JS 上零警告。
+
+## 0.6.0 Wave 2A：变高列表、Markdown、Table、Tree、v10 绑定
+
+- **核心**（`moon test core`，native + JS）：`core/virtual_list_var_wbtest.mbt`（Fenwick 索引、`virtual_window_var`、估计/高度数组/测量、`scroll_to_index` 的四种对齐、`stick_to_bottom` 与用户上滚、定高列表的 `scroll_to_index`、挂载节点数上限）、
+  `core/markdown_wbtest.mbt`（解析器：标题、强调、链接、围栏、嵌套列表、引用、表格、**流式**不完整标记、嵌套闭合符的 fuel 上限）、`core/markdown_view_wbtest.mbt`（渲染：链接点击 → `OpenExternal` / `on_link_click`、Copy → 剪贴板 / `on_copy_code`、主题）、
+  `core/table_wbtest.mbt`（排序循环与稳定性、受控排序、列宽拖动、点击与键盘选择、自定义单元格、虚拟化）、`core/tree_wbtest.mbt`（展开/折叠、键盘导航、选择/激活、缩进参考线、虚拟化）、`core/dsl_support_wbtest.mbt`（TSX 用的小助手与 `on_key_down`）。
+- **TSX**（`moon test tsx tests/tsx_fixtures`，native + JS）：`tsx/wave2a_wbtest.mbt` 检查降级文本与诊断；`tests/tsx_fixtures/wave2a.luna.tsx` 是编译后的 `.gen.mbt`（`luna-tsx --check` 在 CI 里核对），
+  `wave2a_wbtest.mbt` 在 `MemoryHost` 上驱动它：双窗口与窗口选项、`scrollToIndex` / `scrollToEnd` / `stickToBottom`、Markdown 链接与 Copy、Table 排序/选择/激活、Tree 展开、焦点/键盘/快捷键/tooltip、Modal 与 Popover、`onCloseRequest` 与 `onGeometry`；全程 `view_evals == 1`、`full_commits == 0`。
+- **GTK 端到端**（Linux CI，`xvfb-run -a -s '-screen 0 1280x1024x24' sh tests/gtk-wave2a-v060.sh`，需要先 `moon build tests/gtk_wave2a --target native`）：xdotool 的真实输入驱动 `tests/gtk_wave2a` 的 TSX 应用：
+  10,000 行变高列表只挂载一个窗口（内容高度 339986）、`scrollToIndex`（y=306000）、`scrollToEnd` 与 `stickToBottom` 在追加行后继续跟随、Markdown 链接与 Copy、表头升/降/无序排序与行选择、树的点击与 `→` 展开、可聚焦行的 `focusStyle` 与 `Mod+K` / `↓` 快捷键、Modal 的开关；根列从不被重新创建。
+- macOS 与 Windows 上这些功能由 `MemoryHost` 测试（三平台 CI 都跑）覆盖；原生控件层没有新增的平台特定代码，所以没有新增的 macOS / Windows GUI 脚本（如实：这些平台上的真实输入未验证）。

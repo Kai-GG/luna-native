@@ -12,7 +12,8 @@ let known_tags : Array[String] = [
   "Window", "Menu", "MenuItem", "MenuSeparator", "Column", "Row", "Scroll", "Block",
   "Grid", "Text", "Label", "Button", "Input", "Textarea", "Checkbox", "Toggle", "Switch",
   "Image", "Select", "Progress", "Slider", "ContextMenu", "Shortcut", "Spacer", "Show",
-  "For", "Fragment", "VirtualList", "SplitPane", "Tabs", "Tab",
+  "For", "Fragment", "VirtualList", "SplitPane", "Tabs", "Tab", "Markdown", "RichText",
+  "Table", "TableColumn", "Tree", "Modal", "Popover",
 ]
 
 ///|
@@ -897,6 +898,21 @@ fn Gen::gen_element(
     "VirtualList" => [self.gen_virtual_list(el, sink)]
     "SplitPane" => [self.gen_split_pane(el, sink)]
     "Tabs" => [self.gen_tabs(el, sink)]
+    "Markdown" | "RichText" => [self.gen_markdown(el, sink)]
+    "Table" => [self.gen_table(el, sink)]
+    "TableColumn" => {
+      self.err(el.tag_off, "<TableColumn> belongs directly inside <Table>")
+      []
+    }
+    "Tree" => [self.gen_tree(el, sink)]
+    "Modal" => {
+      self.gen_modal(el, sink)
+      []
+    }
+    "Popover" => {
+      self.gen_popover(el, sink)
+      []
+    }
     "Tab" => {
       self.err(el.tag_off, "<Tab> belongs directly inside <Tabs>")
       []
@@ -915,6 +931,14 @@ fn Gen::gen_element(
       let (body, menus) = split_context_menus(el.children)
       self.context_menu_arg(menus, id, args, sink)
       let kids = self.gen_nodes(body, sink)
+      if el.tag_off == self.overlay_root {
+        // the overlay layers go last in the window's root container so they
+        // paint over everything else
+        for l in self.layers {
+          kids.push(l)
+        }
+        self.layers.clear()
+      }
       [container_expr(ctor, id, kids, args)]
     }
     "Spacer" => {
@@ -940,10 +964,14 @@ fn Gen::gen_element(
       [leaf_expr("label", id, text, args)]
     }
     "Button" => {
-      self.check_attrs(el, [
-        "id", "style", "cursor", "enabled", "disabled", "onClick",
-      ])
+      self.check_attrs(
+        el,
+        [
+          "id", "style", "cursor", "enabled", "disabled", "onClick", ..focus_attrs,
+        ],
+      )
       let id = self.alloc_id(el, sink)
+      self.focus_props(el, id, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
@@ -967,13 +995,14 @@ fn Gen::gen_element(
       }
       self.check_attrs(el, [
         "id", "style", "cursor", "enabled", "disabled", "value", "onInput", "onChange",
-        "onFocusChange", ..extra_props,
+        "onFocusChange", ..extra_props, ..focus_attrs,
       ])
       let (body, menus) = split_context_menus(el.children)
       if body.any(fn(n) { !is_blank_text(n) }) {
         self.err(el.tag_off, "<\{tag}> takes no children; use value={...}")
       }
       let id = self.alloc_id(el, sink)
+      self.focus_props(el, id, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
@@ -1015,11 +1044,15 @@ fn Gen::gen_element(
       ]
     }
     "Checkbox" | "Toggle" | "Switch" => {
-      self.check_attrs(el, [
-        "id", "style", "cursor", "enabled", "disabled", "checked", "onToggle", "onChange",
-        "onFocusChange",
-      ])
+      self.check_attrs(
+        el,
+        [
+          "id", "style", "cursor", "enabled", "disabled", "checked", "onToggle",
+          "onChange", "onFocusChange", ..focus_attrs,
+        ],
+      )
       let id = self.alloc_id(el, sink)
+      self.focus_props(el, id, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
@@ -1102,11 +1135,12 @@ fn Gen::gen_element(
     "Select" => {
       self.check_attrs(el, [
         "id", "style", "cursor", "enabled", "disabled", "options", "selected",
-        "onChange", "onFocusChange",
+        "onChange", "onFocusChange", ..focus_attrs,
       ])
       let (body, menus) = split_context_menus(el.children)
       self.no_children(el, body)
       let id = self.alloc_id(el, sink)
+      self.focus_props(el, id, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)
@@ -1152,11 +1186,12 @@ fn Gen::gen_element(
     "Slider" => {
       self.check_attrs(el, [
         "id", "style", "cursor", "enabled", "disabled", "value", "min", "max",
-        "step", "onChange", "onFocusChange",
+        "step", "onChange", "onFocusChange", ..focus_attrs,
       ])
       let (body, menus) = split_context_menus(el.children)
       self.no_children(el, body)
       let id = self.alloc_id(el, sink)
+      self.focus_props(el, id, sink)
       let args : Array[String] = []
       self.style_arg(el, id, args, sink)
       self.cursor_arg(el, id, args, sink)

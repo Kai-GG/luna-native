@@ -8,6 +8,7 @@ priv struct NodeHandlers {
   mut submit : (() -> Unit)?
   mut drag : ((Int32, Int32) -> Unit)?
   mut scroll : ((Int32, Int32) -> Unit)?
+  mut key_down : ((String, Int32) -> Unit)?
   /// Additional listeners (`Runtime::observe_node`) that coexist with the
   /// single handler slots above: a tooltip must not displace `on_hover`.
   observers : Array[NodeObserver]
@@ -75,6 +76,7 @@ fn Runtime::handlers_of(self : Runtime, id : Int32) -> NodeHandlers {
         submit: None,
         drag: None,
         scroll: None,
+        key_down: None,
         observers: [],
       }
       self.reactive.handlers[id] = h
@@ -136,6 +138,21 @@ pub fn Runtime::on_double_click(
 ) -> Unit {
   self.register_handler(id, fn(h, on) {
     h.double_click = if on { Some(f) } else { None }
+  })
+}
+
+///|
+/// Run `f(key, mods)` for every key pressed while element `id` has keyboard
+/// focus (a `focusable` node or a control), before the node-scoped `on_key`
+/// bindings. `key` is the key name (`"a"`, `"ArrowDown"`, `"Enter"`) and
+/// `mods` the modifier bits.
+pub fn Runtime::on_key_down(
+  self : Runtime,
+  id : Int32,
+  f : (String, Int32) -> Unit,
+) -> Unit {
+  self.register_handler(id, fn(h, on) {
+    h.key_down = if on { Some(f) } else { None }
   })
 }
 
@@ -455,6 +472,11 @@ fn Runtime::dispatch_handlers(self : Runtime, event : Event) -> Unit {
           h.notify_observers(fn(o) { o.press }, false)
         }
         None => ()
+      }
+    KeyDown(id, key, mods) =>
+      match self.reactive.handlers.get(id) {
+        Some({ key_down: Some(f), .. }) => f(key, mods)
+        _ => ()
       }
     Focused(id) =>
       match self.reactive.handlers.get(id) {

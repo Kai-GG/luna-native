@@ -2,8 +2,15 @@
 /// Props every container, `<Text>` and `<Image>` takes for pointer interaction
 /// (protocol v8).
 let pointer_attrs : Array[String] = [
-  "onClick", "onDoubleClick", "onHover", "onPointerEnter", "onPointerLeave",
-  "hoverStyle", "pressedStyle",
+  "onClick", "onDoubleClick", "onHover", "onPointerEnter", "onPointerLeave", "hoverStyle",
+  "pressedStyle", "focusable", "focusStyle", ..focus_attrs,
+]
+
+///|
+/// Props every focusable thing takes (protocol v10): containers, text and
+/// images (when they opt in with `focusable`) and the controls.
+let focus_attrs : Array[String] = [
+  "onFocus", "onBlur", "onKeyDown", "shortcuts", "tooltip",
 ]
 
 ///|
@@ -12,6 +19,22 @@ let pointer_attrs : Array[String] = [
 fn adapt_arity(text : String, arity : Int32) -> String {
   if arity == 1 && text.has_prefix("fn() ") {
     "fn(_) " + substr(text, 5, text.length())
+  } else if arity == 2 && text.has_prefix("fn() ") {
+    "fn(_, _) " + substr(text, 5, text.length())
+  } else if arity == 2 && text.has_prefix("fn(") {
+    // `(key) => ...` of a two-argument event: the handler ignores the rest
+    let close = text.find(")")
+    match close {
+      Some(i) => {
+        let params = substr(text, 3, i)
+        if params.contains(",") || params.contains("(") || params == "" {
+          text
+        } else {
+          "fn(" + params + ", _)" + substr(text, i + 1, text.length())
+        }
+      }
+      None => text
+    }
   } else {
     text
   }
@@ -147,6 +170,164 @@ fn Gen::pointer_props(
   self.look_prop(
     el, "pressedStyle", "bind_pressed_style", "pressed_style", id, args, sink,
   )
+  self.bool_arg(
+    el, "focusable", "bind_focusable", "focusable", false, id, args, sink,
+  )
+  self.look_prop(
+    el, "focusStyle", "bind_focus_style", "focus_style", id, args, sink,
+  )
+  self.focus_props(el, id, sink)
+}
+
+///|
+/// `onFocus`, `onBlur`, `onKeyDown`, `shortcuts` and `tooltip` of an element
+/// (protocol v10). None of them takes the element's click / hover slot.
+fn Gen::focus_props(
+  self : Gen,
+  el : ElementNode,
+  id : String,
+  sink : Array[String],
+) -> Unit {
+  let on_focus = self.handler_expr(el, "onFocus", 0)
+  let on_blur = self.handler_expr(el, "onBlur", 0)
+  match (on_focus, on_blur) {
+    (Some(f), Some(b)) =>
+      sink.push(
+        "rt.observe_node(\{id}, focus=fn(g) { if g { (\{f})() } else { (\{b})() } })",
+      )
+    (Some(f), None) =>
+      sink.push("rt.observe_node(\{id}, focus=fn(g) { if g { (\{f})() } })")
+    (None, Some(b)) =>
+      sink.push("rt.observe_node(\{id}, focus=fn(g) { if !g { (\{b})() } })")
+    (None, None) => ()
+  }
+  match self.handler_expr(el, "onKeyDown", 2) {
+    Some(h) => sink.push("rt.on_key_down(\{id}, \{h})")
+    None => ()
+  }
+  match find_attr(el, "shortcuts") {
+    Some(a) => self.key_shortcuts(a, id, sink)
+    None => ()
+  }
+  match find_attr(el, "tooltip") {
+    Some(a) => self.tooltip_prop(el, a, id, sink)
+    None => ()
+  }
+}
+
+///|
+/// `shortcuts={{ "Mod+K": () => ..., Escape: () => ... }}`: key bindings that
+/// fire while the element or something inside it has keyboard focus (the
+/// innermost binding of a chord wins and consumes the key).
+fn Gen::key_shortcuts(
+  self : Gen,
+  a : Attr,
+  id : String,
+  sink : Array[String],
+) -> Unit {
+  let toks = match a.value {
+    Expr(t) => t
+    _ => {
+      self.err(
+        a.off,
+        "shortcuts must be an object: shortcuts={{ \"Mod+K\": () => ... }}",
+      )
+      return
+    }
+  }
+  let tree = build_tree(toks)
+  if !(tree.length() == 1 && tree[0].is_group("{")) {
+    self.err(
+      a.off,
+      "shortcuts must be an object literal: shortcuts={{ \"Mod+K\": () => ... }}",
+    )
+    return
+  }
+  for ent in split_top(tree[0].items()[:], ",") {
+    if ent.length() == 0 {
+      continue
+    }
+    let off = ent[0].first().off
+    let chord = match ent[0] {
+      Leaf(t) if t.kind == Ident || t.kind == Str => t.text
+      other => {
+        self.err(
+          other.first().off,
+          "expected a key chord such as \"Mod+K\" or Escape",
+        )
+        continue
+      }
+    }
+    if ent.length() < 3 || !ent[1].is_leaf_punct(":") {
+      self.err(off, "expected ':' and a handler after the chord '\{chord}'")
+      continue
+    }
+    match check_chord(chord) {
+      Some(msg) => {
+        self.err(off, msg)
+        continue
+      }
+      None => ()
+    }
+    let h = self.tr_item(ent[2:])
+    sink.push(
+      "ignore(rt.on_key(\{id}, \{mbt_string(chord)}, \{adapt_arity(h, 0)}))",
+    )
+  }
+}
+
+///|
+/// Why `spec` cannot be a key chord of `shortcuts` (`None` if it can). Like a
+/// window shortcut, but navigation keys may stand alone.
+fn check_chord(spec : String) -> String? {
+  let parts = spec
+    .split("+")
+    .map(fn(p) { p.trim(chars=" ").to_owned() })
+    .collect()
+  if parts.length() == 0 {
+    return Some("empty key chord")
+  }
+  let last = parts[parts.length() - 1].to_lower()
+  let nav = [
+    "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown",
+    "tab", "space", "backspace", "delete", "insert",
+  ]
+  if nav.contains(last) {
+    parts[parts.length() - 1] = "Enter"
+    return check_shortcut(parts.join("+"))
+  }
+  if last.length() == 1 && parts.length() == 1 {
+    // a plain character: the focused node receives it as text input
+    return Some(
+      "key chord \"\{spec}\" needs Mod, Ctrl, Alt or Meta (or use onKeyDown for plain characters)",
+    )
+  }
+  check_shortcut(spec)
+}
+
+///|
+/// `tooltip="text"` or `tooltip={() => text}`: a bubble after the pointer rests
+/// on the element (or at once on keyboard focus). The bubble lives in a layer
+/// at the end of the window's root container.
+fn Gen::tooltip_prop(
+  self : Gen,
+  el : ElementNode,
+  a : Attr,
+  id : String,
+  sink : Array[String],
+) -> Unit {
+  if self.in_dynamic {
+    self.err(
+      a.off,
+      "tooltip is not supported inside <Show> / <For> / <VirtualList> rows (the bubble layer is part of the window skeleton); put it on an element outside them",
+    )
+    return
+  }
+  ignore(el)
+  let out = self.attr_out(a)
+  let layer = self.alloc_static_id()
+  self.layers.push("@core.overlay_layer(\{layer})")
+  sink.push("ignore(rt.bind_tooltip(\{layer}, \{id}, fn() { \{out.text} }))")
 }
 
 ///|
@@ -224,6 +405,7 @@ fn Gen::gen_virtual_list(
 ) -> String {
   self.check_attrs(el, [
     "each", "key", "itemHeight", "overscan", "viewport", "style", "cursor", "id",
+    "estimateHeight", "itemHeights", "defaultHeight", "measure", "stickToBottom",
   ])
   sink.push(self.mark(el.tag_off))
   let id = self.alloc_id(el, sink)
@@ -248,13 +430,20 @@ fn Gen::gen_virtual_list(
       { text: "fn(x) { x }", reactive: false, has_local: false, }
     }
   }
+  // variable-height mode: a per-row estimate, a height array, measured rows
+  // or following the end (a fixed itemHeight alone keeps the fixed-height list)
+  let variable = find_attr(el, "estimateHeight") is Some(_) ||
+    find_attr(el, "itemHeights") is Some(_) ||
+    find_attr(el, "measure") is Some(_) ||
+    find_attr(el, "stickToBottom") is Some(_) ||
+    find_attr(el, "defaultHeight") is Some(_)
   let height = match self.number_attr(el, "itemHeight", as_double=true) {
     Some(h) => h
     None => {
-      if find_attr(el, "itemHeight") is None {
+      if find_attr(el, "itemHeight") is None && !variable {
         self.err(
           el.tag_off,
-          "<VirtualList> needs itemHeight={36}: every row has the same fixed height in logical pixels",
+          "<VirtualList> needs itemHeight={36} (every row the same height) or estimateHeight={(index) => 36} / itemHeights={[...]} / measure (rows of different heights)",
         )
       }
       "36.0"
@@ -295,9 +484,54 @@ fn Gen::gen_virtual_list(
           )
         } else {
           let idx = if ps.length() == 2 { ps[1].0 } else { "_" }
-          sink.push(
-            "rt.bind_virtual_list(\{id}, \{inner}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{ps[0].0}, \{idx}) {\n\{rows.body(false)}\n}, item_height=\{height}\{extra.to_string()})",
-          )
+          if variable {
+            let vopts = StringBuilder()
+            match find_attr(el, "estimateHeight") {
+              Some(a) =>
+                match self.arrow_attr(a, 1) {
+                  Some((names, body)) =>
+                    vopts.write_string(
+                      ", estimate_height=fn(_i) { @core.to_px(\{bind_params(names, ["_i"], body)}) }",
+                    )
+                  None => ()
+                }
+              None => ()
+            }
+            match find_attr(el, "itemHeights") {
+              Some(a) => {
+                let out = self.attr_out(a)
+                vopts.write_string(
+                  ", item_heights=fn() { (\{out.text}).map(@core.to_px) }",
+                )
+              }
+              None => ()
+            }
+            match self.number_attr(el, "defaultHeight", as_double=true) {
+              Some(h) => vopts.write_string(", default_height=\{h}")
+              None =>
+                if find_attr(el, "itemHeight") is Some(_) {
+                  vopts.write_string(", default_height=\{height}")
+                }
+            }
+            match self.bool_attr(el, "measure") {
+              Some(b) => vopts.write_string(", measure=\{b}")
+              None => ()
+            }
+            match find_attr(el, "stickToBottom") {
+              Some(a) => {
+                let out = self.attr_out(a)
+                vopts.write_string(", stick_to_bottom=fn() { \{out.text} }")
+              }
+              None => ()
+            }
+            sink.push(
+              "ignore(rt.bind_virtual_list_var(\{id}, \{inner}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{ps[0].0}, \{idx}) {\n\{rows.body(false)}\n}\{vopts.to_string()}\{extra.to_string()}))",
+            )
+          } else {
+            sink.push(
+              "rt.bind_virtual_list(\{id}, \{inner}, fn() { \{each_out.text} }, \{key_out.text}, fn(\{ps[0].0}, \{idx}) {\n\{rows.body(false)}\n}, item_height=\{height}\{extra.to_string()})",
+            )
+          }
         }
       }
     }

@@ -119,6 +119,10 @@ priv struct WindowOut {
   icon : String?
   menus : Array[String]
   shortcuts : Array[String]
+  /// `WindowOptions::new(...)` when a size limit / position / flag is set.
+  options : String?
+  /// A `WindowBounds?` expression to restore.
+  bounds : String?
 }
 
 ///|
@@ -439,8 +443,82 @@ fn Gen::gen_window(
 ) -> WindowOut? {
   self.check_attrs(el, [
     "title", "width", "height", "icon", "onKeyDown", "onFileDrop", "onTrayActivate",
+    "id", "minWidth", "minHeight", "maxWidth", "maxHeight", "x", "y", "center", "alwaysOnTop",
+    "onCloseRequest", "onGeometry", "bounds",
   ])
   sink.push(self.mark(el.tag_off))
+  match find_attr(el, "id") {
+    Some({ value: Str(n), off, .. }) =>
+      if !is_ident_name(n) {
+        self.err(
+          off,
+          "window id \"\{n}\" must be a lowercase identifier (letters, digits, underscores)",
+        )
+      } else if self.wnamed.any(fn(p) { p.0 == n }) {
+        self.err(off, "duplicate window id \"\{n}\"")
+      } else {
+        self.wnamed.push((n, index))
+      }
+    Some({ off, .. }) =>
+      self.err(
+        off, "window 'id' must be a string literal, e.g. id=\"settings\"",
+      )
+    None => ()
+  }
+  match find_attr(el, "onCloseRequest") {
+    Some(_) =>
+      match self.handler_expr(el, "onCloseRequest", 0) {
+        Some(h) => {
+          self.uses["closereq"] = true
+          sink.push("self.closereq.push((\{index}, \{h}))")
+        }
+        None => ()
+      }
+    None => ()
+  }
+  match self.handler_expr(el, "onGeometry", 1) {
+    Some(h) => sink.push("rt.on_window_geometry(\{index}, \{h})")
+    None => ()
+  }
+  let opts : Array[String] = []
+  for
+    p in [
+      ("minWidth", "min_width"),
+      ("minHeight", "min_height"),
+      ("maxWidth", "max_width"),
+      ("maxHeight", "max_height"),
+    ] {
+    match self.number_attr(el, p.0) {
+      Some(v) => opts.push("\{p.1}=\{v}")
+      None => ()
+    }
+  }
+  match (self.number_attr(el, "x"), self.number_attr(el, "y")) {
+    (Some(x), Some(y)) => opts.push("position=Some((\{x}, \{y}))")
+    (None, None) => ()
+    _ => self.err(el.tag_off, "<Window> needs both x and y to place the window")
+  }
+  match self.bool_attr(el, "center") {
+    Some(b) => opts.push("center=\{b}")
+    None => ()
+  }
+  match self.bool_attr(el, "alwaysOnTop") {
+    Some(b) => opts.push("always_on_top=\{b}")
+    None => ()
+  }
+  let bounds = match find_attr(el, "bounds") {
+    Some(a) => {
+      let out = self.attr_out(a)
+      if out.reactive || out.has_local {
+        self.err(
+          a.off,
+          "'bounds' of <Window> must be static (no signals or local values)",
+        )
+      }
+      Some(out.text)
+    }
+    None => None
+  }
   match self.handler_expr(el, "onFileDrop", 1) {
     Some(h) => sink.push("rt.on_window_file_drop(\{index}, \{h})")
     None => ()
@@ -457,12 +535,15 @@ fn Gen::gen_window(
     }
     None => ()
   }
+  self.layers.clear()
   let menus : Array[String] = []
   let shortcuts : Array[String] = []
   let body : Array[Node] = []
   for n in el.children {
     match n {
       Element({ tag: "Menu", .. } as m) => menus.push(self.gen_menu(m, sink))
+      Element({ tag: "Modal", .. } as m) => self.gen_modal(m, sink)
+      Element({ tag: "Popover", .. } as pp) => self.gen_popover(pp, sink)
       Element({ tag: "Shortcut", .. } as sc) =>
         match self.gen_shortcut(sc, sink) {
           Some(e) => shortcuts.push(e)
@@ -475,7 +556,20 @@ fn Gen::gen_window(
       _ => body.push(n)
     }
   }
+  self.overlay_root = -1
+  match body.filter(fn(n) { !is_blank_text(n) }) {
+    [Element(r)] => self.overlay_root = r.tag_off
+    _ => ()
+  }
   let exprs = self.gen_nodes(body, sink)
+  self.overlay_root = -1
+  if self.layers.length() > 0 {
+    self.err(
+      el.tag_off,
+      "<Modal>, <Popover> and tooltips need the root element of the <Window> to be a <Column>, <Row>, <Block> or <Grid> (the overlay layers go at its end)",
+    )
+    self.layers.clear()
+  }
   if exprs.length() != 1 {
     self.err(
       el.tag_off,
@@ -511,6 +605,12 @@ fn Gen::gen_window(
     icon: self.static_attr(el, "icon"),
     menus,
     shortcuts,
+    options: if opts.length() > 0 {
+      Some("@core.WindowOptions::new(\{opts.join(", ")})")
+    } else {
+      None
+    },
+    bounds,
   })
 }
 
@@ -798,6 +898,10 @@ fn Gen::emit(
     out.push("///|\npub let id_\{p.0} : Int32 = \{p.1}")
     out.push("")
   }
+  for p in self.wnamed {
+    out.push("///|\npub let win_\{p.0} : Int32 = \{p.1}")
+    out.push("")
+  }
   // handler tables
   let tables : Array[(String, String)] = []
   for
@@ -813,6 +917,7 @@ fn Gen::emit(
       ("imgerr", "() -> Unit"),
       ("shortcut", "() -> Unit"),
       ("keys", ""),
+      ("closereq", ""),
     ] {
     if self.uses.get(t.0) == Some(true) {
       tables.push(t)
@@ -824,6 +929,9 @@ fn Gen::emit(
     if t.0 == "keys" {
       fields.write_string("  priv keys : Array[(String, Int32) -> Unit]\n")
       inits.write_string(", keys: []")
+    } else if t.0 == "closereq" {
+      fields.write_string("  priv closereq : Array[(Int32, () -> Bool)]\n")
+      inits.write_string(", closereq: []")
     } else {
       fields.write_string("  priv \{t.0} : Map[Int32, \{t.1}]\n")
       inits.write_string(", \{t.0}: Map([])")
@@ -867,9 +975,20 @@ fn Gen::emit(
     if w.shortcuts.length() > 0 {
       args.push("shortcuts=[\n\{w.shortcuts.join(",\n")},\n]")
     }
+    match w.options {
+      Some(o) => args.push("options=\{o}")
+      None => ()
+    }
     let root = if w.id == 0 { "@core.App::view(self)" } else { w.root }
     let a = if args.length() > 0 { ", " + args.join(", ") } else { "" }
-    wexprs.push("@core.Window::new(\{w.id}, \{w.title}, \{root}\{a})")
+    let win = "@core.Window::new(\{w.id}, \{w.title}, \{root}\{a})"
+    match w.bounds {
+      Some(b) =>
+        wexprs.push(
+          "match \{b} {\nSome(b) => \{win}.with_bounds(b)\nNone => \{win}\n}",
+        )
+      None => wexprs.push(win)
+    }
   }
   out.push(
     "///|\npub impl @core.App for \{app_name} with fn windows(self) {\n[\n\{wexprs.join(",\n")},\n]\n}",
@@ -934,6 +1053,10 @@ fn Gen::emit(
         "shortcut" =>
           arms.write_string(
             "ShortcutActivated(id) => match self.shortcut.get(id) {\nSome(f) => f()\nNone => ()\n}\n",
+          )
+        "closereq" =>
+          arms.write_string(
+            "CloseRequested(win) => for p in self.closereq {\nif p.0 == win && !(p.1)() {\nself.runtime.cancel_close()\n}\n}\n",
           )
         _ =>
           arms.write_string(
