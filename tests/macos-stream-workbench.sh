@@ -105,13 +105,26 @@ origin() {
   set -- $(frame $CONNECT)
   echo "$(( ${bpos% *} - $1 )) $(( ${bpos#* } - $2 ))"
 }
-click_frame() { # click_frame <id>: a real mouse click on the centre of a (statically placed) widget
-  set -- $(origin) $(frame "$1")
-  "$tmp/input" click "$(( $1 + $3 + $5 / 2 ))" "$(( $2 + $4 + $6 / 2 ))"
+front() { osascript -e "$script" -e 'set frontmost to true' -e 'end tell' >/dev/null 2>&1 || true; sleep 0.2; }
+# a real mouse click at the screen point $1 $2, retried (a click on a window that was not active yet can be lost)
+real_click() {
+  front
+  "$tmp/input" click "$1" "$2"
 }
-click_in_scroll() { # click_in_scroll <scroll id> <child id>: a child of a scroll reports its frame relative to the scroll
-  set -- $(origin) $(frame "$1") $(frame "$2")
-  "$tmp/input" click "$(( $1 + $3 + $7 + $9 / 2 ))" "$(( $2 + $4 + $8 + ${10} / 2 ))"
+click_frame() { # click_frame <id>: a real mouse click on the centre of a (statically placed) widget
+  org=$(origin)
+  set -- $org $(frame "$1")
+  x=$(( $1 + $3 + $5 / 2 )); y=$(( $2 + $4 + $6 / 2 ))
+  echo "note: click at $x,$y (origin $org, frame $3 $4 $5 $6)" >&2
+  real_click "$x" "$y"
+}
+# a child of a scroll reports its frame relative to the scroll
+click_in_scroll() { # click_in_scroll <scroll id> <child id> [<expected trace line>]
+  org=$(origin)
+  set -- $org $(frame "$1") $(frame "$2") "${3:-}"
+  x=$(( $1 + $3 + $7 + $9 / 2 )); y=$(( $2 + $4 + $8 + ${10} / 2 ))
+  echo "note: click in scroll at $x,$y (origin $org, scroll $3 $4 $5 $6, child $7 $8 $9 ${10})" >&2
+  real_click "$x" "$y"
 }
 focus_notes() { ui AXTextArea '' -e 'set focused of e to true' >/dev/null; }
 type_notes() {
@@ -162,6 +175,15 @@ mark
 row=$(grep -F 'kind=label text="#3"' "$log" | tail -n 1 | sed -E 's/.*parent=([0-9]+) .*/\1/')
 [ -n "$row" ] || fail 'row #3 was not created'
 click_in_scroll $LIST "$row"
+i=0
+while [ "$i" -lt 3 ] && ! newlog | grep -qF "luna: event clicked id=$row"; do
+  sleep 1.5
+  if newlog | grep -qF "luna: event clicked id=$row"; then break; fi
+  echo 'note: the click was not reported; clicking again' >&2
+  click_in_scroll $LIST "$row"
+  i=$((i+1))
+done
+echo "note: events after the click:" >&2; newlog | grep -F 'luna: event' | tail -n 8 >&2 || true
 expect "luna: event clicked id=$row"
 expect 'text="#3 tick (sse)"'
 
