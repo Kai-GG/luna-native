@@ -12,7 +12,7 @@ fn hex(b : Bytes) -> String {
 ///|
 fn from_hex(s : String) -> Bytes {
   let out : Array[Byte] = []
-  let val = (c : Int) => if c >= 97 { c - 87 } else { c - 48 }
+  let val = (c : Int32) => if c >= 97 { c - 87 } else { c - 48 }
   let mut i = 0
   while i + 1 < s.length() {
     out.push((val(s[i].to_int()) * 16 + val(s[i + 1].to_int())).to_byte())
@@ -31,7 +31,11 @@ test "sha1 and accept key match the published vectors" {
   )
   // 56 bytes: the padding spills into a second block
   assert_eq(
-    hex(sha1(@utf8.encode("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))),
+    hex(
+      sha1(
+        @utf8.encode("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+      ),
+    ),
     "84983e441c3bd26ebaae4aa1f95129e5e54670f1",
   )
   // RFC 6455 section 1.3
@@ -174,7 +178,10 @@ test "parse: max payload" {
 }
 
 ///|
-fn assemble(frames : Array[WsFrame], max? : Int = 1000000) -> Array[WsInbound] raise WsProtocolError {
+fn assemble(
+  frames : Array[WsFrame],
+  max~ : Int32 = 1000000,
+) -> Array[WsInbound] raise WsProtocolError {
   let a = WsAssembler::new(max_message=max)
   let out = []
   for f in frames {
@@ -186,12 +193,12 @@ fn assemble(frames : Array[WsFrame], max? : Int = 1000000) -> Array[WsInbound] r
 }
 
 ///|
-fn fr(op : WsOpcode, payload : Bytes, fin? : Bool = true) -> WsFrame {
-  { fin, opcode: op, masked: false, payload }
+fn fr(op : WsOpcode, payload : Bytes, fin~ : Bool = true) -> WsFrame {
+  { fin, opcode: op, masked: false, payload, }
 }
 
 ///|
-fn perr(f : () -> Unit raise WsProtocolError) -> Int {
+fn perr(f : () -> Unit raise WsProtocolError) -> Int32 {
   try {
     f()
     -1
@@ -210,10 +217,12 @@ test "assemble: fragments, interleaved control frames" {
     fr(Binary, b"\x01\x02"),
     fr(Pong, b"q"),
   ])
-  assert_eq(
-    out,
-    [PingFrame(b"p"), TextMsg("Hello"), BinaryMsg(b"\x01\x02"), PongFrame(b"q")],
-  )
+  assert_eq(out, [
+    PingFrame(b"p"),
+    TextMsg("Hello"),
+    BinaryMsg(b"\x01\x02"),
+    PongFrame(b"q"),
+  ])
 }
 
 ///|
@@ -236,7 +245,17 @@ test "assemble: continuation rules and message cap" {
     1002,
   )
   assert_eq(
-    perr(() => ignore(assemble([fr(Binary, Bytes::make(6, b'x'), fin=false), fr(Continuation, Bytes::make(6, b'x'))], max=10))),
+    perr(() => {
+      ignore(
+        assemble(
+          [
+            fr(Binary, Bytes::make(6, b'x'), fin=false),
+            fr(Continuation, Bytes::make(6, b'x')),
+          ],
+          max=10,
+        ),
+      )
+    }),
     1009,
   )
   assert_eq(assemble([fr(Binary, Bytes::make(10, b'x'))], max=10).length(), 1)
@@ -245,19 +264,23 @@ test "assemble: continuation rules and message cap" {
 ///|
 test "assemble: close frames" {
   assert_eq(assemble([fr(Close, b"")]), [CloseFrame(code=-1, reason="")])
-  assert_eq(
-    assemble([fr(Close, encode_close_payload(1000, "bye"))]),
-    [CloseFrame(code=1000, reason="bye")],
-  )
+  assert_eq(assemble([fr(Close, encode_close_payload(1000, "bye"))]), [
+    CloseFrame(code=1000, reason="bye"),
+  ])
   // one-byte payload, reserved codes, bad reason
   assert_eq(perr(() => ignore(assemble([fr(Close, b"\x03")]))), 1002)
-  assert_eq(perr(() => ignore(assemble([fr(Close, encode_close_payload(1005, ""))]))), 1002)
-  assert_eq(perr(() => ignore(assemble([fr(Close, encode_close_payload(999, ""))]))), 1002)
-  assert_eq(perr(() => ignore(assemble([fr(Close, b"\x03\xe8\xFF")]))), 1007)
   assert_eq(
-    assemble([fr(Close, encode_close_payload(4000, "app"))]),
-    [CloseFrame(code=4000, reason="app")],
+    perr(() => ignore(assemble([fr(Close, encode_close_payload(1005, ""))]))),
+    1002,
   )
+  assert_eq(
+    perr(() => ignore(assemble([fr(Close, encode_close_payload(999, ""))]))),
+    1002,
+  )
+  assert_eq(perr(() => ignore(assemble([fr(Close, b"\x03\xe8\xFF")]))), 1007)
+  assert_eq(assemble([fr(Close, encode_close_payload(4000, "app"))]), [
+    CloseFrame(code=4000, reason="app"),
+  ])
 }
 
 ///|

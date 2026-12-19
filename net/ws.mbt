@@ -87,7 +87,7 @@ pub(all) enum WsEvent {
   Pong(Bytes)
   /// The connection is over: status code, reason and whether the close
   /// handshake completed (`clean`). Abnormal ends are `Closed(1006, _, false)`.
-  Closed(Int, String, Bool)
+  Closed(Int32, String, Bool)
   /// A failure; always followed by `Closed`.
   Error(WsError)
 }
@@ -191,7 +191,7 @@ pub(all) struct WsRequest {
 /// The `http://` / `https://` form of a `ws://` / `wss://` URL.
 pub fn WsRequest::http_url(self : WsRequest) -> String {
   (if self.secure { "https://" } else { "http://" }) +
-  self.url[(if self.secure { 6 } else { 5 }):].to_owned()
+  self.url[if self.secure { 6 } else { 5 }:].to_owned()
 }
 
 ///|
@@ -260,7 +260,7 @@ pub fn WsRequest::parse(
   }
   let secure_url = parsed.to_string()
   let norm = (if secure { "wss://" } else { "ws://" }) +
-    secure_url[(if secure { 8 } else { 7 }):].to_owned()
+    secure_url[if secure { 8 } else { 7 }:].to_owned()
   {
     url: norm,
     host: parsed.host,
@@ -276,19 +276,19 @@ pub fn WsRequest::parse(
 /// backends and by `MockWebSocketClient`; applications use `WebSocket`.
 pub(open) trait WsConnection {
   /// The negotiated subprotocol (`""` if none).
-  protocol(Self) -> String
-  ready_state(Self) -> WsReadyState
+  fn protocol(Self) -> String
+  fn ready_state(Self) -> WsReadyState
   /// Queue a message without blocking. Raises `NotOpen` after a close started
   /// and `QueueFull` when the bounded outgoing queue is full.
-  send(Self, WsMessage) -> Unit raise WsError
+  fn send(Self, WsMessage) -> Unit raise WsError
   /// Start the close handshake (idempotent; a no-op once closing or closed).
-  close(Self, Int, String) -> Unit
+  fn close(Self, Int32, String) -> Unit
   /// Drop the connection at once, without a close handshake (idempotent).
-  abort(Self) -> Unit
+  fn abort(Self) -> Unit
   /// Release the native resources (idempotent; aborts a live connection).
-  dispose(Self) -> Unit
+  fn dispose(Self) -> Unit
   /// The next event; `None` once `Closed` has been delivered.
-  async next_event(Self) -> WsEvent? noraise
+  async fn next_event(Self) -> WsEvent? noraise
 }
 
 ///|
@@ -297,7 +297,7 @@ pub(open) trait WebSocketClient {
   /// Connect and complete the handshake; the returned connection is `Open`
   /// and its first event is `Open(protocol)`. Raises `WsError` when the
   /// handshake fails (nothing to dispose in that case).
-  async open_connection(Self, WsRequest) -> &WsConnection raise WsError
+  async fn open_connection(Self, WsRequest) -> &WsConnection raise WsError
 }
 
 ///|
@@ -345,7 +345,10 @@ pub fn WebSocket::is_open(self : WebSocket) -> Bool {
 
 ///|
 /// Queue a text message. Never blocks; raises `NotOpen` or `QueueFull`.
-pub fn WebSocket::send_text(self : WebSocket, text : String) -> Unit raise WsError {
+pub fn WebSocket::send_text(
+  self : WebSocket,
+  text : String,
+) -> Unit raise WsError {
   self.conn.send(Text(text))
 }
 
@@ -362,7 +365,7 @@ pub fn WebSocket::send_binary(
 /// Send a ping (payload at most 125 bytes). The answer arrives as `Pong`.
 pub fn WebSocket::send_ping(
   self : WebSocket,
-  payload? : Bytes = b"",
+  payload~ : Bytes = b"",
 ) -> Unit raise WsError {
   if payload.length() > 125 {
     raise Protocol("ping payload longer than 125 bytes")
@@ -379,7 +382,7 @@ pub fn WebSocket::send_ping(
 /// peer has answered (or the connection dropped).
 pub fn WebSocket::close(
   self : WebSocket,
-  code~ : Int = 1000,
+  code~ : Int32 = 1000,
   reason~ : String = "",
 ) -> Unit raise WsError {
   if !is_sendable_close_code(code) {
@@ -435,14 +438,14 @@ pub async fn WebSocket::run(
 pub async fn[C : WebSocketClient] websocket_connect(
   client : C,
   url : String,
-  options? : WsOptions = WsOptions::new(),
+  options~ : WsOptions = WsOptions::new(),
 ) -> WebSocket raise WsError {
   let req = WsRequest::parse(url, options)
   if options.cancel.is_cancelled() {
     raise Cancelled
   }
   let conn = client.open_connection(req)
-  { conn, url: req.url }
+  { conn, url: req.url, }
 }
 
 ///|
@@ -451,7 +454,7 @@ pub async fn[C : WebSocketClient, T] with_websocket(
   client : C,
   url : String,
   f : async (WebSocket) -> T raise WsError,
-  options? : WsOptions = WsOptions::new(),
+  options~ : WsOptions = WsOptions::new(),
 ) -> T raise WsError {
   let ws = websocket_connect(client, url, options~)
   defer ws.dispose()

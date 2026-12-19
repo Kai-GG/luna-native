@@ -186,12 +186,12 @@ fn[S : WsShim] NativeWsConn::poll(self : NativeWsConn[S]) -> @net.WsEvent? {
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with protocol(self) {
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn protocol(self) {
   self.protocol
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with ready_state(self) {
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn ready_state(self) {
   if self.disposed {
     return Closed
   }
@@ -204,7 +204,7 @@ impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with ready_state(self) {
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with send(self, m) {
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn send(self, m) {
   if self.disposed || self.closing {
     raise NotOpen
   }
@@ -216,13 +216,16 @@ impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with send(self, m) {
   match self.shim.send(self.h, kind, data) {
     0 => ()
     1 => raise QueueFull
-    3 => raise Unsupported("ping is not supported by this platform's WebSocket stack")
+    3 =>
+      raise Unsupported(
+        "ping is not supported by this platform's WebSocket stack",
+      )
     _ => raise NotOpen
   }
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with close(
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn close(
   self,
   code,
   reason,
@@ -235,7 +238,7 @@ impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with close(
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with abort(self) {
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn abort(self) {
   if self.disposed {
     return
   }
@@ -243,12 +246,12 @@ impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with abort(self) {
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with dispose(self) {
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn dispose(self) {
   self.release()
 }
 
 ///|
-impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with next_event(self) {
+impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with fn next_event(self) {
   if self.finished || self.disposed {
     return None
   }
@@ -261,9 +264,7 @@ impl[S : WsShim] @net.WsConnection for NativeWsConn[S] with next_event(self) {
       Some(ev) => return Some(ev)
       None => {
         // nothing queued: wait for the (coalesced) wake-up byte
-        let n = self.fd.read_into_once(self.buf.mut_view()) catch {
-          _ => -1
-        }
+        let n = self.fd.read_into_once(self.buf.mut_view()) catch { _ => -1 }
         if n <= 0 {
           // the pipe is gone or broke: end the stream rather than spin
           self.finished = true
@@ -320,11 +321,7 @@ pub async fn[S : WsShim] NativeWsClient::open_once(
   // ends it early (a failure, or the awaiting task being cancelled, which a
   // `catch` cannot see) releases it.
   let mut keep = false
-  defer {
-    if !keep {
-      conn.release()
-    }
-  }
+  defer (if !keep { conn.release() })
   // Wait for the handshake: `Open`, or the failure (an `Error` then `Closed`).
   let mut protocol : String? = None
   let mut failure : @net.WsError? = None
@@ -358,7 +355,7 @@ pub async fn[S : WsShim] NativeWsClient::open_once(
 }
 
 ///|
-pub impl[S : WsShim] @net.WebSocketClient for NativeWsClient[S] with open_connection(
+pub impl[S : WsShim] @net.WebSocketClient for NativeWsClient[S] with fn open_connection(
   self,
   req,
 ) {

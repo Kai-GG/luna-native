@@ -6,7 +6,7 @@
 async fn[C : @net.WebSocketClient] ws_try_connect(
   client : C,
   url : String,
-  options? : @net.WsOptions = @net.WsOptions::new(),
+  options~ : @net.WsOptions = @net.WsOptions::new(),
 ) -> Result[@net.WebSocket, @net.WsError] {
   Ok(@net.websocket_connect(client, url, options~)) catch {
     e => Err(e)
@@ -17,14 +17,14 @@ async fn[C : @net.WebSocketClient] ws_try_connect(
 async fn[C : @net.WebSocketClient] ws_open(
   client : C,
   url : String,
-  options? : @net.WsOptions = @net.WsOptions::new(),
-) -> @net.WebSocket raise {
+  options~ : @net.WsOptions = @net.WsOptions::new(),
+) -> @net.WebSocket {
   @net.websocket_connect(client, url, options~)
 }
 
 ///|
 /// The next event, failing the scenario if the stream has ended.
-async fn ws_next(ws : @net.WebSocket, what : String) -> @net.WsEvent raise {
+async fn ws_next(ws : @net.WebSocket, what : String) -> @net.WsEvent {
   match ws.next_event() {
     Some(ev) => ev
     None => fail("\{what}: the event stream ended")
@@ -33,7 +33,7 @@ async fn ws_next(ws : @net.WebSocket, what : String) -> @net.WsEvent raise {
 
 ///|
 /// Skip `Pong` events (heartbeats) and return the next other event.
-async fn ws_next_msg(ws : @net.WebSocket, what : String) -> @net.WsEvent raise {
+async fn ws_next_msg(ws : @net.WebSocket, what : String) -> @net.WsEvent {
   while true {
     let ev = ws_next(ws, what)
     if !(ev is Pong(_)) {
@@ -44,7 +44,7 @@ async fn ws_next_msg(ws : @net.WebSocket, what : String) -> @net.WsEvent raise {
 }
 
 ///|
-async fn ws_expect_open(ws : @net.WebSocket, protocol : String) -> Unit raise {
+async fn ws_expect_open(ws : @net.WebSocket, protocol : String) -> Unit {
   match ws_next(ws, "open") {
     Open(p) => assert_eq(p, protocol)
     e => fail("expected Open(\{protocol}), got \{e}")
@@ -52,22 +52,26 @@ async fn ws_expect_open(ws : @net.WebSocket, protocol : String) -> Unit raise {
 }
 
 ///|
-async fn ws_expect_text(ws : @net.WebSocket, text : String) -> Unit raise {
+async fn ws_expect_text(ws : @net.WebSocket, text : String) -> Unit {
   match ws_next_msg(ws, "text") {
     TextMessage(s) =>
       if s != text {
-        fail("expected text of \{text.length()} chars, got \{s.length()} chars: \{s}")
+        fail(
+          "expected text of \{text.length()} chars, got \{s.length()} chars: \{s}",
+        )
       }
     e => fail("expected TextMessage(\{text}), got \{e}")
   }
 }
 
 ///|
-async fn ws_expect_binary(ws : @net.WebSocket, data : Bytes) -> Unit raise {
+async fn ws_expect_binary(ws : @net.WebSocket, data : Bytes) -> Unit {
   match ws_next_msg(ws, "binary") {
     BinaryMessage(b) =>
       if b != data {
-        fail("binary mismatch: expected \{data.length()} bytes, got \{b.length()} bytes")
+        fail(
+          "binary mismatch: expected \{data.length()} bytes, got \{b.length()} bytes",
+        )
       }
     e => fail("expected BinaryMessage(\{data.length()} bytes), got \{e}")
   }
@@ -84,7 +88,7 @@ async fn ws_drain(ws : @net.WebSocket) -> Array[@net.WsEvent] {
 }
 
 ///|
-fn ws_closed_of(evs : Array[@net.WsEvent]) -> (Int, String, Bool)? {
+fn ws_closed_of(evs : Array[@net.WsEvent]) -> (Int32, String, Bool)? {
   for ev in evs {
     if ev is Closed(code, reason, clean) {
       return Some((code, reason, clean))
@@ -94,7 +98,7 @@ fn ws_closed_of(evs : Array[@net.WsEvent]) -> (Int, String, Bool)? {
 }
 
 ///|
-fn pattern(n : Int) -> Bytes {
+fn pattern(n : Int32) -> Bytes {
   Bytes::from_array(Array::makei(n, i => (i % 251).to_byte()))
 }
 
@@ -123,13 +127,19 @@ fn ws_failed(
 ///|
 /// Handshake: custom headers reach the server, subprotocol negotiation (the
 /// server prefers `chat.v2`), a plain connection has no subprotocol.
-pub async fn[C : @net.WebSocketClient] scenario_ws_handshake(client : C) -> Unit {
+pub async fn[C : @net.WebSocketClient] scenario_ws_handshake(
+  client : C,
+) -> Unit {
   with_ws_server(srv => {
     let ws = ws_open(
       client,
       srv.url("/headers"),
       options=@net.WsOptions::new(
-        headers=[("Authorization", "Bearer secret-token"), ("X-Custom", "abc"), ("Origin", "http://app.example")],
+        headers=[
+          ("Authorization", "Bearer secret-token"),
+          ("X-Custom", "abc"),
+          ("Origin", "http://app.example"),
+        ],
         protocols=["chat.v1", "chat.v2", "other"],
       ),
     )
@@ -138,12 +148,23 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_handshake(client : C) -> Unit
     ws_expect_open(ws, "chat.v2")
     match ws_next(ws, "headers") {
       TextMessage(s) => {
-        ensure(s.contains("authorization: Bearer secret-token"), () => "no Authorization in: \{s}")
+        ensure(s.contains("authorization: Bearer secret-token"), () => {
+          "no Authorization in: \{s}"
+        })
         ensure(s.contains("x-custom: abc"), () => "no X-Custom in: \{s}")
-        ensure(s.contains("origin: http://app.example"), () => "no Origin in: \{s}")
-        ensure(s.contains("sec-websocket-version: 13"), () => "no version in: \{s}")
-        ensure(s.contains("chat.v1") && s.contains("chat.v2"), () => "no offered protocols in: \{s}")
-        ensure(s.contains("upgrade: websocket") || s.contains("upgrade: WebSocket"), () => "no Upgrade in: \{s}")
+        ensure(s.contains("origin: http://app.example"), () => {
+          "no Origin in: \{s}"
+        })
+        ensure(s.contains("sec-websocket-version: 13"), () => {
+          "no version in: \{s}"
+        })
+        ensure(s.contains("chat.v1") && s.contains("chat.v2"), () => {
+          "no offered protocols in: \{s}"
+        })
+        ensure(
+          s.contains("upgrade: websocket") || s.contains("upgrade: WebSocket"),
+          () => "no Upgrade in: \{s}",
+        )
       }
       e => fail("expected the header listing, got \{e}")
     }
@@ -162,11 +183,19 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_handshake(client : C) -> Unit
     ignore(ws_drain(plain))
     plain.dispose()
     // only chat.v1 offered: chat.v1 selected
-    let v1 = ws_open(client, srv.url("/echo"), options=@net.WsOptions::new(protocols=["chat.v1"]))
+    let v1 = ws_open(
+      client,
+      srv.url("/echo"),
+      options=@net.WsOptions::new(protocols=["chat.v1"]),
+    )
     assert_eq(v1.protocol(), "chat.v1")
     v1.dispose()
     // protocols the server does not know: connect succeeds without one
-    let unk = ws_open(client, srv.url("/echo"), options=@net.WsOptions::new(protocols=["nope"]))
+    let unk = ws_open(
+      client,
+      srv.url("/echo"),
+      options=@net.WsOptions::new(protocols=["nope"]),
+    )
     assert_eq(unk.protocol(), "")
     unk.dispose()
   })
@@ -215,17 +244,23 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_echo(client : C) -> Unit {
 /// Messages that arrive in many frames: a 250 KB binary message in 10 KB
 /// fragments with a ping in the middle (the stack must pong), a fragmented text
 /// message with a ping between fragments, and a 3 MB message read slowly.
-pub async fn[C : @net.WebSocketClient] scenario_ws_fragments(client : C) -> Unit {
+pub async fn[C : @net.WebSocketClient] scenario_ws_fragments(
+  client : C,
+) -> Unit {
   with_ws_server(srv => {
     let ws = ws_open(client, srv.url("/send/250000"))
     ws_expect_open(ws, "")
     ws_expect_binary(ws, pattern(250000))
-    ensure(wait_until(() => srv.client_pongs.contains(b"mid"), 5000), () => "the stack did not answer the server's mid-message ping with a pong")
+    ensure(wait_until(() => srv.client_pongs.contains(b"mid"), 5000), () => {
+      "the stack did not answer the server's mid-message ping with a pong"
+    })
     ws.dispose()
     let frag = ws_open(client, srv.url("/fragments"))
     ws_expect_open(frag, "")
     ws_expect_text(frag, "Hello, fragments!")
-    ensure(wait_until(() => srv.client_pongs.contains(b"between"), 5000), () => "no pong for the ping between fragments")
+    ensure(wait_until(() => srv.client_pongs.contains(b"between"), 5000), () => {
+      "no pong for the ping between fragments"
+    })
     frag.dispose()
     let huge = ws_open(client, srv.url("/send/3000000"))
     ws_expect_open(huge, "")
@@ -273,20 +308,24 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_ping_pong(
       } catch {
         e => Some(e)
       }
-      ensure(r is Some(Unsupported(_)), () => "send_ping: expected Unsupported, got \{show_ws_err(r)}")
+      ensure(r is Some(Unsupported(_)), () => {
+        "send_ping: expected Unsupported, got \{show_ws_err(r)}"
+      })
     }
     assert_true(
-      (try {
+      try {
         ws.send_ping(payload=Bytes::make(126, b'x'))
         false
       } catch {
         _ => true
-      }),
+      },
     )
     ws.dispose()
     let sp = ws_open(client, srv.url("/server-ping"))
     ws_expect_open(sp, "")
-    ensure(wait_until(() => srv.client_pongs.contains(b"srv-ping"), 5000), () => "no pong for the server's ping")
+    ensure(wait_until(() => srv.client_pongs.contains(b"srv-ping"), 5000), () => {
+      "no pong for the server's ping"
+    })
     sp.send_text("still fine")
     ws_expect_text(sp, "still fine")
     sp.dispose()
@@ -296,7 +335,9 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_ping_pong(
 ///|
 /// The client closes with a status code and reason: the server sees both, the
 /// stream ends with `Closed(code, reason, true)`, and everything is idempotent.
-pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(client : C) -> Unit {
+pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(
+  client : C,
+) -> Unit {
   with_ws_server(srv => {
     let ws = ws_open(client, srv.url("/echo"))
     ws_expect_open(ws, "")
@@ -309,7 +350,9 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(client : C) -> U
       Some((code, _, _)) =>
         // abort() after close() races with the handshake; the normal outcome is the clean close
         if code == 4001 {
-          ensure(evs.contains(TextMessage("last words")), () => "the echo queued before close was lost: \{evs}")
+          ensure(evs.contains(TextMessage("last words")), () => {
+            "the echo queued before close was lost: \{evs}"
+          })
         }
       None => fail("no Closed event: \{evs}")
     }
@@ -320,12 +363,17 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(client : C) -> U
     ws2.send_text("bye")
     ws2.close(code=4003, reason="client says bye")
     assert_true(
-      ws2.ready_state() == @net.WsReadyState::Closing || ws2.ready_state() == @net.WsReadyState::Closed,
+      ws2.ready_state() == @net.WsReadyState::Closing ||
+      ws2.ready_state() == @net.WsReadyState::Closed,
     )
     ws2.close(code=4004, reason="ignored")
     let evs2 = ws_drain(ws2)
-    ensure(ws_closed_of(evs2) == Some((4003, "client says bye", true)), () => "close result: \{evs2}")
-    ensure(evs2.contains(TextMessage("bye")), () => "echo before close missing: \{evs2}")
+    ensure(ws_closed_of(evs2) == Some((4003, "client says bye", true)), () => {
+      "close result: \{evs2}"
+    })
+    ensure(evs2.contains(TextMessage("bye")), () => {
+      "echo before close missing: \{evs2}"
+    })
     assert_eq(ws2.ready_state(), @net.WsReadyState::Closed)
     assert_true(ws2.next_event() is None)
     assert_true(ws2.next_event() is None)
@@ -340,13 +388,23 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(client : C) -> U
     ws2.abort()
     ws2.dispose()
     ws2.dispose()
-    ensure(wait_until(() => srv.client_closes.contains((4003, "client says bye")), 5000), () => "server saw closes \{srv.client_closes}")
-    ensure(wait_until(() => srv.open_conns.val == 0, 5000), () => "server still has \{srv.open_conns.val} connections")
+    ensure(
+      wait_until(
+        () => srv.client_closes.contains((4003, "client says bye")),
+        5000,
+      ),
+      () => "server saw closes \{srv.client_closes}",
+    )
+    ensure(wait_until(() => srv.open_conns.val == 0, 5000), () => {
+      "server still has \{srv.open_conns.val} connections"
+    })
     // a default close is 1000
     let ws3 = ws_open(client, srv.url("/echo"))
     ws3.close()
     let evs3 = ws_drain(ws3)
-    ensure(ws_closed_of(evs3) is Some((1000, _, true)), () => "default close: \{evs3}")
+    ensure(ws_closed_of(evs3) is Some((1000, _, true)), () => {
+      "default close: \{evs3}"
+    })
     ws3.dispose()
   })
 }
@@ -354,7 +412,9 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_client_close(client : C) -> U
 ///|
 /// The server closes with a status code and reason; the client delivers
 /// `Closed(code, reason, true)` and answers the close handshake.
-pub async fn[C : @net.WebSocketClient] scenario_ws_server_close(client : C) -> Unit {
+pub async fn[C : @net.WebSocketClient] scenario_ws_server_close(
+  client : C,
+) -> Unit {
   with_ws_server(srv => {
     for code in [4002, 1000, 1001] {
       let ws = ws_open(client, srv.url("/server-close/\{code}"))
@@ -362,14 +422,20 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_server_close(client : C) -> U
       ws.send_text("go")
       ws_expect_text(ws, "bye-soon")
       let evs = ws_drain(ws)
-      ensure(ws_closed_of(evs) == Some((code, "server says bye", true)), () => "server close \{code}: \{evs}")
+      ensure(ws_closed_of(evs) == Some((code, "server says bye", true)), () => {
+        "server close \{code}: \{evs}"
+      })
       assert_eq(ws.ready_state(), @net.WsReadyState::Closed)
       assert_true(ws.next_event() is None)
       ws.dispose()
     }
     // the client's side of the handshake reached the server
-    ensure(wait_until(() => srv.client_closes.length() == 3, 5000), () => "the server saw client closes \{srv.client_closes}")
-    ensure(wait_until(() => srv.open_conns.val == 0, 5000), () => "server still has \{srv.open_conns.val} connections")
+    ensure(wait_until(() => srv.client_closes.length() == 3, 5000), () => {
+      "the server saw client closes \{srv.client_closes}"
+    })
+    ensure(wait_until(() => srv.open_conns.val == 0, 5000), () => {
+      "server still has \{srv.open_conns.val} connections"
+    })
   })
 }
 
@@ -382,7 +448,10 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_connect_errors(
 ) -> Unit {
   with_ws_server(srv => {
     let port = closed_port()
-    let r = ws_failed(ws_try_connect(client, "ws://127.0.0.1:\{port}/"), "refused")
+    let r = ws_failed(
+      ws_try_connect(client, "ws://127.0.0.1:\{port}/"),
+      "refused",
+    )
     ensure(r is Network(_), () => "refused: expected Network, got \{r}")
     let r401 = ws_failed(ws_try_connect(client, srv.url("/reject/401")), "401")
     ensure(r401 is HandshakeFailed(401, _), () => "401: got \{r401}")
@@ -393,20 +462,33 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_connect_errors(
     // timeout: the server reads the upgrade and never answers
     let t0 = @async.now()
     let rt = ws_failed(
-      ws_try_connect(client, srv.url("/hang"), options=@net.WsOptions::new(connect_timeout_ms=500)),
+      ws_try_connect(
+        client,
+        srv.url("/hang"),
+        options=@net.WsOptions::new(connect_timeout_ms=500),
+      ),
       "timeout",
     )
     let dt = @async.now() - t0
     ensure(rt is Timeout, () => "timeout: got \{rt}")
-    ensure(dt >= 300L && dt < (if timeout_precise { 5000L } else { 15000L }), () => "timeout took \{dt} ms")
+    ensure(dt >= 300L && dt < (if timeout_precise { 5000L } else { 15000L }), () => {
+      "timeout took \{dt} ms"
+    })
     // portable argument checks happen before any I/O
     let hits = srv.total_conns.val
-    let bad = ws_failed(ws_try_connect(client, "http://127.0.0.1:\{srv.port}/"), "scheme")
+    let bad = ws_failed(
+      ws_try_connect(client, "http://127.0.0.1:\{srv.port}/"),
+      "scheme",
+    )
     assert_eq(bad, @net.WsError::UnsupportedScheme)
     let bad2 = ws_failed(ws_try_connect(client, "not a url"), "url")
     assert_eq(bad2, @net.WsError::InvalidUrl)
     let bad3 = ws_failed(
-      ws_try_connect(client, srv.url("/echo"), options=@net.WsOptions::new(headers=[("Bad\r\nName", "x")])),
+      ws_try_connect(
+        client,
+        srv.url("/echo"),
+        options=@net.WsOptions::new(headers=[("Bad\r\nName", "x")]),
+      ),
       "header",
     )
     ensure(bad3 is Network(_), () => "header: got \{bad3}")
@@ -459,25 +541,44 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_cancel(client : C) -> Unit {
       })
       let t0 = @async.now()
       let r = ws_failed(
-        ws_try_connect(client, srv.url("/hang"), options=@net.WsOptions::new(cancel=token, connect_timeout_ms=60000)),
+        ws_try_connect(
+          client,
+          srv.url("/hang"),
+          options=@net.WsOptions::new(cancel=token, connect_timeout_ms=60000),
+        ),
         "cancel during connect",
       )
       let dt = @async.now() - t0
       assert_eq(r, @net.WsError::Cancelled)
-      ensure(dt >= 200L && dt < 2500L, () => "cancel during connect took \{dt} ms")
+      ensure(dt >= 200L && dt < 2500L, () => {
+        "cancel during connect took \{dt} ms"
+      })
       group.return_immediately()
     })
-    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => "server still holds \{srv.open_conns.val} connections after a cancelled connect")
+    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => {
+      "server still holds \{srv.open_conns.val} connections after a cancelled connect"
+    })
     // a token that is already cancelled never connects
     let before = srv.total_conns.val
     let pre = @net.CancelToken::new()
     pre.cancel()
-    let rp = ws_failed(ws_try_connect(client, srv.url("/echo"), options=@net.WsOptions::new(cancel=pre)), "pre-cancelled")
+    let rp = ws_failed(
+      ws_try_connect(
+        client,
+        srv.url("/echo"),
+        options=@net.WsOptions::new(cancel=pre),
+      ),
+      "pre-cancelled",
+    )
     assert_eq(rp, @net.WsError::Cancelled)
     assert_eq(srv.total_conns.val, before)
     // 2. token on an open connection
     let tok2 = @net.CancelToken::new()
-    let ws = ws_open(client, srv.url("/echo"), options=@net.WsOptions::new(cancel=tok2))
+    let ws = ws_open(
+      client,
+      srv.url("/echo"),
+      options=@net.WsOptions::new(cancel=tok2),
+    )
     ws_expect_open(ws, "")
     ws.send_text("hi")
     ws_expect_text(ws, "hi")
@@ -485,19 +586,31 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_cancel(client : C) -> Unit {
     tok2.cancel()
     let evs = ws_drain(ws)
     ensure(evs.contains(Error(Cancelled)), () => "no Error(Cancelled): \{evs}")
-    ensure(ws_closed_of(evs) == Some((1006, "", false)) || ws_closed_of(evs) is Some((1006, _, false)), () => "closed: \{evs}")
+    ensure(
+      ws_closed_of(evs) == Some((1006, "", false)) ||
+      ws_closed_of(evs) is Some((1006, _, false)),
+      () => "closed: \{evs}",
+    )
     assert_eq(ws.ready_state(), @net.WsReadyState::Closed)
     ws.dispose()
-    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => "server did not see the cancelled connection go away (\{srv.open_conns.val} open)")
+    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => {
+      "server did not see the cancelled connection go away (\{srv.open_conns.val} open)"
+    })
     // 3. abort()
     let ws2 = ws_open(client, srv.url("/echo"))
     ws_expect_open(ws2, "")
     ws2.abort()
     ws2.abort()
     let evs2 = ws_drain(ws2)
-    ensure(evs2.contains(Error(Cancelled)) && ws_closed_of(evs2) is Some((1006, _, false)), () => "abort: \{evs2}")
+    ensure(
+      evs2.contains(Error(Cancelled)) &&
+      ws_closed_of(evs2) is Some((1006, _, false)),
+      () => "abort: \{evs2}",
+    )
     ws2.dispose()
-    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => "server still holds \{srv.open_conns.val} connections after abort")
+    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => {
+      "server still holds \{srv.open_conns.val} connections after abort"
+    })
     // 4. cancelling the awaiting task during the connect
     @async.with_task_group(group => {
       let finished = Ref(false)
@@ -506,16 +619,26 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_cancel(client : C) -> Unit {
           defer {
             finished.val = true
           }
-          ignore(ws_open(client, srv.url("/hang"), options=@net.WsOptions::new(connect_timeout_ms=60000)))
+          ignore(
+            ws_open(
+              client,
+              srv.url("/hang"),
+              options=@net.WsOptions::new(connect_timeout_ms=60000),
+            ),
+          )
         },
         allow_failure=true,
       )
       ignore(wait_until(() => srv.open_conns.val >= 1, 10000))
       task.cancel()
-      ensure(wait_until(() => finished.val, 3000), () => "the cancelled task did not unwind")
+      ensure(wait_until(() => finished.val, 3000), () => {
+        "the cancelled task did not unwind"
+      })
       group.return_immediately()
     })
-    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => "server still holds \{srv.open_conns.val} connections after a cancelled task")
+    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => {
+      "server still holds \{srv.open_conns.val} connections after a cancelled task"
+    })
   })
 }
 
@@ -526,7 +649,9 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_abnormal(client : C) -> Unit 
   with_ws_server(srv => {
     let ws = ws_open(client, srv.url("/drop"))
     let evs = ws_drain(ws)
-    ensure(evs.length() >= 1 && ws_closed_of(evs) is Some((_, _, false)), () => "drop: \{evs}")
+    ensure(evs.length() >= 1 && ws_closed_of(evs) is Some((_, _, false)), () => {
+      "drop: \{evs}"
+    })
     ensure(evs.any(e => e is Error(_)), () => "drop: no Error event in \{evs}")
     assert_eq(ws.ready_state(), @net.WsReadyState::Closed)
     ws.dispose()
@@ -547,7 +672,11 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_heartbeat(
   heartbeat_pongs~ : Bool = true,
 ) -> Unit {
   with_ws_server(srv => {
-    let ws = ws_open(client, srv.url("/echo"), options=@net.WsOptions::new(heartbeat_ms=120))
+    let ws = ws_open(
+      client,
+      srv.url("/echo"),
+      options=@net.WsOptions::new(heartbeat_ms=120),
+    )
     ws_expect_open(ws, "")
     let mut pongs = 0
     let t0 = @async.now()
@@ -574,12 +703,18 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_heartbeat(
     assert_eq(ws.ready_state(), @net.WsReadyState::Open)
     ws.dispose()
     if detects_dead_peer {
-      let dead = ws_open(client, srv.url("/mute"), options=@net.WsOptions::new(heartbeat_ms=150))
+      let dead = ws_open(
+        client,
+        srv.url("/mute"),
+        options=@net.WsOptions::new(heartbeat_ms=150),
+      )
       ws_expect_open(dead, "")
       let t1 = @async.now()
       let evs = ws_drain(dead)
       let dt = @async.now() - t1
-      ensure(evs.any(e => e is Error(Timeout)), () => "mute: expected Error(Timeout), got \{evs}")
+      ensure(evs.any(e => e is Error(Timeout)), () => {
+        "mute: expected Error(Timeout), got \{evs}"
+      })
       ensure(ws_closed_of(evs) is Some((1006, _, false)), () => "mute: \{evs}")
       ensure(dt < 6000L, () => "dead peer took \{dt} ms to detect")
       dead.dispose()
@@ -599,7 +734,9 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_duplex(client : C) -> Unit {
     @async.with_task_group(group => {
       group.spawn_bg(no_wait=true, () => {
         for i in 0..<10 {
-          ws.send_text("m\{i}") catch { _ => () }
+          ws.send_text("m\{i}") catch {
+            _ => ()
+          }
           @async.sleep(15)
         }
       })
@@ -607,7 +744,12 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_duplex(client : C) -> Unit {
       while (pushes.length() < 20 || echoes.length() < 10) && guard_count < 200 {
         guard_count += 1
         match ws_next_msg(ws, "duplex") {
-          TextMessage(s) => if s.has_prefix("e:") { echoes.push(s) } else { pushes.push(s) }
+          TextMessage(s) =>
+            if s.has_prefix("e:") {
+              echoes.push(s)
+            } else {
+              pushes.push(s)
+            }
           e => fail("duplex: unexpected \{e}")
         }
       }
@@ -622,14 +764,18 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_duplex(client : C) -> Unit {
 ///|
 /// Saturation: 300 messages of 20 KB (6 MB) are sent while nothing is read, then
 /// all 300 echoes are read back in order: no deadlock, no loss, bounded queues.
-pub async fn[C : @net.WebSocketClient] scenario_ws_saturation(client : C) -> Unit {
+pub async fn[C : @net.WebSocketClient] scenario_ws_saturation(
+  client : C,
+) -> Unit {
   with_ws_server(srv => {
     let ws = ws_open(client, srv.url("/echo"))
     ws_expect_open(ws, "")
     let t0 = @async.now()
     let mut queued = 0
     for i in 0..<300 {
-      let body = Bytes::from_array(Array::makei(20000, k => ((k + i) % 251).to_byte()))
+      let body = Bytes::from_array(
+        Array::makei(20000, k => ((k + i) % 251).to_byte()),
+      )
       // QueueFull is the documented back-pressure signal: wait for the peer
       let mut tries = 0
       while true {
@@ -695,22 +841,37 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_no_leaks(
           @async.sleep(40)
           tok.cancel()
         })
-        let r = ws_try_connect(client, srv.url("/hang"), options=@net.WsOptions::new(cancel=tok, connect_timeout_ms=60000))
+        let r = ws_try_connect(
+          client,
+          srv.url("/hang"),
+          options=@net.WsOptions::new(cancel=tok, connect_timeout_ms=60000),
+        )
         ensure(r is Err(Cancelled), () => "cancel during connect")
         group.return_immediately()
       })
     }
     for _ in 0..<6 {
       let tok = @net.CancelToken::new()
-      let ws = ws_open(client, srv.url("/echo"), options=@net.WsOptions::new(cancel=tok))
+      let ws = ws_open(
+        client,
+        srv.url("/echo"),
+        options=@net.WsOptions::new(cancel=tok),
+      )
       ws_expect_open(ws, "")
       tok.cancel()
       ignore(ws_drain(ws))
       ws.dispose()
     }
     for _ in 0..<4 {
-      ignore(ws_failed(ws_try_connect(client, srv.url("/reject/401")), "reject"))
-      ignore(ws_failed(ws_try_connect(client, "ws://127.0.0.1:\{closed_port()}/"), "refused"))
+      ignore(
+        ws_failed(ws_try_connect(client, srv.url("/reject/401")), "reject"),
+      )
+      ignore(
+        ws_failed(
+          ws_try_connect(client, "ws://127.0.0.1:\{closed_port()}/"),
+          "refused",
+        ),
+      )
     }
     for _ in 0..<3 {
       let ws = ws_open(client, srv.url("/drop"))
@@ -723,12 +884,20 @@ pub async fn[C : @net.WebSocketClient] scenario_ws_no_leaks(
       ws.dispose()
     }
     let timeout = ws_failed(
-      ws_try_connect(client, srv.url("/hang"), options=@net.WsOptions::new(connect_timeout_ms=150)),
+      ws_try_connect(
+        client,
+        srv.url("/hang"),
+        options=@net.WsOptions::new(connect_timeout_ms=150),
+      ),
       "timeout",
     )
     ensure(timeout is Timeout, () => "timeout: \{timeout}")
-    ensure(wait_until(() => live() == 0, 15000), () => "live websockets after the run: \{live()} (\{describe()})")
-    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => "server still serving \{srv.open_conns.val} connections")
+    ensure(wait_until(() => live() == 0, 15000), () => {
+      "live websockets after the run: \{live()} (\{describe()})"
+    })
+    ensure(wait_until(() => srv.open_conns.val == 0, 8000), () => {
+      "server still serving \{srv.open_conns.val} connections"
+    })
     assert_eq(live(), 0)
   })
 }

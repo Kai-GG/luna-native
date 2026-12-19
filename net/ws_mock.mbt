@@ -36,12 +36,12 @@ pub fn MockWsAccept::new(
   script~ : (MockWsPeer) -> Unit = _ => (),
   on_message~ : (MockWsPeer, WsMessage) -> Unit = (_, _) => (),
 ) -> MockWsAccept {
-  { protocol, script, on_message }
+  { protocol, script, on_message, }
 }
 
 ///|
 pub fn MockWebSocketClient::new() -> MockWebSocketClient {
-  { routes: [], peers: [], log: [] }
+  { routes: [], peers: [], log: [], }
 }
 
 ///|
@@ -69,9 +69,9 @@ pub fn MockWebSocketClient::route(
 pub fn MockWebSocketClient::on(
   self : MockWebSocketClient,
   url : String,
-  protocol? : String? = None,
-  script? : (MockWsPeer) -> Unit = _ => (),
-  on_message? : (MockWsPeer, WsMessage) -> Unit = (_, _) => (),
+  protocol~ : String? = None,
+  script~ : (MockWsPeer) -> Unit = _ => (),
+  on_message~ : (MockWsPeer, WsMessage) -> Unit = (_, _) => (),
 ) -> MockWebSocketClient {
   self.route(url, _ => MockWsAccept::new(protocol~, script~, on_message~))
 }
@@ -81,12 +81,14 @@ pub fn MockWebSocketClient::on(
 pub fn MockWebSocketClient::echo(
   self : MockWebSocketClient,
   url : String,
-  protocol? : String? = None,
+  protocol~ : String? = None,
 ) -> MockWebSocketClient {
-  self.on(url, protocol~, on_message=(peer, m) => match m {
-    Text(s) => peer.send_text(s)
-    Binary(b) => peer.send_binary(b)
-    Ping(_) => ()
+  self.on(url, protocol~, on_message=(peer, m) => {
+    match m {
+      Text(s) => peer.send_text(s)
+      Binary(b) => peer.send_binary(b)
+      Ping(_) => ()
+    }
   })
 }
 
@@ -97,7 +99,7 @@ pub fn MockWebSocketClient::reject(
   self : MockWebSocketClient,
   url : String,
   status : Int32,
-  message? : String = "",
+  message~ : String = "",
 ) -> MockWebSocketClient {
   self.route(url, _ => raise HandshakeFailed(status, message))
 }
@@ -127,7 +129,7 @@ pub struct MockWsPeer {
   /// Every message the client sent, in order.
   received : Array[WsMessage]
   /// Every `(code, reason)` the client asked to close with.
-  client_closes : Array[(Int, String)]
+  client_closes : Array[(Int32, String)]
   /// Pong payloads the (mock) client sent in answer to server pings.
   client_pongs : Array[Bytes]
   priv selected : String
@@ -139,16 +141,12 @@ pub struct MockWsPeer {
   priv mut auto_close : Bool
   priv on_message : (MockWsPeer, WsMessage) -> Unit
   /// Cap on queued outgoing bytes simulated for `QueueFull` (`<= 0`: none).
-  priv mut send_limit : Int
+  priv mut send_limit : Int32
 }
 
 ///|
 fn MockWsPeer::push(self : MockWsPeer, ev : WsEvent) -> Unit {
-  ignore(
-    self.inbox.try_put(ev) catch {
-      _ => false
-    },
-  )
+  ignore(self.inbox.try_put(ev) catch { _ => false })
 }
 
 ///|
@@ -170,7 +168,7 @@ pub fn MockWsPeer::send_binary(self : MockWsPeer, data : Bytes) -> Unit {
 ///|
 /// Server -> client ping: the mock client answers with a pong (recorded in
 /// `client_pongs`) as every real stack does.
-pub fn MockWsPeer::send_ping(self : MockWsPeer, payload? : Bytes = b"") -> Unit {
+pub fn MockWsPeer::send_ping(self : MockWsPeer, payload~ : Bytes = b"") -> Unit {
   if self.state == Open {
     self.client_pongs.push(payload)
   }
@@ -180,8 +178,8 @@ pub fn MockWsPeer::send_ping(self : MockWsPeer, payload? : Bytes = b"") -> Unit 
 /// Server-initiated close: the client sees `Closed(code, reason, true)`.
 pub fn MockWsPeer::close(
   self : MockWsPeer,
-  code : Int,
-  reason? : String = "",
+  code : Int32,
+  reason~ : String = "",
 ) -> Unit {
   if self.state == Closed {
     return
@@ -195,7 +193,7 @@ pub fn MockWsPeer::close(
 /// `Error(Network(message))` then `Closed(1006, "", false)`.
 pub fn MockWsPeer::drop(
   self : MockWsPeer,
-  message? : String = "connection reset by peer",
+  message~ : String = "connection reset by peer",
 ) -> Unit {
   self.fail(Network(message))
 }
@@ -227,7 +225,7 @@ pub fn MockWsPeer::set_auto_close(self : MockWsPeer, on : Bool) -> Unit {
 ///|
 /// Make `send` raise `QueueFull` once more than `bytes` bytes of messages were
 /// sent (to test back-pressure handling); `<= 0` removes the limit.
-pub fn MockWsPeer::set_send_limit(self : MockWsPeer, bytes : Int) -> Unit {
+pub fn MockWsPeer::set_send_limit(self : MockWsPeer, bytes : Int32) -> Unit {
   self.send_limit = bytes
 }
 
@@ -256,7 +254,7 @@ pub fn MockWsPeer::is_disposed(self : MockWsPeer) -> Bool {
 }
 
 ///|
-fn WsMessage::size(self : WsMessage) -> Int {
+fn WsMessage::size(self : WsMessage) -> Int32 {
   match self {
     Text(s) => @utf8.encode(s).length()
     Binary(b) => b.length()
@@ -265,17 +263,17 @@ fn WsMessage::size(self : WsMessage) -> Int {
 }
 
 ///|
-impl WsConnection for MockWsPeer with protocol(self) {
+impl WsConnection for MockWsPeer with fn protocol(self) {
   self.selected
 }
 
 ///|
-impl WsConnection for MockWsPeer with ready_state(self) {
+impl WsConnection for MockWsPeer with fn ready_state(self) {
   self.state
 }
 
 ///|
-impl WsConnection for MockWsPeer with send(self, m) {
+impl WsConnection for MockWsPeer with fn send(self, m) {
   if self.state != Open {
     raise NotOpen
   }
@@ -297,7 +295,7 @@ impl WsConnection for MockWsPeer with send(self, m) {
 }
 
 ///|
-impl WsConnection for MockWsPeer with close(self, code, reason) {
+impl WsConnection for MockWsPeer with fn close(self, code, reason) {
   if self.state != Open {
     return
   }
@@ -310,7 +308,7 @@ impl WsConnection for MockWsPeer with close(self, code, reason) {
 }
 
 ///|
-impl WsConnection for MockWsPeer with abort(self) {
+impl WsConnection for MockWsPeer with fn abort(self) {
   if self.state == Closed {
     return
   }
@@ -320,7 +318,7 @@ impl WsConnection for MockWsPeer with abort(self) {
 }
 
 ///|
-impl WsConnection for MockWsPeer with dispose(self) {
+impl WsConnection for MockWsPeer with fn dispose(self) {
   if self.disposed {
     return
   }
@@ -329,7 +327,7 @@ impl WsConnection for MockWsPeer with dispose(self) {
 }
 
 ///|
-impl WsConnection for MockWsPeer with next_event(self) {
+impl WsConnection for MockWsPeer with fn next_event(self) {
   if self.finished {
     return None
   }
@@ -346,7 +344,10 @@ impl WsConnection for MockWsPeer with next_event(self) {
 }
 
 ///|
-pub impl WebSocketClient for MockWebSocketClient with open_connection(self, req) {
+pub impl WebSocketClient for MockWebSocketClient with fn open_connection(
+  self,
+  req,
+) {
   self.log.push(req)
   if req.options.cancel.is_cancelled() {
     raise Cancelled

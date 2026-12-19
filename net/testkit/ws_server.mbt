@@ -32,7 +32,7 @@ pub struct WsTestServer {
   total_conns : Ref[Int32]
   handshakes : Array[WsHandshake]
   /// Close frames received from clients: `(code, reason)`; code `-1` = no status.
-  client_closes : Array[(Int, String)]
+  client_closes : Array[(Int32, String)]
   client_pongs : Array[Bytes]
   client_pings : Array[Bytes]
 }
@@ -55,10 +55,7 @@ pub fn WsTestServer::url(self : WsTestServer, path : String) -> String {
 }
 
 ///|
-pub fn WsTestServer::header(
-  self : WsHandshake,
-  name : String,
-) -> String? {
+pub fn WsTestServer::header(self : WsHandshake, name : String) -> String? {
   let want = name.to_lower()
   for h in self.headers {
     if h.0 == want {
@@ -76,7 +73,7 @@ priv struct WsPeer {
   out : @aqueue.Queue[Bytes?]
   pending : Array[@net.WsInbound]
   writer_done : Ref[Bool]
-  mut next_pending : Int
+  mut next_pending : Int32
   mut got_close : Bool
 }
 
@@ -98,7 +95,7 @@ fn WsPeer::send(
   self : WsPeer,
   op : @net.WsOpcode,
   payload : Bytes,
-  fin? : Bool = true,
+  fin~ : Bool = true,
 ) -> Unit {
   ignore(
     self.out.try_put(Some(@net.encode_frame(op, payload, fin~))) catch {
@@ -113,18 +110,14 @@ fn WsPeer::send_text(self : WsPeer, s : String) -> Unit {
 }
 
 ///|
-fn WsPeer::send_close(self : WsPeer, code : Int, reason : String) -> Unit {
+fn WsPeer::send_close(self : WsPeer, code : Int32, reason : String) -> Unit {
   self.send(Close, @net.encode_close_payload(code, reason))
 }
 
 ///|
 /// Flush the queue, stop the writer.
 async fn WsPeer::finish(self : WsPeer) -> Unit {
-  ignore(
-    self.out.try_put(None) catch {
-      _ => false
-    },
-  )
+  ignore(self.out.try_put(None) catch { _ => false })
   let mut waited = 0
   while !self.writer_done.val && waited < 3000 {
     @async.sleep(2)
@@ -178,7 +171,7 @@ fn split_csv(s : String) -> Array[String] {
 }
 
 ///|
-async fn http_reply(tcp : @socket.Tcp, status : Int, text : String) -> Unit {
+async fn http_reply(tcp : @socket.Tcp, status : Int32, text : String) -> Unit {
   let body = "\{text}\n"
   let resp = "HTTP/1.1 \{status} \{text}\r\nContent-Length: \{body.length()}\r\nConnection: close\r\n\r\n\{body}"
   tcp.write(@utf8.encode(resp)) catch {
@@ -222,7 +215,7 @@ async fn echo_loop(
 }
 
 ///|
-fn int_suffix(path : String, prefix : String) -> Int {
+fn int_suffix(path : String, prefix : String) -> Int32 {
   let rest = path[prefix.length():].to_owned()
   let mut n = 0
   for c in rest {
@@ -246,7 +239,10 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
     _ => None
   }
   guard head is Some(hb) else { return }
-  let lines = @utf8.decode_lossy(hb).split("\r\n").map(s => s.to_string()).collect()
+  let lines = @utf8.decode_lossy(hb)
+    .split("\r\n")
+    .map(s => s.to_string())
+    .collect()
   guard lines.length() > 0 else { return }
   let parts = lines[0].split(" ").map(s => s.to_string()).collect()
   guard parts.length() >= 2 else { return }
@@ -292,9 +288,11 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
       selected = want
     }
   }
-  srv.handshakes.push({ path, headers, protocols: offered, selected })
+  srv.handshakes.push({ path, headers, protocols: offered, selected, })
   let sb = StringBuilder()
-  sb.write_string("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n")
+  sb.write_string(
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
+  )
   sb.write_string("Sec-WebSocket-Accept: \{@net.ws_accept_key(k)}\r\n")
   if selected != "" {
     sb.write_string("Sec-WebSocket-Protocol: \{selected}\r\n")
@@ -308,7 +306,10 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
   }
   let peer : WsPeer = {
     tcp,
-    parser: @net.WsFrameParser::new(expect_masked=true, max_payload=64 * 1024 * 1024),
+    parser: @net.WsFrameParser::new(
+      expect_masked=true,
+      max_payload=64 * 1024 * 1024,
+    ),
     asm: @net.WsAssembler::new(max_message=64 * 1024 * 1024),
     out: @aqueue.Queue(kind=Unbounded),
     pending: [],
@@ -365,11 +366,7 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
       echo_loop(srv, peer, true, false, None)
     } else if path == "/badframe" {
       // RSV1 set on a text frame
-      ignore(
-        peer.out.try_put(Some(b"\xC1\x02hi")) catch {
-          _ => false
-        },
-      )
+      ignore(peer.out.try_put(Some(b"\xC1\x02hi")) catch { _ => false })
       echo_loop(srv, peer, true, false, None)
     } else if path == "/duplex" {
       group.spawn_bg(no_wait=true, () => {
@@ -378,7 +375,13 @@ async fn ws_serve(srv : WsTestServer, tcp : @socket.Tcp) -> Unit {
           @async.sleep(10)
         }
       })
-      echo_loop(srv, peer, true, false, Some(async fn(s) { peer.send_text("e:\{s}") }))
+      echo_loop(
+        srv,
+        peer,
+        true,
+        false,
+        Some(async fn(s) { peer.send_text("e:\{s}") }),
+      )
     } else {
       echo_loop(srv, peer, true, false, None)
     }

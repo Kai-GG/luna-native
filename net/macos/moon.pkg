@@ -10,6 +10,6 @@ import {
 } for "wbtest"
 
 options(
-  "native-stub": [ "macos.c" ],
+  "native-stub": [ "macos.c", "macos_ws.c" ],
   supported_targets: "native",
 )

@@ -23,7 +23,7 @@ pub(all) enum WsOpcode {
 }
 
 ///|
-pub fn WsOpcode::code(self : WsOpcode) -> Int {
+pub fn WsOpcode::code(self : WsOpcode) -> Int32 {
   match self {
     Continuation => 0
     Text => 1
@@ -35,7 +35,7 @@ pub fn WsOpcode::code(self : WsOpcode) -> Int {
 }
 
 ///|
-pub fn WsOpcode::from_code(code : Int) -> WsOpcode? {
+pub fn WsOpcode::from_code(code : Int32) -> WsOpcode? {
   match code {
     0 => Some(Continuation)
     1 => Some(Text)
@@ -67,11 +67,11 @@ pub(all) struct WsFrame {
 /// with (1002 protocol error, 1007 invalid payload data, 1009 too big).
 #derive(Eq, Debug)
 pub(all) suberror WsProtocolError {
-  WsProtocolError(code~ : Int, message~ : String)
+  WsProtocolError(code~ : Int32, message~ : String)
 }
 
 ///|
-fn proto_err(code : Int, message : String) -> WsProtocolError {
+fn proto_err(code : Int32, message : String) -> WsProtocolError {
   WsProtocolError(code~, message~)
 }
 
@@ -115,9 +115,10 @@ pub fn encode_frame(
         buf.push((payload[i].to_int() ^ k[i % 4].to_int()).to_byte())
       }
     }
-    None => for i in 0..<n {
-      buf.push(payload[i])
-    }
+    None =>
+      for i in 0..<n {
+        buf.push(payload[i])
+      }
   }
   Bytes::from_array(buf)
 }
@@ -125,12 +126,15 @@ pub fn encode_frame(
 ///|
 /// The payload of a Close frame: big-endian status code followed by the UTF-8
 /// reason. `code < 0` encodes an empty payload ("no status").
-pub fn encode_close_payload(code : Int, reason : String) -> Bytes {
+pub fn encode_close_payload(code : Int32, reason : String) -> Bytes {
   if code < 0 {
     return b""
   }
   let r = @utf8.encode(reason)
-  let buf : Array[Byte] = [((code >> 8) & 0xFF).to_byte(), (code & 0xFF).to_byte()]
+  let buf : Array[Byte] = [
+    ((code >> 8) & 0xFF).to_byte(),
+    (code & 0xFF).to_byte(),
+  ]
   for b in r {
     buf.push(b)
   }
@@ -140,7 +144,7 @@ pub fn encode_close_payload(code : Int, reason : String) -> Bytes {
 ///|
 /// Can an endpoint put this status code on the wire in a Close frame?
 /// (1000-1003, 1007-1011, 3000-4999; never 1004, 1005, 1006, 1015.)
-pub fn is_sendable_close_code(code : Int) -> Bool {
+pub fn is_sendable_close_code(code : Int32) -> Bool {
   (code >= 1000 && code <= 1003) ||
   (code >= 1007 && code <= 1011) ||
   (code >= 3000 && code <= 4999)
@@ -149,7 +153,7 @@ pub fn is_sendable_close_code(code : Int) -> Bool {
 ///|
 /// Is a status code received in a Close frame acceptable?
 /// (Also allows 1012-1014, registered by IANA.)
-pub fn is_valid_received_close_code(code : Int) -> Bool {
+pub fn is_valid_received_close_code(code : Int32) -> Bool {
   is_sendable_close_code(code) || (code >= 1012 && code <= 1014)
 }
 
@@ -162,7 +166,7 @@ pub fn is_valid_received_close_code(code : Int) -> Bool {
 /// non-minimal or too-large lengths and payloads above `max_payload`.
 pub struct WsFrameParser {
   priv expect_masked : Bool
-  priv max_payload : Int
+  priv max_payload : Int32
   priv mut buf : Bytes
   priv mut failed : Bool
 }
@@ -170,14 +174,14 @@ pub struct WsFrameParser {
 ///|
 pub fn WsFrameParser::new(
   expect_masked~ : Bool,
-  max_payload~ : Int = 16 * 1024 * 1024,
+  max_payload~ : Int32 = 16 * 1024 * 1024,
 ) -> WsFrameParser {
-  { expect_masked, max_payload, buf: b"", failed: false }
+  { expect_masked, max_payload, buf: b"", failed: false, }
 }
 
 ///|
 /// Bytes buffered that do not yet form a complete frame.
-pub fn WsFrameParser::pending(self : WsFrameParser) -> Int {
+pub fn WsFrameParser::pending(self : WsFrameParser) -> Int32 {
   self.buf.length()
 }
 
@@ -197,7 +201,7 @@ fn append_bytes(a : Bytes, b : Bytes) -> Bytes {
 }
 
 ///|
-fn slice_bytes(b : Bytes, from : Int, to : Int) -> Bytes {
+fn slice_bytes(b : Bytes, from : Int32, to : Int32) -> Bytes {
   Bytes::from_array(Array::makei(to - from, i => b[from + i]))
 }
 
@@ -304,12 +308,14 @@ pub fn WsFrameParser::feed(
       let k3 = self.buf[pos + hdr + 3].to_int()
       let key = [k0, k1, k2, k3]
       Bytes::from_array(
-        Array::makei(len, i => (self.buf[body_at + i].to_int() ^ key[i % 4]).to_byte()),
+        Array::makei(len, i => {
+          (self.buf[body_at + i].to_int() ^ key[i % 4]).to_byte()
+        }),
       )
     } else {
       slice_bytes(self.buf, body_at, body_at + len)
     }
-    out.push({ fin, opcode, masked, payload })
+    out.push({ fin, opcode, masked, payload, })
     pos = body_at + len
   }
   if pos > 0 {
@@ -327,7 +333,7 @@ pub(all) enum WsInbound {
   PingFrame(Bytes)
   PongFrame(Bytes)
   /// `code < 0` when the Close frame had no status.
-  CloseFrame(code~ : Int, reason~ : String)
+  CloseFrame(code~ : Int32, reason~ : String)
 }
 
 ///|
@@ -335,19 +341,19 @@ pub(all) enum WsInbound {
 /// close reasons, close codes and the continuation rules, and enforces
 /// `max_message` across fragments.
 pub struct WsAssembler {
-  priv max_message : Int
+  priv max_message : Int32
   priv mut kind : WsOpcode?
   priv parts : Array[Bytes]
-  priv mut size : Int
+  priv mut size : Int32
 }
 
 ///|
-pub fn WsAssembler::new(max_message~ : Int = 16 * 1024 * 1024) -> WsAssembler {
-  { max_message, kind: None, parts: [], size: 0 }
+pub fn WsAssembler::new(max_message~ : Int32 = 16 * 1024 * 1024) -> WsAssembler {
+  { max_message, kind: None, parts: [], size: 0, }
 }
 
 ///|
-fn join_bytes(parts : Array[Bytes], size : Int) -> Bytes {
+fn join_bytes(parts : Array[Bytes], size : Int32) -> Bytes {
   if parts.length() == 1 {
     return parts[0]
   }
@@ -453,26 +459,38 @@ pub fn base64_encode(data : Bytes) -> String {
     let v = (b0 << 16) | (b1 << 8) | b2
     sb.write_char(alphabet[(v >> 18) & 63].unsafe_to_char())
     sb.write_char(alphabet[(v >> 12) & 63].unsafe_to_char())
-    sb.write_char(if i + 1 < n { alphabet[(v >> 6) & 63].unsafe_to_char() } else { '=' })
-    sb.write_char(if i + 2 < n { alphabet[v & 63].unsafe_to_char() } else { '=' })
+    sb.write_char(
+      if i + 1 < n {
+        alphabet[(v >> 6) & 63].unsafe_to_char()
+      } else {
+        '='
+      },
+    )
+    sb.write_char(
+      if i + 2 < n {
+        alphabet[v & 63].unsafe_to_char()
+      } else {
+        '='
+      },
+    )
     i += 3
   }
   sb.to_string()
 }
 
 ///|
-fn rotl(x : UInt, n : Int) -> UInt {
+fn rotl(x : UInt32, n : Int32) -> UInt32 {
   (x << n) | (x >> (32 - n))
 }
 
 ///|
 /// SHA-1 (FIPS 180-4). Only used for `Sec-WebSocket-Accept`; not for security.
 pub fn sha1(data : Bytes) -> Bytes {
-  let mut h0 : UInt = 0x67452301U
-  let mut h1 : UInt = 0xEFCDAB89U
-  let mut h2 : UInt = 0x98BADCFEU
-  let mut h3 : UInt = 0x10325476U
-  let mut h4 : UInt = 0xC3D2E1F0U
+  let mut h0 : UInt32 = 0x67452301U
+  let mut h1 : UInt32 = 0xEFCDAB89U
+  let mut h2 : UInt32 = 0x98BADCFEU
+  let mut h3 : UInt32 = 0x10325476U
+  let mut h4 : UInt32 = 0xC3D2E1F0U
   let n = data.length()
   let padded : Array[Byte] = Array(capacity=n + 72)
   for b in data {
@@ -486,7 +504,7 @@ pub fn sha1(data : Bytes) -> Bytes {
   for i in 0..<8 {
     padded.push(((bits >> (56 - 8 * i)) & 0xFFL).to_int().to_byte())
   }
-  let w : Array[UInt] = Array::make(80, 0U)
+  let w : Array[UInt32] = Array::make(80, 0U)
   let mut off = 0
   while off < padded.length() {
     for i in 0..<16 {
@@ -504,7 +522,7 @@ pub fn sha1(data : Bytes) -> Bytes {
     let mut d = h3
     let mut e = h4
     for i in 0..<80 {
-      let (f, k) : (UInt, UInt) = if i < 20 {
+      let (f, k) : (UInt32, UInt32) = if i < 20 {
         ((b & c) | ((b ^ 0xFFFFFFFFU) & d), 0x5A827999U)
       } else if i < 40 {
         (b ^ c ^ d, 0x6ED9EBA1U)

@@ -192,11 +192,11 @@ pub struct NativeWebSocketClient {
 
 ///|
 pub fn NativeWebSocketClient::new() -> NativeWebSocketClient {
-  { inner: @native.NativeWsClient::new(LinuxWsShim) }
+  { inner: @native.NativeWsClient::new(LinuxWsShim), }
 }
 
 ///|
-pub impl @net.WebSocketClient for NativeWebSocketClient with open_connection(
+pub impl @net.WebSocketClient for NativeWebSocketClient with fn open_connection(
   self,
   req,
 ) {
@@ -207,7 +207,7 @@ pub impl @net.WebSocketClient for NativeWebSocketClient with open_connection(
 /// `@net.websocket_connect` on this platform's client.
 pub async fn connect_websocket(
   url : String,
-  options? : @net.WsOptions = @net.WsOptions::new(),
+  options~ : @net.WsOptions = @net.WsOptions::new(),
 ) -> @net.WebSocket raise @net.WsError {
   @net.websocket_connect(NativeWebSocketClient::new(), url, options~)
 }

@@ -5,9 +5,15 @@
 /// request, prints `luna-net: selftest passed` and exits 0 (any failure raises).
 /// CI builds it on macOS to prove the binary links no OpenSSL and honours the
 /// deployment target, then runs it.
-pub async fn[C : @net.HttpClient + @net.StreamingHttpClient] fetch_tool(
+pub async fn[
+  C : @net.HttpClient + @net.StreamingHttpClient,
+  W : @net.WebSocketClient,
+] fetch_tool(
   client : C,
+  ws_client : W,
+  ws_live : () -> Int32,
   args : Array[String],
+  ws_caps~ : WsCaps = WsCaps::full(),
 ) -> Unit {
   let rest = args[1:].to_owned()
   if rest.length() == 1 && rest[0] == "--selftest" {
@@ -19,6 +25,17 @@ pub async fn[C : @net.HttpClient + @net.StreamingHttpClient] fetch_tool(
     scenario_download_progress(client)
     scenario_stream_redirect(client)
     scenario_stream_cancel(client)
+    scenario_ws_handshake(ws_client)
+    scenario_ws_echo(ws_client)
+    scenario_ws_ping_pong(
+      ws_client,
+      client_ping=ws_caps.client_ping,
+      pong_payload=ws_caps.pong_payload,
+    )
+    scenario_ws_client_close(ws_client)
+    scenario_ws_server_close(ws_client)
+    scenario_ws_cancel(ws_client)
+    scenario_ws_no_leaks(ws_client, ws_live)
     scenario_real_https(client)
     println("luna-net: selftest passed")
     return
@@ -33,4 +50,27 @@ pub async fn[C : @net.HttpClient + @net.StreamingHttpClient] fetch_tool(
     println("\{h.0}: \{h.1}")
   }
   println("body bytes: \{r.body.length()}")
+}
+
+///|
+/// What a platform WebSocket stack can do, so the shared scenarios assert
+/// only what it promises (see docs/networking.md for the platform notes).
+pub struct WsCaps {
+  /// `send_ping` works (WinHTTP has no API for it).
+  client_ping : Bool
+  /// A pong echoes the ping payload (NSURLSession reports no payload).
+  pong_payload : Bool
+}
+
+///|
+pub fn WsCaps::full() -> WsCaps {
+  { client_ping: true, pong_payload: true, }
+}
+
+///|
+pub fn WsCaps::new(
+  client_ping~ : Bool = true,
+  pong_payload~ : Bool = true,
+) -> WsCaps {
+  { client_ping, pong_payload, }
 }

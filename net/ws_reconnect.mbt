@@ -2,12 +2,12 @@
 /// A small deterministic pseudo-random source for jitter (xorshift32), so the
 /// backoff schedule is reproducible in tests: `Rng::new(seed)`.
 pub struct JitterRng {
-  priv mut state : UInt
+  priv mut state : UInt32
 }
 
 ///|
-pub fn JitterRng::new(seed : UInt) -> JitterRng {
-  { state: if seed == 0U { 0x9E3779B9U } else { seed } }
+pub fn JitterRng::new(seed : UInt32) -> JitterRng {
+  { state: if seed == 0U { 0x9E3779B9U } else { seed }, }
 }
 
 ///|
@@ -27,29 +27,33 @@ pub fn JitterRng::next_unit(self : JitterRng) -> Double {
 /// fraction of up to `jitter` (`0` = exact, `0.5` = between half and the full
 /// delay, `1` = anywhere from zero up to the full delay).
 pub(all) struct Backoff {
-  initial_ms : Int
-  max_ms : Int
+  initial_ms : Int32
+  max_ms : Int32
   factor : Double
   jitter : Double
   /// Consecutive failed attempts before giving up; `<= 0` never gives up.
-  max_attempts : Int
+  max_attempts : Int32
 }
 
 ///|
 pub fn Backoff::new(
-  initial_ms~ : Int = 500,
-  max_ms~ : Int = 30000,
+  initial_ms~ : Int32 = 500,
+  max_ms~ : Int32 = 30000,
   factor~ : Double = 2.0,
   jitter~ : Double = 0.5,
-  max_attempts~ : Int = 0,
+  max_attempts~ : Int32 = 0,
 ) -> Backoff {
-  { initial_ms, max_ms, factor, jitter, max_attempts }
+  { initial_ms, max_ms, factor, jitter, max_attempts, }
 }
 
 ///|
 /// The delay in milliseconds before retry `attempt` (0 = first retry); `unit`
 /// is a random value in `[0, 1)` (use `JitterRng::next_unit`). Pure.
-pub fn Backoff::delay_ms(self : Backoff, attempt : Int, unit : Double) -> Int {
+pub fn Backoff::delay_ms(
+  self : Backoff,
+  attempt : Int32,
+  unit : Double,
+) -> Int32 {
   let mut d = self.initial_ms.to_double()
   let cap = self.max_ms.to_double()
   let mut i = 0
@@ -67,16 +71,14 @@ pub fn Backoff::delay_ms(self : Backoff, attempt : Int, unit : Double) -> Int {
   } else {
     self.jitter
   }
-  let u = if unit < 0.0 {
-    0.0
-  } else if unit >= 1.0 {
-    0.999999
-  } else {
-    unit
-  }
+  let u = if unit < 0.0 { 0.0 } else if unit >= 1.0 { 0.999999 } else { unit }
   let r = d * (1.0 - j * u)
   let ms = r.to_int()
-  if ms < 0 { 0 } else { ms }
+  if ms < 0 {
+    0
+  } else {
+    ms
+  }
 }
 
 ///|
@@ -84,7 +86,7 @@ pub fn Backoff::delay_ms(self : Backoff, attempt : Int, unit : Double) -> Int {
 /// fires. Sleeps in slices of at most 20 ms, so a cancel is noticed promptly
 /// on every target.
 pub async fn sleep_unless_cancelled(
-  ms : Int,
+  ms : Int32,
   cancel : CancelToken,
 ) -> Bool noraise {
   let mut left = ms
@@ -130,13 +132,13 @@ pub async fn[C : WebSocketClient] reconnecting(
   client : C,
   url : String,
   on_event : async (WebSocket, WsEvent) -> Unit raise WsError,
-  options? : WsOptions = WsOptions::new(),
-  make_options? : (Int) -> WsOptions = _ => options,
-  backoff? : Backoff = Backoff::new(),
-  rng? : JitterRng = JitterRng::new(0x1234567U),
-  reconnect_on_clean? : Bool = true,
-  retry_if? : (WsError) -> Bool = is_retryable_ws_error,
-  on_retry? : (Int, Int, WsError) -> Unit = (_, _, _) => (),
+  options~ : WsOptions = WsOptions::new(),
+  make_options~ : (Int32) -> WsOptions = _ => options,
+  backoff~ : Backoff = Backoff::new(),
+  rng~ : JitterRng = JitterRng::new(0x1234567U),
+  reconnect_on_clean~ : Bool = true,
+  retry_if~ : (WsError) -> Bool = is_retryable_ws_error,
+  on_retry~ : (Int32, Int32, WsError) -> Unit = (_, _, _) => (),
 ) -> Unit raise WsError {
   let cancel = options.cancel
   let mut failures = 0
@@ -149,7 +151,9 @@ pub async fn[C : WebSocketClient] reconnecting(
     round += 1
     let mut last : WsError = Network("connection closed")
     let mut clean_stop = false
-    let connected : WebSocket? = try Some(websocket_connect(client, url, options=opts)) catch {
+    let connected : WebSocket? = Some(
+      websocket_connect(client, url, options=opts),
+    ) catch {
       e => {
         if !retry_if(e) {
           raise e

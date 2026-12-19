@@ -1,5 +1,5 @@
 ///|
-async fn collect(ws : WebSocket, n : Int) -> Array[WsEvent] {
+async fn collect(ws : WebSocket, n : Int32) -> Array[WsEvent] {
   let out = []
   while out.length() < n {
     match ws.next_event() {
@@ -38,11 +38,13 @@ test "url: ws and wss are normalised, others rejected" {
   let c = WsRequest::parse("wss://h.test:443/p", o)
   assert_eq(c.url, "wss://h.test/p")
   assert_eq(c.port, 443)
-  let bad = (u : String) => try {
-    ignore(WsRequest::parse(u, o))
-    None
-  } catch {
-    e => Some(e)
+  let bad = (u : String) => {
+    try {
+      ignore(WsRequest::parse(u, o))
+      None
+    } catch {
+      e => Some(e)
+    }
   }
   assert_eq(bad("http://x.test/"), Some(UnsupportedScheme))
   assert_eq(bad("https://x.test/"), Some(UnsupportedScheme))
@@ -54,30 +56,63 @@ test "url: ws and wss are normalised, others rejected" {
 
 ///|
 test "options: headers and subprotocols are validated" {
-  let parse = (o : WsOptions) => try {
-    ignore(WsRequest::parse("ws://x.test/", o))
-    None
-  } catch {
-    e => Some(e)
+  let parse = (o : WsOptions) => {
+    try {
+      ignore(WsRequest::parse("ws://x.test/", o))
+      None
+    } catch {
+      e => Some(e)
+    }
   }
-  assert_eq(parse(WsOptions::new(headers=[("Authorization", "Bearer t")], protocols=["chat.v1", "chat.v2"])), None)
-  assert_true(parse(WsOptions::new(headers=[("X-A", "a\r\nInjected: 1")])) is Some(WsError::Network(_)))
-  assert_true(parse(WsOptions::new(headers=[("Bad Name", "v")])) is Some(WsError::Network(_)))
-  assert_true(parse(WsOptions::new(headers=[("", "v")])) is Some(WsError::Network(_)))
-  for reserved in ["Host", "upgrade", "Connection", "Sec-WebSocket-Key", "sec-websocket-protocol", "Content-Length"] {
-    assert_true(parse(WsOptions::new(headers=[(reserved, "x")])) is Some(WsError::Network(_)))
+  assert_eq(
+    parse(
+      WsOptions::new(headers=[("Authorization", "Bearer t")], protocols=[
+        "chat.v1", "chat.v2",
+      ]),
+    ),
+    None,
+  )
+  assert_true(
+    parse(WsOptions::new(headers=[("X-A", "a\r\nInjected: 1")]))
+    is Some(WsError::Network(_)),
+  )
+  assert_true(
+    parse(WsOptions::new(headers=[("Bad Name", "v")]))
+    is Some(WsError::Network(_)),
+  )
+  assert_true(
+    parse(WsOptions::new(headers=[("", "v")])) is Some(WsError::Network(_)),
+  )
+  for
+    reserved in [
+      "Host", "upgrade", "Connection", "Sec-WebSocket-Key", "sec-websocket-protocol",
+      "Content-Length",
+    ] {
+    assert_true(
+      parse(WsOptions::new(headers=[(reserved, "x")]))
+      is Some(WsError::Network(_)),
+    )
   }
-  assert_true(parse(WsOptions::new(protocols=["a b"])) is Some(WsError::Network(_)))
-  assert_true(parse(WsOptions::new(protocols=[""])) is Some(WsError::Network(_)))
+  assert_true(
+    parse(WsOptions::new(protocols=["a b"])) is Some(WsError::Network(_)),
+  )
+  assert_true(
+    parse(WsOptions::new(protocols=[""])) is Some(WsError::Network(_)),
+  )
 }
 
 ///|
 async test "mock: open, echo text and binary, protocol negotiation" {
-  let mock = MockWebSocketClient::new().echo("wss://chat.test/ws", protocol=Some("v2"))
+  let mock = MockWebSocketClient::new().echo(
+    "wss://chat.test/ws",
+    protocol=Some("v2"),
+  )
   let ws = websocket_connect(
     mock,
     "wss://chat.test/ws",
-    options=WsOptions::new(protocols=["v1", "v2"], headers=[("Authorization", "Bearer t")]),
+    options=WsOptions::new(protocols=["v1", "v2"], headers=[
+      ("Authorization", "Bearer t"),
+    ]),
   )
   assert_eq(ws.protocol(), "v2")
   assert_eq(ws.ready_state(), Open)
@@ -96,8 +131,15 @@ async test "mock: open, echo text and binary, protocol negotiation" {
 
 ///|
 async test "mock: a protocol the client did not offer is not selected" {
-  let mock = MockWebSocketClient::new().on("ws://a.test/", protocol=Some("secret"))
-  let ws = websocket_connect(mock, "ws://a.test/", options=WsOptions::new(protocols=["v1"]))
+  let mock = MockWebSocketClient::new().on(
+    "ws://a.test/",
+    protocol=Some("secret"),
+  )
+  let ws = websocket_connect(
+    mock,
+    "ws://a.test/",
+    options=WsOptions::new(protocols=["v1"]),
+  )
   assert_eq(ws.protocol(), "")
   assert_eq(ws.next_event(), Some(Open("")))
   ws.dispose()
@@ -123,7 +165,9 @@ async test "mock: client close handshake with code and reason, then the stream e
 
 ///|
 async test "mock: closing state until the server answers" {
-  let mock = MockWebSocketClient::new().on("ws://a.test/", script=p => p.set_auto_close(false))
+  let mock = MockWebSocketClient::new().on("ws://a.test/", script=p => {
+    p.set_auto_close(false)
+  })
   let ws = websocket_connect(mock, "ws://a.test/")
   ws.close()
   assert_eq(ws.ready_state(), Closing)
@@ -142,10 +186,11 @@ async test "mock: server-initiated close" {
     p.send_text("after close is ignored")
   })
   let ws = websocket_connect(mock, "ws://a.test/")
-  assert_eq(
-    collect(ws, 10),
-    [Open(""), TextMessage("welcome"), Closed(1001, "going away", true)],
-  )
+  assert_eq(collect(ws, 10), [
+    Open(""),
+    TextMessage("welcome"),
+    Closed(1001, "going away", true),
+  ])
   assert_eq(ws.next_event(), None)
   assert_eq(ws.ready_state(), Closed)
 }
@@ -159,13 +204,22 @@ async test "mock: ping, pong and server ping" {
   assert_eq(collect(ws, 3), [Open(""), Pong(b"abc"), Pong(b"")])
   mock.connections()[0].send_ping(payload=b"srv")
   assert_eq(mock.connections()[0].client_pongs, [b"srv"])
-  assert_true(werr(() => ws.send_ping(payload=Bytes::make(126, b'x'))) is Some(Protocol(_)))
+  assert_true(
+    werr(() => ws.send_ping(payload=Bytes::make(126, b'x')))
+    is Some(Protocol(_)),
+  )
   // a silent server: no pong
-  let quiet = MockWebSocketClient::new().on("ws://q.test/", script=p => p.set_auto_pong(false))
+  let quiet = MockWebSocketClient::new().on("ws://q.test/", script=p => {
+    p.set_auto_pong(false)
+  })
   let q = websocket_connect(quiet, "ws://q.test/")
   q.send_ping()
   q.abort()
-  assert_eq(collect(q, 5), [Open(""), Error(WsError::Cancelled), Closed(1006, "", false)])
+  assert_eq(collect(q, 5), [
+    Open(""),
+    Error(WsError::Cancelled),
+    Closed(1006, "", false),
+  ])
 }
 
 ///|
@@ -173,10 +227,11 @@ async test "mock: abnormal drop reports Error then Closed(1006)" {
   let mock = MockWebSocketClient::new().on("ws://a.test/")
   let ws = websocket_connect(mock, "ws://a.test/")
   mock.connections()[0].drop()
-  assert_eq(
-    collect(ws, 5),
-    [Open(""), Error(WsError::Network("connection reset by peer")), Closed(1006, "", false)],
-  )
+  assert_eq(collect(ws, 5), [
+    Open(""),
+    Error(WsError::Network("connection reset by peer")),
+    Closed(1006, "", false),
+  ])
   assert_eq(ws.ready_state(), Closed)
   assert_eq(ws.next_event(), None)
 }
@@ -204,7 +259,9 @@ async test "mock: handshake rejection, no route, bad close arguments" {
   assert_true(werr(() => ws.close(code=1005)) is Some(Protocol(_)))
   assert_true(werr(() => ws.close(code=1006)) is Some(Protocol(_)))
   assert_true(werr(() => ws.close(code=999)) is Some(Protocol(_)))
-  assert_true(werr(() => ws.close(reason=String::make(124, 'x'))) is Some(Protocol(_)))
+  assert_true(
+    werr(() => ws.close(reason=String::make(124, 'x'))) is Some(Protocol(_)),
+  )
   assert_eq(ws.ready_state(), Open) // nothing started
   ws.close(code=3000, reason=String::make(123, 'x'))
   ws.dispose()
@@ -212,7 +269,9 @@ async test "mock: handshake rejection, no route, bad close arguments" {
 
 ///|
 async test "mock: send queue limit" {
-  let mock = MockWebSocketClient::new().on("ws://a.test/", script=p => p.set_send_limit(10))
+  let mock = MockWebSocketClient::new().on("ws://a.test/", script=p => {
+    p.set_send_limit(10)
+  })
   let ws = websocket_connect(mock, "ws://a.test/")
   ws.send_text("12345")
   ws.send_binary(b"12345")
@@ -226,7 +285,13 @@ async test "mock: cancel token before and after connecting" {
   let pre = CancelToken::new()
   pre.cancel()
   let e = try {
-    ignore(websocket_connect(mock, "ws://a.test/", options=WsOptions::new(cancel=pre)))
+    ignore(
+      websocket_connect(
+        mock,
+        "ws://a.test/",
+        options=WsOptions::new(cancel=pre),
+      ),
+    )
     None
   } catch {
     e => Some(e)
@@ -235,11 +300,19 @@ async test "mock: cancel token before and after connecting" {
   assert_eq(mock.requests().length(), 0)
   // cancelling an open connection ends the stream with Error(WsError::Cancelled), Closed(1006)
   let tok = CancelToken::new()
-  let ws = websocket_connect(mock, "ws://a.test/", options=WsOptions::new(cancel=tok))
+  let ws = websocket_connect(
+    mock,
+    "ws://a.test/",
+    options=WsOptions::new(cancel=tok),
+  )
   tok.cancel()
   tok.cancel()
   assert_eq(ws.ready_state(), Closed)
-  assert_eq(collect(ws, 5), [Open(""), Error(WsError::Cancelled), Closed(1006, "", false)])
+  assert_eq(collect(ws, 5), [
+    Open(""),
+    Error(WsError::Cancelled),
+    Closed(1006, "", false),
+  ])
   ws.dispose()
 }
 
@@ -253,8 +326,15 @@ async test "run delivers every event; a raising callback aborts" {
   let ws = websocket_connect(mock, "ws://a.test/")
   let seen = []
   ws.run(async fn(ev) raise WsError { seen.push(ev) })
-  assert_eq(seen, [Open(""), TextMessage("a"), TextMessage("b"), Closed(1000, "end", true)])
-  let mock2 = MockWebSocketClient::new().on("ws://b.test/", script=p => p.send_text("x"))
+  assert_eq(seen, [
+    Open(""),
+    TextMessage("a"),
+    TextMessage("b"),
+    Closed(1000, "end", true),
+  ])
+  let mock2 = MockWebSocketClient::new().on("ws://b.test/", script=p => {
+    p.send_text("x")
+  })
   let ws2 = websocket_connect(mock2, "ws://b.test/")
   let r = try {
     ws2.run(async fn(ev) raise WsError {
@@ -285,10 +365,9 @@ async test "with_websocket always disposes" {
 ///|
 test "backoff: exponential, capped, jittered" {
   let b = Backoff::new(initial_ms=100, max_ms=1000, factor=2.0, jitter=0.0)
-  assert_eq(
-    [0, 1, 2, 3, 4, 5, 50].map(i => b.delay_ms(i, 0.5)),
-    [100, 200, 400, 800, 1000, 1000, 1000],
-  )
+  assert_eq([0, 1, 2, 3, 4, 5, 50].map(i => b.delay_ms(i, 0.5)), [
+    100, 200, 400, 800, 1000, 1000, 1000,
+  ])
   let j = Backoff::new(initial_ms=100, max_ms=10000, factor=2.0, jitter=0.5)
   // unit 0 => the full delay, unit near 1 => half of it
   assert_eq(j.delay_ms(2, 0.0), 400)
@@ -357,24 +436,28 @@ async test "reconnecting: backs off, reconnects after a drop, resets on success"
   assert_eq(attempts.val, 4)
   // two refusals (1, 2), then the drop after a successful open resets the counter (1)
   assert_eq(delays, [(1, 5), (2, 10), (1, 5)])
-  assert_eq(
-    log,
-    [
-      Open(""),
-      Error(WsError::Network("connection reset by peer")),
-      Closed(1006, "", false),
-      Open(""),
-      TextMessage("hello"),
-      Closed(1000, "bye", true),
-    ],
-  )
+  assert_eq(log, [
+    Open(""),
+    Error(WsError::Network("connection reset by peer")),
+    Closed(1006, "", false),
+    Open(""),
+    TextMessage("hello"),
+    Closed(1000, "bye", true),
+  ])
 }
 
 ///|
 async test "reconnecting: gives up after max_attempts and raises the last error" {
-  let mock = MockWebSocketClient::new().route("ws://r.test/", _ => raise WsError::Network("down"))
+  let mock = MockWebSocketClient::new().route("ws://r.test/", _ => {
+    raise WsError::Network("down")
+  })
   let r = try {
-    reconnecting(mock, "ws://r.test/", async fn(_, _) raise WsError { () }, backoff=Backoff::new(initial_ms=1, max_ms=2, max_attempts=3))
+    reconnecting(
+      mock,
+      "ws://r.test/",
+      async fn(_, _) raise WsError { () },
+      backoff=Backoff::new(initial_ms=1, max_ms=2, max_attempts=3),
+    )
     None
   } catch {
     e => Some(e)
@@ -385,9 +468,18 @@ async test "reconnecting: gives up after max_attempts and raises the last error"
 
 ///|
 async test "reconnecting: a non-retryable error stops at once" {
-  let mock = MockWebSocketClient::new().reject("ws://r.test/", 401, message="no")
+  let mock = MockWebSocketClient::new().reject(
+    "ws://r.test/",
+    401,
+    message="no",
+  )
   let r = try {
-    reconnecting(mock, "ws://r.test/", async fn(_, _) raise WsError { () }, backoff=Backoff::new(initial_ms=1))
+    reconnecting(
+      mock,
+      "ws://r.test/",
+      async fn(_, _) raise WsError { () },
+      backoff=Backoff::new(initial_ms=1),
+    )
     None
   } catch {
     e => Some(e)
@@ -399,7 +491,9 @@ async test "reconnecting: a non-retryable error stops at once" {
 ///|
 async test "reconnecting: cancel interrupts the backoff sleep and an open connection" {
   // cancel during a long backoff
-  let mock = MockWebSocketClient::new().route("ws://r.test/", _ => raise WsError::Network("down"))
+  let mock = MockWebSocketClient::new().route("ws://r.test/", _ => {
+    raise WsError::Network("down")
+  })
   let tok = CancelToken::new()
   let t0 = @async.now()
   @async.with_task_group(group => {
@@ -445,7 +539,11 @@ async test "reconnecting: cancel interrupts the backoff sleep and an open connec
     e => Some(e)
   }
   assert_eq(r2, Some(WsError::Cancelled))
-  assert_eq(events, [Open(""), Error(WsError::Cancelled), Closed(1006, "", false)])
+  assert_eq(events, [
+    Open(""),
+    Error(WsError::Cancelled),
+    Closed(1006, "", false),
+  ])
   assert_eq(mock2.connections()[0].state(), Closed)
 }
 
