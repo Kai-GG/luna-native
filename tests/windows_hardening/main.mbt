@@ -1108,4 +1108,6 @@ fn check_v10(host : @common.NativeHost[@windows.WinShim]) -> Unit {
   }
   check(fired == [TimerFired(7)], "the timer fired once", 473)
   println("luna-hardening: timers ok")
+  // leave only the primary window: the --hold run reads the pixels of the main window of the process
+  check(host.apply([@core.Patch::CloseWindow(win)]), "close the v10 window", 474)
 }
