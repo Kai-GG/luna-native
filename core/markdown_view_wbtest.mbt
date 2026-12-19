@@ -68,13 +68,13 @@ fn start_md(
 
 ///|
 /// All the label texts under node `id`, in order.
-fn md_collect_texts(host : MemoryHost, id : Int32, out : Array[String]) -> Unit {
+fn md_collect_texts_into(host : MemoryHost, id : Int32, out : Array[String]) -> Unit {
   match host.text_of(id) {
     Some(t) => if t != "" { out.push(t) }
     None => ()
   }
   match host.children_of(id) {
-    Some(kids) => for k in kids { md_collect_texts(host, k, out) }
+    Some(kids) => for k in kids { md_collect_texts_into(host, k, out) }
     None => ()
   }
 }
@@ -82,7 +82,7 @@ fn md_collect_texts(host : MemoryHost, id : Int32, out : Array[String]) -> Unit 
 ///|
 fn md_texts(host : MemoryHost) -> Array[String] {
   let out : Array[String] = []
-  md_collect_texts(host, 2, out)
+  md_collect_texts_into(host, 2, out)
   out
 }
 
